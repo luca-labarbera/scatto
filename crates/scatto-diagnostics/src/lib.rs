@@ -45,6 +45,7 @@ pub enum DiagnosticCode {
     E5002,
     E6001,
     E6002,
+    E6003,
     E7001,
     E9001,
 }
@@ -89,6 +90,7 @@ impl DiagnosticCode {
             Self::E5002 => "E5002",
             Self::E6001 => "E6001",
             Self::E6002 => "E6002",
+            Self::E6003 => "E6003",
             Self::E7001 => "E7001",
             Self::E9001 => "E9001",
         }

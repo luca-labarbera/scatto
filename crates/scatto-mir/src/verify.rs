@@ -402,6 +402,17 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::ConsolePrintInt { result, argument } => {
+            let argument_type = value_type(function, block, *argument, values)?;
+            if argument_type != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("console print argument must be Int, found {argument_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
     }
 }
 

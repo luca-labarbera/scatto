@@ -1,0 +1,117 @@
+use std::error::Error;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub enum RuntimeArchiveError {
+    ExplicitMissing(PathBuf),
+    ExecutableWithoutDirectory(PathBuf),
+    SidecarMissing(PathBuf),
+}
+
+impl fmt::Display for RuntimeArchiveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExplicitMissing(path) => write!(
+                formatter,
+                "SCATTO_RUNTIME_ARCHIVE does not name a file: {}",
+                path.display()
+            ),
+            Self::ExecutableWithoutDirectory(path) => write!(
+                formatter,
+                "cannot locate the runtime archive beside executable {}",
+                path.display()
+            ),
+            Self::SidecarMissing(path) => write!(
+                formatter,
+                "runtime archive is missing beside the compiler: {}",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl Error for RuntimeArchiveError {}
+
+pub fn resolve_runtime_archive(
+    explicit: Option<&Path>,
+    executable: &Path,
+) -> Result<PathBuf, RuntimeArchiveError> {
+    if let Some(explicit) = explicit {
+        return if explicit.is_file() {
+            Ok(explicit.to_path_buf())
+        } else {
+            Err(RuntimeArchiveError::ExplicitMissing(explicit.to_path_buf()))
+        };
+    }
+    let directory = executable
+        .parent()
+        .ok_or_else(|| RuntimeArchiveError::ExecutableWithoutDirectory(executable.to_path_buf()))?;
+    let candidate = directory.join(scatto_abi::RUNTIME_ARCHIVE_BASENAME);
+    if candidate.is_file() {
+        Ok(candidate)
+    } else {
+        Err(RuntimeArchiveError::SidecarMissing(candidate))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!(
+                "scatto-runtime-{name}-{}-{unique}",
+                std::process::id()
+            ));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn explicit_archive_wins_when_it_is_a_file() {
+        let directory = test_dir("explicit");
+        let archive = directory.join("custom.a");
+        fs::write(&archive, b"archive").unwrap();
+
+        let resolved = resolve_runtime_archive(Some(&archive), &directory.join("scatto")).unwrap();
+
+        assert_eq!(resolved, archive);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn sidecar_archive_is_found_beside_the_executable() {
+        let directory = test_dir("sidecar");
+        let executable = directory.join("scatto");
+        let archive = directory.join(scatto_abi::RUNTIME_ARCHIVE_BASENAME);
+        fs::write(&archive, b"archive").unwrap();
+
+        assert_eq!(resolve_runtime_archive(None, &executable).unwrap(), archive);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn missing_archives_have_distinct_actionable_errors() {
+        let directory = test_dir("missing");
+        let missing = directory.join("missing.a");
+        assert!(matches!(
+            resolve_runtime_archive(Some(&missing), &directory.join("scatto")),
+            Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
+        ));
+        assert!(matches!(
+            resolve_runtime_archive(None, &directory.join("scatto")),
+            Err(RuntimeArchiveError::SidecarMissing(_))
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

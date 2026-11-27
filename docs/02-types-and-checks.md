@@ -59,6 +59,7 @@ Predicates restricted to conjunction of comparisons against integer/finite Float
 | E5002 | task lost/not joined | await or use scope |
 | E6001 | missing/invalid package | resolve explicitly |
 | E6002 | lock mismatch/hash failure | update or restore |
+| E6003 | missing/invalid executable entry | define one parameterless `fn main() -> Unit` in `src/main.scatto` |
 | E7001 | unsafe migration gap | review source semantics |
 | E9001 | internal compiler failure | report reproducible fixture |
 

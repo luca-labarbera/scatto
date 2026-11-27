@@ -4,6 +4,7 @@ members = [
     "crates/scatto-cli",
     "crates/scatto-conformance",
     "crates/scatto-cranelift",
+    "crates/scatto-build",
     "crates/scatto-diagnostics",
     "crates/scatto-hir",
     "crates/scatto-link",
@@ -33,6 +34,7 @@ rowan = "=0.16.1"
 scatto-abi = { path = "crates/scatto-abi" }
 scatto-cli = { path = "crates/scatto-cli" }
 scatto-cranelift = { path = "crates/scatto-cranelift" }
+scatto-build = { path = "crates/scatto-build" }
 scatto-diagnostics = { path = "crates/scatto-diagnostics" }
 scatto-hir = { path = "crates/scatto-hir" }
 scatto-link = { path = "crates/scatto-link" }

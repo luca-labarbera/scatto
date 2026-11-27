@@ -1,0 +1,16 @@
+[package]
+name = "scatto-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+scatto-abi.workspace = true
+scatto-cranelift.workspace = true
+scatto-diagnostics.workspace = true
+scatto-hir.workspace = true
+scatto-link.workspace = true
+scatto-mir.workspace = true
+scatto-source.workspace = true
+scatto-types.workspace = true

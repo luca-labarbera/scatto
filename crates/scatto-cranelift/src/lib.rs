@@ -11,7 +11,10 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-pub use backend::{NativeExport, NativeExportError, emit_program_object};
+pub use backend::{
+    CodegenProfile, NativeExport, NativeExportError, NativeExportMode, emit_program_object,
+    emit_program_object_with_profile,
+};
 
 const SUPPORTED_TRIPLE: &str = "aarch64-apple-darwin";
 const OBJECT_NAME: &str = "scatto_bootstrap";

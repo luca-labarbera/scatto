@@ -156,6 +156,10 @@ pub enum Inst {
         function: FunctionId,
         arguments: Vec<ValueId>,
     },
+    ConsolePrintInt {
+        result: ValueId,
+        argument: ValueId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -904,11 +904,26 @@ name = "scatto-abi"
 version = "0.1.0"
 
 [[package]]
+name = "scatto-build"
+version = "0.1.0"
+dependencies = [
+ "scatto-abi",
+ "scatto-cranelift",
+ "scatto-diagnostics",
+ "scatto-hir",
+ "scatto-link",
+ "scatto-mir",
+ "scatto-source",
+ "scatto-types",
+]
+
+[[package]]
 name = "scatto-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "scatto-abi",
+ "scatto-build",
  "scatto-diagnostics",
  "serde_json",
 ]

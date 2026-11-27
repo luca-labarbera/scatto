@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use scatto_hir::{ModuleSource, Type, analyze};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    LowerError, Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
+    Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
 };
 use scatto_types::check;
 
@@ -34,7 +34,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::LoadLocal { result, .. }
                 | Inst::Unary { result, .. }
                 | Inst::Binary { result, .. }
-                | Inst::Call { result, .. } => ids.push(*result),
+                | Inst::Call { result, .. }
+                | Inst::ConsolePrintInt { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
             }
         }
@@ -239,7 +240,7 @@ fn main() -> Int {
 }
 
 #[test]
-fn console_builtin_lowering_is_explicitly_unsupported_until_m1_5() {
+fn console_builtin_lowers_to_the_explicit_mir_operation() {
     let source = "\
 import std.io
 
@@ -251,12 +252,17 @@ fn main() -> Unit effects [Console] {
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 
-    let error = lower(&checked.program.expect("checked program")).unwrap_err();
+    let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&program).expect("console MIR");
 
-    assert!(matches!(
-        error,
-        LowerError::UnsupportedBuiltin { ref name, .. } if name == "std.io.print_int"
-    ));
+    assert!(program.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Inst::ConsolePrintInt { .. }))
+        })
+    }));
 }
 
 #[test]

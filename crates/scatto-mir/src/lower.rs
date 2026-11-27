@@ -3,7 +3,7 @@ use std::error::Error;
 use std::fmt;
 
 use scatto_hir::{
-    BinaryOp as HirBinaryOp, CallTarget, FunctionId as HirFunctionId, Span, Type,
+    BinaryOp as HirBinaryOp, BuiltinFunction, CallTarget, FunctionId as HirFunctionId, Span, Type,
     UnaryOp as HirUnaryOp,
 };
 use scatto_types::{
@@ -18,20 +18,12 @@ use crate::model::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LowerError {
-    UnsupportedBuiltin { name: String, span: Span },
     InvalidCheckedAst { message: String, span: Option<Span> },
 }
 
 impl fmt::Display for LowerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedBuiltin { name, span } => write!(
-                formatter,
-                "`{name}` cannot be lowered before M1.5 at {}:{}..{}",
-                span.path(),
-                span.start_byte(),
-                span.end_byte()
-            ),
             Self::InvalidCheckedAst { message, span } => match span {
                 Some(span) => write!(
                     formatter,
@@ -448,28 +440,35 @@ impl<'a> FunctionLowerer<'a> {
                         *value = self.load_temporary(temporary)?;
                     }
                 }
-                let function = match target {
+                match target {
                     CallTarget::Function(function) => {
-                        *self.function_ids.get(function).ok_or_else(|| {
+                        let function = *self.function_ids.get(function).ok_or_else(|| {
                             self.invalid(
                                 "call target has no MIR function ID",
                                 Some(expression.span.clone()),
                             )
-                        })?
+                        })?;
+                        let result = self.new_value();
+                        self.emit_value(Inst::Call {
+                            result,
+                            function,
+                            arguments: values,
+                        })
                     }
-                    CallTarget::Builtin(function) => {
-                        return Err(LowerError::UnsupportedBuiltin {
-                            name: format!("{}.{}", function.module().name(), function.name()),
-                            span: expression.span.clone(),
-                        });
+                    CallTarget::Builtin(BuiltinFunction::ConsolePrintInt) => {
+                        let [argument] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "console print requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ConsolePrintInt {
+                            result,
+                            argument: *argument,
+                        })
                     }
-                };
-                let result = self.new_value();
-                self.emit_value(Inst::Call {
-                    result,
-                    function,
-                    arguments: values,
-                })
+                }
             }
             CheckedExprKind::Unary(operator, operand) => {
                 let operand = self.lower_expression(operand)?;
@@ -654,7 +653,8 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::LoadLocal { result, .. }
             | Inst::Unary { result, .. }
             | Inst::Binary { result, .. }
-            | Inst::Call { result, .. } => *result,
+            | Inst::Call { result, .. }
+            | Inst::ConsolePrintInt { result, .. } => *result,
             Inst::StoreLocal { .. } => {
                 return Err(self.invalid("store instruction has no value result", None));
             }

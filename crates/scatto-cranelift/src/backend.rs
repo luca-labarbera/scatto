@@ -54,37 +54,42 @@ impl fmt::Display for NativeExportError {
 
 impl Error for NativeExportError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodegenProfile {
+    Debug,
+    Release,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeExportMode {
+    Value,
+    ProcessMain,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeExport {
     function: FunctionId,
     symbol: String,
+    mode: NativeExportMode,
 }
 
 impl NativeExport {
     pub fn new(function: FunctionId, symbol: impl Into<String>) -> Result<Self, NativeExportError> {
         let symbol = symbol.into();
-        if symbol.is_empty() {
-            return Err(NativeExportError::EmptySymbol);
+        validate_symbol(&symbol)?;
+        Ok(Self {
+            function,
+            symbol,
+            mode: NativeExportMode::Value,
+        })
+    }
+
+    pub fn process_main(function: FunctionId) -> Self {
+        Self {
+            function,
+            symbol: scatto_abi::ENTRYPOINT_SYMBOL.to_owned(),
+            mode: NativeExportMode::ProcessMain,
         }
-        if symbol.len() > MAX_SYMBOL_BYTES {
-            return Err(NativeExportError::SymbolTooLong);
-        }
-        let mut bytes = symbol.bytes();
-        let Some(first) = bytes.next() else {
-            return Err(NativeExportError::EmptySymbol);
-        };
-        if !(first == b'_' || first.is_ascii_alphabetic())
-            || !bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
-        {
-            return Err(NativeExportError::InvalidSymbol);
-        }
-        if symbol.starts_with(INTERNAL_SYMBOL_PREFIX) {
-            return Err(NativeExportError::ReservedPrefix(INTERNAL_SYMBOL_PREFIX));
-        }
-        if symbol.starts_with(RUNTIME_SYMBOL_PREFIX) {
-            return Err(NativeExportError::ReservedPrefix(RUNTIME_SYMBOL_PREFIX));
-        }
-        Ok(Self { function, symbol })
     }
 
     pub const fn function(&self) -> FunctionId {
@@ -94,6 +99,35 @@ impl NativeExport {
     pub fn symbol(&self) -> &str {
         &self.symbol
     }
+
+    pub const fn mode(&self) -> NativeExportMode {
+        self.mode
+    }
+}
+
+fn validate_symbol(symbol: &str) -> Result<(), NativeExportError> {
+    if symbol.is_empty() {
+        return Err(NativeExportError::EmptySymbol);
+    }
+    if symbol.len() > MAX_SYMBOL_BYTES {
+        return Err(NativeExportError::SymbolTooLong);
+    }
+    let mut bytes = symbol.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(NativeExportError::EmptySymbol);
+    };
+    if !(first == b'_' || first.is_ascii_alphabetic())
+        || !bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+    {
+        return Err(NativeExportError::InvalidSymbol);
+    }
+    if symbol.starts_with(INTERNAL_SYMBOL_PREFIX) {
+        return Err(NativeExportError::ReservedPrefix(INTERNAL_SYMBOL_PREFIX));
+    }
+    if symbol.starts_with(RUNTIME_SYMBOL_PREFIX) {
+        return Err(NativeExportError::ReservedPrefix(RUNTIME_SYMBOL_PREFIX));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +137,7 @@ struct DeclaredFunction {
 }
 
 struct RuntimeIds {
+    console: FuncId,
     trap: FuncId,
     add: FuncId,
     sub: FuncId,
@@ -113,6 +148,7 @@ struct RuntimeIds {
 }
 
 struct RuntimeRefs {
+    console: FuncRef,
     trap: FuncRef,
     add: FuncRef,
     sub: FuncRef,
@@ -136,6 +172,14 @@ pub fn emit_program_object(
     program: &Program,
     export: Option<&NativeExport>,
 ) -> Result<Vec<u8>, CodegenError> {
+    emit_program_object_with_profile(program, export, CodegenProfile::Debug)
+}
+
+pub fn emit_program_object_with_profile(
+    program: &Program,
+    export: Option<&NativeExport>,
+    profile: CodegenProfile,
+) -> Result<Vec<u8>, CodegenError> {
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
     validate_export(program, export)?;
 
@@ -145,6 +189,11 @@ pub fn emit_program_object(
     flag_builder
         .enable("is_pic")
         .map_err(|error| CodegenError::Module(error.to_string()))?;
+    if profile == CodegenProfile::Release {
+        flag_builder
+            .set("opt_level", "speed")
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+    }
     let isa = isa_builder
         .finish(settings::Flags::new(flag_builder))
         .map_err(|error| CodegenError::Module(error.to_string()))?;
@@ -183,11 +232,14 @@ pub fn emit_program_object(
                     export.function.as_u32()
                 ))
             })?;
-        let signature = clif_signature(&[], target.signature.return_type, call_conv);
+        let signature = match export.mode {
+            NativeExportMode::Value => clif_signature(&[], target.signature.return_type, call_conv),
+            NativeExportMode::ProcessMain => process_entry_signature(call_conv),
+        };
         let wrapper = module
             .declare_function(export.symbol(), Linkage::Export, &signature)
             .map_err(|error| CodegenError::Module(error.to_string()))?;
-        Some((wrapper, signature, target.id))
+        Some((wrapper, signature, target.id, export.mode))
     } else {
         None
     };
@@ -203,13 +255,14 @@ pub fn emit_program_object(
         )?;
     }
 
-    if let Some((wrapper_id, wrapper_signature, target_id)) = export_target {
+    if let Some((wrapper_id, wrapper_signature, target_id, mode)) = export_target {
         define_export_wrapper(
             &mut module,
             wrapper_id,
             wrapper_signature,
             &declared,
             target_id,
+            mode,
         )?;
     }
 
@@ -223,7 +276,7 @@ fn validate_export(program: &Program, export: Option<&NativeExport>) -> Result<(
     let Some(export) = export else {
         return Ok(());
     };
-    NativeExport::new(export.function, export.symbol.clone())
+    validate_symbol(export.symbol())
         .map_err(|error| CodegenError::InvalidExport(error.to_string()))?;
     let target = program
         .functions
@@ -238,6 +291,12 @@ fn validate_export(program: &Program, export: Option<&NativeExport>) -> Result<(
     if !target.params.is_empty() || !target.signature.parameters.is_empty() {
         return Err(CodegenError::InvalidExport(format!(
             "function {} has parameters; native export requires a parameterless function",
+            export.function.as_u32()
+        )));
+    }
+    if export.mode == NativeExportMode::ProcessMain && target.signature.return_type != Type::Unit {
+        return Err(CodegenError::InvalidExport(format!(
+            "process entry function {} must return Unit",
             export.function.as_u32()
         )));
     }
@@ -300,6 +359,7 @@ fn define_mir_function(
             .map(|target| module.declare_func_in_func(target.id, builder.func))
             .collect::<Vec<_>>();
         let runtime_refs = RuntimeRefs {
+            console: module.declare_func_in_func(runtime_ids.console, builder.func),
             trap: module.declare_func_in_func(runtime_ids.trap, builder.func),
             add: module.declare_func_in_func(runtime_ids.add, builder.func),
             sub: module.declare_func_in_func(runtime_ids.sub, builder.func),
@@ -335,6 +395,7 @@ fn define_export_wrapper(
     signature: ClifSignature,
     declared: &[DeclaredFunction],
     target_id: FunctionId,
+    mode: NativeExportMode,
 ) -> Result<(), CodegenError> {
     let target = declared
         .get(target_id.as_u32() as usize)
@@ -350,10 +411,18 @@ fn define_export_wrapper(
         builder.seal_block(entry);
         let target_ref = module.declare_func_in_func(target.id, builder.func);
         let call = builder.ins().call(target_ref, &[]);
-        if let Some(result) = builder.inst_results(call).first().copied() {
-            builder.ins().return_(&[result]);
-        } else {
-            builder.ins().return_(&[]);
+        match mode {
+            NativeExportMode::Value => {
+                if let Some(result) = builder.inst_results(call).first().copied() {
+                    builder.ins().return_(&[result]);
+                } else {
+                    builder.ins().return_(&[]);
+                }
+            }
+            NativeExportMode::ProcessMain => {
+                let success = builder.ins().iconst(types::I32, 0);
+                builder.ins().return_(&[success]);
+            }
         }
     }
     module
@@ -511,6 +580,13 @@ impl FunctionEmitter<'_, '_> {
                     MachineValue::Scalar(self.call_result(call)?)
                 };
                 self.define(*result, value)
+            }
+            Inst::ConsolePrintInt { result, argument } => {
+                let argument = self.scalar(*argument)?;
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.console, &[argument]);
+                self.define(*result, MachineValue::Unit)
             }
         }
     }
@@ -685,6 +761,13 @@ fn declare_runtime_imports(
     call_conv: CallConv,
 ) -> Result<RuntimeIds, CodegenError> {
     Ok(RuntimeIds {
+        console: import(
+            module,
+            scatto_abi::RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
+            call_conv,
+            &[types::I64],
+            None,
+        )?,
         trap: import(
             module,
             scatto_abi::RUNTIME_TRAP_SYMBOL,
@@ -749,6 +832,12 @@ fn clif_signature(parameters: &[Type], return_type: Type, call_conv: CallConv) -
     if let Some(ty) = machine_type(return_type) {
         signature.returns.push(AbiParam::new(ty));
     }
+    signature
+}
+
+fn process_entry_signature(call_conv: CallConv) -> ClifSignature {
+    let mut signature = ClifSignature::new(call_conv);
+    signature.returns.push(AbiParam::new(types::I32));
     signature
 }
 

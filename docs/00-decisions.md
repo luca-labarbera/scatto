@@ -43,6 +43,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D037 | OPEN | M1 module identity, HIR shape, built-in import and name-resolution diagnostic ownership; ADR 0005 is provisional until owner review |
 | D038 | OPEN | M1 checked-AST boundary, primitive/CFG/usage rules and M1.3-versus-M1.5 effect ownership; ADR 0006 is provisional until owner review |
 | D039 | OPEN | M1 MIR/local representation, verifier, checked arithmetic helpers, trap codes and internal native export; ADR 0007 is provisional until owner review |
+| D040 | OPEN | M1 Console lowering, process entry, bootstrap project root, runtime sidecar discovery and build/run locking; ADR 0008 is provisional until owner review |
 
 ## Deliberate tradeoffs
 
