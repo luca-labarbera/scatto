@@ -2,9 +2,10 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M3.3 verified. M0-M2.5, B0/B1, the managed text/container
-runtime, closed effects and restricted permission preflight are complete.
-ADR 0014-ADR 0018 remain provisional pending owner review.
+Current phase: M3.4 verified. M0-M2.5, B0/B1, the managed text/container
+runtime, closed effects, restricted permission preflight and the first affine
+file-resource adapter are complete. ADR 0014-ADR 0019 remain provisional
+pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1238,9 +1239,102 @@ claim.
   descriptors, credentials or network traffic; X4.1 and a verified backend are
   required before any isolation claim.
 
+### M3.4 Affine resources and scoped cleanup
+
+Implementation commit: `1bc7db5` (`feat: implement M3.4 affine file
+resources`). Implementation is governed by provisional ADR 0019 and is
+verified as of 2026-11-27. Runtime ABI advances to `0.5.0`.
+
+The implemented language surface is `using name = expression` for direct
+`ReadFile`, affine `Result<ReadFile, FsError>` at local/function boundaries,
+and exactly three `std.fs` builtins:
+
+```text
+std.fs.open(path: String) -> Result<ReadFile, FsError> effects [FileRead]
+std.fs.read_chunk(file: ReadFile, max_bytes: Int) -> Result<Bytes, FsError> effects [FileRead]
+std.fs.close_read(file: ReadFile) -> Unit effects [FileRead]
+```
+
+The checker tracks `Uninitialized`, `Available` and `Consumed` ownership per
+local. It enforces affine moves, per-branch joins, exhaustive resource-payload
+matches, loop invariance for outer resources and discharge at return,
+`break`, `continue`, lexical exit and the `?` error edge. `using` resources may
+be borrowed only by `read_chunk`; moving, returning or explicitly consuming one
+is E4003.
+
+The runtime stores `std::fs::File` values behind a mutex in a 4,096-slot table.
+Handles carry a nonzero generation, so stale reads fail with `FsError.IO` and
+stale closes are no-ops. `open` returns generated result storage at the ABI
+offsets; `read_chunk` rejects negative/oversized limits before allocation and
+returns empty `Bytes` at EOF. `FsError` tags are NotFound, Denied, Limit,
+InvalidPath and IO in declaration order. Close is best-effort; traps cannot
+guarantee cleanup.
+
+MIR has an explicit `ResourceClose`. The lowerer emits reverse-order cleanup
+before normal block exit, return, `break`, `continue` and `?` error
+propagation. Cranelift imports the three ABI symbols and uses the checked
+aggregate result layout.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Parser/HIR surface | `using` syntax, `ReadFile`/`FsError` types, resource placement limits | pass |
+| Affine diagnostics | Type tests cover E4001, E4002, E4003, branch joins, loops, wildcard payload and `?` cleanup | pass |
+| Move/close on all paths | MIR tests inspect return, break, continue, reverse order and error-edge closes | pass |
+| Native ABI | Runtime tests cover read, EOF, stale generations, close, path errors, limits and handle accounting | pass |
+| Permission gate | Native CLI test covers missing grant, missing manifest request and granted execution | pass |
+| Resource stress | Native CLI opens/closes 4,100 handles under `SCATTO_GC_STRESS=1`; stale artifact protection remains green | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-types --test m3_4 --locked
+11 passed, 0 failed
+
+./scripts/cargo test -p scatto-mir --test mir --locked
+18 passed, 0 failed
+
+./scripts/cargo test -p scatto-runtime --lib --locked
+26 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+
+./scripts/cargo test -p scatto-cli --test cli --locked
+29 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; every suite green
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+target/debug/scatto --version --json
+{"abi":"0.5.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+Limitations:
+
+- M3.4 has no path allowlist enforcement, canonical-root validation or
+  descriptor-relative TOCTOU resistance. The retained manifest path strings
+  are not yet applied; M3.5/X4.1 remain required.
+- Only `ReadFile` exists. Atomic write, `std.path`, environment, clock, random
+  and JSON are still staged.
+- The resource table is process-wide and mutex-protected. Resources cannot be
+  shared with workers, stored in aggregates, used as generic arguments or
+  captured by closures.
+- There is no user-written borrow syntax. Only trusted builtin metadata can
+  borrow a resource, currently `std.fs.read_chunk`.
+- Ordinary resource locals require an explicit consuming operation; they are
+  never closed implicitly. Only `using` bindings receive cleanup.
+- Close is infallible at the language boundary and best-effort. A trap or
+  process termination can leave external state unrecovered.
+- M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
+
 ## Next ticket
 
-M3.4: affine resources and `using`/cleanup.
-X0.1 and X0.2 remain available as smaller extension slices. M3.3 effect and
+M3.5: FS/path/env/time/random/JSON/CLI/testkit subset.
+X0.1 and X0.2 remain available as smaller extension slices. M3.4 resource and
 permission tests, container/managed-runtime tests, release CLI tests and the
 B0/B1 harness must remain green.

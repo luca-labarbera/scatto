@@ -387,6 +387,38 @@ stress test hook. Resource-level filesystem, network, redirect, process and
 environment enforcement remains with M3.5 adapters and X4.1; no OS sandbox or
 isolation claim is made here.
 
+### M3.4 Affine resources and scoped cleanup
+
+Implementation commit: `1bc7db5`. Implementation is governed by provisional
+ADR 0019 and is verified as of 2026-11-27. The implemented surface is the
+documented `ReadFile` slice: `std.fs.open`, `std.fs.read_chunk` and
+`std.fs.close_read`, plus `using` bindings and the affine
+`Result<ReadFile, FsError>` boundary.
+
+The checker tracks resource ownership per local and path. It rejects use after
+consume (E4001), undisposed resources at return/loop exit/`?` error edges
+(E4002), and invalid escape, discard or `using` move (E4003). `if`, `match`
+and short-circuit joins require identical ownership on continuing paths; loop
+conditions and bodies cannot silently consume outer resources. Exhaustive
+`Ok(binding)`/`Err` matches move resource payloads into independent arm scopes.
+
+`ReadFile` is an opaque 64-bit runtime handle with slot generation validation.
+The three ABI symbols use caller-provided `Result` storage; a read is bounded
+by the existing 64 MiB allocation limit, EOF returns empty `Bytes`, and stale
+or invalid handles fail safely. Runtime ABI is `0.5.0`.
+
+MIR adds explicit `ResourceClose` and emits reverse-order cleanup before normal
+block exit, return, `break`, `continue` and `?` error propagation. Tests inspect
+the lowered close order. A native CLI fixture opens and closes 4,100 resources
+under GC stress, exercises `?` error cleanup, explicit close and the manifest
+request plus operator-grant permission gate.
+
+M3.4 remains a capability gate, not an OS sandbox. Manifest path values are not
+matched to canonical paths yet; symlink/TOCTOU policy, atomic write/path APIs,
+environment, clock, random and JSON remain M3.5. There is no user-written
+borrow syntax, no resource generic/container/field placement and no concurrent
+resource table.
+
 ## Change control
 
 - A language change updates its normative document, grammar, diagnostic

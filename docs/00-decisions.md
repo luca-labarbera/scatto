@@ -54,7 +54,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D048 | OPEN | M3.1 non-moving managed heap, precise shadow roots, relative descriptor blobs, String/Bytes representation and text ABI; ADR 0016 is provisional until owner review |
 | D049 | OPEN | M3.2 persistent Array/Map representation, runtime ABI `0.4.0`, fixed `IndexError`, closed built-in Hash keys, deterministic Map insertion order and variable-length GC descriptors; ADR 0017 is provisional until owner review |
 | D050 | OPEN | M3.3 closed effect vocabulary, canonical propagation, manifest permission request schema, operator grant tokens, class-level preflight and cleared child environment; ADR 0018 is provisional until owner review |
-| D051 | OPEN | M3.4 opaque 64-bit `ReadFile` handles with generation-safe close, lexical `using` cleanup, affine path dataflow and the three-function `std.fs` subset; ADR 0019 is provisional until owner review |
+| D051 | OPEN | M3.4 opaque 64-bit `ReadFile` handles with generation-safe close, runtime ABI `0.5.0`, lexical `using` cleanup, affine path dataflow and the three-function `std.fs` subset; ADR 0019 is provisional until owner review |
 
 ## Deliberate tradeoffs
 
