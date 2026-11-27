@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.1.0";
+pub const ABI_VERSION: &str = "0.2.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -11,6 +11,7 @@ pub const RUNTIME_INT_MUL_SYMBOL: &str = "scatto_rt_int_mul";
 pub const RUNTIME_INT_DIV_SYMBOL: &str = "scatto_rt_int_div";
 pub const RUNTIME_INT_REM_SYMBOL: &str = "scatto_rt_int_rem";
 pub const RUNTIME_INT_NEG_SYMBOL: &str = "scatto_rt_int_neg";
+pub const RUNTIME_COPY_BYTES_SYMBOL: &str = "scatto_rt_copy_bytes";
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
 pub const TRAP_EXIT_CODE: i32 = 70;
@@ -32,6 +33,19 @@ pub const M1_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_INT_REM_SYMBOL,
     RUNTIME_INT_NEG_SYMBOL,
 ];
+pub const M2_RUNTIME_SYMBOLS: &[&str] = &[
+    RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
+    RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL,
+    RUNTIME_TEST_ASSERT_BOOL_SYMBOL,
+    RUNTIME_TRAP_SYMBOL,
+    RUNTIME_INT_ADD_SYMBOL,
+    RUNTIME_INT_SUB_SYMBOL,
+    RUNTIME_INT_MUL_SYMBOL,
+    RUNTIME_INT_DIV_SYMBOL,
+    RUNTIME_INT_REM_SYMBOL,
+    RUNTIME_INT_NEG_SYMBOL,
+    RUNTIME_COPY_BYTES_SYMBOL,
+];
 
 #[cfg(test)]
 mod tests {
@@ -39,18 +53,18 @@ mod tests {
 
     #[test]
     fn bootstrap_symbols_are_ascii_and_unique() {
-        let mut symbols = M1_RUNTIME_SYMBOLS.to_vec();
+        let mut symbols = M2_RUNTIME_SYMBOLS.to_vec();
         symbols.sort_unstable();
         symbols.dedup();
 
-        assert_eq!(symbols.len(), M1_RUNTIME_SYMBOLS.len());
+        assert_eq!(symbols.len(), M2_RUNTIME_SYMBOLS.len());
         assert!(
-            M1_RUNTIME_SYMBOLS
+            M2_RUNTIME_SYMBOLS
                 .iter()
                 .all(|symbol| symbol.is_ascii() && !symbol.is_empty())
         );
         assert!(ENTRYPOINT_SYMBOL.is_ascii());
-        assert!(M1_RUNTIME_SYMBOLS.contains(&RUNTIME_CONSOLE_PRINT_I64_SYMBOL));
+        assert!(M2_RUNTIME_SYMBOLS.contains(&RUNTIME_COPY_BYTES_SYMBOL));
         assert_eq!(TRAP_EXIT_CODE, 70);
     }
 }

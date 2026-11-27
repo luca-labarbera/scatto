@@ -60,6 +60,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G013 | The checked-AST boundary, constant-loop reachability, diagnostic ownership and M1.3-versus-M1.5 effect split are unspecified. | M1.3 | Resolved provisionally by ADR 0006; M1.3 performs semantics, M1.5 integrates the public CLI and Console path. |
 | G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Resolved provisionally by ADR 0007: checked arithmetic helpers, trap codes 1-3, deterministic stderr and exit 70. |
 | G014 | The language `main` wrapper, bootstrap project-root subset, Console lowering, runtime sidecar lookup, build/run locking and stale-artifact policy are unspecified. | M1.5 | Resolved provisionally by ADR 0008; owner review remains required. |
+| G015 | The executable layout, aggregate internal ABI, literal specialization, analysis budgets and usefulness-matrix form for the M2.1 surface are unspecified. | M2.1 | Resolved provisionally by ADR 0010 and the M2.1 conformance/native fixtures. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -219,6 +220,14 @@ only after the single-threaded managed runtime is stable. M5 starts only after
 the semantic database can bind revisions and typed holes reliably. M6 package
 work starts only after offline lock/cache verification. M7 release work starts
 only after supported targets have continuous conformance evidence.
+
+### M2.1 Fixed-width values and aggregates
+
+Implementation is governed by provisional ADR 0010. The ticket enables
+fixed-width integer/float primitives, tuples, nominal structs/enums,
+`Option`/`Result`, exhaustive `match` and exact postfix `?`. Aggregate values
+stay on the native stack; GC, managed references and resource cleanup remain
+M3. M2.2 generic declarations/calls remain unavailable.
 
 ## Change control
 

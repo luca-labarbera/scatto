@@ -166,26 +166,8 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "\"text\"",
             "string",
         ),
-        ("fn main() -> Unit { let x = 1.5 }", "1.5", "float"),
-        ("struct S { x: Int }", "struct", "struct declaration"),
-        ("enum E { A }", "enum", "enum declaration"),
         ("type T = Int", "type", "type declaration"),
         ("const C: Int = 1", "const", "const declaration"),
-        (
-            "fn main() -> Int { match value { _ => 1 } }",
-            "match value { _ => 1 }",
-            "match expression",
-        ),
-        (
-            "fn main() -> Unit { let x = (1, 2) }",
-            "(1, 2)",
-            "tuple expression",
-        ),
-        (
-            "fn main() -> Unit { let x = f()?.value }",
-            ".value",
-            "field access after call",
-        ),
         (
             "fn main() -> Unit { let x = ??calculate }",
             "??calculate",
@@ -224,9 +206,9 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "staged effect",
         ),
         (
-            "fn main() -> Unit { let x = Point { x: 1 } }",
-            "Point { x: 1 }",
-            "record expression",
+            "fn main() -> Unit { let x = [1, 2] }",
+            "[1, 2]",
+            "array expression",
         ),
     ];
 
@@ -396,7 +378,7 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
         unknown.diagnostics
     );
 
-    let staged = parse("fn main(value: I32) -> Unit { return }");
+    let staged = parse("fn main(value: String) -> Unit { return }");
     assert!(
         staged
             .diagnostics
@@ -431,7 +413,7 @@ fn effect_sets_accept_console_and_empty_but_reject_other_names() {
 }
 
 #[test]
-fn path_and_field_syntax_remain_syntactically_distinguishable_only_after_calls() {
+fn path_and_post_call_field_access_are_distinct_lossless_nodes() {
     let path = parse("fn main() -> Unit { std.io.print_int(1) }");
     assert!(
         path.diagnostics.is_empty(),
@@ -446,13 +428,69 @@ fn path_and_field_syntax_remain_syntactically_distinguishable_only_after_calls()
 
     let field = parse("fn main() -> Unit { get_user().name }");
     assert!(
-        field
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
-        "field access after a call must be gated: {:?}",
+        field.diagnostics.is_empty(),
+        "field access after a call must parse: {:?}",
         field.diagnostics
     );
+    assert!(
+        field
+            .syntax
+            .descendants()
+            .any(|node| node.kind() == SyntaxKind::FIELD_EXPR && node.text() == "get_user().name")
+    );
+}
+
+#[test]
+fn m2_1_aggregate_and_propagation_surface_parses_without_diagnostics() {
+    let source = r#"
+struct Point {
+    x: I32,
+    pub y: I32,
+}
+
+enum MaybeInt {
+    None,
+    Some(I32),
+}
+
+fn choose(value: Option<I32>) -> I32 {
+    let pair = (value, 1.5)
+    let point = Point { x: 1, y: 2, }
+    let copied = point.x
+    return match value {
+        Some(x) => x,
+        None => pair.0,
+    }
+}
+
+fn propagate(value: Result<I32, U8>) -> Result<I32, U8> {
+    let x = value?
+    return Ok(x)
+}
+"#;
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    for kind in [
+        SyntaxKind::STRUCT_DECL,
+        SyntaxKind::ENUM_DECL,
+        SyntaxKind::TUPLE_EXPR,
+        SyntaxKind::RECORD_EXPR,
+        SyntaxKind::TUPLE_FIELD,
+        SyntaxKind::TRY_EXPR,
+        SyntaxKind::MATCH_EXPR,
+        SyntaxKind::MATCH_ARM,
+        SyntaxKind::PATTERN_VARIANT,
+        SyntaxKind::TYPE_ARG_LIST,
+    ] {
+        assert!(
+            parsed.syntax.descendants().any(|node| node.kind() == kind),
+            "missing {kind:?} in parsed M2.1 surface"
+        );
+    }
 }
 
 #[test]

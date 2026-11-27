@@ -1,0 +1,338 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt;
+
+use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind, TypeTable};
+
+use crate::Program;
+
+const MAX_LAYOUT_SIZE: usize = 1_048_576;
+const MAX_LAYOUT_DEPTH: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Layout {
+    size: usize,
+    align: usize,
+}
+
+impl Layout {
+    pub const fn new(size: usize, align: usize) -> Self {
+        Self { size, align }
+    }
+
+    pub const fn size(self) -> usize {
+        self.size
+    }
+
+    pub const fn align(self) -> usize {
+        self.align
+    }
+
+    pub fn padding(self) -> usize {
+        self.size.saturating_sub(self.align)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutError {
+    MissingNominalType(NominalTypeId),
+    MissingNominalDeclaration(NominalTypeId),
+    RecursiveNominal(NominalTypeId),
+    GenericNominal,
+    InvalidErrorType,
+    SizeOverflow,
+    LayoutTooLarge(Type),
+    DepthLimit(Type),
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingNominalType(id) => {
+                write!(
+                    formatter,
+                    "nominal type {} is not registered in the type table",
+                    id.index()
+                )
+            }
+            Self::MissingNominalDeclaration(id) => write!(
+                formatter,
+                "nominal type {} has no source declaration",
+                id.index()
+            ),
+            Self::RecursiveNominal(id) => write!(
+                formatter,
+                "nominal type {} has a recursive value layout",
+                id.index()
+            ),
+            Self::GenericNominal => {
+                formatter.write_str("generic nominal layouts are unavailable in M2.1")
+            }
+            Self::InvalidErrorType => formatter.write_str("error type has no native layout"),
+            Self::SizeOverflow => formatter.write_str("type layout size overflowed"),
+            Self::LayoutTooLarge(ty) => {
+                write!(formatter, "type {ty:?} exceeds the 1 MiB layout limit")
+            }
+            Self::DepthLimit(ty) => {
+                write!(
+                    formatter,
+                    "type {ty:?} exceeds the 128-level layout depth limit"
+                )
+            }
+        }
+    }
+}
+
+impl Error for LayoutError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layouts {
+    types: TypeTable,
+    declarations: BTreeMap<NominalTypeId, HirTypeDecl>,
+    layouts: BTreeMap<Type, Layout>,
+}
+
+impl Layouts {
+    pub fn new(program: &Program) -> Result<Self, LayoutError> {
+        let declarations = program
+            .type_declarations
+            .iter()
+            .map(|declaration| (declaration.id, declaration.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut layouts = Self {
+            types: program.types.clone(),
+            declarations,
+            layouts: BTreeMap::new(),
+        };
+        let mut roots = BTreeSet::new();
+        for id in layouts.declarations.keys().copied().collect::<Vec<_>>() {
+            let ty = layouts
+                .types
+                .nominal_type(id)
+                .ok_or(LayoutError::MissingNominalType(id))?;
+            roots.insert(ty);
+        }
+        for function in &program.functions {
+            roots.insert(function.signature.return_type);
+            roots.extend(function.signature.parameters.iter().copied());
+            roots.extend(function.locals.iter().map(|local| local.ty));
+        }
+        for ty in roots {
+            layouts.compute(ty, 0, &mut BTreeSet::new())?;
+        }
+        Ok(layouts)
+    }
+
+    pub const fn max_size() -> usize {
+        MAX_LAYOUT_SIZE
+    }
+
+    pub const fn max_depth() -> usize {
+        MAX_LAYOUT_DEPTH
+    }
+
+    pub fn layout(&self, ty: Type) -> Option<Layout> {
+        self.layouts.get(&ty).copied()
+    }
+
+    pub fn fields(&self, ty: Type) -> Option<Vec<Type>> {
+        match self.types.kind(ty) {
+            TypeKind::Tuple(elements) => Some(elements.clone()),
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } if arguments.is_empty() => {
+                let declaration = self.declarations.get(declaration)?;
+                (declaration.kind == TypeDeclKind::Struct)
+                    .then(|| declaration.fields.iter().map(|field| field.ty).collect())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn variants(&self, ty: Type) -> Option<Vec<Vec<Type>>> {
+        match self.types.kind(ty) {
+            TypeKind::Option(payload) => Some(vec![Vec::new(), vec![*payload]]),
+            TypeKind::Result(ok, error) => Some(vec![vec![*error], vec![*ok]]),
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } if arguments.is_empty() => {
+                let declaration = self.declarations.get(declaration)?;
+                (declaration.kind == TypeDeclKind::Enum).then(|| {
+                    declaration
+                        .variants
+                        .iter()
+                        .map(|variant| variant.payload.clone())
+                        .collect()
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn field_offset(&self, ty: Type, index: usize) -> Option<usize> {
+        let fields = self.fields(ty)?;
+        if index >= fields.len() {
+            return None;
+        }
+        let mut offset = 0usize;
+        for field in fields.iter().take(index) {
+            let layout = self.layout(*field)?;
+            offset = align_up(offset, layout.align()).ok()?;
+            offset = offset.checked_add(layout.size())?;
+        }
+        let layout = self.layout(*fields.get(index)?)?;
+        align_up(offset, layout.align()).ok()
+    }
+
+    pub fn payload_offset(&self, ty: Type) -> Option<usize> {
+        self.variants(ty)?;
+        align_up(4, self.layout(ty)?.align()).ok()
+    }
+
+    pub fn variant_field_offset(&self, ty: Type, tag: u32, index: usize) -> Option<usize> {
+        let variants = self.variants(ty)?;
+        let payload = variants.get(tag as usize)?;
+        if index >= payload.len() {
+            return None;
+        }
+        let mut offset = self.payload_offset(ty)?;
+        for field in payload.iter().take(index) {
+            let layout = self.layout(*field)?;
+            offset = align_up(offset, layout.align()).ok()?;
+            offset = offset.checked_add(layout.size())?;
+        }
+        let layout = self.layout(payload[index])?;
+        align_up(offset, layout.align()).ok()
+    }
+
+    fn compute(
+        &mut self,
+        ty: Type,
+        depth: usize,
+        visiting: &mut BTreeSet<NominalTypeId>,
+    ) -> Result<Layout, LayoutError> {
+        if let Some(layout) = self.layouts.get(&ty) {
+            return Ok(*layout);
+        }
+        if depth >= MAX_LAYOUT_DEPTH {
+            return Err(LayoutError::DepthLimit(ty));
+        }
+        let kind = self.types.kind(ty).clone();
+        let layout = match kind {
+            TypeKind::Error => return Err(LayoutError::InvalidErrorType),
+            TypeKind::Unit => Layout::new(0, 1),
+            TypeKind::Bool => Layout::new(1, 1),
+            TypeKind::Integer { bits, .. } | TypeKind::Float { bits } => {
+                let size = usize::from(bits) / 8;
+                Layout::new(size, size)
+            }
+            TypeKind::Tuple(elements) => {
+                let fields = elements
+                    .iter()
+                    .map(|element| self.compute(*element, depth + 1, visiting))
+                    .collect::<Result<Vec<_>, _>>()?;
+                fields_layout(&fields)?
+            }
+            TypeKind::Option(payload) => {
+                let payload = self.compute(payload, depth + 1, visiting)?;
+                tagged_layout(payload)?
+            }
+            TypeKind::Result(ok, error) => {
+                let ok = self.compute(ok, depth + 1, visiting)?;
+                let error = self.compute(error, depth + 1, visiting)?;
+                tagged_layout(Layout::new(
+                    ok.size().max(error.size()),
+                    ok.align().max(error.align()),
+                ))?
+            }
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                if !arguments.is_empty() {
+                    return Err(LayoutError::GenericNominal);
+                }
+                if !visiting.insert(declaration) {
+                    return Err(LayoutError::RecursiveNominal(declaration));
+                }
+                let source = self
+                    .declarations
+                    .get(&declaration)
+                    .cloned()
+                    .ok_or(LayoutError::MissingNominalDeclaration(declaration))?;
+                let fields = match source.kind {
+                    TypeDeclKind::Struct => source
+                        .fields
+                        .iter()
+                        .map(|field| self.compute(field.ty, depth + 1, visiting))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    TypeDeclKind::Enum => {
+                        let mut payload_size = 0usize;
+                        let mut payload_align = 1usize;
+                        for variant in &source.variants {
+                            let fields = variant
+                                .payload
+                                .iter()
+                                .map(|payload| self.compute(*payload, depth + 1, visiting))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let payload = fields_layout(&fields)?;
+                            payload_size = payload_size.max(payload.size());
+                            payload_align = payload_align.max(payload.align());
+                        }
+                        vec![Layout::new(payload_size, payload_align)]
+                    }
+                };
+                visiting.remove(&declaration);
+                match source.kind {
+                    TypeDeclKind::Struct => fields_layout(&fields)?,
+                    TypeDeclKind::Enum => {
+                        let payload = fields.first().copied().unwrap_or(Layout::new(0, 1));
+                        tagged_layout(payload)?
+                    }
+                }
+            }
+        };
+        if layout.size() > MAX_LAYOUT_SIZE {
+            return Err(LayoutError::LayoutTooLarge(ty));
+        }
+        self.layouts.insert(ty, layout);
+        Ok(layout)
+    }
+}
+
+fn fields_layout(fields: &[Layout]) -> Result<Layout, LayoutError> {
+    let mut offset = 0usize;
+    let mut align = 1usize;
+    for field in fields {
+        align = align.max(field.align());
+        offset = align_up(offset, field.align())?
+            .checked_add(field.size())
+            .ok_or(LayoutError::SizeOverflow)?;
+    }
+    let size = align_up(offset, align)?;
+    Ok(Layout::new(size, align))
+}
+
+fn tagged_layout(payload: Layout) -> Result<Layout, LayoutError> {
+    let align = payload.align().max(4);
+    let payload_offset = align_up(4, align)?;
+    let size = align_up(
+        payload_offset
+            .checked_add(payload.size())
+            .ok_or(LayoutError::SizeOverflow)?,
+        align,
+    )?;
+    Ok(Layout::new(size, align))
+}
+
+fn align_up(value: usize, align: usize) -> Result<usize, LayoutError> {
+    if align == 0 || !align.is_power_of_two() {
+        return Err(LayoutError::SizeOverflow);
+    }
+    value
+        .checked_add(align - 1)
+        .map(|value| value & !(align - 1))
+        .ok_or(LayoutError::SizeOverflow)
+}

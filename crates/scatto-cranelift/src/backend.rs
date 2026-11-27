@@ -3,10 +3,12 @@ use std::error::Error;
 use std::fmt;
 
 use cranelift_codegen::Context;
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    AbiParam, Block, FuncRef, Function as ClifFunction, InstBuilder, Signature as ClifSignature,
-    StackSlot, StackSlotData, StackSlotKind, TrapCode as ClifTrapCode, UserFuncName, types,
+    AbiParam, Block, FuncRef, Function as ClifFunction, InstBuilder, MemFlagsData,
+    Signature as ClifSignature, StackSlot, StackSlotData, StackSlotKind, TrapCode as ClifTrapCode,
+    UserFuncName, types,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings;
@@ -15,8 +17,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId, Program, Terminator, Type,
-    UnaryOp, ValueId,
+    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layouts, LocalId, Program, Terminator,
+    TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
 use super::{CodegenError, SUPPORTED_TRIPLE};
@@ -141,12 +143,7 @@ struct RuntimeIds {
     test_assert_eq: FuncId,
     test_assert_bool: FuncId,
     trap: FuncId,
-    add: FuncId,
-    sub: FuncId,
-    mul: FuncId,
-    div: FuncId,
-    rem: FuncId,
-    neg: FuncId,
+    copy_bytes: FuncId,
 }
 
 struct RuntimeRefs {
@@ -154,17 +151,13 @@ struct RuntimeRefs {
     test_assert_eq: FuncRef,
     test_assert_bool: FuncRef,
     trap: FuncRef,
-    add: FuncRef,
-    sub: FuncRef,
-    mul: FuncRef,
-    div: FuncRef,
-    rem: FuncRef,
-    neg: FuncRef,
+    copy_bytes: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum MachineValue {
     Scalar(cranelift_codegen::ir::Value),
+    Aggregate(cranelift_codegen::ir::Value),
     Unit,
 }
 
@@ -186,6 +179,8 @@ pub fn emit_program_object_with_profile(
 ) -> Result<Vec<u8>, CodegenError> {
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
     validate_export(program, export)?;
+    let layouts = Layouts::new(program)
+        .map_err(|error| CodegenError::Internal(format!("invalid type layout: {error}")))?;
 
     let isa_builder =
         cranelift_native::builder().map_err(|error| CodegenError::Module(error.to_owned()))?;
@@ -213,6 +208,7 @@ pub fn emit_program_object_with_profile(
     let mut declared = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let signature = clif_signature(
+            program,
             &function.signature.parameters,
             function.signature.return_type,
             call_conv,
@@ -237,7 +233,9 @@ pub fn emit_program_object_with_profile(
                 ))
             })?;
         let signature = match export.mode {
-            NativeExportMode::Value => clif_signature(&[], target.signature.return_type, call_conv),
+            NativeExportMode::Value => {
+                clif_signature(program, &[], target.signature.return_type, call_conv)
+            }
             NativeExportMode::ProcessMain => process_entry_signature(call_conv),
         };
         let wrapper = module
@@ -254,6 +252,7 @@ pub fn emit_program_object_with_profile(
             &runtime_ids,
             &declared,
             program,
+            &layouts,
             function,
             declaration,
         )?;
@@ -304,6 +303,14 @@ fn validate_export(program: &Program, export: Option<&NativeExport>) -> Result<(
             export.function.as_u32()
         )));
     }
+    if export.mode == NativeExportMode::Value
+        && is_aggregate_type(program, target.signature.return_type)
+    {
+        return Err(CodegenError::InvalidExport(format!(
+            "function {} returns an aggregate; native aggregate exports are unavailable",
+            export.function.as_u32()
+        )));
+    }
     Ok(())
 }
 
@@ -312,6 +319,7 @@ fn define_mir_function(
     runtime_ids: &RuntimeIds,
     declared: &[DeclaredFunction],
     program: &Program,
+    layouts: &Layouts,
     function: &Function,
     declaration: &DeclaredFunction,
 ) -> Result<(), CodegenError> {
@@ -323,7 +331,7 @@ fn define_mir_function(
     let mut builder_context = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
-        let slots = declare_local_slots(&mut builder, function)?;
+        let slots = declare_local_slots(&mut builder, program, layouts, function)?;
         let prologue = builder.create_block();
         let blocks: Vec<_> = function
             .blocks
@@ -333,10 +341,44 @@ fn define_mir_function(
 
         builder.switch_to_block(prologue);
         builder.append_block_params_for_function_params(prologue);
+        let function_refs = declared
+            .iter()
+            .map(|target| module.declare_func_in_func(target.id, builder.func))
+            .collect::<Vec<_>>();
+        let runtime_refs = RuntimeRefs {
+            console: module.declare_func_in_func(runtime_ids.console, builder.func),
+            test_assert_eq: module.declare_func_in_func(runtime_ids.test_assert_eq, builder.func),
+            test_assert_bool: module
+                .declare_func_in_func(runtime_ids.test_assert_bool, builder.func),
+            trap: module.declare_func_in_func(runtime_ids.trap, builder.func),
+            copy_bytes: module.declare_func_in_func(runtime_ids.copy_bytes, builder.func),
+        };
         let arguments = builder.block_params(prologue).to_vec();
         let mut argument_index = 0;
+        let return_slot = if is_aggregate_type(program, function.signature.return_type) {
+            let slot = create_stack_slot(
+                &mut builder,
+                layouts
+                    .layout(function.signature.return_type)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("aggregate return has no layout".to_owned())
+                    })?,
+            );
+            let pointer = *arguments.first().ok_or_else(|| {
+                CodegenError::Internal(format!(
+                    "function {} is missing the hidden aggregate return pointer",
+                    function.id.as_u32()
+                ))
+            })?;
+            builder.ins().stack_store(types::I64, pointer, slot, 0);
+            argument_index += 1;
+            Some(slot)
+        } else {
+            None
+        };
         for parameter in &function.params {
-            let Some(slot) = slot(&slots, *parameter)? else {
+            let local = find_local(function, *parameter)?;
+            let Some(local_slot) = slot(&slots, *parameter)? else {
                 continue;
             };
             let argument = *arguments.get(argument_index).ok_or_else(|| {
@@ -345,7 +387,30 @@ fn define_mir_function(
                     function.id.as_u32()
                 ))
             })?;
-            builder.ins().stack_store(types::I64, argument, slot, 0);
+            if is_aggregate_type(program, local.ty) {
+                let destination = builder.ins().stack_addr(types::I64, local_slot, 0);
+                let size = usize_to_i64(
+                    layouts
+                        .layout(local.ty)
+                        .ok_or_else(|| {
+                            CodegenError::Internal("aggregate parameter has no layout".to_owned())
+                        })?
+                        .size(),
+                )?;
+                let size = builder.ins().iconst(types::I64, size);
+                builder
+                    .ins()
+                    .call(runtime_refs.copy_bytes, &[destination, argument, size]);
+            } else {
+                if machine_type(program, local.ty).is_none() {
+                    return Err(CodegenError::Internal(
+                        "scalar parameter has no machine type".to_owned(),
+                    ));
+                }
+                builder
+                    .ins()
+                    .stack_store(types::I64, argument, local_slot, 0);
+            }
             argument_index += 1;
         }
         if argument_index != arguments.len() {
@@ -357,33 +422,18 @@ fn define_mir_function(
         }
         let entry = map_block(function.entry, &blocks)?;
         builder.ins().jump(entry, &[]);
-
-        let function_refs = declared
-            .iter()
-            .map(|target| module.declare_func_in_func(target.id, builder.func))
-            .collect::<Vec<_>>();
-        let runtime_refs = RuntimeRefs {
-            console: module.declare_func_in_func(runtime_ids.console, builder.func),
-            test_assert_eq: module.declare_func_in_func(runtime_ids.test_assert_eq, builder.func),
-            test_assert_bool: module
-                .declare_func_in_func(runtime_ids.test_assert_bool, builder.func),
-            trap: module.declare_func_in_func(runtime_ids.trap, builder.func),
-            add: module.declare_func_in_func(runtime_ids.add, builder.func),
-            sub: module.declare_func_in_func(runtime_ids.sub, builder.func),
-            mul: module.declare_func_in_func(runtime_ids.mul, builder.func),
-            div: module.declare_func_in_func(runtime_ids.div, builder.func),
-            rem: module.declare_func_in_func(runtime_ids.rem, builder.func),
-            neg: module.declare_func_in_func(runtime_ids.neg, builder.func),
-        };
         let mut emitter = FunctionEmitter {
             builder: &mut builder,
             program,
+            layouts,
             function,
             blocks: &blocks,
             slots: &slots,
             function_refs: &function_refs,
             runtime_refs: &runtime_refs,
+            return_slot,
             values: BTreeMap::new(),
+            value_types: BTreeMap::new(),
         };
         for block in &function.blocks {
             emitter.emit_block(block)?;
@@ -393,7 +443,7 @@ fn define_mir_function(
 
     module
         .define_function(declaration.id, &mut context)
-        .map_err(|error| CodegenError::Module(error.to_string()))
+        .map_err(|error| CodegenError::Module(format!("{error:?}")))
 }
 
 fn define_export_wrapper(
@@ -434,18 +484,21 @@ fn define_export_wrapper(
     }
     module
         .define_function(wrapper_id, &mut context)
-        .map_err(|error| CodegenError::Module(error.to_string()))
+        .map_err(|error| CodegenError::Module(format!("{error:?}")))
 }
 
 struct FunctionEmitter<'a, 'b> {
     builder: &'a mut FunctionBuilder<'b>,
     program: &'a Program,
+    layouts: &'a Layouts,
     function: &'a Function,
     blocks: &'a [Block],
     slots: &'a [Option<StackSlot>],
     function_refs: &'a [FuncRef],
     runtime_refs: &'a RuntimeRefs,
+    return_slot: Option<StackSlot>,
     values: BTreeMap<ValueId, MachineValue>,
+    value_types: BTreeMap<ValueId, Type>,
 }
 
 impl FunctionEmitter<'_, '_> {
@@ -462,21 +515,62 @@ impl FunctionEmitter<'_, '_> {
     fn emit_instruction(&mut self, instruction: &Inst) -> Result<(), CodegenError> {
         match instruction {
             Inst::Const { result, value } => {
-                let value = match value {
-                    Constant::Unit => MachineValue::Unit,
-                    Constant::Bool(value) => MachineValue::Scalar(
-                        self.builder.ins().iconst(types::I8, i64::from(*value)),
+                let (value, ty) = match *value {
+                    Constant::Unit => (MachineValue::Unit, Type::Unit),
+                    Constant::Bool(value) => (
+                        MachineValue::Scalar(
+                            self.builder.ins().iconst(types::I8, i64::from(value)),
+                        ),
+                        Type::Bool,
                     ),
-                    Constant::Int(value) => {
-                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, *value))
+                    Constant::Integer { value, ty } => {
+                        let machine_type = machine_type(self.program, ty).ok_or_else(|| {
+                            CodegenError::Internal(
+                                "integer constant has no machine type".to_owned(),
+                            )
+                        })?;
+                        (
+                            MachineValue::Scalar(
+                                self.builder.ins().iconst(machine_type, value as i64),
+                            ),
+                            ty,
+                        )
+                    }
+                    Constant::Float { bits, ty } => {
+                        let machine_value = match self.program.types.kind(ty) {
+                            TypeKind::Float { bits: 32 } => {
+                                let value = f64::from_bits(bits) as f32;
+                                self.builder
+                                    .ins()
+                                    .f32const(Ieee32::with_bits(value.to_bits()))
+                            }
+                            TypeKind::Float { bits: 64 } => {
+                                self.builder.ins().f64const(Ieee64::with_bits(bits))
+                            }
+                            _ => {
+                                return Err(CodegenError::Internal(
+                                    "float constant has an invalid type".to_owned(),
+                                ));
+                            }
+                        };
+                        (MachineValue::Scalar(machine_value), ty)
                     }
                 };
-                self.define(*result, value)
+                self.define(*result, value, ty)
             }
             Inst::LoadLocal { result, local } => {
                 let target = find_local(self.function, *local)?;
-                let value = if target.ty == Type::Unit {
+                let ty = target.ty;
+                let value = if ty == Type::Unit {
                     MachineValue::Unit
+                } else if is_aggregate_type(self.program, ty) {
+                    let slot = slot(self.slots, *local)?.ok_or_else(|| {
+                        CodegenError::Internal(format!(
+                            "aggregate local {} has no native stack slot",
+                            local.as_u32()
+                        ))
+                    })?;
+                    MachineValue::Aggregate(self.builder.ins().stack_addr(types::I64, slot, 0))
                 } else {
                     let slot = slot(self.slots, *local)?.ok_or_else(|| {
                         CodegenError::Internal(format!(
@@ -486,7 +580,7 @@ impl FunctionEmitter<'_, '_> {
                     })?;
                     MachineValue::Scalar(self.builder.ins().stack_load(
                         types::I64,
-                        machine_type(target.ty).ok_or_else(|| {
+                        machine_type(self.program, ty).ok_or_else(|| {
                             CodegenError::Internal(format!(
                                 "local {} has no machine type",
                                 local.as_u32()
@@ -496,7 +590,7 @@ impl FunctionEmitter<'_, '_> {
                         0,
                     ))
                 };
-                self.define(*result, value)
+                self.define(*result, value, ty)
             }
             Inst::StoreLocal { local, value } => {
                 let target = find_local(self.function, *local)?;
@@ -509,8 +603,18 @@ impl FunctionEmitter<'_, '_> {
                         local.as_u32()
                     ))
                 })?;
-                let value = self.scalar(*value)?;
-                self.builder.ins().stack_store(types::I64, value, slot, 0);
+                if is_aggregate_type(self.program, target.ty) {
+                    let source = self.aggregate_address(*value)?;
+                    self.copy_bytes_to_slot(slot, source, target.ty)?;
+                } else {
+                    if machine_type(self.program, target.ty).is_none() {
+                        return Err(CodegenError::Internal(
+                            "stored local has no machine type".to_owned(),
+                        ));
+                    }
+                    let value = self.scalar(*value)?;
+                    self.builder.ins().stack_store(types::I64, value, slot, 0);
+                }
                 Ok(())
             }
             Inst::Unary {
@@ -518,18 +622,30 @@ impl FunctionEmitter<'_, '_> {
                 operator,
                 operand,
             } => {
+                let operand_ty = self.value_type(*operand)?;
                 let value = match operator {
-                    UnaryOp::Negate => {
+                    UnaryOp::Negate if is_integer_type(self.program, operand_ty) => {
+                        self.integer_negate(*operand, operand_ty)?
+                    }
+                    UnaryOp::Negate if is_float_type(self.program, operand_ty) => {
                         let operand = self.scalar(*operand)?;
-                        let call = self.builder.ins().call(self.runtime_refs.neg, &[operand]);
-                        self.call_result(call)?
+                        self.builder.ins().fneg(operand)
+                    }
+                    UnaryOp::Negate => {
+                        return Err(CodegenError::Internal(
+                            "unary minus reached codegen for a non-numeric type".to_owned(),
+                        ));
                     }
                     UnaryOp::Not => {
                         let operand = self.scalar(*operand)?;
                         self.builder.ins().bxor_imm_u(operand, 1)
                     }
                 };
-                self.define(*result, MachineValue::Scalar(value))
+                let result_ty = match operator {
+                    UnaryOp::Negate => operand_ty,
+                    UnaryOp::Not => Type::Bool,
+                };
+                self.define(*result, MachineValue::Scalar(value), result_ty)
             }
             Inst::Binary {
                 result,
@@ -537,26 +653,76 @@ impl FunctionEmitter<'_, '_> {
                 left,
                 right,
             } => {
+                let operand_ty = self.value_type(*left)?;
                 let value = match operator {
-                    BinaryOp::Add => self.binary_call(self.runtime_refs.add, *left, *right)?,
-                    BinaryOp::Subtract => self.binary_call(self.runtime_refs.sub, *left, *right)?,
-                    BinaryOp::Multiply => self.binary_call(self.runtime_refs.mul, *left, *right)?,
-                    BinaryOp::Divide => self.binary_call(self.runtime_refs.div, *left, *right)?,
-                    BinaryOp::Remainder => {
-                        self.binary_call(self.runtime_refs.rem, *left, *right)?
-                    }
-                    BinaryOp::Less => self.compare(IntCC::SignedLessThan, *left, *right)?,
-                    BinaryOp::LessEqual => {
-                        self.compare(IntCC::SignedLessThanOrEqual, *left, *right)?
-                    }
-                    BinaryOp::Greater => self.compare(IntCC::SignedGreaterThan, *left, *right)?,
-                    BinaryOp::GreaterEqual => {
-                        self.compare(IntCC::SignedGreaterThanOrEqual, *left, *right)?
-                    }
                     BinaryOp::Equal => self.equality(*left, *right, true)?,
                     BinaryOp::NotEqual => self.equality(*left, *right, false)?,
+                    BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+                        if is_integer_type(self.program, operand_ty) =>
+                    {
+                        self.integer_compare(*operator, *left, *right, operand_ty)?
+                    }
+                    BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+                        if is_float_type(self.program, operand_ty) =>
+                    {
+                        self.float_compare(*operator, *left, *right)?
+                    }
+                    _ if is_integer_type(self.program, operand_ty) => {
+                        self.integer_binary(*operator, *left, *right, operand_ty)?
+                    }
+                    _ if is_float_type(self.program, operand_ty) => {
+                        self.float_binary(*operator, *left, *right)?
+                    }
+                    _ => {
+                        return Err(CodegenError::Internal(
+                            "binary operation reached codegen for an unsupported type".to_owned(),
+                        ));
+                    }
                 };
-                self.define(*result, MachineValue::Scalar(value))
+                let result_ty = match operator {
+                    BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+                    | BinaryOp::Equal
+                    | BinaryOp::NotEqual => Type::Bool,
+                    _ => operand_ty,
+                };
+                self.define(*result, MachineValue::Scalar(value), result_ty)
+            }
+            Inst::Aggregate {
+                result,
+                ty,
+                variant,
+                fields,
+            } => {
+                let pointer = self.construct_aggregate(*ty, *variant, fields)?;
+                self.define(*result, MachineValue::Aggregate(pointer), *ty)
+            }
+            Inst::Extract {
+                result,
+                base,
+                index,
+            } => {
+                let base_ty = self.value_type(*base)?;
+                let (value, ty) = self.extract_field(*base, base_ty, *index)?;
+                self.define(*result, value, ty)
+            }
+            Inst::ExtractVariant {
+                result,
+                base,
+                tag,
+                index,
+            } => {
+                let base_ty = self.value_type(*base)?;
+                let (value, ty) = self.extract_variant_field(*base, base_ty, *tag, *index)?;
+                self.define(*result, value, ty)
             }
             Inst::Call {
                 result,
@@ -574,26 +740,43 @@ impl FunctionEmitter<'_, '_> {
                         ))
                     })?;
                 let target_signature = self.target_signature(*function)?.parameters.clone();
-                let mut machine_arguments = Vec::with_capacity(arguments.len());
+                let return_type = self.target_signature(*function)?.return_type;
+                let mut machine_arguments = Vec::with_capacity(
+                    arguments.len() + usize::from(is_aggregate_type(self.program, return_type)),
+                );
+                let return_slot = if is_aggregate_type(self.program, return_type) {
+                    let layout = self.layouts.layout(return_type).ok_or_else(|| {
+                        CodegenError::Internal("aggregate call result has no layout".to_owned())
+                    })?;
+                    let slot = create_stack_slot(self.builder, layout);
+                    machine_arguments.push(self.builder.ins().stack_addr(types::I64, slot, 0));
+                    Some(slot)
+                } else {
+                    None
+                };
                 for (argument, expected) in arguments.iter().zip(target_signature) {
-                    if expected != Type::Unit {
+                    if is_aggregate_type(self.program, expected) {
+                        machine_arguments.push(self.aggregate_address(*argument)?);
+                    } else if expected != Type::Unit {
                         machine_arguments.push(self.scalar(*argument)?);
                     }
                 }
                 let call = self.builder.ins().call(target, &machine_arguments);
-                let value = if self.target_signature(*function)?.return_type == Type::Unit {
+                let value = if return_type == Type::Unit {
                     MachineValue::Unit
+                } else if let Some(slot) = return_slot {
+                    MachineValue::Aggregate(self.builder.ins().stack_addr(types::I64, slot, 0))
                 } else {
                     MachineValue::Scalar(self.call_result(call)?)
                 };
-                self.define(*result, value)
+                self.define(*result, value, return_type)
             }
             Inst::ConsolePrintInt { result, argument } => {
                 let argument = self.scalar(*argument)?;
                 self.builder
                     .ins()
                     .call(self.runtime_refs.console, &[argument]);
-                self.define(*result, MachineValue::Unit)
+                self.define(*result, MachineValue::Unit, Type::Unit)
             }
             Inst::TestAssertEqInt {
                 result,
@@ -605,14 +788,14 @@ impl FunctionEmitter<'_, '_> {
                 self.builder
                     .ins()
                     .call(self.runtime_refs.test_assert_eq, &[expected, actual]);
-                self.define(*result, MachineValue::Unit)
+                self.define(*result, MachineValue::Unit, Type::Unit)
             }
             Inst::TestAssertBool { result, condition } => {
                 let condition = self.scalar(*condition)?;
                 self.builder
                     .ins()
                     .call(self.runtime_refs.test_assert_bool, &[condition]);
-                self.define(*result, MachineValue::Unit)
+                self.define(*result, MachineValue::Unit, Type::Unit)
             }
         }
     }
@@ -635,17 +818,73 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .brif(condition, then_block, &[], else_block, &[]);
             }
-            Terminator::Return(value) => {
-                let values = match (self.function.signature.return_type, value) {
-                    (Type::Unit, _) => Vec::new(),
-                    (_, Some(value)) => vec![self.scalar(*value)?],
-                    (_, None) => {
-                        return Err(CodegenError::Internal(
-                            "non-Unit return has no value".to_owned(),
-                        ));
+            Terminator::SwitchTag {
+                value,
+                cases,
+                default,
+            } => {
+                let base = self.aggregate_address(*value)?;
+                let tag = self
+                    .builder
+                    .ins()
+                    .load(types::I32, MemFlagsData::trusted(), base, 0);
+                let default = map_block(*default, self.blocks)?;
+                if cases.is_empty() {
+                    self.builder.ins().jump(default, &[]);
+                } else {
+                    for (index, (case_tag, target)) in cases.iter().enumerate() {
+                        let target = map_block(*target, self.blocks)?;
+                        let case_value =
+                            self.builder.ins().iconst(types::I32, i64::from(*case_tag));
+                        let matches = self.builder.ins().icmp(IntCC::Equal, tag, case_value);
+                        if index + 1 == cases.len() {
+                            self.builder.ins().brif(matches, target, &[], default, &[]);
+                        } else {
+                            let next = self.builder.create_block();
+                            self.builder.ins().brif(matches, target, &[], next, &[]);
+                            self.builder.switch_to_block(next);
+                        }
                     }
-                };
-                self.builder.ins().return_(&values);
+                }
+            }
+            Terminator::Return(value) => {
+                let return_type = self.function.signature.return_type;
+                if return_type == Type::Unit {
+                    self.builder.ins().return_(&[]);
+                } else if is_aggregate_type(self.program, return_type) {
+                    let value = value.ok_or_else(|| {
+                        CodegenError::Internal("aggregate return has no value".to_owned())
+                    })?;
+                    let return_slot = self.return_slot.ok_or_else(|| {
+                        CodegenError::Internal(
+                            "aggregate return has no hidden result slot".to_owned(),
+                        )
+                    })?;
+                    let destination =
+                        self.builder
+                            .ins()
+                            .stack_load(types::I64, types::I64, return_slot, 0);
+                    let source = self.aggregate_address(value)?;
+                    let size = usize_to_i64(
+                        self.layouts
+                            .layout(return_type)
+                            .ok_or_else(|| {
+                                CodegenError::Internal("aggregate return has no layout".to_owned())
+                            })?
+                            .size(),
+                    )?;
+                    let size = self.builder.ins().iconst(types::I64, size);
+                    self.builder
+                        .ins()
+                        .call(self.runtime_refs.copy_bytes, &[destination, source, size]);
+                    self.builder.ins().return_(&[]);
+                } else {
+                    let value = value.ok_or_else(|| {
+                        CodegenError::Internal("non-Unit return has no value".to_owned())
+                    })?;
+                    let value = self.scalar(value)?;
+                    self.builder.ins().return_(&[value]);
+                }
             }
             Terminator::Trap(code) => {
                 let code = self
@@ -659,49 +898,537 @@ impl FunctionEmitter<'_, '_> {
         Ok(())
     }
 
-    fn binary_call(
-        &mut self,
-        target: FuncRef,
-        left: ValueId,
-        right: ValueId,
-    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
-        let left = self.scalar(left)?;
-        let right = self.scalar(right)?;
-        let call = self.builder.ins().call(target, &[left, right]);
-        self.call_result(call)
-    }
-
-    fn compare(
-        &mut self,
-        condition: IntCC,
-        left: ValueId,
-        right: ValueId,
-    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
-        let left = self.scalar(left)?;
-        let right = self.scalar(right)?;
-        Ok(self.builder.ins().icmp(condition, left, right))
-    }
-
     fn equality(
         &mut self,
         left: ValueId,
         right: ValueId,
         equal: bool,
     ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
-        match (self.values.get(&left), self.values.get(&right)) {
-            (Some(MachineValue::Unit), Some(MachineValue::Unit)) => {
-                Ok(self.builder.ins().iconst(types::I8, i64::from(equal)))
-            }
-            (Some(MachineValue::Scalar(left)), Some(MachineValue::Scalar(right))) => {
-                let condition = if equal { IntCC::Equal } else { IntCC::NotEqual };
-                Ok(self.builder.ins().icmp(condition, *left, *right))
-            }
-            _ => Err(CodegenError::Internal(format!(
-                "equality operands {} and {} have incompatible machine values",
-                left.as_u32(),
-                right.as_u32()
-            ))),
+        let ty = self.value_type(left)?;
+        if self.value_type(right)? != ty {
+            return Err(CodegenError::Internal(
+                "equality operands have different types".to_owned(),
+            ));
         }
+        if ty == Type::Unit {
+            return Ok(self.builder.ins().iconst(types::I8, i64::from(equal)));
+        }
+        if is_float_type(self.program, ty) {
+            let condition = if equal {
+                FloatCC::Equal
+            } else {
+                FloatCC::NotEqual
+            };
+            let left = self.scalar(left)?;
+            let right = self.scalar(right)?;
+            return Ok(self.builder.ins().fcmp(condition, left, right));
+        }
+        if !is_aggregate_type(self.program, ty) {
+            let condition = if equal { IntCC::Equal } else { IntCC::NotEqual };
+            let left = self.scalar(left)?;
+            let right = self.scalar(right)?;
+            return Ok(self.builder.ins().icmp(condition, left, right));
+        }
+
+        let result_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            1,
+            0,
+        ));
+        let one = self.builder.ins().iconst(types::I8, 1);
+        self.builder
+            .ins()
+            .stack_store(types::I64, one, result_slot, 0);
+        let left_address = self.aggregate_address(left)?;
+        let right_address = self.aggregate_address(right)?;
+        self.structural_equality(ty, left_address, right_address, result_slot, 0)?;
+        let result = self
+            .builder
+            .ins()
+            .stack_load(types::I64, types::I8, result_slot, 0);
+        if equal {
+            Ok(result)
+        } else {
+            Ok(self.builder.ins().bxor_imm_u(result, 1))
+        }
+    }
+
+    fn structural_equality(
+        &mut self,
+        ty: Type,
+        left: cranelift_codegen::ir::Value,
+        right: cranelift_codegen::ir::Value,
+        result_slot: StackSlot,
+        depth: usize,
+    ) -> Result<(), CodegenError> {
+        if depth >= 128 {
+            return Err(CodegenError::Internal(
+                "aggregate equality exceeds the nesting limit".to_owned(),
+            ));
+        }
+        if ty == Type::Unit {
+            return Ok(());
+        }
+        if !is_aggregate_type(self.program, ty) {
+            let (left, right) = if is_float_type(self.program, ty) {
+                let machine_type = machine_type(self.program, ty).ok_or_else(|| {
+                    CodegenError::Internal("float field has no machine type".to_owned())
+                })?;
+                (
+                    self.builder
+                        .ins()
+                        .load(machine_type, MemFlagsData::trusted(), left, 0),
+                    self.builder
+                        .ins()
+                        .load(machine_type, MemFlagsData::trusted(), right, 0),
+                )
+            } else {
+                let machine_type = machine_type(self.program, ty).ok_or_else(|| {
+                    CodegenError::Internal("scalar field has no machine type".to_owned())
+                })?;
+                (
+                    self.builder
+                        .ins()
+                        .load(machine_type, MemFlagsData::trusted(), left, 0),
+                    self.builder
+                        .ins()
+                        .load(machine_type, MemFlagsData::trusted(), right, 0),
+                )
+            };
+            let comparison = if is_float_type(self.program, ty) {
+                self.builder.ins().fcmp(FloatCC::Equal, left, right)
+            } else {
+                self.builder.ins().icmp(IntCC::Equal, left, right)
+            };
+            return self.and_equality_result(result_slot, comparison);
+        }
+
+        if let Some(fields) = self.layouts.fields(ty) {
+            for (index, field) in fields.iter().enumerate() {
+                let offset = self.layouts.field_offset(ty, index).ok_or_else(|| {
+                    CodegenError::Internal("aggregate field offset disappeared".to_owned())
+                })?;
+                let offset = i32::try_from(offset).map_err(|_| {
+                    CodegenError::Internal("aggregate field offset exceeds i32".to_owned())
+                })?;
+                let left_field = self.builder.ins().iadd_imm_u(left, i64::from(offset));
+                let right_field = self.builder.ins().iadd_imm_u(right, i64::from(offset));
+                self.structural_equality(*field, left_field, right_field, result_slot, depth + 1)?;
+            }
+            return Ok(());
+        }
+
+        let variants = self.layouts.variants(ty).ok_or_else(|| {
+            CodegenError::Internal("aggregate has neither fields nor variants".to_owned())
+        })?;
+        let left_tag = self
+            .builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), left, 0);
+        let right_tag = self
+            .builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), right, 0);
+        let tags_equal = self.builder.ins().icmp(IntCC::Equal, left_tag, right_tag);
+        self.and_equality_result(result_slot, tags_equal)?;
+
+        let dispatch = self.builder.create_block();
+        let join = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(tags_equal, dispatch, &[], join, &[]);
+
+        let invalid = self.builder.create_block();
+        let mut current_dispatch = dispatch;
+        for (tag, payload) in variants.iter().enumerate() {
+            let case_block = self.builder.create_block();
+            let next_dispatch = self.builder.create_block();
+            self.builder.switch_to_block(current_dispatch);
+            let tag_value = self.builder.ins().iconst(types::I32, tag as i64);
+            let matches = self.builder.ins().icmp(IntCC::Equal, left_tag, tag_value);
+            if tag + 1 == variants.len() {
+                self.builder
+                    .ins()
+                    .brif(matches, case_block, &[], invalid, &[]);
+            } else {
+                self.builder
+                    .ins()
+                    .brif(matches, case_block, &[], next_dispatch, &[]);
+            }
+
+            self.builder.switch_to_block(case_block);
+            for (index, field) in payload.iter().enumerate() {
+                let offset = self
+                    .layouts
+                    .variant_field_offset(ty, tag as u32, index)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "aggregate payload field offset disappeared".to_owned(),
+                        )
+                    })?;
+                let offset = i32::try_from(offset).map_err(|_| {
+                    CodegenError::Internal("aggregate payload field offset exceeds i32".to_owned())
+                })?;
+                let left_field = self.builder.ins().iadd_imm_u(left, i64::from(offset));
+                let right_field = self.builder.ins().iadd_imm_u(right, i64::from(offset));
+                self.structural_equality(*field, left_field, right_field, result_slot, depth + 1)?;
+            }
+            self.builder.ins().jump(join, &[]);
+            current_dispatch = next_dispatch;
+        }
+
+        self.builder.switch_to_block(invalid);
+        self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+        self.builder.switch_to_block(join);
+        Ok(())
+    }
+
+    fn and_equality_result(
+        &mut self,
+        result_slot: StackSlot,
+        comparison: cranelift_codegen::ir::Value,
+    ) -> Result<(), CodegenError> {
+        let accumulated = self
+            .builder
+            .ins()
+            .stack_load(types::I64, types::I8, result_slot, 0);
+        let combined = self.builder.ins().band(accumulated, comparison);
+        self.builder
+            .ins()
+            .stack_store(types::I64, combined, result_slot, 0);
+        Ok(())
+    }
+
+    fn construct_aggregate(
+        &mut self,
+        ty: Type,
+        variant: Option<u32>,
+        fields: &[ValueId],
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let layout = self.layouts.layout(ty).ok_or_else(|| {
+            CodegenError::Internal("aggregate constructor has no layout".to_owned())
+        })?;
+        let slot = create_stack_slot(self.builder, layout);
+        let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+        if let Some(tag) = variant {
+            let tag = self.builder.ins().iconst(types::I32, i64::from(tag));
+            self.builder
+                .ins()
+                .store(MemFlagsData::trusted(), tag, base, 0);
+        }
+        let field_types = if let Some(tag) = variant {
+            self.layouts
+                .variants(ty)
+                .and_then(|variants| variants.get(tag as usize).cloned())
+                .ok_or_else(|| {
+                    CodegenError::Internal("aggregate variant has no payload".to_owned())
+                })?
+        } else {
+            self.layouts.fields(ty).ok_or_else(|| {
+                CodegenError::Internal("aggregate constructor has no fields".to_owned())
+            })?
+        };
+        for (index, (field, field_ty)) in fields.iter().zip(field_types).enumerate() {
+            if field_ty == Type::Unit {
+                continue;
+            }
+            let offset = match variant {
+                Some(tag) => self.layouts.variant_field_offset(ty, tag, index),
+                None => self.layouts.field_offset(ty, index),
+            }
+            .ok_or_else(|| {
+                CodegenError::Internal("aggregate field offset disappeared".to_owned())
+            })?;
+            if is_aggregate_type(self.program, field_ty) {
+                let source = self.aggregate_address(*field)?;
+                let destination = self.builder.ins().iadd_imm_u(base, offset as i64);
+                let size = usize_to_i64(
+                    self.layouts
+                        .layout(field_ty)
+                        .ok_or_else(|| {
+                            CodegenError::Internal("aggregate field has no layout".to_owned())
+                        })?
+                        .size(),
+                )?;
+                let size = self.builder.ins().iconst(types::I64, size);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.copy_bytes, &[destination, source, size]);
+            } else {
+                let field_value = self.scalar(*field)?;
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), field_value, base, offset as i32);
+            }
+        }
+        Ok(base)
+    }
+
+    fn extract_field(
+        &mut self,
+        base: ValueId,
+        base_ty: Type,
+        index: u32,
+    ) -> Result<(MachineValue, Type), CodegenError> {
+        let fields = self.layouts.fields(base_ty).ok_or_else(|| {
+            CodegenError::Internal("field extraction requires a tuple or struct".to_owned())
+        })?;
+        let field_ty = *fields.get(index as usize).ok_or_else(|| {
+            CodegenError::Internal("field index is outside the aggregate".to_owned())
+        })?;
+        let offset = self
+            .layouts
+            .field_offset(base_ty, index as usize)
+            .ok_or_else(|| CodegenError::Internal("field offset disappeared".to_owned()))?;
+        let address = self.aggregate_address(base)?;
+        self.load_member(address, offset, field_ty)
+    }
+
+    fn extract_variant_field(
+        &mut self,
+        base: ValueId,
+        base_ty: Type,
+        tag: u32,
+        index: u32,
+    ) -> Result<(MachineValue, Type), CodegenError> {
+        let variants = self.layouts.variants(base_ty).ok_or_else(|| {
+            CodegenError::Internal("payload extraction requires a tagged aggregate".to_owned())
+        })?;
+        let payload = variants.get(tag as usize).ok_or_else(|| {
+            CodegenError::Internal("payload tag is outside the aggregate".to_owned())
+        })?;
+        let field_ty = *payload.get(index as usize).ok_or_else(|| {
+            CodegenError::Internal("payload index is outside the aggregate".to_owned())
+        })?;
+        let offset = self
+            .layouts
+            .variant_field_offset(base_ty, tag, index as usize)
+            .ok_or_else(|| CodegenError::Internal("payload offset disappeared".to_owned()))?;
+        let address = self.aggregate_address(base)?;
+        self.load_member(address, offset, field_ty)
+    }
+
+    fn load_member(
+        &mut self,
+        base: cranelift_codegen::ir::Value,
+        offset: usize,
+        ty: Type,
+    ) -> Result<(MachineValue, Type), CodegenError> {
+        if ty == Type::Unit {
+            return Ok((MachineValue::Unit, ty));
+        }
+        let address = if offset == 0 {
+            base
+        } else {
+            self.builder.ins().iadd_imm_u(base, offset as i64)
+        };
+        if is_aggregate_type(self.program, ty) {
+            Ok((MachineValue::Aggregate(address), ty))
+        } else {
+            let machine_type = machine_type(self.program, ty).ok_or_else(|| {
+                CodegenError::Internal("aggregate member has no machine type".to_owned())
+            })?;
+            let value = self
+                .builder
+                .ins()
+                .load(machine_type, MemFlagsData::trusted(), address, 0);
+            Ok((MachineValue::Scalar(value), ty))
+        }
+    }
+
+    fn integer_negate(
+        &mut self,
+        value: ValueId,
+        ty: Type,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let machine_type = machine_type(self.program, ty)
+            .ok_or_else(|| CodegenError::Internal("integer type has no machine type".to_owned()))?;
+        let signed = integer_signedness(self.program, ty)?;
+        let zero = self.builder.ins().iconst(machine_type, 0);
+        let operand = self.scalar(value)?;
+        let (result, overflow) = if signed {
+            self.builder.ins().ssub_overflow(zero, operand)
+        } else {
+            self.builder.ins().usub_overflow(zero, operand)
+        };
+        self.trap_if(overflow, TrapCode::IntegerOverflow)?;
+        Ok(result)
+    }
+
+    fn integer_binary(
+        &mut self,
+        operator: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+        ty: Type,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let machine_type = machine_type(self.program, ty)
+            .ok_or_else(|| CodegenError::Internal("integer type has no machine type".to_owned()))?;
+        let signed = integer_signedness(self.program, ty)?;
+        let bits = integer_bits(self.program, ty)?;
+        let left = self.scalar(left)?;
+        let right = self.scalar(right)?;
+        match operator {
+            BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
+                let (result, overflow) = match (operator, signed) {
+                    (BinaryOp::Add, true) => self.builder.ins().sadd_overflow(left, right),
+                    (BinaryOp::Add, false) => self.builder.ins().uadd_overflow(left, right),
+                    (BinaryOp::Subtract, true) => self.builder.ins().ssub_overflow(left, right),
+                    (BinaryOp::Subtract, false) => self.builder.ins().usub_overflow(left, right),
+                    (BinaryOp::Multiply, true) => self.builder.ins().smul_overflow(left, right),
+                    (BinaryOp::Multiply, false) => self.builder.ins().umul_overflow(left, right),
+                    _ => unreachable!(),
+                };
+                self.trap_if(overflow, TrapCode::IntegerOverflow)?;
+                Ok(result)
+            }
+            BinaryOp::Divide | BinaryOp::Remainder => {
+                let zero = self.builder.ins().iconst(machine_type, 0);
+                let is_zero = self.builder.ins().icmp(IntCC::Equal, right, zero);
+                self.trap_if(is_zero, TrapCode::DivideByZero)?;
+                if signed {
+                    let negative_one = self.builder.ins().iconst(machine_type, -1);
+                    let is_negative_one =
+                        self.builder.ins().icmp(IntCC::Equal, right, negative_one);
+                    let minimum = self
+                        .builder
+                        .ins()
+                        .iconst(machine_type, signed_min(bits) as i64);
+                    let is_minimum = self.builder.ins().icmp(IntCC::Equal, left, minimum);
+                    let overflow = self.builder.ins().band(is_negative_one, is_minimum);
+                    self.trap_if(overflow, TrapCode::IntegerMinDivNegOne)?;
+                }
+                Ok(match (operator, signed) {
+                    (BinaryOp::Divide, true) => self.builder.ins().sdiv(left, right),
+                    (BinaryOp::Divide, false) => self.builder.ins().udiv(left, right),
+                    (BinaryOp::Remainder, true) => self.builder.ins().srem(left, right),
+                    (BinaryOp::Remainder, false) => self.builder.ins().urem(left, right),
+                    _ => unreachable!(),
+                })
+            }
+            _ => Err(CodegenError::Internal(
+                "invalid integer binary operator reached codegen".to_owned(),
+            )),
+        }
+    }
+
+    fn integer_compare(
+        &mut self,
+        operator: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+        ty: Type,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let signed = integer_signedness(self.program, ty)?;
+        let condition = match (operator, signed) {
+            (BinaryOp::Less, true) => IntCC::SignedLessThan,
+            (BinaryOp::LessEqual, true) => IntCC::SignedLessThanOrEqual,
+            (BinaryOp::Greater, true) => IntCC::SignedGreaterThan,
+            (BinaryOp::GreaterEqual, true) => IntCC::SignedGreaterThanOrEqual,
+            (BinaryOp::Less, false) => IntCC::UnsignedLessThan,
+            (BinaryOp::LessEqual, false) => IntCC::UnsignedLessThanOrEqual,
+            (BinaryOp::Greater, false) => IntCC::UnsignedGreaterThan,
+            (BinaryOp::GreaterEqual, false) => IntCC::UnsignedGreaterThanOrEqual,
+            _ => {
+                return Err(CodegenError::Internal(
+                    "invalid integer comparison reached codegen".to_owned(),
+                ));
+            }
+        };
+        let left = self.scalar(left)?;
+        let right = self.scalar(right)?;
+        Ok(self.builder.ins().icmp(condition, left, right))
+    }
+
+    fn float_binary(
+        &mut self,
+        operator: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let left = self.scalar(left)?;
+        let right = self.scalar(right)?;
+        Ok(match operator {
+            BinaryOp::Add => self.builder.ins().fadd(left, right),
+            BinaryOp::Subtract => self.builder.ins().fsub(left, right),
+            BinaryOp::Multiply => self.builder.ins().fmul(left, right),
+            BinaryOp::Divide => self.builder.ins().fdiv(left, right),
+            _ => {
+                return Err(CodegenError::Internal(
+                    "invalid float binary operator reached codegen".to_owned(),
+                ));
+            }
+        })
+    }
+
+    fn float_compare(
+        &mut self,
+        operator: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let condition = match operator {
+            BinaryOp::Less => FloatCC::LessThan,
+            BinaryOp::LessEqual => FloatCC::LessThanOrEqual,
+            BinaryOp::Greater => FloatCC::GreaterThan,
+            BinaryOp::GreaterEqual => FloatCC::GreaterThanOrEqual,
+            _ => {
+                return Err(CodegenError::Internal(
+                    "invalid float comparison reached codegen".to_owned(),
+                ));
+            }
+        };
+        let left = self.scalar(left)?;
+        let right = self.scalar(right)?;
+        Ok(self.builder.ins().fcmp(condition, left, right))
+    }
+
+    fn trap_if(
+        &mut self,
+        condition: cranelift_codegen::ir::Value,
+        code: TrapCode,
+    ) -> Result<(), CodegenError> {
+        let trap_block = self.builder.create_block();
+        let continue_block = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(condition, trap_block, &[], continue_block, &[]);
+        self.builder.switch_to_block(trap_block);
+        self.emit_unconditional_trap(code);
+        self.builder.switch_to_block(continue_block);
+        Ok(())
+    }
+
+    fn emit_unconditional_trap(&mut self, code: TrapCode) {
+        let code = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(code.abi_code()));
+        self.builder.ins().call(self.runtime_refs.trap, &[code]);
+        self.builder.ins().trap(ClifTrapCode::unwrap_user(1));
+    }
+
+    fn copy_bytes_to_slot(
+        &mut self,
+        destination_slot: StackSlot,
+        source: cranelift_codegen::ir::Value,
+        ty: Type,
+    ) -> Result<(), CodegenError> {
+        let destination = self
+            .builder
+            .ins()
+            .stack_addr(types::I64, destination_slot, 0);
+        let size = usize_to_i64(
+            self.layouts
+                .layout(ty)
+                .ok_or_else(|| CodegenError::Internal("copied type has no layout".to_owned()))?
+                .size(),
+        )?;
+        let size = self.builder.ins().iconst(types::I64, size);
+        self.builder
+            .ins()
+            .call(self.runtime_refs.copy_bytes, &[destination, source, size]);
+        Ok(())
     }
 
     fn call_result(
@@ -722,6 +1449,10 @@ impl FunctionEmitter<'_, '_> {
                 "Unit value {} used as a machine scalar",
                 value.as_u32()
             ))),
+            Some(MachineValue::Aggregate(_)) => Err(CodegenError::Internal(format!(
+                "aggregate value {} used as a machine scalar",
+                value.as_u32()
+            ))),
             None => Err(CodegenError::Internal(format!(
                 "value {} is not available in its MIR block",
                 value.as_u32()
@@ -729,13 +1460,39 @@ impl FunctionEmitter<'_, '_> {
         }
     }
 
-    fn define(&mut self, id: ValueId, value: MachineValue) -> Result<(), CodegenError> {
+    fn aggregate_address(
+        &self,
+        value: ValueId,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        match self.values.get(&value) {
+            Some(MachineValue::Aggregate(value)) => Ok(*value),
+            Some(MachineValue::Scalar(_)) | Some(MachineValue::Unit) => {
+                Err(CodegenError::Internal(format!(
+                    "non-aggregate value {} used as aggregate storage",
+                    value.as_u32()
+                )))
+            }
+            None => Err(CodegenError::Internal(format!(
+                "value {} is not available in its MIR block",
+                value.as_u32()
+            ))),
+        }
+    }
+
+    fn value_type(&self, id: ValueId) -> Result<Type, CodegenError> {
+        self.value_types.get(&id).copied().ok_or_else(|| {
+            CodegenError::Internal(format!("value {} has no recorded MIR type", id.as_u32()))
+        })
+    }
+
+    fn define(&mut self, id: ValueId, value: MachineValue, ty: Type) -> Result<(), CodegenError> {
         if self.values.insert(id, value).is_some() {
             return Err(CodegenError::Internal(format!(
                 "value {} defined twice during code generation",
                 id.as_u32()
             )));
         }
+        self.value_types.insert(id, ty);
         Ok(())
     }
 
@@ -759,25 +1516,27 @@ impl FunctionEmitter<'_, '_> {
 
 fn declare_local_slots(
     builder: &mut FunctionBuilder<'_>,
+    program: &Program,
+    layouts: &Layouts,
     function: &Function,
 ) -> Result<Vec<Option<StackSlot>>, CodegenError> {
     function
         .locals
         .iter()
         .map(|local| {
-            Ok(match local.ty {
-                Type::Unit => None,
-                Type::Bool => Some(builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    1,
-                    0,
-                ))),
-                Type::Int => Some(builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    8,
-                    3,
-                ))),
-            })
+            if local.ty == Type::Unit {
+                return Ok(None);
+            }
+            if !is_aggregate_type(program, local.ty) && machine_type(program, local.ty).is_none() {
+                return Err(CodegenError::Internal(format!(
+                    "local {} has no native representation",
+                    local.id.as_u32()
+                )));
+            }
+            let layout = layouts.layout(local.ty).ok_or_else(|| {
+                CodegenError::Internal(format!("local {} type has no layout", local.id.as_u32()))
+            })?;
+            Ok(Some(create_stack_slot(builder, layout)))
         })
         .collect()
 }
@@ -815,33 +1574,14 @@ fn declare_runtime_imports(
             &[types::I32],
             None,
         )?,
-        add: import_binary_int(module, scatto_abi::RUNTIME_INT_ADD_SYMBOL, call_conv)?,
-        sub: import_binary_int(module, scatto_abi::RUNTIME_INT_SUB_SYMBOL, call_conv)?,
-        mul: import_binary_int(module, scatto_abi::RUNTIME_INT_MUL_SYMBOL, call_conv)?,
-        div: import_binary_int(module, scatto_abi::RUNTIME_INT_DIV_SYMBOL, call_conv)?,
-        rem: import_binary_int(module, scatto_abi::RUNTIME_INT_REM_SYMBOL, call_conv)?,
-        neg: import(
+        copy_bytes: import(
             module,
-            scatto_abi::RUNTIME_INT_NEG_SYMBOL,
+            scatto_abi::RUNTIME_COPY_BYTES_SYMBOL,
             call_conv,
-            &[types::I64],
-            Some(types::I64),
+            &[types::I64, types::I64, types::I64],
+            None,
         )?,
     })
-}
-
-fn import_binary_int(
-    module: &mut ObjectModule,
-    symbol: &str,
-    call_conv: CallConv,
-) -> Result<FuncId, CodegenError> {
-    import(
-        module,
-        symbol,
-        call_conv,
-        &[types::I64, types::I64],
-        Some(types::I64),
-    )
 }
 
 fn import(
@@ -862,14 +1602,24 @@ fn import(
     Ok(id)
 }
 
-fn clif_signature(parameters: &[Type], return_type: Type, call_conv: CallConv) -> ClifSignature {
+fn clif_signature(
+    program: &Program,
+    parameters: &[Type],
+    return_type: Type,
+    call_conv: CallConv,
+) -> ClifSignature {
     let mut signature = ClifSignature::new(call_conv);
+    if is_aggregate_type(program, return_type) {
+        signature.params.push(AbiParam::new(types::I64));
+    }
     for parameter in parameters {
-        if let Some(ty) = machine_type(*parameter) {
+        if is_aggregate_type(program, *parameter) {
+            signature.params.push(AbiParam::new(types::I64));
+        } else if let Some(ty) = machine_type(program, *parameter) {
             signature.params.push(AbiParam::new(ty));
         }
     }
-    if let Some(ty) = machine_type(return_type) {
+    if let Some(ty) = machine_type(program, return_type) {
         signature.returns.push(AbiParam::new(ty));
     }
     signature
@@ -881,12 +1631,81 @@ fn process_entry_signature(call_conv: CallConv) -> ClifSignature {
     signature
 }
 
-fn machine_type(ty: Type) -> Option<cranelift_codegen::ir::Type> {
-    match ty {
-        Type::Unit => None,
-        Type::Bool => Some(types::I8),
-        Type::Int => Some(types::I64),
+fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Type> {
+    match program.types.kind(ty) {
+        TypeKind::Unit => None,
+        TypeKind::Bool => Some(types::I8),
+        TypeKind::Integer { bits, .. } => match bits {
+            8 => Some(types::I8),
+            16 => Some(types::I16),
+            32 => Some(types::I32),
+            64 => Some(types::I64),
+            _ => None,
+        },
+        TypeKind::Float { bits } => match bits {
+            32 => Some(types::F32),
+            64 => Some(types::F64),
+            _ => None,
+        },
+        TypeKind::Tuple(_)
+        | TypeKind::Option(_)
+        | TypeKind::Result(_, _)
+        | TypeKind::Nominal { .. } => None,
+        TypeKind::Error => None,
     }
+}
+
+fn is_aggregate_type(program: &Program, ty: Type) -> bool {
+    matches!(
+        program.types.kind(ty),
+        TypeKind::Tuple(_)
+            | TypeKind::Option(_)
+            | TypeKind::Result(_, _)
+            | TypeKind::Nominal { .. }
+    )
+}
+
+fn is_integer_type(program: &Program, ty: Type) -> bool {
+    matches!(program.types.kind(ty), TypeKind::Integer { .. })
+}
+
+fn is_float_type(program: &Program, ty: Type) -> bool {
+    matches!(program.types.kind(ty), TypeKind::Float { .. })
+}
+
+fn integer_signedness(program: &Program, ty: Type) -> Result<bool, CodegenError> {
+    match program.types.kind(ty) {
+        TypeKind::Integer { signed, .. } => Ok(*signed),
+        _ => Err(CodegenError::Internal(
+            "expected an integer type during code generation".to_owned(),
+        )),
+    }
+}
+
+fn integer_bits(program: &Program, ty: Type) -> Result<u16, CodegenError> {
+    match program.types.kind(ty) {
+        TypeKind::Integer { bits, .. } => Ok(*bits),
+        _ => Err(CodegenError::Internal(
+            "expected an integer type during code generation".to_owned(),
+        )),
+    }
+}
+
+fn signed_min(bits: u16) -> i128 {
+    -(1_i128 << (bits - 1))
+}
+
+fn create_stack_slot(builder: &mut FunctionBuilder<'_>, layout: scatto_mir::Layout) -> StackSlot {
+    let align_shift = layout.align().trailing_zeros() as u8;
+    builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        u32::try_from(layout.size()).expect("verified layout fits the stack-slot size"),
+        align_shift,
+    ))
+}
+
+fn usize_to_i64(value: usize) -> Result<i64, CodegenError> {
+    i64::try_from(value).map_err(|_| CodegenError::Internal("layout size exceeds i64".to_owned()))
 }
 
 fn map_block(id: BlockId, blocks: &[Block]) -> Result<Block, CodegenError> {
@@ -917,12 +1736,14 @@ fn internal_symbol(id: FunctionId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use scatto_mir::{Signature, TrapCode};
+    use scatto_mir::{Signature, TrapCode, TypeTable};
 
     use super::*;
 
     fn scalar_program(value: i64) -> Program {
         Program {
+            types: TypeTable::default(),
+            type_declarations: Vec::new(),
             functions: vec![Function {
                 id: FunctionId::new(0),
                 source_path: "src/main.scatto".to_owned(),
@@ -939,7 +1760,10 @@ mod tests {
                     id: BlockId::new(0),
                     instructions: vec![Inst::Const {
                         result: ValueId::new(0),
-                        value: Constant::Int(value),
+                        value: Constant::Integer {
+                            value: i128::from(value),
+                            ty: Type::Int,
+                        },
                     }],
                     terminator: Terminator::Return(Some(ValueId::new(0))),
                 }],
@@ -949,6 +1773,8 @@ mod tests {
 
     fn unit_program() -> Program {
         Program {
+            types: TypeTable::default(),
+            type_declarations: Vec::new(),
             functions: vec![Function {
                 id: FunctionId::new(0),
                 source_path: "src/main.scatto".to_owned(),

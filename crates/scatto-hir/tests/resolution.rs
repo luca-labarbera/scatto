@@ -36,6 +36,26 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
             }
         }
         HirExprKind::Group(expression) => collect_expr_calls(expression, calls),
+        HirExprKind::Tuple(elements) => {
+            for element in elements {
+                collect_expr_calls(element, calls);
+            }
+        }
+        HirExprKind::Struct { fields, .. } => {
+            for field in fields {
+                collect_expr_calls(&field.value, calls);
+            }
+        }
+        HirExprKind::Field { base, .. } | HirExprKind::TupleField { base, .. } => {
+            collect_expr_calls(base, calls);
+        }
+        HirExprKind::Try(expression) => collect_expr_calls(expression, calls),
+        HirExprKind::Match { scrutinee, arms } => {
+            collect_expr_calls(scrutinee, calls);
+            for arm in arms {
+                collect_expr_calls(&arm.value, calls);
+            }
+        }
         HirExprKind::Unary(_, operand) => collect_expr_calls(operand, calls),
         HirExprKind::Binary(_, left, right) => {
             collect_expr_calls(left, calls);
@@ -44,6 +64,7 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         HirExprKind::Unit
         | HirExprKind::Bool(_)
         | HirExprKind::Int(_)
+        | HirExprKind::Float(_)
         | HirExprKind::Path(_)
         | HirExprKind::Invalid => {}
     }
@@ -386,7 +407,7 @@ fn test_values() -> Unit {
 }
 
 #[test]
-fn unknown_types_module_values_and_field_access_are_rejected() {
+fn unknown_types_and_module_values_are_rejected_but_field_access_resolves() {
     let unknown_type =
         analyze_sources(&[("src/main.scatto", "fn main(value: LocalType) -> Unit {}")]);
     assert!(
@@ -420,8 +441,20 @@ fn main() -> Int {
         field_access
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+            .all(|diagnostic| diagnostic.code != DiagnosticCode::E1001)
     );
+    let main = function(&field_access, "src/main.scatto", "main");
+    let HirStmt::Return {
+        value: Some(expression),
+        ..
+    } = &main.body.statements[1]
+    else {
+        panic!("expected return expression");
+    };
+    assert!(matches!(
+        expression.kind,
+        HirExprKind::Field { ref field, .. } if field == "field"
+    ));
 }
 
 #[test]

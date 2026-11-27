@@ -5,8 +5,11 @@ use scatto_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 use crate::{
     AnalysisOptions, BuiltinModule, Effect, FunctionId, FunctionSignature, HirBlock, HirImport,
-    LocalBinding, LocalId, ModuleId, ModulePath, ModuleTarget, Parameter, Type, Visibility,
+    LocalBinding, LocalId, ModuleId, ModulePath, ModuleTarget, NominalTypeId, Parameter, Type,
+    TypeDeclKind, TypeTable, Visibility,
 };
+
+const MAX_AGGREGATE_MEMBERS: usize = 256;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModuleBuild {
@@ -16,7 +19,39 @@ pub(crate) struct ModuleBuild {
     pub(crate) syntax: SyntaxNode,
     pub(crate) parse_ok: bool,
     pub(crate) imports: Vec<HirImport>,
+    pub(crate) types: Vec<TypeDeclBuild>,
     pub(crate) functions: Vec<FunctionBuild>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TypeDeclBuild {
+    pub(crate) id: NominalTypeId,
+    pub(crate) name: String,
+    pub(crate) visibility: Visibility,
+    pub(crate) kind: TypeDeclKind,
+    pub(crate) fields: Vec<FieldBuild>,
+    pub(crate) variants: Vec<VariantBuild>,
+    pub(crate) span: Span,
+    pub(crate) name_span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FieldBuild {
+    pub(crate) name: String,
+    pub(crate) visibility: Visibility,
+    pub(crate) type_node: Option<SyntaxNode>,
+    pub(crate) ty: Option<Type>,
+    pub(crate) span: Span,
+    pub(crate) name_span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct VariantBuild {
+    pub(crate) name: String,
+    pub(crate) payload_nodes: Vec<SyntaxNode>,
+    pub(crate) payload: Vec<Type>,
+    pub(crate) span: Span,
+    pub(crate) name_span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -25,6 +60,8 @@ pub(crate) struct FunctionBuild {
     pub(crate) name: String,
     pub(crate) visibility: Visibility,
     pub(crate) parameters: Vec<Parameter>,
+    pub(crate) parameter_type_nodes: Vec<Option<SyntaxNode>>,
+    pub(crate) return_type_node: Option<SyntaxNode>,
     pub(crate) return_type: Option<Type>,
     pub(crate) effects: Vec<Effect>,
     pub(crate) body_node: Option<SyntaxNode>,
@@ -71,6 +108,7 @@ pub(crate) fn lower_module(
     module: &mut ModuleBuild,
     module_map: &BTreeMap<ModulePath, ModuleId>,
     options: AnalysisOptions,
+    types: &mut TypeTable,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut namespace = BTreeMap::<String, Span>::new();
@@ -84,6 +122,21 @@ pub(crate) fn lower_module(
             &import,
             module_map,
             options,
+            diagnostics,
+            &mut namespace,
+        );
+    }
+    for declaration in module.syntax.children() {
+        let kind = match declaration.kind() {
+            SyntaxKind::STRUCT_DECL => TypeDeclKind::Struct,
+            SyntaxKind::ENUM_DECL => TypeDeclKind::Enum,
+            _ => continue,
+        };
+        lower_type_decl(
+            module,
+            &declaration,
+            kind,
+            types,
             diagnostics,
             &mut namespace,
         );
@@ -186,6 +239,161 @@ fn lower_import(
     });
 }
 
+fn lower_type_decl(
+    module: &mut ModuleBuild,
+    declaration_node: &SyntaxNode,
+    kind: TypeDeclKind,
+    types: &mut TypeTable,
+    diagnostics: &mut Vec<Diagnostic>,
+    namespace: &mut BTreeMap<String, Span>,
+) {
+    let Some(name_node) = direct_child(declaration_node, SyntaxKind::NAME) else {
+        return;
+    };
+    let Some(name_token) = direct_token(&name_node, SyntaxKind::IDENT) else {
+        return;
+    };
+    let name = name_token.text().to_owned();
+    let name_span = span_for_token(&module.source_path, &name_token);
+    if let Some(first_span) = namespace.get(&name) {
+        diagnostics.push(duplicate_declaration(
+            format!("duplicate declaration `{name}`"),
+            name_span,
+            first_span.clone(),
+        ));
+        return;
+    }
+    namespace.insert(name.clone(), name_span.clone());
+
+    let id = NominalTypeId::new(module.id, module.types.len() as u32);
+    types.register_nominal(id, format!("{}.{name}", module.path));
+    let visibility = if direct_token(declaration_node, SyntaxKind::PUB).is_some() {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    };
+
+    let mut fields = Vec::new();
+    let mut variants = Vec::new();
+    let mut member_names = BTreeMap::<String, Span>::new();
+    match kind {
+        TypeDeclKind::Struct => {
+            for field_node in declaration_node
+                .children()
+                .filter(|node| node.kind() == SyntaxKind::FIELD_DECL)
+            {
+                let Some(field_name_node) = direct_child(&field_node, SyntaxKind::NAME) else {
+                    continue;
+                };
+                let Some(field_name_token) = direct_token(&field_name_node, SyntaxKind::IDENT)
+                else {
+                    continue;
+                };
+                let field_name = field_name_token.text().to_owned();
+                let field_name_span = span_for_token(&module.source_path, &field_name_token);
+                if let Some(first_span) = member_names.get(&field_name) {
+                    diagnostics.push(duplicate_declaration(
+                        format!("duplicate field `{field_name}`"),
+                        field_name_span,
+                        first_span.clone(),
+                    ));
+                    continue;
+                }
+                member_names.insert(field_name.clone(), field_name_span.clone());
+                fields.push(FieldBuild {
+                    name: field_name,
+                    visibility: if direct_token(&field_node, SyntaxKind::PUB).is_some() {
+                        Visibility::Public
+                    } else {
+                        Visibility::Private
+                    },
+                    type_node: direct_child(&field_node, SyntaxKind::TYPE_REF),
+                    ty: None,
+                    span: span_for_node(&module.source_path, &field_node),
+                    name_span: field_name_span,
+                });
+            }
+        }
+        TypeDeclKind::Enum => {
+            for variant_node in declaration_node
+                .children()
+                .filter(|node| node.kind() == SyntaxKind::VARIANT_DECL)
+            {
+                let Some(variant_name_node) = direct_child(&variant_node, SyntaxKind::NAME) else {
+                    continue;
+                };
+                let Some(variant_name_token) = direct_token(&variant_name_node, SyntaxKind::IDENT)
+                else {
+                    continue;
+                };
+                let variant_name = variant_name_token.text().to_owned();
+                let variant_name_span = span_for_token(&module.source_path, &variant_name_token);
+                if let Some(first_span) = member_names.get(&variant_name) {
+                    diagnostics.push(duplicate_declaration(
+                        format!("duplicate enum variant `{variant_name}`"),
+                        variant_name_span,
+                        first_span.clone(),
+                    ));
+                    continue;
+                }
+                member_names.insert(variant_name.clone(), variant_name_span.clone());
+                let payload_nodes = variant_node
+                    .children()
+                    .filter(|node| node.kind() == SyntaxKind::TYPE_REF)
+                    .collect();
+                variants.push(VariantBuild {
+                    name: variant_name,
+                    payload_nodes,
+                    payload: Vec::new(),
+                    span: span_for_node(&module.source_path, &variant_node),
+                    name_span: variant_name_span,
+                });
+            }
+        }
+    }
+
+    match kind {
+        TypeDeclKind::Struct if fields.len() > MAX_AGGREGATE_MEMBERS => {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "struct field count exceeds the 256-field limit",
+                Some(name_span.clone()),
+            ));
+            fields.truncate(MAX_AGGREGATE_MEMBERS);
+        }
+        TypeDeclKind::Enum if variants.len() > MAX_AGGREGATE_MEMBERS => {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "enum variant count exceeds the 256-variant limit",
+                Some(name_span.clone()),
+            ));
+            variants.truncate(MAX_AGGREGATE_MEMBERS);
+        }
+        _ => {}
+    }
+    for variant in &mut variants {
+        if variant.payload_nodes.len() > MAX_AGGREGATE_MEMBERS {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "enum variant payload exceeds the 256-field limit",
+                Some(variant.name_span.clone()),
+            ));
+            variant.payload_nodes.truncate(MAX_AGGREGATE_MEMBERS);
+        }
+    }
+
+    module.types.push(TypeDeclBuild {
+        id,
+        name,
+        visibility,
+        kind,
+        fields,
+        variants,
+        span: span_for_node(&module.source_path, declaration_node),
+        name_span,
+    });
+}
+
 fn lower_function(
     module: &mut ModuleBuild,
     function_node: &SyntaxNode,
@@ -210,6 +418,7 @@ fn lower_function(
     }
 
     let mut parameters = Vec::new();
+    let mut parameter_type_nodes = Vec::new();
     let mut parameter_names = BTreeMap::<String, Span>::new();
     if let Some(parameter_list) = direct_child(function_node, SyntaxKind::PARAM_LIST) {
         for parameter_node in parameter_list
@@ -233,21 +442,20 @@ fn lower_function(
                 ));
                 continue;
             }
-            let ty = direct_child(&parameter_node, SyntaxKind::TYPE_REF)
-                .and_then(|type_ref| resolve_type_ref(&module.source_path, &type_ref, diagnostics));
+            let type_node = direct_child(&parameter_node, SyntaxKind::TYPE_REF);
             let local = LocalId::from_raw(parameters.len() as u32);
             parameter_names.insert(parameter_name.clone(), parameter_span.clone());
             parameters.push(Parameter {
                 local,
                 name: parameter_name,
-                ty,
+                ty: None,
                 span: parameter_span,
             });
+            parameter_type_nodes.push(type_node);
         }
     }
 
-    let return_type = direct_child(function_node, SyntaxKind::TYPE_REF)
-        .and_then(|type_ref| resolve_type_ref(&module.source_path, &type_ref, diagnostics));
+    let return_type_node = direct_child(function_node, SyntaxKind::TYPE_REF);
     let effects = direct_child(function_node, SyntaxKind::EFFECT_SET)
         .map(|effect_set| resolve_effects(&module.source_path, &effect_set))
         .unwrap_or_default();
@@ -264,7 +472,9 @@ fn lower_function(
         name,
         visibility,
         parameters,
-        return_type,
+        parameter_type_nodes,
+        return_type_node,
+        return_type: None,
         effects,
         body_node,
         body: None,
@@ -294,14 +504,138 @@ fn resolve_effects(module_path: &str, effect_set: &SyntaxNode) -> Vec<Effect> {
 
 pub(crate) fn resolve_type_ref(
     module_path: &str,
+    current_module: ModuleId,
+    lookups: &[crate::analysis::ModuleLookup],
+    types: &mut TypeTable,
     type_ref: &SyntaxNode,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
+    resolve_type_ref_at(
+        module_path,
+        current_module,
+        lookups,
+        types,
+        type_ref,
+        diagnostics,
+        0,
+    )
+}
+
+pub(crate) fn resolve_module_types(
+    modules: &mut [ModuleBuild],
+    lookups: &[crate::analysis::ModuleLookup],
+    types: &mut TypeTable,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for module in modules.iter_mut() {
+        let module_path = module.source_path.clone();
+        let module_id = module.id;
+
+        let declarations = module.types.clone();
+        for (declaration_index, declaration) in declarations.iter().enumerate() {
+            let fields = declaration.fields.clone();
+            let mut resolved_fields = Vec::with_capacity(fields.len());
+            for mut field in fields {
+                field.ty = field.type_node.as_ref().and_then(|node| {
+                    resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                });
+                resolved_fields.push(field);
+            }
+            module.types[declaration_index].fields = resolved_fields;
+
+            let variants = declaration.variants.clone();
+            let mut resolved_variants = Vec::with_capacity(variants.len());
+            for mut variant in variants {
+                let mut payload = Vec::with_capacity(variant.payload_nodes.len());
+                for node in &variant.payload_nodes {
+                    if let Some(ty) =
+                        resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                    {
+                        payload.push(ty);
+                    }
+                }
+                variant.payload = payload;
+                resolved_variants.push(variant);
+            }
+            module.types[declaration_index].variants = resolved_variants;
+        }
+
+        for function in &mut module.functions {
+            let parameter_nodes = function.parameter_type_nodes.clone();
+            for (parameter_index, node) in parameter_nodes.iter().enumerate() {
+                let ty = node.as_ref().and_then(|node| {
+                    resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                });
+                function.parameters[parameter_index].ty = ty;
+            }
+            let return_node = function.return_type_node.clone();
+            let return_type = return_node.as_ref().and_then(|node| {
+                resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+            });
+            function.return_type = return_type;
+        }
+    }
+}
+
+fn resolve_type_ref_at(
+    module_path: &str,
+    current_module: ModuleId,
+    lookups: &[crate::analysis::ModuleLookup],
+    types: &mut TypeTable,
+    type_ref: &SyntaxNode,
+    diagnostics: &mut Vec<Diagnostic>,
+    depth: usize,
+) -> Option<Type> {
+    if depth >= 128 {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E0004,
+            "type nesting limit reached",
+            Some(span_for_node(module_path, type_ref)),
+        ));
+        return None;
+    }
+    let span = span_for_node(module_path, type_ref);
+
+    if direct_token(type_ref, SyntaxKind::L_PAREN).is_some() {
+        let elements: Vec<Type> = type_ref
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::TYPE_REF)
+            .filter_map(|element| {
+                resolve_type_ref_at(
+                    module_path,
+                    current_module,
+                    lookups,
+                    types,
+                    &element,
+                    diagnostics,
+                    depth + 1,
+                )
+            })
+            .collect();
+        if elements.len() < 2 {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "tuple types require at least two elements",
+                Some(span),
+            ));
+            return None;
+        }
+        if elements.len() > MAX_AGGREGATE_MEMBERS {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "tuple type exceeds the 256-element limit",
+                Some(span),
+            ));
+            return None;
+        }
+        return Some(types.tuple(elements));
+    }
+
     let Some(path_node) = direct_child(type_ref, SyntaxKind::PATH) else {
         diagnostics.push(Diagnostic::error(
             DiagnosticCode::E1001,
             "type reference has no name",
-            Some(span_for_node(module_path, type_ref)),
+            Some(span),
         ));
         return None;
     };
@@ -309,25 +643,125 @@ pub(crate) fn resolve_type_ref(
         diagnostics.push(Diagnostic::error(
             DiagnosticCode::E1001,
             "type reference has no name",
-            Some(span_for_node(module_path, type_ref)),
+            Some(span),
         ));
         return None;
     };
     let name = parts.text();
-    let ty = match name.as_str() {
+    let type_arguments: Vec<SyntaxNode> = direct_child(type_ref, SyntaxKind::TYPE_ARG_LIST)
+        .map(|arguments| {
+            arguments
+                .children()
+                .filter(|node| node.kind() == SyntaxKind::TYPE_REF)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let base = match name.as_str() {
         "Unit" => Some(Type::Unit),
         "Bool" => Some(Type::Bool),
         "Int" => Some(Type::Int),
-        _ => None,
+        "I8" => Some(Type::I8),
+        "I16" => Some(Type::I16),
+        "I32" => Some(Type::I32),
+        "I64" => Some(Type::I64),
+        "U8" => Some(Type::U8),
+        "U16" => Some(Type::U16),
+        "U32" => Some(Type::U32),
+        "U64" => Some(Type::U64),
+        "Float" => Some(Type::Float),
+        "F32" => Some(Type::F32),
+        "F64" => Some(Type::F64),
+        "Option" | "Result" => None,
+        _ => lookup_named_type(current_module, lookups, &parts, diagnostics, type_ref)
+            .map(|info| types.nominal(info.id, Vec::new())),
     };
-    if ty.is_none() {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::E1001,
-            format!("unresolved type `{name}`"),
-            Some(parts.span),
-        ));
+
+    let base = if name == "Option" || name == "Result" {
+        let expected = if name == "Option" { 1 } else { 2 };
+        if type_arguments.len() != expected {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("type `{name}` expects {expected} type argument(s)"),
+                Some(span.clone()),
+            ));
+            return None;
+        }
+        let mut resolved = Vec::with_capacity(expected);
+        for argument in &type_arguments {
+            let argument = resolve_type_ref_at(
+                module_path,
+                current_module,
+                lookups,
+                types,
+                argument,
+                diagnostics,
+                depth + 1,
+            )?;
+            resolved.push(argument);
+        }
+        Some(if name == "Option" {
+            types.option(resolved[0])
+        } else {
+            types.result(resolved[0], resolved[1])
+        })
+    } else {
+        if !type_arguments.is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("type `{name}` does not accept type arguments in M2.1"),
+                Some(span.clone()),
+            ));
+            return None;
+        }
+        base
+    };
+
+    let base = base?;
+    if direct_token(type_ref, SyntaxKind::QUESTION).is_some() {
+        Some(types.option(base))
+    } else {
+        Some(base)
     }
-    ty
+}
+
+fn lookup_named_type(
+    current_module: ModuleId,
+    lookups: &[crate::analysis::ModuleLookup],
+    parts: &PathParts,
+    diagnostics: &mut Vec<Diagnostic>,
+    type_ref: &SyntaxNode,
+) -> Option<crate::analysis::TypeInfo> {
+    let current = &lookups[current_module.as_u32() as usize];
+    if parts.segments.len() == 1 {
+        let name = &parts.segments[0].text;
+        if let Some(info) = current.type_map.get(name) {
+            return Some(info.clone());
+        }
+    } else if parts.segments.len() == 2 {
+        let alias = &parts.segments[0].text;
+        if let Some(import) = current.import(alias)
+            && let Some(ModuleTarget::Source(module_id)) = import.target
+        {
+            let target = &lookups[module_id.as_u32() as usize];
+            if let Some(info) = target.type_map.get(&parts.segments[1].text) {
+                if module_id != current_module && info.visibility != Visibility::Public {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E1003,
+                        format!("type `{}` is private", parts.segments[1].text),
+                        Some(parts.span.clone()),
+                    ));
+                }
+                return Some(info.clone());
+            }
+        }
+    }
+    diagnostics.push(Diagnostic::error(
+        DiagnosticCode::E1001,
+        format!("unresolved type `{}`", parts.text()),
+        Some(span_for_node(current.source_path.as_str(), type_ref)),
+    ));
+    None
 }
 
 pub(crate) fn path_parts(module_path: &str, path_node: &SyntaxNode) -> Option<PathParts> {

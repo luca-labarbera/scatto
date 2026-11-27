@@ -1,4 +1,4 @@
-use scatto_hir::Type;
+use scatto_hir::{HirTypeDecl, Type, TypeTable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FunctionId(u32);
@@ -75,6 +75,8 @@ pub struct Signature {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
+    pub types: TypeTable,
+    pub type_declarations: Vec<HirTypeDecl>,
     pub functions: Vec<Function>,
 }
 
@@ -102,7 +104,8 @@ pub struct Block {
 pub enum Constant {
     Unit,
     Bool(bool),
-    Int(i64),
+    Integer { value: i128, ty: Type },
+    Float { bits: u64, ty: Type },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +154,23 @@ pub enum Inst {
         left: ValueId,
         right: ValueId,
     },
+    Aggregate {
+        result: ValueId,
+        ty: Type,
+        variant: Option<u32>,
+        fields: Vec<ValueId>,
+    },
+    Extract {
+        result: ValueId,
+        base: ValueId,
+        index: u32,
+    },
+    ExtractVariant {
+        result: ValueId,
+        base: ValueId,
+        tag: u32,
+        index: u32,
+    },
     Call {
         result: ValueId,
         function: FunctionId,
@@ -197,6 +217,11 @@ pub enum Terminator {
         condition: ValueId,
         then_block: BlockId,
         else_block: BlockId,
+    },
+    SwitchTag {
+        value: ValueId,
+        cases: Vec<(u32, BlockId)>,
+        default: BlockId,
     },
     Return(Option<ValueId>),
     Trap(TrapCode),

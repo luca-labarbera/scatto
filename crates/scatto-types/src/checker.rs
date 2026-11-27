@@ -2,18 +2,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 use scatto_hir::{
-    Analysis, BinaryOp, CallTarget, Effect, FunctionId, FunctionSignature, HirBlock, HirExpr,
-    HirExprKind, HirFunction, HirStmt, LocalId, LocalKind, ModuleId, Type, UnaryOp, ValueRef,
-    Visibility,
+    Analysis, BinaryOp, CallTarget, Constructor, Effect, FunctionId, FunctionSignature, HirBlock,
+    HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern, HirPatternKind, HirStmt,
+    HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type, TypeKind, TypeTable, UnaryOp,
+    ValueRef, Visibility,
 };
 
 use crate::model::{
-    CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedLocal,
-    CheckedModule, CheckedParameter, CheckedProgram, CheckedSignature, CheckedStmt,
+    CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFieldInit, CheckedFunction,
+    CheckedLocal, CheckedMatchArm, CheckedModule, CheckedParameter, CheckedPattern,
+    CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt,
     ElseBranch as CheckedElseBranch,
 };
 
 const MAX_DIAGNOSTICS: usize = 1_000;
+const MAX_EXHAUSTIVENESS_STEPS: usize = 4_096;
+
+#[derive(Debug, Clone, Copy)]
+struct CoverageLimitExceeded;
 
 pub(crate) fn check(analysis: &Analysis) -> CheckResult {
     let mut diagnostics = DiagnosticSink::default();
@@ -27,15 +33,50 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
     let Some(signatures) = build_signatures(analysis, &mut diagnostics) else {
         return finish(diagnostics, None);
     };
-    let context = CheckContext { signatures };
+    let context = CheckContext {
+        analysis,
+        signatures,
+    };
+    let mut checked_types = analysis.types.clone();
+    let declarations = analysis
+        .modules
+        .iter()
+        .flat_map(|module| module.types.iter())
+        .map(|declaration| (declaration.id, declaration.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut layout_roots = declarations
+        .values()
+        .filter_map(|declaration| {
+            checked_types
+                .nominal_type(declaration.id)
+                .map(|ty| (ty, declaration.name_span.clone()))
+        })
+        .collect::<Vec<_>>();
+    for signature in context.signatures.values() {
+        layout_roots.extend(
+            signature
+                .parameter_types
+                .iter()
+                .copied()
+                .map(|ty| (ty, signature.name_span.clone())),
+        );
+        layout_roots.push((signature.return_type, signature.name_span.clone()));
+    }
     let mut draft = ProgramDraft {
         modules: Vec::with_capacity(analysis.modules.len()),
+        types: TypeTable::default(),
+        type_declarations: analysis
+            .modules
+            .iter()
+            .flat_map(|module| module.types.iter().cloned())
+            .collect(),
     };
 
     for module in &analysis.modules {
         let mut functions = Vec::with_capacity(module.functions.len());
         for function in &module.functions {
-            let checker = FunctionChecker::new(&context, function, &mut diagnostics);
+            let checker =
+                FunctionChecker::new(&context, &mut checked_types, function, &mut diagnostics);
             functions.push(checker.check());
         }
         for import in &module.imports {
@@ -55,10 +96,29 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
         });
     }
 
+    let mut local_layout_roots = Vec::new();
+    for module in &draft.modules {
+        for function in &module.functions {
+            for local in &function.locals {
+                if let Some(ty) = local.ty.public() {
+                    local_layout_roots.push((ty, local.span.clone()));
+                }
+            }
+        }
+    }
+    local_layout_roots.extend(layout_roots);
+    crate::layout::validate_aggregate_layouts(
+        &checked_types,
+        &declarations,
+        &local_layout_roots,
+        &mut diagnostics,
+    );
+
     if diagnostics.has_errors() {
         return finish(diagnostics, None);
     }
 
+    draft.types = checked_types;
     match draft.into_public() {
         Ok(program) => finish(diagnostics, Some(program)),
         Err(span) => {
@@ -81,13 +141,13 @@ fn finish(mut diagnostics: DiagnosticSink, program: Option<CheckedProgram>) -> C
 }
 
 #[derive(Default)]
-struct DiagnosticSink {
+pub(crate) struct DiagnosticSink {
     items: Vec<Diagnostic>,
     limit_reported: bool,
 }
 
 impl DiagnosticSink {
-    fn push(&mut self, diagnostic: Diagnostic) {
+    pub(crate) fn push(&mut self, diagnostic: Diagnostic) {
         if self.items.len() < MAX_DIAGNOSTICS {
             self.items.push(diagnostic);
         } else if !self.limit_reported {
@@ -132,7 +192,8 @@ struct SignatureInfo {
     name_span: Span,
 }
 
-struct CheckContext {
+struct CheckContext<'a> {
+    analysis: &'a Analysis,
     signatures: BTreeMap<FunctionId, SignatureInfo>,
 }
 
@@ -191,36 +252,23 @@ fn build_signatures(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ty {
-    Unit,
-    Bool,
-    Int,
+    Known(Type),
     Error,
 }
 
+#[allow(non_upper_case_globals)]
 impl Ty {
+    const Unit: Self = Self::Known(Type::Unit);
+    const Bool: Self = Self::Known(Type::Bool);
+
     const fn from_public(ty: Type) -> Self {
-        match ty {
-            Type::Unit => Self::Unit,
-            Type::Bool => Self::Bool,
-            Type::Int => Self::Int,
-        }
+        Self::Known(ty)
     }
 
     const fn public(self) -> Option<Type> {
         match self {
-            Self::Unit => Some(Type::Unit),
-            Self::Bool => Some(Type::Bool),
-            Self::Int => Some(Type::Int),
+            Self::Known(ty) => Some(ty),
             Self::Error => None,
-        }
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Unit => "Unit",
-            Self::Bool => "Bool",
-            Self::Int => "Int",
-            Self::Error => "<error>",
         }
     }
 }
@@ -255,7 +303,8 @@ impl Flow {
 }
 
 struct FunctionChecker<'a, 'd> {
-    context: &'a CheckContext,
+    context: &'a CheckContext<'a>,
+    types: &'a mut TypeTable,
     function: &'a HirFunction,
     diagnostics: &'d mut DiagnosticSink,
     locals: Vec<Option<LocalState>>,
@@ -266,7 +315,8 @@ struct FunctionChecker<'a, 'd> {
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn new(
-        context: &'a CheckContext,
+        context: &'a CheckContext<'a>,
+        types: &'a mut TypeTable,
         function: &'a HirFunction,
         diagnostics: &'d mut DiagnosticSink,
     ) -> Self {
@@ -297,6 +347,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let declared_effects = function.signature.effects.iter().copied().collect();
         Self {
             context,
+            types,
             function,
             diagnostics,
             locals,
@@ -316,12 +367,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Ty::from_public(signature.return_type)
             });
         if return_type != Ty::Unit && body.flow.falls_through {
+            let return_name = return_type
+                .public()
+                .map(|ty| self.types.name(ty))
+                .unwrap_or_else(|| "<error>".to_owned());
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2012,
                 format!(
                     "function `{}` can reach its end without returning `{}`",
-                    self.function.name,
-                    return_type.name()
+                    self.function.name, return_name
                 ),
                 Some(self.function.name_span.clone()),
             ));
@@ -408,8 +462,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value,
                 span,
             } => {
-                let value = self.check_expression(value, reachable);
                 let annotated = annotation.map(Ty::from_public);
+                let value = self.check_expression_expected(value, reachable, annotated);
                 if let Some(annotation) = annotated {
                     self.expect_type(value.ty, annotation, &value.span, "`let` initializer");
                 }
@@ -439,7 +493,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value,
                 span,
             } => {
-                let value = self.check_expression(value, reachable);
                 let (local, ty) = match target {
                     ValueRef::Local(local) => {
                         let state = self.local(*local).cloned();
@@ -466,7 +519,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             }
                         }
                     }
-                    ValueRef::Function(_) | ValueRef::Builtin(_) => {
+                    ValueRef::Function(_) | ValueRef::Builtin(_) | ValueRef::Constructor(_) => {
                         self.diagnostics.push(Diagnostic::error(
                             DiagnosticCode::E2008,
                             "assignment target is not a mutable local",
@@ -475,6 +528,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         (None, Ty::Error)
                     }
                 };
+                let value = self.check_expression_expected(value, reachable, Some(ty));
                 self.expect_type(value.ty, ty, &value.span, "assignment value");
                 let statement = StmtDraft::Assign {
                     target: local,
@@ -491,18 +545,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let expected = self.return_type();
                 let checked = value
                     .as_ref()
-                    .map(|value| self.check_expression(value, reachable));
+                    .map(|value| self.check_expression_expected(value, reachable, Some(expected)));
                 match &checked {
                     Some(value) => {
                         self.expect_type(value.ty, expected, &value.span, "return value")
                     }
                     None if expected != Ty::Unit => {
-                        self.diagnostics.push(type_mismatch(
-                            expected,
-                            Ty::Unit,
-                            span.clone(),
-                            "`return` without a value in a non-Unit function",
-                        ));
+                        if let Some(expected) = expected.public() {
+                            self.type_mismatch_at(
+                                Type::Unit,
+                                expected,
+                                span.clone(),
+                                "`return` without a value in a non-Unit function",
+                            );
+                        }
                     }
                     None => {}
                 }
@@ -592,7 +648,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         reachable: bool,
     ) -> StatementResult {
         let constant = constant_bool(condition);
-        let checked_condition = self.check_expression(condition, reachable);
+        let checked_condition =
+            self.check_expression_expected(condition, reachable, Some(Ty::Bool));
         self.expect_condition(checked_condition.ty, &checked_condition.span, "`if`");
         let then_reachable = reachable && constant != Some(false);
         if reachable && constant == Some(false) {
@@ -664,7 +721,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         reachable: bool,
     ) -> StatementResult {
         let constant = constant_bool(condition);
-        let condition = self.check_expression(condition, reachable);
+        let condition = self.check_expression_expected(condition, reachable, Some(Ty::Bool));
         self.expect_condition(condition.ty, &condition.span, "`while`");
         if reachable && constant == Some(false) {
             self.diagnostics.push(Diagnostic::error(
@@ -698,21 +755,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     fn check_expression(&mut self, expression: &HirExpr, reachable: bool) -> ExprDraft {
+        self.check_expression_expected(expression, reachable, None)
+    }
+
+    fn check_expression_expected(
+        &mut self,
+        expression: &HirExpr,
+        reachable: bool,
+        expected: Option<Ty>,
+    ) -> ExprDraft {
         let span = expression.span.clone();
         let kind = match &expression.kind {
             HirExprKind::Unit => ExprKindDraft::Unit,
             HirExprKind::Bool(value) => ExprKindDraft::Bool(*value),
-            HirExprKind::Int(text) => match parse_int_literal(text) {
-                Some(value) => ExprKindDraft::Int(value),
-                None => {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::E2004,
-                        format!("integer literal `{text}` is outside the Int range"),
-                        Some(span.clone()),
-                    ));
-                    ExprKindDraft::Invalid
-                }
-            },
+            HirExprKind::Int(text) => self.check_integer_literal(text, expected, &span),
+            HirExprKind::Float(text) => self.check_float_literal(text, expected, &span),
             HirExprKind::Path(ValueRef::Local(local)) => {
                 let ty = self.use_local(*local, &span);
                 ExprKindDraft::Local(*local, ty)
@@ -725,61 +782,1041 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 ));
                 ExprKindDraft::Invalid
             }
-            HirExprKind::Group(inner) => {
-                ExprKindDraft::Group(Box::new(self.check_expression(inner, reachable)))
+            HirExprKind::Path(ValueRef::Constructor(constructor)) => {
+                self.check_constructor(*constructor, &[], expected, reachable, &span)
+            }
+            HirExprKind::Group(inner) => ExprKindDraft::Group(Box::new(
+                self.check_expression_expected(inner, reachable, expected),
+            )),
+            HirExprKind::Tuple(elements) => self.check_tuple(elements, expected, reachable, &span),
+            HirExprKind::Struct {
+                declaration,
+                fields,
+            } => self.check_struct(declaration.as_ref().copied(), fields, reachable, &span),
+            HirExprKind::Field { base, field } => self.check_field(base, field, reachable, &span),
+            HirExprKind::TupleField { base, index } => {
+                self.check_tuple_field(base, *index, reachable, &span)
             }
             HirExprKind::Call { target, arguments } => {
-                self.check_call(target, arguments, reachable, &span)
+                self.check_call(target, arguments, expected, reachable, &span)
             }
-            HirExprKind::Unary(UnaryOp::Negate, operand) if is_min_int_literal(operand) => {
-                ExprKindDraft::Int(i64::MIN)
+            HirExprKind::Try(operand) => self.check_try(operand, expected, reachable, &span),
+            HirExprKind::Match { scrutinee, arms } => {
+                self.check_match(scrutinee, arms, expected, reachable, &span)
             }
             HirExprKind::Unary(operator, operand) => {
-                let operand = self.check_expression(operand, reachable);
-                let expected = match operator {
-                    UnaryOp::Negate => Ty::Int,
-                    UnaryOp::Not => Ty::Bool,
-                };
-                self.expect_type(operand.ty, expected, &operand.span, "unary operand");
-                ExprKindDraft::Unary(*operator, Box::new(operand))
+                self.check_unary(*operator, operand, expected, reachable, &span)
             }
             HirExprKind::Binary(operator, left, right) => {
-                let left_constant = constant_bool(left);
-                let checked_left = self.check_expression(left, reachable);
-                let right_reachable = reachable
-                    && match operator {
-                        BinaryOp::And => left_constant != Some(false),
-                        BinaryOp::Or => left_constant != Some(true),
-                        _ => true,
-                    };
-                let checked_right = self.check_expression(right, right_reachable);
-                self.check_binary(*operator, checked_left, checked_right)
+                self.check_binary_expression(*operator, left, right, expected, reachable, &span)
             }
             HirExprKind::Invalid => {
                 self.internal_error("invalid HIR expression reached type checking", &span);
                 ExprKindDraft::Invalid
             }
         };
-        let ty = expression_type(&kind);
+        let ty = self.expression_type(&kind);
         ExprDraft { kind, ty, span }
+    }
+
+    fn check_integer_literal(
+        &mut self,
+        text: &str,
+        expected: Option<Ty>,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let ty = expected
+            .and_then(|expected| expected.public())
+            .filter(|ty| self.types.kind(*ty).is_integer())
+            .unwrap_or(Type::Int);
+        match parse_integer_literal(text, ty, self.types) {
+            Some(value) => ExprKindDraft::Int(value, ty),
+            None => {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2004,
+                    format!(
+                        "integer literal `{text}` is outside the range of `{}`",
+                        self.types.name(ty)
+                    ),
+                    Some(span.clone()),
+                ));
+                ExprKindDraft::Invalid
+            }
+        }
+    }
+
+    fn check_float_literal(
+        &mut self,
+        text: &str,
+        expected: Option<Ty>,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let ty = expected
+            .and_then(|expected| expected.public())
+            .filter(|ty| self.types.kind(*ty).is_float())
+            .unwrap_or(Type::F64);
+        let normalized = text.replace('_', "");
+        let Some(value) = normalized
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+        else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2004,
+                format!("float literal `{text}` is not finite"),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+        if matches!(self.types.kind(ty), TypeKind::Float { bits: 32 })
+            && !(value as f32).is_finite()
+        {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2004,
+                format!("float literal `{text}` is outside the range of `F32`"),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        ExprKindDraft::Float(value, ty)
+    }
+
+    fn check_constructor(
+        &mut self,
+        constructor: Constructor,
+        arguments: &[HirExpr],
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let expected_type = expected.and_then(Ty::public);
+        match constructor {
+            Constructor::Nominal {
+                declaration,
+                variant,
+            } => {
+                let Some(declaration_info) = self.context.analysis.type_decl(declaration).cloned()
+                else {
+                    self.internal_error("constructor declaration is missing", span);
+                    return ExprKindDraft::Invalid;
+                };
+                let Some(variant_info) = declaration_info.variants.get(variant as usize).cloned()
+                else {
+                    self.internal_error("constructor variant is missing", span);
+                    return ExprKindDraft::Invalid;
+                };
+                let result = self.types.nominal(declaration, Vec::new());
+                if let Some(expected_type) = expected_type
+                    && expected_type != result
+                {
+                    self.type_mismatch_at(
+                        result,
+                        expected_type,
+                        span.clone(),
+                        "constructor result",
+                    );
+                }
+                let argument_types = arguments
+                    .iter()
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        self.check_expression_expected(
+                            argument,
+                            reachable,
+                            variant_info
+                                .payload
+                                .get(index)
+                                .copied()
+                                .map(Ty::from_public),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if argument_types.len() != variant_info.payload.len() {
+                    self.constructor_arity(variant_info.payload.len(), argument_types.len(), span);
+                }
+                for (argument, expected_payload) in
+                    argument_types.iter().zip(variant_info.payload.iter())
+                {
+                    self.expect_type(
+                        argument.ty,
+                        Ty::Known(*expected_payload),
+                        &argument.span,
+                        "variant payload",
+                    );
+                }
+                self.finish_constructor(constructor, argument_types, Ty::Known(result))
+            }
+            Constructor::OptionSome => {
+                let expected_payload = expected_type.and_then(|ty| {
+                    if let TypeKind::Option(payload) = self.types.kind(ty) {
+                        Some(*payload)
+                    } else {
+                        None
+                    }
+                });
+                let argument_types = self.check_arguments(arguments, expected_payload, reachable);
+                if argument_types.len() != 1 {
+                    self.constructor_arity(1, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                let payload = expected_payload
+                    .or_else(|| argument_types[0].ty.public())
+                    .unwrap_or(Type::Error);
+                self.expect_type(
+                    argument_types[0].ty,
+                    Ty::Known(payload),
+                    &argument_types[0].span,
+                    "variant payload",
+                );
+                let result = self.types.option(payload);
+                self.finish_constructor(constructor, argument_types, Ty::Known(result))
+            }
+            Constructor::OptionNone => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                let Some(payload) = expected_type.and_then(|ty| {
+                    if let TypeKind::Option(payload) = self.types.kind(ty) {
+                        Some(*payload)
+                    } else {
+                        None
+                    }
+                }) else {
+                    self.ambiguous_constructor(span);
+                    return ExprKindDraft::Invalid;
+                };
+                let result = self.types.option(payload);
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(result))
+            }
+            Constructor::ResultOk | Constructor::ResultErr => {
+                let expected_parts = expected_type.and_then(|ty| {
+                    if let TypeKind::Result(ok, error) = self.types.kind(ty) {
+                        Some((*ok, *error))
+                    } else {
+                        None
+                    }
+                });
+                let payload_expected = expected_parts.map(|(ok, error)| {
+                    if constructor == Constructor::ResultOk {
+                        ok
+                    } else {
+                        error
+                    }
+                });
+                let argument_types = self.check_arguments(arguments, payload_expected, reachable);
+                if argument_types.len() != 1 {
+                    self.constructor_arity(1, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                let Some((ok, error)) = expected_parts else {
+                    self.ambiguous_constructor(span);
+                    return ExprKindDraft::Invalid;
+                };
+                let expected_payload = if constructor == Constructor::ResultOk {
+                    ok
+                } else {
+                    error
+                };
+                self.expect_type(
+                    argument_types[0].ty,
+                    Ty::Known(expected_payload),
+                    &argument_types[0].span,
+                    "variant payload",
+                );
+                let result = self.types.result(ok, error);
+                self.finish_constructor(constructor, argument_types, Ty::Known(result))
+            }
+        }
+    }
+
+    fn constructor_arity(&mut self, expected: usize, actual: usize, span: &Span) {
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticCode::E2006,
+            format!("constructor expects {expected} payload value(s), found {actual}"),
+            Some(span.clone()),
+        );
+        diagnostic.expected = Some(expected.to_string());
+        diagnostic.actual = Some(actual.to_string());
+        self.diagnostics.push(diagnostic);
+    }
+
+    fn ambiguous_constructor(&mut self, span: &Span) {
+        self.diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E2002,
+            "constructor type is ambiguous; add an expected Option/Result type",
+            Some(span.clone()),
+        ));
+    }
+
+    fn check_arguments(
+        &mut self,
+        arguments: &[HirExpr],
+        expected: Option<Type>,
+        reachable: bool,
+    ) -> Vec<ExprDraft> {
+        arguments
+            .iter()
+            .map(|argument| {
+                self.check_expression_expected(argument, reachable, expected.map(Ty::from_public))
+            })
+            .collect()
+    }
+
+    fn finish_constructor(
+        &mut self,
+        target: Constructor,
+        arguments: Vec<ExprDraft>,
+        ty: Ty,
+    ) -> ExprKindDraft {
+        ExprKindDraft::Constructor {
+            target,
+            arguments,
+            ty,
+        }
+    }
+
+    fn check_tuple(
+        &mut self,
+        elements: &[HirExpr],
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if elements.len() < 2 {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "tuple values require at least two elements",
+                Some(span.clone()),
+            ));
+        } else if elements.len() > 256 {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "tuple value exceeds the 256-element limit",
+                Some(span.clone()),
+            ));
+        }
+        let expected_elements =
+            expected
+                .and_then(Ty::public)
+                .and_then(|ty| match self.types.kind(ty) {
+                    TypeKind::Tuple(elements) => Some(elements.clone()),
+                    _ => None,
+                });
+        let checked: Vec<ExprDraft> = elements
+            .iter()
+            .enumerate()
+            .map(|(index, element)| {
+                self.check_expression_expected(
+                    element,
+                    reachable,
+                    expected_elements
+                        .as_ref()
+                        .and_then(|elements| elements.get(index))
+                        .copied()
+                        .map(Ty::from_public),
+                )
+            })
+            .collect();
+        if let Some(expected_elements) = &expected_elements {
+            if expected_elements.len() != checked.len() {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2001,
+                    format!(
+                        "tuple type has {} elements, value has {}",
+                        expected_elements.len(),
+                        checked.len()
+                    ),
+                    Some(span.clone()),
+                ));
+            } else {
+                for (value, expected_element) in checked.iter().zip(expected_elements) {
+                    self.expect_type(
+                        value.ty,
+                        Ty::Known(*expected_element),
+                        &value.span,
+                        "tuple element",
+                    );
+                }
+            }
+        }
+        ExprKindDraft::Tuple(checked)
+    }
+
+    fn check_struct(
+        &mut self,
+        declaration: Option<NominalTypeId>,
+        fields: &[scatto_hir::HirFieldInit],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let Some(declaration) = declaration else {
+            return ExprKindDraft::Invalid;
+        };
+        let Some(info) = self.context.analysis.type_decl(declaration).cloned() else {
+            self.internal_error("record declaration is missing", span);
+            return ExprKindDraft::Invalid;
+        };
+        if info.kind != scatto_hir::TypeDeclKind::Struct {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2005,
+                format!("`{}` is not a struct", info.name),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        let mut initialized: Vec<Option<FieldDraft>> =
+            (0..info.fields.len()).map(|_| None).collect();
+        for field in fields {
+            let Some((index, declaration_field)) = info.field(&field.name) else {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2005,
+                    format!("struct `{}` has no field `{}`", info.name, field.name),
+                    Some(field.span.clone()),
+                ));
+                continue;
+            };
+            if declaration.module() != self.function.id.module()
+                && declaration_field.visibility == Visibility::Private
+            {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1003,
+                    format!("field `{}` is private", field.name),
+                    Some(field.span.clone()),
+                ));
+            }
+            let value = self.check_expression_expected(
+                &field.value,
+                reachable,
+                Some(Ty::Known(declaration_field.ty)),
+            );
+            self.expect_type(
+                value.ty,
+                Ty::Known(declaration_field.ty),
+                &value.span,
+                "record field",
+            );
+            if initialized[index as usize].is_some() {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1002,
+                    format!("duplicate record field `{}`", field.name),
+                    Some(field.span.clone()),
+                ));
+            } else {
+                initialized[index as usize] = Some(FieldDraft {
+                    name: field.name.clone(),
+                    index,
+                    value,
+                    span: field.span.clone(),
+                });
+            }
+        }
+        let mut complete = Vec::with_capacity(initialized.len());
+        for (index, field) in initialized.into_iter().enumerate() {
+            match field {
+                Some(field) => complete.push(field),
+                None => self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2005,
+                    format!("record is missing field `{}`", info.fields[index].name),
+                    Some(span.clone()),
+                )),
+            }
+        }
+        let ty = self.types.nominal(declaration, Vec::new());
+        ExprKindDraft::Struct {
+            declaration,
+            fields: complete,
+            ty: Ty::Known(ty),
+        }
+    }
+
+    fn check_field(
+        &mut self,
+        base: &HirExpr,
+        field: &str,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let base = self.check_expression(base, reachable);
+        let Some(base_type) = base.ty.public() else {
+            return ExprKindDraft::Invalid;
+        };
+        let Some(declaration) = self.types.declaration(base_type) else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2005,
+                format!(
+                    "type `{}` has no field `{field}`",
+                    self.types.name(base_type)
+                ),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+        let Some(info) = self.context.analysis.type_decl(declaration).cloned() else {
+            self.internal_error("field declaration is missing", span);
+            return ExprKindDraft::Invalid;
+        };
+        let Some((index, field_info)) = info.field(field) else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2005,
+                format!("struct `{}` has no field `{field}`", info.name),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+        if declaration.module() != self.function.id.module()
+            && field_info.visibility == Visibility::Private
+        {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E1003,
+                format!("field `{field}` is private"),
+                Some(span.clone()),
+            ));
+        }
+        ExprKindDraft::Field {
+            base: Box::new(base),
+            index,
+            ty: Ty::Known(field_info.ty),
+        }
+    }
+
+    fn check_tuple_field(
+        &mut self,
+        base: &HirExpr,
+        index: u32,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let base = self.check_expression(base, reachable);
+        let Some(base_type) = base.ty.public() else {
+            return ExprKindDraft::Invalid;
+        };
+        let element = match self.types.kind(base_type) {
+            TypeKind::Tuple(elements) => elements.get(index as usize).copied(),
+            _ => None,
+        };
+        let Some(element) = element else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2005,
+                format!("invalid tuple field `. {index}`"),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+        ExprKindDraft::TupleField {
+            base: Box::new(base),
+            index,
+            ty: Ty::Known(element),
+        }
+    }
+
+    fn check_try(
+        &mut self,
+        operand: &HirExpr,
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let operand = self.check_expression(operand, reachable);
+        let Some(operand_type) = operand.ty.public() else {
+            return ExprKindDraft::Invalid;
+        };
+        let TypeKind::Result(ok, error) = self.types.kind(operand_type) else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "postfix `?` requires a Result value",
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+        let (ok, error) = (*ok, *error);
+        let return_type = self.return_type().public();
+        let function_error = return_type.and_then(|ty| {
+            if let TypeKind::Result(_, error) = self.types.kind(ty) {
+                Some(*error)
+            } else {
+                None
+            }
+        });
+        if function_error != Some(error) {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2017,
+                "postfix `?` requires the enclosing function to return Result with the same error type",
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some(format!("Result<_, {}>", self.types.name(error)));
+            if let Some(function_error) = function_error {
+                diagnostic.actual = Some(format!("Result<_, {}>", self.types.name(function_error)));
+            }
+            self.diagnostics.push(diagnostic);
+        }
+        if let Some(expected) = expected
+            && let Some(expected) = expected.public()
+        {
+            self.expect_type(Ty::Known(ok), Ty::Known(expected), span, "`?` value");
+        }
+        ExprKindDraft::Try {
+            operand: Box::new(operand),
+            ty: Ty::Known(ok),
+        }
+    }
+
+    fn check_match(
+        &mut self,
+        scrutinee: &HirExpr,
+        arms: &[HirMatchArm],
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let scrutinee = self.check_expression(scrutinee, reachable);
+        let scrutinee_type = scrutinee.ty;
+        let mut checked_arms = Vec::with_capacity(arms.len());
+        let mut result_type = expected;
+        for arm in arms {
+            let pattern = self.check_pattern(&arm.pattern, scrutinee_type, 0);
+            let value = self.check_expression_expected(&arm.value, reachable, result_type);
+            if result_type.is_none() {
+                result_type = Some(value.ty);
+            } else if result_type != Some(value.ty) {
+                self.expect_type(
+                    value.ty,
+                    result_type.unwrap_or(Ty::Error),
+                    &value.span,
+                    "match arm",
+                );
+            }
+            checked_arms.push(ArmDraft {
+                pattern,
+                value,
+                span: arm.span.clone(),
+            });
+        }
+        self.check_match_coverage(scrutinee_type, &checked_arms, span);
+        ExprKindDraft::Match {
+            scrutinee: Box::new(scrutinee),
+            arms: checked_arms,
+            ty: result_type.unwrap_or(Ty::Error),
+        }
+    }
+
+    fn check_pattern(&mut self, pattern: &HirPattern, expected: Ty, depth: usize) -> PatternDraft {
+        let span = pattern.span.clone();
+        if depth >= 128 {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "pattern nesting limit reached",
+                Some(span.clone()),
+            ));
+            return PatternDraft {
+                kind: PatternKindDraft::Wildcard,
+                span,
+            };
+        }
+        let expected_type = expected.public();
+        let kind = match &pattern.kind {
+            HirPatternKind::Wildcard => PatternKindDraft::Wildcard,
+            HirPatternKind::Binding { local, .. } => {
+                let Some(local) = local else {
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                };
+                if let Some(state) = self.local_mut(*local) {
+                    state.ty = Some(expected);
+                    state.used = true;
+                }
+                PatternKindDraft::Binding(*local)
+            }
+            HirPatternKind::Bool(value) => {
+                if expected != Ty::Bool {
+                    self.invalid_pattern(expected, &span);
+                }
+                PatternKindDraft::Bool(*value)
+            }
+            HirPatternKind::Int(text) => {
+                let Some(ty) = expected_type.filter(|ty| self.types.kind(*ty).is_integer()) else {
+                    self.invalid_pattern(expected, &span);
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                };
+                let Some(value) = parse_integer_literal(text, ty, self.types) else {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2004,
+                        format!(
+                            "integer pattern `{text}` is outside the range of `{}`",
+                            self.types.name(ty)
+                        ),
+                        Some(span.clone()),
+                    ));
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                };
+                PatternKindDraft::Int(value)
+            }
+            HirPatternKind::Tuple(elements) => {
+                let expected_elements = expected_type.and_then(|ty| {
+                    if let TypeKind::Tuple(elements) = self.types.kind(ty) {
+                        Some(elements.clone())
+                    } else {
+                        None
+                    }
+                });
+                if expected_elements.as_ref().map(Vec::len) != Some(elements.len()) {
+                    self.invalid_pattern(expected, &span);
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                }
+                let elements = elements
+                    .iter()
+                    .enumerate()
+                    .map(|(index, element)| {
+                        self.check_pattern(
+                            element,
+                            Ty::Known(expected_elements.as_ref().unwrap()[index]),
+                            depth + 1,
+                        )
+                    })
+                    .collect();
+                PatternKindDraft::Tuple(elements)
+            }
+            HirPatternKind::Constructor { target, payload } => {
+                let Some(target) = target else {
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                };
+                let Some(payload_types) = self.pattern_payload_types(*target, expected, &span)
+                else {
+                    return PatternDraft {
+                        kind: PatternKindDraft::Wildcard,
+                        span,
+                    };
+                };
+                if payload.len() != payload_types.len() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2018,
+                        format!(
+                            "pattern expects {} payload value(s), found {}",
+                            payload_types.len(),
+                            payload.len()
+                        ),
+                        Some(span.clone()),
+                    ));
+                }
+                let payload = payload
+                    .iter()
+                    .zip(payload_types.iter())
+                    .map(|(pattern, ty)| self.check_pattern(pattern, Ty::Known(*ty), depth + 1))
+                    .collect();
+                PatternKindDraft::Constructor {
+                    target: *target,
+                    payload,
+                }
+            }
+        };
+        PatternDraft { kind, span }
+    }
+
+    fn pattern_payload_types(
+        &mut self,
+        target: Constructor,
+        expected: Ty,
+        span: &Span,
+    ) -> Option<Vec<Type>> {
+        let expected_type = expected.public()?;
+        match target {
+            Constructor::Nominal {
+                declaration,
+                variant,
+            } => {
+                if self.types.declaration(expected_type) != Some(declaration) {
+                    self.invalid_pattern(expected, span);
+                    return None;
+                }
+                let info = self.context.analysis.type_decl(declaration)?.clone();
+                let variant = info.variants.get(variant as usize)?;
+                Some(variant.payload.clone())
+            }
+            Constructor::OptionSome => {
+                if let TypeKind::Option(payload) = self.types.kind(expected_type) {
+                    Some(vec![*payload])
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+            Constructor::OptionNone => {
+                if matches!(self.types.kind(expected_type), TypeKind::Option(_)) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+            Constructor::ResultOk => {
+                if let TypeKind::Result(ok, _) = self.types.kind(expected_type) {
+                    Some(vec![*ok])
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+            Constructor::ResultErr => {
+                if let TypeKind::Result(_, error) = self.types.kind(expected_type) {
+                    Some(vec![*error])
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+        }
+    }
+
+    fn invalid_pattern(&mut self, expected: Ty, span: &Span) {
+        let name = expected
+            .public()
+            .map(|ty| self.types.name(ty))
+            .unwrap_or_else(|| "<error>".to_owned());
+        self.diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E2018,
+            format!("pattern is not valid for type `{name}`"),
+            Some(span.clone()),
+        ));
+    }
+
+    fn check_match_coverage(&mut self, scrutinee: Ty, arms: &[ArmDraft], span: &Span) {
+        let Some(scrutinee) = scrutinee.public() else {
+            return;
+        };
+        let mut rows: Vec<Vec<PatternDraft>> = Vec::with_capacity(arms.len());
+        for arm in arms {
+            if !rows.is_empty() {
+                let mut budget = MAX_EXHAUSTIVENESS_STEPS;
+                let prefix_exhaustive = match self.rows_exhaustive(&rows, &[scrutinee], &mut budget)
+                {
+                    Ok(exhaustive) => exhaustive,
+                    Err(CoverageLimitExceeded) => {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E0004,
+                            "match exhaustiveness matrix exceeds the 4096-step limit",
+                            Some(arm.pattern.span.clone()),
+                        ));
+                        return;
+                    }
+                };
+                let duplicate = rows.iter().any(|row| {
+                    row.first()
+                        .is_some_and(|prior| pattern_covers(prior, &arm.pattern))
+                });
+                if prefix_exhaustive || duplicate {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2011,
+                        "match arm is unreachable because previous patterns cover it",
+                        Some(arm.pattern.span.clone()),
+                    ));
+                }
+            }
+            rows.push(vec![arm.pattern.clone()]);
+        }
+        if !rows.is_empty() {
+            let mut budget = MAX_EXHAUSTIVENESS_STEPS;
+            match self.rows_exhaustive(&rows, &[scrutinee], &mut budget) {
+                Ok(true) => {}
+                Ok(false) => self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2010,
+                    format!(
+                        "match on `{}` is not exhaustive",
+                        self.types.name(scrutinee)
+                    ),
+                    Some(span.clone()),
+                )),
+                Err(CoverageLimitExceeded) => self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0004,
+                    "match exhaustiveness matrix exceeds the 4096-step limit",
+                    Some(span.clone()),
+                )),
+            }
+        }
+    }
+
+    fn rows_exhaustive(
+        &mut self,
+        rows: &[Vec<PatternDraft>],
+        types: &[Type],
+        budget: &mut usize,
+    ) -> Result<bool, CoverageLimitExceeded> {
+        if *budget == 0 {
+            return Err(CoverageLimitExceeded);
+        }
+        *budget -= 1;
+        if types.is_empty() {
+            return Ok(!rows.is_empty());
+        }
+        let first_type = types[0];
+        let rest = &types[1..];
+        match self.types.kind(first_type) {
+            TypeKind::Integer { .. } | TypeKind::Float { .. } => {
+                let expanded = expand_wildcard_rows(rows, rest);
+                if expanded.is_empty() {
+                    Ok(false)
+                } else {
+                    self.rows_exhaustive(&expanded, rest, budget)
+                }
+            }
+            TypeKind::Bool => {
+                for value in [false, true] {
+                    let expanded = expand_constructor_rows(
+                        rows,
+                        |pattern| match &pattern.kind {
+                            PatternKindDraft::Bool(candidate) => *candidate == value,
+                            PatternKindDraft::Wildcard | PatternKindDraft::Binding(_) => true,
+                            _ => false,
+                        },
+                        rest,
+                    );
+                    if expanded.is_empty() {
+                        return Ok(false);
+                    }
+                    if !self.rows_exhaustive(&expanded, rest, budget)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            TypeKind::Tuple(elements) => {
+                let mut expanded = Vec::new();
+                for row in rows {
+                    let Some(first) = row.first() else {
+                        continue;
+                    };
+                    let mut next = Vec::new();
+                    match &first.kind {
+                        PatternKindDraft::Wildcard | PatternKindDraft::Binding(_) => {
+                            next.extend(elements.iter().map(|_| wildcard_pattern(&first.span)));
+                        }
+                        PatternKindDraft::Tuple(patterns) if patterns.len() == elements.len() => {
+                            next.extend(patterns.iter().cloned());
+                        }
+                        _ => continue,
+                    }
+                    next.extend_from_slice(&row[1..]);
+                    expanded.push(next);
+                }
+                let mut nested_types = elements.clone();
+                nested_types.extend_from_slice(rest);
+                if expanded.is_empty() {
+                    Ok(false)
+                } else {
+                    self.rows_exhaustive(&expanded, &nested_types, budget)
+                }
+            }
+            TypeKind::Option(payload) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (Constructor::OptionNone, Vec::new()),
+                    (Constructor::OptionSome, vec![*payload]),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Result(ok, error) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (Constructor::ResultErr, vec![*error]),
+                    (Constructor::ResultOk, vec![*ok]),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Nominal { declaration, .. } => {
+                let Some(info) = self.context.analysis.type_decl(*declaration) else {
+                    return Ok(false);
+                };
+                let constructors: Vec<_> = info
+                    .variants
+                    .iter()
+                    .enumerate()
+                    .map(|(index, variant)| {
+                        (
+                            Constructor::Nominal {
+                                declaration: *declaration,
+                                variant: index as u32,
+                            },
+                            variant.payload.clone(),
+                        )
+                    })
+                    .collect();
+                self.constructor_rows_exhaustive(rows, &constructors, rest, budget)
+            }
+            TypeKind::Unit | TypeKind::Error => Ok(false),
+        }
+    }
+
+    fn constructor_rows_exhaustive(
+        &mut self,
+        rows: &[Vec<PatternDraft>],
+        constructors: &[(Constructor, Vec<Type>)],
+        rest: &[Type],
+        budget: &mut usize,
+    ) -> Result<bool, CoverageLimitExceeded> {
+        for (target, payload) in constructors {
+            let mut expanded = Vec::new();
+            for row in rows {
+                let Some(first) = row.first() else {
+                    continue;
+                };
+                let mut next = Vec::new();
+                match &first.kind {
+                    PatternKindDraft::Wildcard | PatternKindDraft::Binding(_) => {
+                        next.extend(payload.iter().map(|_| wildcard_pattern(&first.span)));
+                    }
+                    PatternKindDraft::Constructor {
+                        target: candidate,
+                        payload: patterns,
+                    } if candidate == target && patterns.len() == payload.len() => {
+                        next.extend(patterns.iter().cloned());
+                    }
+                    _ => continue,
+                }
+                next.extend_from_slice(&row[1..]);
+                expanded.push(next);
+            }
+            let mut nested_types = payload.clone();
+            nested_types.extend_from_slice(rest);
+            if expanded.is_empty() {
+                return Ok(false);
+            }
+            if !self.rows_exhaustive(&expanded, &nested_types, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn check_call(
         &mut self,
         target: &Option<CallTarget>,
         arguments: &[HirExpr],
+        expected: Option<Ty>,
         reachable: bool,
         span: &Span,
     ) -> ExprKindDraft {
-        let checked_arguments: Vec<_> = arguments
-            .iter()
-            .map(|argument| self.check_expression(argument, reachable))
-            .collect();
         let Some(target) = target else {
             self.internal_error("checked call has no resolved target", span);
             return ExprKindDraft::Invalid;
         };
         let (parameter_types, return_type, effects, callee_span) = match target {
+            CallTarget::Constructor(constructor) => {
+                return self.check_constructor(*constructor, arguments, expected, reachable, span);
+            }
             CallTarget::Function(function) => {
                 let Some(signature) = self.context.signatures.get(function).cloned() else {
                     self.internal_error("call target has no signature", span);
@@ -808,6 +1845,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 None,
             ),
         };
+        let checked_arguments: Vec<_> = arguments
+            .iter()
+            .enumerate()
+            .map(|(index, argument)| {
+                self.check_expression_expected(
+                    argument,
+                    reachable,
+                    parameter_types.get(index).copied(),
+                )
+            })
+            .collect();
         if checked_arguments.len() != parameter_types.len() {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E2006,
@@ -868,61 +1916,310 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    fn check_unary(
+        &mut self,
+        operator: UnaryOp,
+        operand: &HirExpr,
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if operator == UnaryOp::Not {
+            let operand = self.check_expression_expected(operand, reachable, Some(Ty::Bool));
+            self.expect_type(operand.ty, Ty::Bool, &operand.span, "unary operand");
+            return ExprKindDraft::Unary(operator, Box::new(operand));
+        }
+
+        let expected_type = expected
+            .and_then(Ty::public)
+            .filter(|ty| is_numeric_type(self.types, *ty));
+        if let HirExprKind::Int(text) = &operand.kind {
+            let expected_type = expected_type.unwrap_or(Type::Int);
+            let Some(value) = parse_negated_integer_literal(text, expected_type, self.types) else {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2004,
+                    format!(
+                        "negative integer literal is outside the range of `{}`",
+                        self.types.name(expected_type)
+                    ),
+                    Some(span.clone()),
+                ));
+                return ExprKindDraft::Invalid;
+            };
+            return ExprKindDraft::Int(value, expected_type);
+        }
+        let operand = if let Some(expected_type) = expected_type {
+            self.check_expression_expected(operand, reachable, Some(Ty::Known(expected_type)))
+        } else {
+            self.check_expression(operand, reachable)
+        };
+        if let Some(operand_type) = operand.ty.public()
+            && !is_numeric_type(self.types, operand_type)
+        {
+            if let Some(expected_type) = expected_type {
+                self.type_mismatch_at(
+                    operand_type,
+                    expected_type,
+                    operand.span.clone(),
+                    "unary operand",
+                );
+            } else {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2001,
+                    format!(
+                        "unary minus requires a numeric operand, found `{}`",
+                        self.types.name(operand_type)
+                    ),
+                    Some(operand.span.clone()),
+                ));
+            }
+        }
+        ExprKindDraft::Unary(operator, Box::new(operand))
+    }
+
+    fn check_binary_expression(
+        &mut self,
+        operator: BinaryOp,
+        left: &HirExpr,
+        right: &HirExpr,
+        expected: Option<Ty>,
+        reachable: bool,
+        _span: &Span,
+    ) -> ExprKindDraft {
+        if matches!(operator, BinaryOp::And | BinaryOp::Or) {
+            let left_constant = constant_bool(left);
+            let left = self.check_expression_expected(left, reachable, Some(Ty::Bool));
+            let right_reachable = reachable
+                && match operator {
+                    BinaryOp::And => left_constant != Some(false),
+                    BinaryOp::Or => left_constant != Some(true),
+                    _ => true,
+                };
+            let right = self.check_expression_expected(right, right_reachable, Some(Ty::Bool));
+            return self.check_binary(operator, left, right);
+        }
+
+        let numeric_hint = expected
+            .and_then(Ty::public)
+            .filter(|ty| is_numeric_type(self.types, *ty));
+        let (left, right) = if let Some(hint) = numeric_hint {
+            (
+                self.check_expression_expected(left, reachable, Some(Ty::Known(hint))),
+                self.check_expression_expected(right, reachable, Some(Ty::Known(hint))),
+            )
+        } else if expression_is_literal_only(left) && !expression_is_literal_only(right) {
+            let right = self.check_expression(right, reachable);
+            let left = self.check_expression_expected(left, reachable, Some(right.ty));
+            (left, right)
+        } else {
+            let left = self.check_expression(left, reachable);
+            let right = self.check_expression_expected(right, reachable, Some(left.ty));
+            (left, right)
+        };
+        self.check_binary(operator, left, right)
+    }
+
     fn check_binary(
         &mut self,
         operator: BinaryOp,
         left: ExprDraft,
         right: ExprDraft,
     ) -> ExprKindDraft {
-        let expected = match operator {
+        let left_type = left.ty.public();
+        let right_type = right.ty.public();
+        match operator {
+            BinaryOp::And | BinaryOp::Or => {
+                self.expect_type(left.ty, Ty::Bool, &left.span, "left operand");
+                self.expect_type(right.ty, Ty::Bool, &right.span, "right operand");
+            }
             BinaryOp::Add
             | BinaryOp::Subtract
             | BinaryOp::Multiply
             | BinaryOp::Divide
-            | BinaryOp::Remainder
-            | BinaryOp::Less
-            | BinaryOp::LessEqual
-            | BinaryOp::Greater
-            | BinaryOp::GreaterEqual => Ty::Int,
-            BinaryOp::And | BinaryOp::Or => Ty::Bool,
-            BinaryOp::Equal | BinaryOp::NotEqual => left.ty,
-        };
-        self.expect_type(left.ty, expected, &left.span, "left operand");
-        if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
-            if left.ty != Ty::Error && right.ty != Ty::Error && left.ty != right.ty {
-                self.diagnostics.push(type_mismatch(
-                    left.ty,
-                    right.ty,
-                    right.span.clone(),
-                    "equality operands must have the same type",
-                ));
+            | BinaryOp::Remainder => {
+                if let (Some(left_type), Some(right_type)) = (left_type, right_type) {
+                    if left_type != right_type {
+                        self.type_mismatch_at(
+                            left_type,
+                            right_type,
+                            right.span.clone(),
+                            "arithmetic operands must have the same type",
+                        );
+                    } else if !is_numeric_type(self.types, left_type) {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            format!(
+                                "arithmetic requires a numeric operand, found `{}`",
+                                self.types.name(left_type)
+                            ),
+                            Some(left.span.clone()),
+                        ));
+                    } else if operator == BinaryOp::Remainder
+                        && !self.types.kind(left_type).is_integer()
+                    {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            "`%` is only defined for integer types",
+                            Some(left.span.clone()),
+                        ));
+                    }
+                }
             }
-        } else {
-            self.expect_type(right.ty, expected, &right.span, "right operand");
+            BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
+                if let (Some(left_type), Some(right_type)) = (left_type, right_type) {
+                    if left_type != right_type {
+                        self.type_mismatch_at(
+                            left_type,
+                            right_type,
+                            right.span.clone(),
+                            "comparison operands must have the same type",
+                        );
+                    } else if !is_numeric_type(self.types, left_type) {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            "ordering comparisons require numeric operands",
+                            Some(left.span.clone()),
+                        ));
+                    }
+                }
+            }
+            BinaryOp::Equal | BinaryOp::NotEqual => {
+                if let (Some(left_type), Some(right_type)) = (left_type, right_type) {
+                    if left_type != right_type {
+                        self.type_mismatch_at(
+                            left_type,
+                            right_type,
+                            right.span.clone(),
+                            "equality operands must have the same type",
+                        );
+                    } else if !self.is_equality_capable(left_type, 0) {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            format!(
+                                "type `{}` does not support equality",
+                                self.types.name(left_type)
+                            ),
+                            Some(left.span.clone()),
+                        ));
+                    }
+                }
+            }
         }
         ExprKindDraft::Binary(operator, Box::new(left), Box::new(right))
     }
 
-    fn expect_type(&mut self, actual: Ty, expected: Ty, span: &Span, context: &str) {
-        if actual != Ty::Error && expected != Ty::Error && actual != expected {
-            self.diagnostics
-                .push(type_mismatch(expected, actual, span.clone(), context));
+    fn expression_type(&mut self, kind: &ExprKindDraft) -> Ty {
+        match kind {
+            ExprKindDraft::Unit => Ty::Unit,
+            ExprKindDraft::Bool(_) => Ty::Bool,
+            ExprKindDraft::Int(_, ty) | ExprKindDraft::Float(_, ty) => Ty::Known(*ty),
+            ExprKindDraft::Local(_, ty) | ExprKindDraft::Struct { ty, .. } => *ty,
+            ExprKindDraft::Group(inner) => inner.ty,
+            ExprKindDraft::Tuple(elements) => {
+                let elements = elements
+                    .iter()
+                    .map(|element| element.ty.public().unwrap_or(Type::Error))
+                    .collect();
+                Ty::Known(self.types.tuple(elements))
+            }
+            ExprKindDraft::Field { ty, .. }
+            | ExprKindDraft::TupleField { ty, .. }
+            | ExprKindDraft::Constructor { ty, .. }
+            | ExprKindDraft::Try { ty, .. }
+            | ExprKindDraft::Match { ty, .. } => *ty,
+            ExprKindDraft::Call { return_type, .. } => *return_type,
+            ExprKindDraft::Unary(UnaryOp::Negate, operand) => operand.ty,
+            ExprKindDraft::Unary(UnaryOp::Not, _) => Ty::Bool,
+            ExprKindDraft::Binary(
+                BinaryOp::Add
+                | BinaryOp::Subtract
+                | BinaryOp::Multiply
+                | BinaryOp::Divide
+                | BinaryOp::Remainder,
+                left,
+                _,
+            ) => left.ty,
+            ExprKindDraft::Binary(_, _, _) => Ty::Bool,
+            ExprKindDraft::Invalid => Ty::Error,
         }
+    }
+
+    fn expect_type(&mut self, actual: Ty, expected: Ty, span: &Span, context: &str) {
+        if actual != Ty::Error
+            && expected != Ty::Error
+            && actual != expected
+            && let (Some(actual), Some(expected)) = (actual.public(), expected.public())
+        {
+            self.type_mismatch_at(actual, expected, span.clone(), context);
+        }
+    }
+
+    fn type_mismatch_at(&mut self, actual: Type, expected: Type, span: Span, context: &str) {
+        let actual_name = self.types.name(actual);
+        let expected_name = self.types.name(expected);
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticCode::E2001,
+            format!(
+                "type mismatch in {context}: expected `{expected_name}`, found `{actual_name}`"
+            ),
+            Some(span),
+        );
+        diagnostic.expected = Some(expected_name);
+        diagnostic.actual = Some(actual_name);
+        self.diagnostics.push(diagnostic);
     }
 
     fn expect_condition(&mut self, actual: Ty, span: &Span, context: &str) {
         if actual != Ty::Bool && actual != Ty::Error {
+            let actual_name = actual
+                .public()
+                .map(|ty| self.types.name(ty))
+                .unwrap_or_else(|| "<error>".to_owned());
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E2003,
-                format!(
-                    "{context} condition must be `Bool`, found `{}`",
-                    actual.name()
-                ),
+                format!("{context} condition must be `Bool`, found `{actual_name}`"),
                 Some(span.clone()),
             );
-            diagnostic.expected = Some(Ty::Bool.name().to_owned());
-            diagnostic.actual = Some(actual.name().to_owned());
+            diagnostic.expected = Some("Bool".to_owned());
+            diagnostic.actual = Some(actual_name);
             self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn is_equality_capable(&self, ty: Type, depth: usize) -> bool {
+        if depth >= 128 {
+            return false;
+        }
+        match self.types.kind(ty) {
+            TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => {
+                true
+            }
+            TypeKind::Tuple(elements) => elements
+                .iter()
+                .all(|element| self.is_equality_capable(*element, depth + 1)),
+            TypeKind::Option(payload) => self.is_equality_capable(*payload, depth + 1),
+            TypeKind::Result(ok, error) => {
+                self.is_equality_capable(*ok, depth + 1)
+                    && self.is_equality_capable(*error, depth + 1)
+            }
+            TypeKind::Nominal { declaration, .. } => {
+                let Some(info) = self.context.analysis.type_decl(*declaration) else {
+                    return false;
+                };
+                if info.kind == scatto_hir::TypeDeclKind::Struct {
+                    info.fields
+                        .iter()
+                        .all(|field| self.is_equality_capable(field.ty, depth + 1))
+                } else {
+                    info.variants.iter().all(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .all(|payload| self.is_equality_capable(*payload, depth + 1))
+                    })
+                }
+            }
+            TypeKind::Error => false,
         }
     }
 
@@ -973,79 +2270,126 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 }
 
-fn expression_type(kind: &ExprKindDraft) -> Ty {
-    match kind {
-        ExprKindDraft::Unit => Ty::Unit,
-        ExprKindDraft::Bool(_) => Ty::Bool,
-        ExprKindDraft::Int(_) => Ty::Int,
-        ExprKindDraft::Local(_, ty) => *ty,
-        ExprKindDraft::Group(inner) => inner.ty,
-        ExprKindDraft::Call { return_type, .. } => *return_type,
-        ExprKindDraft::Unary(UnaryOp::Negate, operand) => {
-            if operand.ty == Ty::Int || operand.ty == Ty::Error {
-                Ty::Int
-            } else {
-                Ty::Error
-            }
+fn is_numeric_type(types: &TypeTable, ty: Type) -> bool {
+    matches!(
+        types.kind(ty),
+        TypeKind::Integer { .. } | TypeKind::Float { .. }
+    )
+}
+
+fn parse_integer_literal(text: &str, ty: Type, types: &TypeTable) -> Option<i128> {
+    let normalized = text.replace('_', "");
+    match types.kind(ty) {
+        TypeKind::Integer { bits, signed: true } => {
+            let value = normalized.parse::<i128>().ok()?;
+            let min = -(1_i128 << (bits - 1));
+            let max = (1_i128 << (bits - 1)) - 1;
+            (min <= value && value <= max).then_some(value)
         }
-        ExprKindDraft::Unary(UnaryOp::Not, operand) => {
-            if operand.ty == Ty::Bool || operand.ty == Ty::Error {
-                Ty::Bool
-            } else {
-                Ty::Error
-            }
+        TypeKind::Integer {
+            bits,
+            signed: false,
+        } => {
+            let value = normalized.parse::<u128>().ok()?;
+            let max = (1_u128 << bits) - 1;
+            (value <= max).then_some(value as i128)
         }
-        ExprKindDraft::Binary(
-            BinaryOp::Add
-            | BinaryOp::Subtract
-            | BinaryOp::Multiply
-            | BinaryOp::Divide
-            | BinaryOp::Remainder,
-            left,
-            right,
-        ) => {
-            if left.ty == Ty::Int && right.ty == Ty::Int {
-                Ty::Int
-            } else {
-                Ty::Error
-            }
-        }
-        ExprKindDraft::Binary(_, left, right) => {
-            if left.ty == Ty::Error || right.ty == Ty::Error {
-                Ty::Error
-            } else {
-                Ty::Bool
-            }
-        }
-        ExprKindDraft::Invalid => Ty::Error,
+        _ => None,
     }
 }
 
-fn type_mismatch(expected: Ty, actual: Ty, span: Span, context: &str) -> Diagnostic {
-    let mut diagnostic = Diagnostic::error(
-        DiagnosticCode::E2001,
-        format!(
-            "type mismatch in {context}: expected `{}`, found `{}`",
-            expected.name(),
-            actual.name()
-        ),
-        Some(span),
-    );
-    diagnostic.expected = Some(expected.name().to_owned());
-    diagnostic.actual = Some(actual.name().to_owned());
-    diagnostic
-}
-
-fn parse_int_literal(text: &str) -> Option<i64> {
+fn parse_negated_integer_literal(text: &str, ty: Type, types: &TypeTable) -> Option<i128> {
     let normalized = text.replace('_', "");
-    normalized.parse::<i64>().ok()
+    let magnitude = normalized.parse::<u128>().ok()?;
+    match types.kind(ty) {
+        TypeKind::Integer { bits, signed: true } => {
+            let max_magnitude = 1_u128 << (bits - 1);
+            (magnitude <= max_magnitude).then(|| -(magnitude as i128))
+        }
+        _ => None,
+    }
 }
 
-fn is_min_int_literal(expression: &HirExpr) -> bool {
-    matches!(
-        &expression.kind,
-        HirExprKind::Int(text) if text.replace('_', "") == "9223372036854775808"
-    )
+fn expression_is_literal_only(expression: &HirExpr) -> bool {
+    match &expression.kind {
+        HirExprKind::Unit | HirExprKind::Bool(_) | HirExprKind::Int(_) | HirExprKind::Float(_) => {
+            true
+        }
+        HirExprKind::Group(inner) => expression_is_literal_only(inner),
+        HirExprKind::Unary(UnaryOp::Negate, operand) => expression_is_literal_only(operand),
+        HirExprKind::Binary(_, left, right) => {
+            expression_is_literal_only(left) && expression_is_literal_only(right)
+        }
+        _ => false,
+    }
+}
+
+fn wildcard_pattern(span: &Span) -> PatternDraft {
+    PatternDraft {
+        kind: PatternKindDraft::Wildcard,
+        span: span.clone(),
+    }
+}
+
+fn expand_wildcard_rows(rows: &[Vec<PatternDraft>], rest: &[Type]) -> Vec<Vec<PatternDraft>> {
+    let _ = rest;
+    rows.iter()
+        .filter_map(|row| {
+            let first = row.first()?;
+            matches!(
+                first.kind,
+                PatternKindDraft::Wildcard | PatternKindDraft::Binding(_)
+            )
+            .then(|| row[1..].to_vec())
+        })
+        .collect()
+}
+
+fn expand_constructor_rows(
+    rows: &[Vec<PatternDraft>],
+    matches: impl Fn(&PatternDraft) -> bool,
+    rest: &[Type],
+) -> Vec<Vec<PatternDraft>> {
+    let _ = rest;
+    rows.iter()
+        .filter_map(|row| {
+            let first = row.first()?;
+            matches(first).then(|| row[1..].to_vec())
+        })
+        .collect()
+}
+
+fn pattern_covers(prior: &PatternDraft, current: &PatternDraft) -> bool {
+    match (&prior.kind, &current.kind) {
+        (PatternKindDraft::Wildcard | PatternKindDraft::Binding(_), _) => true,
+        (PatternKindDraft::Bool(left), PatternKindDraft::Bool(right)) => left == right,
+        (PatternKindDraft::Int(left), PatternKindDraft::Int(right)) => left == right,
+        (PatternKindDraft::Tuple(left), PatternKindDraft::Tuple(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| pattern_covers(left, right))
+        }
+        (
+            PatternKindDraft::Constructor {
+                target: left_target,
+                payload: left_payload,
+            },
+            PatternKindDraft::Constructor {
+                target: right_target,
+                payload: right_payload,
+            },
+        ) => {
+            left_target == right_target
+                && left_payload.len() == right_payload.len()
+                && left_payload
+                    .iter()
+                    .zip(right_payload)
+                    .all(|(left, right)| pattern_covers(left, right))
+        }
+        _ => false,
+    }
 }
 
 fn constant_bool(expression: &HirExpr) -> Option<bool> {
@@ -1115,17 +2459,80 @@ struct ExprDraft {
 enum ExprKindDraft {
     Unit,
     Bool(bool),
-    Int(i64),
+    Int(i128, Type),
+    Float(f64, Type),
     Local(LocalId, Ty),
     Group(Box<ExprDraft>),
+    Tuple(Vec<ExprDraft>),
+    Struct {
+        declaration: NominalTypeId,
+        fields: Vec<FieldDraft>,
+        ty: Ty,
+    },
+    Field {
+        base: Box<ExprDraft>,
+        index: u32,
+        ty: Ty,
+    },
+    TupleField {
+        base: Box<ExprDraft>,
+        index: u32,
+        ty: Ty,
+    },
+    Constructor {
+        target: Constructor,
+        arguments: Vec<ExprDraft>,
+        ty: Ty,
+    },
     Call {
         target: CallTarget,
         arguments: Vec<ExprDraft>,
         return_type: Ty,
     },
+    Try {
+        operand: Box<ExprDraft>,
+        ty: Ty,
+    },
+    Match {
+        scrutinee: Box<ExprDraft>,
+        arms: Vec<ArmDraft>,
+        ty: Ty,
+    },
     Unary(UnaryOp, Box<ExprDraft>),
     Binary(BinaryOp, Box<ExprDraft>, Box<ExprDraft>),
     Invalid,
+}
+
+struct FieldDraft {
+    name: String,
+    index: u32,
+    value: ExprDraft,
+    span: Span,
+}
+
+struct ArmDraft {
+    pattern: PatternDraft,
+    value: ExprDraft,
+    span: Span,
+}
+
+#[derive(Clone)]
+struct PatternDraft {
+    kind: PatternKindDraft,
+    span: Span,
+}
+
+#[derive(Clone)]
+enum PatternKindDraft {
+    Wildcard,
+    Binding(LocalId),
+    Bool(bool),
+    Int(i128),
+    Tuple(Vec<PatternDraft>),
+    Constructor {
+        target: Constructor,
+        payload: Vec<PatternDraft>,
+    },
 }
 
 enum StmtDraft {
@@ -1211,6 +2618,8 @@ struct ModuleDraft {
 
 struct ProgramDraft {
     modules: Vec<ModuleDraft>,
+    types: TypeTable,
+    type_declarations: Vec<HirTypeDecl>,
 }
 
 impl ProgramDraft {
@@ -1228,7 +2637,11 @@ impl ProgramDraft {
                 functions,
             });
         }
-        Ok(CheckedProgram { modules })
+        Ok(CheckedProgram {
+            modules,
+            types: self.types,
+            type_declarations: self.type_declarations,
+        })
     }
 }
 
@@ -1300,9 +2713,44 @@ impl ExprDraft {
         let kind = match self.kind {
             ExprKindDraft::Unit => CheckedExprKind::Unit,
             ExprKindDraft::Bool(value) => CheckedExprKind::Bool(value),
-            ExprKindDraft::Int(value) => CheckedExprKind::Int(value),
+            ExprKindDraft::Int(value, _) => CheckedExprKind::Int(value),
+            ExprKindDraft::Float(value, _) => CheckedExprKind::Float(value),
             ExprKindDraft::Local(local, _) => CheckedExprKind::Local(local),
             ExprKindDraft::Group(inner) => CheckedExprKind::Group(Box::new(inner.into_public()?)),
+            ExprKindDraft::Tuple(elements) => CheckedExprKind::Tuple(
+                elements
+                    .into_iter()
+                    .map(ExprDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            ),
+            ExprKindDraft::Struct {
+                declaration,
+                fields,
+                ..
+            } => CheckedExprKind::Struct {
+                declaration,
+                fields: fields
+                    .into_iter()
+                    .map(FieldDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            },
+            ExprKindDraft::Field { base, index, .. } => CheckedExprKind::Field {
+                base: Box::new(base.into_public()?),
+                index,
+            },
+            ExprKindDraft::TupleField { base, index, .. } => CheckedExprKind::TupleField {
+                base: Box::new(base.into_public()?),
+                index,
+            },
+            ExprKindDraft::Constructor {
+                target, arguments, ..
+            } => CheckedExprKind::Constructor {
+                target,
+                arguments: arguments
+                    .into_iter()
+                    .map(ExprDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            },
             ExprKindDraft::Call {
                 target, arguments, ..
             } => CheckedExprKind::Call {
@@ -1310,6 +2758,18 @@ impl ExprDraft {
                 arguments: arguments
                     .into_iter()
                     .map(ExprDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            },
+            ExprKindDraft::Try { operand, .. } => {
+                CheckedExprKind::Try(Box::new(operand.into_public()?))
+            }
+            ExprKindDraft::Match {
+                scrutinee, arms, ..
+            } => CheckedExprKind::Match {
+                scrutinee: Box::new(scrutinee.into_public()?),
+                arms: arms
+                    .into_iter()
+                    .map(ArmDraft::into_public)
                     .collect::<Result<_, _>>()?,
             },
             ExprKindDraft::Unary(operator, operand) => {
@@ -1325,6 +2785,55 @@ impl ExprDraft {
         Ok(CheckedExpr {
             kind,
             ty,
+            span: self.span,
+        })
+    }
+}
+
+impl FieldDraft {
+    fn into_public(self) -> Result<CheckedFieldInit, Span> {
+        Ok(CheckedFieldInit {
+            name: self.name,
+            index: self.index,
+            value: self.value.into_public()?,
+            span: self.span,
+        })
+    }
+}
+
+impl ArmDraft {
+    fn into_public(self) -> Result<CheckedMatchArm, Span> {
+        Ok(CheckedMatchArm {
+            pattern: self.pattern.into_public()?,
+            value: self.value.into_public()?,
+            span: self.span,
+        })
+    }
+}
+
+impl PatternDraft {
+    fn into_public(self) -> Result<CheckedPattern, Span> {
+        let kind = match self.kind {
+            PatternKindDraft::Wildcard => CheckedPatternKind::Wildcard,
+            PatternKindDraft::Binding(local) => CheckedPatternKind::Binding(local),
+            PatternKindDraft::Bool(value) => CheckedPatternKind::Bool(value),
+            PatternKindDraft::Int(value) => CheckedPatternKind::Int(value),
+            PatternKindDraft::Tuple(elements) => CheckedPatternKind::Tuple(
+                elements
+                    .into_iter()
+                    .map(PatternDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            ),
+            PatternKindDraft::Constructor { target, payload } => CheckedPatternKind::Constructor {
+                target,
+                payload: payload
+                    .into_iter()
+                    .map(PatternDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            },
+        };
+        Ok(CheckedPattern {
+            kind,
             span: self.span,
         })
     }

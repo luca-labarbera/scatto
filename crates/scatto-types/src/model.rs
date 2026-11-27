@@ -1,7 +1,7 @@
 use scatto_diagnostics::Diagnostic;
 use scatto_hir::{
-    BinaryOp, CallTarget, Effect, FunctionId, LocalId, LocalKind, ModuleId, ModulePath, Span, Type,
-    UnaryOp, Visibility,
+    BinaryOp, CallTarget, Constructor, Effect, FunctionId, HirTypeDecl, LocalId, LocalKind,
+    ModuleId, ModulePath, NominalTypeId, Span, Type, TypeTable, UnaryOp, Visibility,
 };
 
 #[derive(Debug, Clone)]
@@ -18,6 +18,10 @@ pub struct CheckResult {
 pub struct CheckedProgram {
     /// Checked modules in deterministic source-path order.
     pub modules: Vec<CheckedModule>,
+    /// Interned types used by every checked signature and expression.
+    pub types: TypeTable,
+    /// Nominal declarations in deterministic module order.
+    pub type_declarations: Vec<HirTypeDecl>,
 }
 
 impl CheckedProgram {
@@ -112,15 +116,72 @@ pub struct CheckedExpr {
 pub enum CheckedExprKind {
     Unit,
     Bool(bool),
-    Int(i64),
+    Int(i128),
+    Float(f64),
     Local(LocalId),
     Group(Box<CheckedExpr>),
+    Tuple(Vec<CheckedExpr>),
+    Struct {
+        declaration: NominalTypeId,
+        fields: Vec<CheckedFieldInit>,
+    },
+    Field {
+        base: Box<CheckedExpr>,
+        index: u32,
+    },
+    TupleField {
+        base: Box<CheckedExpr>,
+        index: u32,
+    },
+    Constructor {
+        target: Constructor,
+        arguments: Vec<CheckedExpr>,
+    },
     Call {
         target: CallTarget,
         arguments: Vec<CheckedExpr>,
     },
+    Try(Box<CheckedExpr>),
+    Match {
+        scrutinee: Box<CheckedExpr>,
+        arms: Vec<CheckedMatchArm>,
+    },
     Unary(UnaryOp, Box<CheckedExpr>),
     Binary(BinaryOp, Box<CheckedExpr>, Box<CheckedExpr>),
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckedFieldInit {
+    pub name: String,
+    pub index: u32,
+    pub value: CheckedExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckedMatchArm {
+    pub pattern: CheckedPattern,
+    pub value: CheckedExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckedPattern {
+    pub kind: CheckedPatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum CheckedPatternKind {
+    Wildcard,
+    Binding(LocalId),
+    Bool(bool),
+    Int(i128),
+    Tuple(Vec<CheckedPattern>),
+    Constructor {
+        target: Constructor,
+        payload: Vec<CheckedPattern>,
+    },
 }
 
 #[derive(Debug, Clone)]

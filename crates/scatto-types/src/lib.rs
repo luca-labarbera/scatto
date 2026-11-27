@@ -4,11 +4,13 @@ use scatto_diagnostics::DiagnosticReport;
 use scatto_hir::Analysis;
 
 mod checker;
+mod layout;
 mod model;
 
 pub use model::{
-    CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedLocal,
-    CheckedModule, CheckedParameter, CheckedProgram, CheckedSignature, CheckedStmt, ElseBranch,
+    CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFieldInit, CheckedFunction,
+    CheckedLocal, CheckedMatchArm, CheckedModule, CheckedParameter, CheckedPattern,
+    CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt, ElseBranch,
 };
 
 /// Checks a name-resolved M1 analysis and builds a fully typed scalar AST.

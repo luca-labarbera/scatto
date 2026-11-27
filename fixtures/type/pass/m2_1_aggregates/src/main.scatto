@@ -1,0 +1,30 @@
+struct Point {
+    x: I32,
+    y: I16,
+}
+
+enum Choice {
+    Value(I32),
+    Empty,
+}
+
+fn pick(input: Option<Point>, choice: Choice) -> Result<I32, U8> {
+    let point = match input {
+        Some(value) => value,
+        None => Point { x: 1, y: 2 },
+    }
+    let amount = match choice {
+        Choice.Value(value) => value,
+        Choice.Empty => 0,
+    }
+    let pair = (point.x, amount)
+    return Ok(pair.0 + pair.1)
+}
+
+fn propagate(value: Result<U16, U8>) -> Result<U16, U8> {
+    let item = value?
+    return Ok(item + 1)
+}
+
+fn main() -> Unit {
+}

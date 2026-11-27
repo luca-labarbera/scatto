@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use scatto_hir::{AnalysisOptions, ModuleSource, Type, analyze, analyze_with_options};
+use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
     Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
@@ -34,6 +34,9 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::LoadLocal { result, .. }
                 | Inst::Unary { result, .. }
                 | Inst::Binary { result, .. }
+                | Inst::Aggregate { result, .. }
+                | Inst::Extract { result, .. }
+                | Inst::ExtractVariant { result, .. }
                 | Inst::Call { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
@@ -59,6 +62,8 @@ fn single_function(
     terminator: Terminator,
 ) -> Program {
     Program {
+        types: TypeTable::default(),
+        type_declarations: Vec::new(),
         functions: vec![Function {
             id: FunctionId::new(0),
             source_path: "src/main.scatto".to_owned(),
@@ -86,7 +91,10 @@ fn int_program() -> Program {
         Vec::new(),
         vec![Inst::Const {
             result: ValueId::new(0),
-            value: Constant::Int(42),
+            value: Constant::Integer {
+                value: 42,
+                ty: Type::Int,
+            },
         }],
         Terminator::Return(Some(ValueId::new(0))),
     )
@@ -338,11 +346,17 @@ fn verifier_rejects_duplicate_values_and_uninitialized_loads() {
         vec![
             Inst::Const {
                 result: ValueId::new(0),
-                value: Constant::Int(1),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
             },
             Inst::Const {
                 result: ValueId::new(0),
-                value: Constant::Int(2),
+                value: Constant::Integer {
+                    value: 2,
+                    ty: Type::Int,
+                },
             },
         ],
         Terminator::Return(Some(ValueId::new(0))),
@@ -383,6 +397,8 @@ fn verifier_rejects_duplicate_values_and_uninitialized_loads() {
 #[test]
 fn verifier_rejects_values_crossing_block_edges() {
     let program = Program {
+        types: TypeTable::default(),
+        type_declarations: Vec::new(),
         functions: vec![Function {
             id: FunctionId::new(0),
             source_path: "src/main.scatto".to_owned(),
@@ -452,7 +468,10 @@ fn verifier_rejects_wrong_types_returns_branches_and_targets() {
         Vec::new(),
         vec![Inst::Const {
             result: ValueId::new(0),
-            value: Constant::Int(1),
+            value: Constant::Integer {
+                value: 1,
+                ty: Type::Int,
+            },
         }],
         Terminator::Branch {
             condition: ValueId::new(0),
@@ -545,6 +564,8 @@ fn verifier_rejects_wrong_call_arity() {
         }],
     };
     let program = Program {
+        types: TypeTable::default(),
+        type_declarations: Vec::new(),
         functions: vec![callee, caller],
     };
 

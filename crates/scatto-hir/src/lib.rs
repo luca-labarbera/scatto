@@ -5,13 +5,16 @@ mod lower;
 mod model;
 mod path;
 mod resolver;
+mod types;
 
 pub use analysis::{analyze, analyze_with_options};
 pub use model::{
-    Analysis, AnalysisOptions, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Effect,
-    ElseBranch, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction,
-    HirImport, HirModule, HirStmt, LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource,
-    ModuleTarget, Parameter, Type, UnaryOp, ValueRef, Visibility,
+    Analysis, AnalysisOptions, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Constructor,
+    Effect, ElseBranch, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirField,
+    HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule, HirPattern, HirPatternKind,
+    HirStmt, HirTypeDecl, HirVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource,
+    ModuleTarget, Parameter, TypeDeclKind, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
+pub use types::{NominalTypeId, Type, TypeKind, TypeTable};

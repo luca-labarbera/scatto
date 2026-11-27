@@ -9,7 +9,7 @@ use std::process::Command;
 use scatto_cranelift::{NativeExport, emit_program_object};
 use scatto_hir::{ModuleSource, analyze};
 use scatto_link::SystemLinker;
-use scatto_mir::{Program, Type, lower, verify};
+use scatto_mir::{Program, Type, TypeKind, lower, verify};
 use scatto_types::check;
 
 struct NativeCase {
@@ -64,9 +64,9 @@ fn lower_source(source: &str) -> Program {
     program
 }
 
-fn harness_source(return_type: Type) -> &'static str {
-    match return_type {
-        Type::Unit => {
+fn harness_source(program: &Program, return_type: Type) -> &'static str {
+    match program.types.kind(return_type) {
+        TypeKind::Unit => {
             "\
 #include <stdint.h>
 extern void scatto_case(void);
@@ -76,7 +76,7 @@ int main(void) {
 }
 "
         }
-        Type::Bool => {
+        TypeKind::Bool => {
             "\
 #include <stdint.h>
 extern int8_t scatto_case(void);
@@ -85,7 +85,10 @@ int main(void) {
 }
 "
         }
-        Type::Int => {
+        TypeKind::Integer {
+            bits: 64,
+            signed: true,
+        } => {
             "\
 #include <stdint.h>
 extern int64_t scatto_case(void);
@@ -98,6 +101,7 @@ int main(void) {
 }
 "
         }
+        _ => panic!("native harness supports only Unit, Bool and I64 results"),
     }
 }
 
@@ -331,6 +335,279 @@ fn main() -> Int {
             exit_code: 70,
             stderr: "scatto trap: integer overflow\n",
         },
+        NativeCase {
+            name: "m2-struct-copy-and-return",
+            source: "\
+struct Pair {
+    left: Int,
+    right: Int,
+}
+fn make(value: Int) -> Pair {
+    return Pair { left: value, right: value + 1 }
+}
+fn main() -> Int {
+    let pair = make(20)
+    let copy = pair
+    return copy.left + copy.right - 1
+}
+",
+            exit_code: 40,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-enum-and-option-match",
+            source: "\
+enum Choice {
+    Value(Int),
+    Empty,
+}
+fn choose(input: Option<Int>) -> Int {
+    return match input {
+        Some(value) => value,
+        None => 0,
+    }
+}
+fn score(choice: Choice) -> Int {
+    return match choice {
+        Choice.Value(value) => value,
+        Choice.Empty => -1,
+    }
+}
+fn main() -> Int {
+    return choose(Some(40)) + score(Choice.Value(2))
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-result-propagation",
+            source: "\
+enum Failure {
+    Bad,
+}
+fn twice(value: Result<Int, Failure>) -> Result<Int, Failure> {
+    let number = value?
+    return Ok(number * 2)
+}
+fn main() -> Int {
+    return match twice(Ok(21)) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-result-propagation-error-edge",
+            source: "\
+enum Failure {
+    Code(U8),
+}
+fn twice(value: Result<I32, Failure>) -> Result<I32, Failure> {
+    let number = value?
+    return Ok(number * 2)
+}
+fn score(value: Result<I32, Failure>) -> Int {
+    return match value {
+        Ok(_) => 0,
+        Err(Failure.Code(code)) => match code {
+            7 => 42,
+            _ => 0,
+        },
+    }
+}
+fn main() -> Int {
+    return score(twice(Err(Failure.Code(7))))
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-fixed-width-boundaries",
+            source: "\
+fn main() -> Int {
+    let a: I8 = -128
+    let b: I16 = -32768
+    let c: I32 = -2147483648
+    let d: I64 = -9223372036854775808
+    let e: U8 = 255
+    let f: U16 = 65535
+    let g: U32 = 4294967295
+    let h: U64 = 18446744073709551615
+    if a < 0 && b < 0 && c < 0 && d < 0 && e > 0 && f > 0 && g > 0 && h > 0 {
+        return 42
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-fixed-width-cross-function-abi",
+            source: "\
+fn negate_i8(value: I8) -> I8 {
+    return -value
+}
+fn bump_i16(value: I16) -> I16 {
+    return value + 1
+}
+fn bump_u8(value: U8) -> U8 {
+    return value + 1
+}
+fn bump_u16(value: U16) -> U16 {
+    return value + 1
+}
+fn bump_u32(value: U32) -> U32 {
+    return value + 1
+}
+fn bump_u64(value: U64) -> U64 {
+    return value + 1
+}
+fn half_f32(value: F32) -> F32 {
+    return value * 0.5
+}
+fn double_f64(value: F64) -> F64 {
+    return value * 2.0
+}
+fn main() -> Int {
+    if negate_i8(-21) == 21 && bump_i16(41) == 42 && bump_u8(41) == 42 && bump_u16(41) == 42 && bump_u32(41) == 42 && bump_u64(41) == 42 && half_f32(84.0) == 42.0 && double_f64(21.0) == 42.0 {
+        return 42
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-unsigned-byte-overflow",
+            source: "\
+fn main() -> Int {
+    let value: U8 = 255
+    let next = value + 1
+    if next == 0 {
+        return 1
+    } else {
+        return 2
+    }
+}
+",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+        },
+        NativeCase {
+            name: "m2-signed-byte-underflow",
+            source: "\
+fn main() -> Int {
+    let value: I8 = -128
+    let next = value - 1
+    if next == 0 {
+        return 1
+    } else {
+        return 2
+    }
+}
+",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+        },
+        NativeCase {
+            name: "m2-fixed-width-division-traps",
+            source: "\
+fn main() -> Int {
+    let value: I32 = -2147483648
+    let result = value / -1
+    if result == 0 {
+        return 1
+    } else {
+        return 2
+    }
+}
+",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+        },
+        NativeCase {
+            name: "m2-float-ieee",
+            source: "\
+fn half(value: F32) -> F32 {
+    return value * 0.5
+}
+fn main() -> Bool {
+    let nan = 0.0 / 0.0
+    return half(84.0) == 42.0 && nan != nan
+}
+",
+            exit_code: 1,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-structural-equality",
+            source: "\
+struct Pair {
+    left: Int,
+    right: Bool,
+}
+enum Choice {
+    Value(Int),
+    Empty,
+}
+fn same(left: Choice, right: Choice) -> Bool {
+    return left == right
+}
+fn main() -> Bool {
+    let a = Pair { left: 42, right: true }
+    let b = Pair { left: 42, right: true }
+    return a == b && same(Choice.Value(7), Choice.Value(7))
+}
+",
+            exit_code: 1,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-multi-field-enum-payload",
+            source: "\
+enum Mixed {
+    Data(U8, U64, U16),
+    Empty,
+}
+fn first(value: Mixed) -> U8 {
+    return match value {
+        Mixed.Data(field, _, _) => field,
+        Mixed.Empty => 0,
+    }
+}
+fn second(value: Mixed) -> U64 {
+    return match value {
+        Mixed.Data(_, field, _) => field,
+        Mixed.Empty => 0,
+    }
+}
+fn third(value: Mixed) -> U16 {
+    return match value {
+        Mixed.Data(_, _, field) => field,
+        Mixed.Empty => 0,
+    }
+}
+fn main() -> Int {
+    let value = Mixed.Data(0, 40, 2)
+    if first(value) == 0 && second(value) == 40 && third(value) == 2 {
+        return 42
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
     ];
 
     for (index, case) in cases.iter().enumerate() {
@@ -349,7 +626,11 @@ fn main() -> Int {
 
         let harness = case_directory.join("harness.c");
         let harness_object = case_directory.join("harness.o");
-        fs::write(&harness, harness_source(main.signature.return_type)).expect("write C harness");
+        fs::write(
+            &harness,
+            harness_source(&program, main.signature.return_type),
+        )
+        .expect("write C harness");
         let compilation = Command::new(&linker)
             .arg("-std=c11")
             .arg("-Wall")

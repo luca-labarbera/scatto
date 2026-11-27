@@ -185,7 +185,7 @@ fn min_int_literal_is_accepted() {
 
     assert!(matches!(
         value.kind,
-        scatto_types::CheckedExprKind::Int(i64::MIN)
+        scatto_types::CheckedExprKind::Int(-9223372036854775808i128)
     ));
 }
 

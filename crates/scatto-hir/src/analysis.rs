@@ -4,13 +4,15 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity
 use scatto_syntax::parse;
 
 use crate::ModulePath;
+use crate::NominalTypeId;
 use crate::lower::{self, ModuleBuild};
 use crate::model::AnalysisOptions;
 use crate::model::{
-    Analysis, FunctionId, HirBlock, HirFunction, HirImport, HirModule, ModuleSource, ModuleTarget,
-    Visibility,
+    Analysis, FunctionId, HirBlock, HirField, HirFunction, HirImport, HirModule, HirTypeDecl,
+    HirVariant, ModuleSource, ModuleTarget, Visibility,
 };
 use crate::resolver;
+use crate::types::TypeTable;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModuleLookup {
@@ -18,6 +20,7 @@ pub(crate) struct ModuleLookup {
     pub(crate) source_path: String,
     pub(crate) imports: Vec<HirImport>,
     pub(crate) function_map: BTreeMap<String, FunctionInfo>,
+    pub(crate) type_map: BTreeMap<String, TypeInfo>,
 }
 
 impl ModuleLookup {
@@ -34,6 +37,14 @@ pub(crate) struct FunctionInfo {
     pub(crate) name_span: Span,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct TypeInfo {
+    pub(crate) id: NominalTypeId,
+    pub(crate) visibility: Visibility,
+    pub(crate) name_span: Span,
+    pub(crate) variants: BTreeMap<String, u32>,
+}
+
 pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
     analyze_with_options(sources, AnalysisOptions::default())
 }
@@ -43,6 +54,7 @@ pub fn analyze_with_options(
     options: AnalysisOptions,
 ) -> Analysis {
     let mut diagnostics = Vec::new();
+    let mut types = TypeTable::default();
     let mut inputs: Vec<ModuleSource> = sources.into_iter().collect();
     inputs.sort_by(|left, right| left.path().cmp(right.path()));
 
@@ -114,6 +126,7 @@ pub fn analyze_with_options(
                 syntax,
                 parse_ok,
                 imports: Vec::new(),
+                types: Vec::new(),
                 functions: Vec::new(),
             },
         )
@@ -125,13 +138,14 @@ pub fn analyze_with_options(
 
     for module in &mut modules {
         if module.parse_ok {
-            lower::lower_module(module, &module_map, options, &mut diagnostics);
+            lower::lower_module(module, &module_map, options, &mut types, &mut diagnostics);
         }
     }
 
     let lookups: Vec<ModuleLookup> = modules.iter().map(build_lookup).collect();
     report_import_cycles(&lookups, &mut diagnostics);
-    resolver::resolve_bodies(&mut modules, &lookups, &mut diagnostics);
+    lower::resolve_module_types(&mut modules, &lookups, &mut types, &mut diagnostics);
+    resolver::resolve_bodies(&mut modules, &lookups, &mut types, &mut diagnostics);
     sort_diagnostics(&mut diagnostics);
 
     let modules = modules
@@ -142,6 +156,39 @@ pub fn analyze_with_options(
             path: module.path,
             syntax: module.syntax,
             imports: module.imports,
+            types: module
+                .types
+                .into_iter()
+                .map(|declaration| HirTypeDecl {
+                    id: declaration.id,
+                    name: declaration.name,
+                    visibility: declaration.visibility,
+                    kind: declaration.kind,
+                    fields: declaration
+                        .fields
+                        .into_iter()
+                        .map(|field| HirField {
+                            name: field.name,
+                            visibility: field.visibility,
+                            ty: field.ty.unwrap_or(crate::Type::Error),
+                            span: field.span,
+                            name_span: field.name_span,
+                        })
+                        .collect(),
+                    variants: declaration
+                        .variants
+                        .into_iter()
+                        .map(|variant| HirVariant {
+                            name: variant.name,
+                            payload: variant.payload,
+                            span: variant.span,
+                            name_span: variant.name_span,
+                        })
+                        .collect(),
+                    span: declaration.span,
+                    name_span: declaration.name_span,
+                })
+                .collect(),
             functions: module
                 .functions
                 .into_iter()
@@ -168,6 +215,7 @@ pub fn analyze_with_options(
 
     Analysis {
         modules,
+        types,
         diagnostics,
     }
 }
@@ -183,11 +231,30 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
         };
         function_map.insert(function.name.clone(), info.clone());
     }
+    let mut type_map = BTreeMap::new();
+    for declaration in &module.types {
+        let variants = declaration
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(index, variant)| (variant.name.clone(), index as u32))
+            .collect();
+        type_map.insert(
+            declaration.name.clone(),
+            TypeInfo {
+                id: declaration.id,
+                visibility: declaration.visibility,
+                name_span: declaration.name_span.clone(),
+                variants,
+            },
+        );
+    }
     ModuleLookup {
         path: module.path.clone(),
         source_path: module.source_path.clone(),
         imports: module.imports.clone(),
         function_map,
+        type_map,
     }
 }
 

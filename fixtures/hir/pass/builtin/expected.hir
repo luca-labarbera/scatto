@@ -6,4 +6,4 @@ module src/main.scatto => main
     call function main.next
     call builtin std.io.print_int
     call builtin std.io.print_int
-  fn private next() -> Int effects []
+  fn private next() -> I64 effects []

@@ -122,15 +122,18 @@ impl Parser<'_, '_> {
             } else if self.starts_function() {
                 self.seen_non_import = true;
                 self.parse_function();
+            } else if self.starts_struct() {
+                self.seen_non_import = true;
+                self.parse_struct();
+            } else if self.starts_enum() {
+                self.seen_non_import = true;
+                self.parse_enum();
             } else if self.unsupported_declaration_marker().is_some() {
                 self.seen_non_import = true;
                 self.parse_unsupported_declaration();
             } else {
                 self.seen_non_import = true;
-                self.error_current(
-                    DiagnosticCode::E0002,
-                    "expected an import or function declaration",
-                );
+                self.error_current(DiagnosticCode::E0002, "expected an import or declaration");
                 self.consume_error_token();
             }
 
@@ -200,6 +203,150 @@ impl Parser<'_, '_> {
             self.parse_block();
         } else {
             self.error_current(DiagnosticCode::E0002, "expected function body");
+        }
+        self.finish();
+    }
+
+    fn parse_struct(&mut self) {
+        self.start(SyntaxKind::STRUCT_DECL);
+        if self.at(SyntaxKind::PUB) {
+            self.bump();
+        }
+        self.expect(SyntaxKind::STRUCT, "expected `struct`");
+        self.parse_name();
+
+        if self.at(SyntaxKind::LT) {
+            let range = self.consume_angle_list();
+            self.error(
+                DiagnosticCode::E0003,
+                "generic struct declarations are not available until M2.2",
+                range,
+            );
+        }
+
+        if !self.expect(SyntaxKind::L_BRACE, "expected `{` after struct name") {
+            self.finish();
+            return;
+        }
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        if self.at(SyntaxKind::R_BRACE) {
+            self.bump();
+            self.delimiter_depth -= 1;
+            self.finish();
+            return;
+        }
+
+        loop {
+            self.parse_field_decl();
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::R_BRACE) {
+                    break;
+                }
+                continue;
+            }
+            self.error_current(DiagnosticCode::E0002, "expected `,` between struct fields");
+            break;
+        }
+
+        self.expect(SyntaxKind::R_BRACE, "expected `}` after struct fields");
+        self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn parse_field_decl(&mut self) {
+        self.start(SyntaxKind::FIELD_DECL);
+        if self.at(SyntaxKind::PUB) {
+            self.bump();
+        }
+        self.parse_name();
+        self.expect(SyntaxKind::COLON, "expected `:` after field name");
+        self.parse_type();
+        self.finish();
+    }
+
+    fn parse_enum(&mut self) {
+        self.start(SyntaxKind::ENUM_DECL);
+        if self.at(SyntaxKind::PUB) {
+            self.bump();
+        }
+        self.expect(SyntaxKind::ENUM, "expected `enum`");
+        self.parse_name();
+
+        if self.at(SyntaxKind::LT) {
+            let range = self.consume_angle_list();
+            self.error(
+                DiagnosticCode::E0003,
+                "generic enum declarations are not available until M2.2",
+                range,
+            );
+        }
+
+        if !self.expect(SyntaxKind::L_BRACE, "expected `{` after enum name") {
+            self.finish();
+            return;
+        }
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        if self.at(SyntaxKind::R_BRACE) {
+            self.bump();
+            self.delimiter_depth -= 1;
+            self.finish();
+            return;
+        }
+
+        loop {
+            self.parse_variant_decl();
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::R_BRACE) {
+                    break;
+                }
+                continue;
+            }
+            self.error_current(DiagnosticCode::E0002, "expected `,` between enum variants");
+            break;
+        }
+
+        self.expect(SyntaxKind::R_BRACE, "expected `}` after enum variants");
+        self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn parse_variant_decl(&mut self) {
+        self.start(SyntaxKind::VARIANT_DECL);
+        self.parse_name();
+        if self.at(SyntaxKind::L_PAREN) {
+            self.bump();
+            self.delimiter_depth += 1;
+            self.bump_trivia();
+            if self.at(SyntaxKind::R_PAREN) {
+                self.error_current(
+                    DiagnosticCode::E0002,
+                    "enum variant payloads require at least one type",
+                );
+            }
+            while !self.at(SyntaxKind::R_PAREN) && !self.at_eof() {
+                self.parse_type();
+                if self.at(SyntaxKind::COMMA) {
+                    self.bump();
+                    self.bump_trivia();
+                    if self.at(SyntaxKind::R_PAREN) {
+                        self.error_current(
+                            DiagnosticCode::E0002,
+                            "trailing commas are not allowed in variant payloads",
+                        );
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect(SyntaxKind::R_PAREN, "expected `)` after variant payload");
+            self.delimiter_depth -= 1;
         }
         self.finish();
     }
@@ -295,12 +442,26 @@ impl Parser<'_, '_> {
     fn parse_type(&mut self) {
         self.start(SyntaxKind::TYPE_REF);
         if self.at(SyntaxKind::L_PAREN) {
-            let range = self.consume_balanced_group();
-            self.error(
-                DiagnosticCode::E0003,
-                "tuple types are not available in M1",
-                range,
-            );
+            self.bump();
+            self.delimiter_depth += 1;
+            self.bump_trivia();
+            self.parse_type();
+            if !self.at(SyntaxKind::COMMA) {
+                self.error_current(
+                    DiagnosticCode::E0002,
+                    "tuple types require at least two elements",
+                );
+            }
+            while self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::R_PAREN) {
+                    break;
+                }
+                self.parse_type();
+            }
+            self.expect(SyntaxKind::R_PAREN, "expected `)` after tuple type");
+            self.delimiter_depth -= 1;
             self.finish();
             return;
         }
@@ -334,23 +495,47 @@ impl Parser<'_, '_> {
         }
 
         if self.at(SyntaxKind::LT) {
-            let range = self.consume_angle_list();
-            self.error(
-                DiagnosticCode::E0003,
-                "generic types are not available in M1",
-                range,
-            );
+            let range = self.parse_type_arg_list();
+            if path != "Option" && path != "Result" {
+                self.error(
+                    DiagnosticCode::E0003,
+                    "user generic types are not available until M2.2",
+                    range,
+                );
+            }
         }
         if self.at(SyntaxKind::QUESTION) {
-            let range = self.current_range();
             self.bump();
-            self.error(
-                DiagnosticCode::E0003,
-                "optional types are not available in M1",
-                range,
-            );
         }
         self.finish();
+    }
+
+    fn parse_type_arg_list(&mut self) -> ByteRange {
+        self.start(SyntaxKind::TYPE_ARG_LIST);
+        let start = self.index;
+        self.expect(SyntaxKind::LT, "expected `<`");
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        loop {
+            self.parse_type();
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::GT) {
+                    self.error_current(
+                        DiagnosticCode::E0002,
+                        "trailing commas are not allowed in type arguments",
+                    );
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect(SyntaxKind::GT, "expected `>` after type arguments");
+        self.delimiter_depth -= 1;
+        self.finish();
+        self.significant_range_since(start)
     }
 
     fn parse_block(&mut self) {
@@ -638,7 +823,6 @@ impl Parser<'_, '_> {
 
     fn parse_postfix_expression(&mut self, allow_record_literal: bool) {
         let checkpoint = self.builder.checkpoint();
-        let construct_start = self.current_significant_index();
         let mut callee_is_path = self.at(SyntaxKind::IDENT);
         self.parse_primary_expression();
 
@@ -670,36 +854,30 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::QUESTION => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
-                    let range = self.current_range();
+                        .start_node_at(checkpoint, to_raw(SyntaxKind::TRY_EXPR));
                     self.bump();
-                    self.error(
-                        DiagnosticCode::E0003,
-                        "postfix `?` is not available in M1",
-                        range,
-                    );
                     self.finish();
+                    callee_is_path = false;
                 }
                 SyntaxKind::DOT => {
-                    self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
-                    let start = self.index;
                     self.bump();
                     if self.at(SyntaxKind::IDENT) {
+                        self.builder
+                            .start_node_at(checkpoint, to_raw(SyntaxKind::FIELD_EXPR));
                         self.parse_name();
+                        self.finish();
+                    } else if self.at(SyntaxKind::INT_LITERAL) {
+                        self.builder
+                            .start_node_at(checkpoint, to_raw(SyntaxKind::TUPLE_FIELD));
+                        self.bump();
+                        self.finish();
                     } else {
                         self.error_current(
                             DiagnosticCode::E0002,
-                            "expected a field name after `.`",
+                            "expected a field name or tuple index after `.`",
                         );
                     }
-                    let range = self.significant_range_since(start);
-                    self.error(
-                        DiagnosticCode::E0003,
-                        "field access is not available in M1",
-                        range,
-                    );
-                    self.finish();
+                    callee_is_path = false;
                 }
                 SyntaxKind::L_BRACKET => {
                     self.builder
@@ -729,17 +907,10 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::L_BRACE if allow_record_literal => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
-                    self.consume_balanced_group();
-                    let range = construct_start
-                        .map(|start| self.significant_range_since(start))
-                        .unwrap_or_else(|| self.current_range());
-                    self.error(
-                        DiagnosticCode::E0003,
-                        "record expressions are not available in M1",
-                        range,
-                    );
+                        .start_node_at(checkpoint, to_raw(SyntaxKind::RECORD_EXPR));
+                    self.parse_record_fields();
                     self.finish();
+                    callee_is_path = false;
                 }
                 _ => break,
             }
@@ -748,18 +919,21 @@ impl Parser<'_, '_> {
 
     fn parse_primary_expression(&mut self) {
         match self.current_kind() {
-            SyntaxKind::INT_LITERAL | SyntaxKind::TRUE | SyntaxKind::FALSE => {
+            SyntaxKind::INT_LITERAL
+            | SyntaxKind::FLOAT_LITERAL
+            | SyntaxKind::TRUE
+            | SyntaxKind::FALSE => {
                 self.start(SyntaxKind::LITERAL_EXPR);
                 self.bump();
                 self.finish();
             }
-            SyntaxKind::STRING_LITERAL | SyntaxKind::FLOAT_LITERAL => {
+            SyntaxKind::STRING_LITERAL => {
                 self.start(SyntaxKind::UNSUPPORTED);
                 let range = self.current_range();
                 self.bump();
                 self.error(
                     DiagnosticCode::E0003,
-                    "string and float values are not available in M1",
+                    "string values are not available until M3",
                     range,
                 );
                 self.finish();
@@ -770,7 +944,7 @@ impl Parser<'_, '_> {
                 self.finish();
             }
             SyntaxKind::L_PAREN => self.parse_parenthesized_expression(),
-            SyntaxKind::MATCH => self.parse_match_unsupported(),
+            SyntaxKind::MATCH => self.parse_match(),
             SyntaxKind::QUESTION_QUESTION => self.parse_hole_unsupported(),
             SyntaxKind::L_BRACKET => {
                 self.start(SyntaxKind::UNSUPPORTED);
@@ -818,13 +992,24 @@ impl Parser<'_, '_> {
                 self.finish();
             }
             ParenthesizedShape::Tuple => {
-                self.start(SyntaxKind::UNSUPPORTED);
-                let range = self.consume_balanced_group();
-                self.error(
-                    DiagnosticCode::E0003,
-                    "tuple expressions are not available in M1",
-                    range,
-                );
+                self.start(SyntaxKind::TUPLE_EXPR);
+                self.bump();
+                self.delimiter_depth += 1;
+                self.bump_trivia();
+                loop {
+                    self.parse_expression();
+                    if self.at(SyntaxKind::COMMA) {
+                        self.bump();
+                        self.bump_trivia();
+                        if self.at(SyntaxKind::R_PAREN) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                self.expect(SyntaxKind::R_PAREN, "expected `)` after tuple");
+                self.delimiter_depth -= 1;
                 self.finish();
             }
             ParenthesizedShape::Group => {
@@ -875,32 +1060,206 @@ impl Parser<'_, '_> {
         self.finish();
     }
 
-    fn parse_match_unsupported(&mut self) {
-        let start = self.index;
-        self.start(SyntaxKind::UNSUPPORTED);
-        self.bump();
-        let mut found_body = false;
-        while !self.at_eof() {
-            if self.at(SyntaxKind::L_BRACE) {
-                self.consume_balanced_group();
-                found_body = true;
-                break;
-            }
-            if self.has_separator_before_next() || self.at(SyntaxKind::R_BRACE) {
-                break;
-            }
-            self.bump();
+    fn parse_record_fields(&mut self) {
+        if !self.expect(SyntaxKind::L_BRACE, "expected `{` in record expression") {
+            return;
         }
-        let range = self.significant_range_since(start);
-        self.error(
-            DiagnosticCode::E0003,
-            "match expressions are not available in M1",
-            range,
-        );
-        if !found_body {
-            self.error_current(DiagnosticCode::E0002, "expected match body");
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        if self.at(SyntaxKind::R_BRACE) {
+            self.bump();
+            self.delimiter_depth -= 1;
+            return;
+        }
+        loop {
+            self.start(SyntaxKind::RECORD_FIELD);
+            self.parse_name();
+            self.expect(SyntaxKind::COLON, "expected `:` after record field name");
+            self.parse_expression();
+            self.finish();
+
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::R_BRACE) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect(SyntaxKind::R_BRACE, "expected `}` after record fields");
+        self.delimiter_depth -= 1;
+    }
+
+    fn parse_match(&mut self) {
+        self.start(SyntaxKind::MATCH_EXPR);
+        self.bump();
+        self.parse_expression_without_record_literal();
+        self.bump_trivia();
+        if !self.expect(SyntaxKind::L_BRACE, "expected `{` after match scrutinee") {
+            self.finish();
+            return;
+        }
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        if self.at(SyntaxKind::R_BRACE) {
+            self.error_current(
+                DiagnosticCode::E0002,
+                "match expressions require at least one arm",
+            );
+            self.bump();
+            self.delimiter_depth -= 1;
+            self.finish();
+            return;
+        }
+
+        loop {
+            self.start(SyntaxKind::MATCH_ARM);
+            self.parse_pattern();
+            self.bump_trivia();
+            self.expect(SyntaxKind::FAT_ARROW, "expected `=>` after pattern");
+            self.parse_expression();
+            self.finish();
+
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::R_BRACE) {
+                    break;
+                }
+                continue;
+            }
+            if self.at(SyntaxKind::R_BRACE) {
+                break;
+            }
+            self.error_current(DiagnosticCode::E0002, "expected `,` between match arms");
+            break;
+        }
+
+        self.expect(SyntaxKind::R_BRACE, "expected `}` after match arms");
+        self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn parse_pattern(&mut self) {
+        if !self.enter_depth() {
+            self.consume_error_token();
+            return;
+        }
+        self.start(SyntaxKind::PATTERN);
+        match self.current_kind() {
+            SyntaxKind::UNDERSCORE => {
+                self.bump();
+            }
+            SyntaxKind::INT_LITERAL | SyntaxKind::TRUE | SyntaxKind::FALSE => {
+                self.bump();
+            }
+            SyntaxKind::MINUS => {
+                self.bump();
+                if !self.expect(
+                    SyntaxKind::INT_LITERAL,
+                    "expected an integer after `-` in pattern",
+                ) {
+                    self.finish();
+                    self.leave_depth();
+                    return;
+                }
+            }
+            SyntaxKind::IDENT => {
+                let checkpoint = self.builder.checkpoint();
+                let binding = self.pattern_path_is_binding();
+                self.parse_path();
+                if binding {
+                    self.builder
+                        .start_node_at(checkpoint, to_raw(SyntaxKind::PATTERN_BINDING));
+                    self.finish();
+                } else if self.at(SyntaxKind::L_PAREN) {
+                    self.start(SyntaxKind::PATTERN_PAYLOAD);
+                    self.bump();
+                    self.delimiter_depth += 1;
+                    self.bump_trivia();
+                    if self.at(SyntaxKind::R_PAREN) {
+                        self.error_current(
+                            DiagnosticCode::E0002,
+                            "variant patterns require a payload pattern",
+                        );
+                    }
+                    while !self.at(SyntaxKind::R_PAREN) && !self.at_eof() {
+                        self.parse_pattern();
+                        if self.at(SyntaxKind::COMMA) {
+                            self.bump();
+                            self.bump_trivia();
+                            if self.at(SyntaxKind::R_PAREN) {
+                                self.error_current(
+                                    DiagnosticCode::E0002,
+                                    "trailing commas are not allowed in variant patterns",
+                                );
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    self.expect(SyntaxKind::R_PAREN, "expected `)` after variant pattern");
+                    self.delimiter_depth -= 1;
+                    self.finish();
+                    self.builder
+                        .start_node_at(checkpoint, to_raw(SyntaxKind::PATTERN_VARIANT));
+                    self.finish();
+                }
+            }
+            SyntaxKind::L_PAREN => self.parse_tuple_pattern(),
+            _ => {
+                self.error_current(DiagnosticCode::E0002, "expected a pattern");
+                self.consume_error_token();
+            }
         }
         self.finish();
+        self.leave_depth();
+    }
+
+    fn parse_tuple_pattern(&mut self) {
+        self.start(SyntaxKind::PATTERN_TUPLE);
+        self.bump();
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        self.parse_pattern();
+        if !self.at(SyntaxKind::COMMA) {
+            self.error_current(
+                DiagnosticCode::E0002,
+                "tuple patterns require at least two elements",
+            );
+        }
+        while self.at(SyntaxKind::COMMA) {
+            self.bump();
+            self.bump_trivia();
+            if self.at(SyntaxKind::R_PAREN) {
+                break;
+            }
+            self.parse_pattern();
+        }
+        self.expect(SyntaxKind::R_PAREN, "expected `)` after tuple pattern");
+        self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn pattern_path_is_binding(&self) -> bool {
+        let Some(index) = self.current_significant_index() else {
+            return false;
+        };
+        let Some(token) = self.tokens.get(index) else {
+            return false;
+        };
+        let text = &self.text[token.range.start()..token.range.end()];
+        if !text.chars().next().is_some_and(char::is_lowercase) {
+            return false;
+        }
+        let next = self.tokens[index + 1..]
+            .iter()
+            .find(|token| !token.kind.is_trivia())
+            .map(|token| token.kind);
+        !matches!(next, Some(SyntaxKind::DOT | SyntaxKind::L_PAREN))
     }
 
     fn parse_hole_unsupported(&mut self) {
@@ -933,6 +1292,17 @@ impl Parser<'_, '_> {
                 break;
             }
             if self.delimiter_depth == 0 && self.has_newline_before_current() {
+                break;
+            }
+            let dot = match self.current_significant_index() {
+                Some(index) => index,
+                None => break,
+            };
+            let next = self.tokens[dot + 1..]
+                .iter()
+                .find(|token| !token.kind.is_trivia())
+                .map(|token| token.kind);
+            if next != Some(SyntaxKind::IDENT) {
                 break;
             }
             self.bump();
@@ -975,6 +1345,24 @@ impl Parser<'_, '_> {
         }
     }
 
+    fn starts_struct(&self) -> bool {
+        match self.current_kind() {
+            SyntaxKind::STRUCT => true,
+            SyntaxKind::PUB => {
+                self.next_significant_kind_after_current() == Some(SyntaxKind::STRUCT)
+            }
+            _ => false,
+        }
+    }
+
+    fn starts_enum(&self) -> bool {
+        match self.current_kind() {
+            SyntaxKind::ENUM => true,
+            SyntaxKind::PUB => self.next_significant_kind_after_current() == Some(SyntaxKind::ENUM),
+            _ => false,
+        }
+    }
+
     fn unsupported_declaration_marker(&self) -> Option<ByteRange> {
         let declaration = if self.at(SyntaxKind::PUB) {
             self.next_significant()?
@@ -984,9 +1372,7 @@ impl Parser<'_, '_> {
         let kind = self.tokens.get(declaration)?.kind;
         if matches!(
             kind,
-            SyntaxKind::STRUCT
-                | SyntaxKind::ENUM
-                | SyntaxKind::TYPE
+            SyntaxKind::TYPE
                 | SyntaxKind::CONST
                 | SyntaxKind::TRAIT
                 | SyntaxKind::IMPL
@@ -1483,24 +1869,7 @@ fn binding_power(kind: SyntaxKind) -> Option<(u8, Associativity)> {
 fn is_staged_type(path: &str) -> bool {
     matches!(
         path,
-        "I8" | "I16"
-            | "I32"
-            | "I64"
-            | "U8"
-            | "U16"
-            | "U32"
-            | "U64"
-            | "Float"
-            | "F32"
-            | "F64"
-            | "String"
-            | "Bytes"
-            | "Array"
-            | "Map"
-            | "Option"
-            | "Result"
-            | "Task"
-            | "ReadFile"
+        "String" | "Bytes" | "Array" | "Map" | "Task" | "ReadFile"
     )
 }
 

@@ -170,7 +170,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.1.0");
+    assert_eq!(object["abi"], "0.2.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -237,6 +237,55 @@ fn check_json_and_hello_build_run_work_end_to_end() {
     assert!(build.stderr.is_empty());
     let artifact = project.root.join("dist/program");
     assert!(artifact.is_file());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn aggregate_program_builds_runs_and_prints_through_the_cli() {
+    let project = TempProject::new("aggregates");
+    project.source(
+        "\
+import std.io
+
+struct Pair {
+    left: Int,
+    right: Int,
+}
+
+fn make(value: Int) -> Pair {
+    return Pair { left: value, right: value + 1 }
+}
+
+fn main() -> Unit effects [Console] {
+    let pair = make(20)
+    let copy = pair
+    io.print_int(copy.left + copy.right + 1)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(check.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stderr.is_empty());
 
     let run = project.command(&["run"]);
     assert_eq!(

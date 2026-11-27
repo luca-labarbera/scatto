@@ -1,0 +1,7 @@
+fn bad(value: Result<U16, U8>) -> Result<U16, U16> {
+    let item = value?
+    return Ok(item)
+}
+
+fn main() -> Unit {
+}

@@ -1,0 +1,19 @@
+module src/main.scatto => main
+  fn pick(input: Option<main.Point>, choice: main.Choice) -> Result<I32, U8> declared [] actual []
+    local input: Option<main.Point> parameter used
+    local choice: main.Choice parameter used
+    local value: main.Point let used
+    local point: main.Point let used
+    local value: I32 let used
+    local amount: I32 let used
+    local pair: (I32, I32) let used
+    let local point : main.Point = match Local(input):Option<main.Point> [constructor OptionSome(binding(2)) => Local(value):main.Point, constructor OptionNone() => struct 0 {x=Int(1):I32, y=Int(2):I16}:main.Point]:main.Point
+    let local amount : I32 = match Local(choice):main.Choice [constructor Nominal { declaration: NominalTypeId { module: ModuleId(0), index: 1 }, variant: 0 }(binding(4)) => Local(value):I32, constructor Nominal { declaration: NominalTypeId { module: ModuleId(0), index: 1 }, variant: 1 }() => Int(0):I32]:I32
+    let local pair : (I32, I32) = tuple(field Local(point):main.Point.0:I32:I32, Local(amount):I32):(I32, I32)
+    return constructor ResultOk((tuple_field Local(pair):(I32, I32).0:I32:I32 + tuple_field Local(pair):(I32, I32).1:I32:I32):I32):Result<I32, U8>
+  fn propagate(value: Result<U16, U8>) -> Result<U16, U8> declared [] actual []
+    local value: Result<U16, U8> parameter used
+    local item: U16 let used
+    let local item : U16 = try Local(value):Result<U16, U8>:U16
+    return constructor ResultOk((Local(item):U16 + Int(1):U16):U16):Result<U16, U8>
+  fn main() -> Unit declared [] actual []

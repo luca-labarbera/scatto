@@ -9,14 +9,15 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, ElseBranch, HirBlock, HirExpr, HirExprKind, HirStmt,
-    LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, Parameter, Type, UnaryOp, ValueRef,
-    Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, HirBlock, HirExpr, HirExprKind,
+    HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, LocalBinding, LocalId,
+    LocalKind, ModuleId, ModuleTarget, Parameter, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
     modules: &mut [ModuleBuild],
     lookups: &[ModuleLookup],
+    types: &mut crate::TypeTable,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for module in modules {
@@ -30,7 +31,7 @@ pub(crate) fn resolve_bodies(
             .collect();
 
         for (function_index, input) in inputs.into_iter().enumerate() {
-            let resolver = Resolver::new(&module_path, module_id, lookups, diagnostics);
+            let resolver = Resolver::new(&module_path, module_id, lookups, types, diagnostics);
             let resolution = resolver.resolve_function(&input);
             used_imports.extend(resolution.used_imports);
             module.functions[function_index].locals = resolution.locals;
@@ -62,6 +63,7 @@ struct Resolver<'a, 'd> {
     path: &'a str,
     current_module: ModuleId,
     lookups: &'a [ModuleLookup],
+    types: &'a mut crate::TypeTable,
     diagnostics: &'d mut Vec<Diagnostic>,
     scopes: Vec<BTreeMap<String, LocalId>>,
     locals: Vec<LocalBinding>,
@@ -80,12 +82,14 @@ impl<'a, 'd> Resolver<'a, 'd> {
         path: &'a str,
         current_module: ModuleId,
         lookups: &'a [ModuleLookup],
+        types: &'a mut crate::TypeTable,
         diagnostics: &'d mut Vec<Diagnostic>,
     ) -> Self {
         Self {
             path,
             current_module,
             lookups,
+            types,
             diagnostics,
             scopes: Vec::new(),
             locals: Vec::new(),
@@ -192,8 +196,16 @@ impl<'a, 'd> Resolver<'a, 'd> {
             direct_token(&name_node, SyntaxKind::IDENT)
                 .map(|token| (token.text().to_owned(), span_for_token(self.path, &token)))
         });
-        let annotation = direct_child(node, SyntaxKind::TYPE_REF)
-            .and_then(|type_ref| lower::resolve_type_ref(self.path, &type_ref, self.diagnostics));
+        let annotation = direct_child(node, SyntaxKind::TYPE_REF).and_then(|type_ref| {
+            lower::resolve_type_ref(
+                self.path,
+                self.current_module,
+                self.lookups,
+                self.types,
+                &type_ref,
+                self.diagnostics,
+            )
+        });
         let value_node = direct_expression_child(node)?;
         let value = self.resolve_expression(&value_node);
         let local = name
@@ -297,19 +309,61 @@ impl<'a, 'd> Resolver<'a, 'd> {
                     HirExprKind::Bool(false)
                 } else if let Some(token) = direct_token(node, SyntaxKind::INT_LITERAL) {
                     HirExprKind::Int(token.text().to_owned())
+                } else if let Some(token) = direct_token(node, SyntaxKind::FLOAT_LITERAL) {
+                    HirExprKind::Float(token.text().to_owned())
                 } else {
                     HirExprKind::Invalid
                 }
             }
-            SyntaxKind::PATH_EXPR => direct_child(node, SyntaxKind::PATH)
-                .and_then(|path| lower::path_parts(self.path, &path))
-                .and_then(|parts| self.resolve_value_path(&parts))
-                .map_or(HirExprKind::Invalid, HirExprKind::Path),
+            SyntaxKind::PATH_EXPR => self.resolve_path_expression(node),
             SyntaxKind::PAREN_EXPR => direct_expression_child(node)
                 .map_or(HirExprKind::Invalid, |inner| {
                     HirExprKind::Group(Box::new(self.resolve_expression(&inner)))
                 }),
+            SyntaxKind::TUPLE_EXPR => HirExprKind::Tuple(
+                node.children()
+                    .filter(|child| is_expression_kind(child.kind()))
+                    .map(|element| self.resolve_expression(&element))
+                    .collect(),
+            ),
+            SyntaxKind::RECORD_EXPR => self.resolve_record(node),
+            SyntaxKind::FIELD_EXPR => {
+                let base = direct_expression_child(node)
+                    .map(|base| self.resolve_expression(&base))
+                    .unwrap_or(HirExpr {
+                        kind: HirExprKind::Invalid,
+                        span: span.clone(),
+                    });
+                let field = direct_child(node, SyntaxKind::NAME)
+                    .and_then(|name| direct_token(&name, SyntaxKind::IDENT))
+                    .map(|token| token.text().to_owned())
+                    .unwrap_or_default();
+                HirExprKind::Field {
+                    base: Box::new(base),
+                    field,
+                }
+            }
+            SyntaxKind::TUPLE_FIELD => {
+                let base = direct_expression_child(node)
+                    .map(|base| self.resolve_expression(&base))
+                    .unwrap_or(HirExpr {
+                        kind: HirExprKind::Invalid,
+                        span: span.clone(),
+                    });
+                let index = direct_token(node, SyntaxKind::INT_LITERAL)
+                    .and_then(|token| token.text().replace('_', "").parse::<u32>().ok())
+                    .unwrap_or(0);
+                HirExprKind::TupleField {
+                    base: Box::new(base),
+                    index,
+                }
+            }
             SyntaxKind::CALL_EXPR => self.resolve_call(node),
+            SyntaxKind::TRY_EXPR => direct_expression_child(node)
+                .map_or(HirExprKind::Invalid, |inner| {
+                    HirExprKind::Try(Box::new(self.resolve_expression(&inner)))
+                }),
+            SyntaxKind::MATCH_EXPR => self.resolve_match(node),
             SyntaxKind::UNARY_EXPR => {
                 let operator = direct_token(node, SyntaxKind::MINUS)
                     .map(|_| UnaryOp::Negate)
@@ -345,6 +399,268 @@ impl<'a, 'd> Resolver<'a, 'd> {
             Box::new(self.resolve_expression(&left)),
             Box::new(self.resolve_expression(&right)),
         )
+    }
+
+    fn resolve_path_expression(&mut self, node: &SyntaxNode) -> HirExprKind {
+        let Some(path) = direct_child(node, SyntaxKind::PATH) else {
+            return HirExprKind::Invalid;
+        };
+        let Some(parts) = lower::path_parts(self.path, &path) else {
+            return HirExprKind::Invalid;
+        };
+        if parts.segments.len() == 1 {
+            return self
+                .resolve_value_path(&parts)
+                .map_or(HirExprKind::Invalid, HirExprKind::Path);
+        }
+
+        let first = &parts.segments[0];
+        if let Some(local) = self.lookup_local(&first.text) {
+            let mut expression = HirExpr {
+                kind: HirExprKind::Path(ValueRef::Local(local)),
+                span: first.span.clone(),
+            };
+            for segment in &parts.segments[1..] {
+                expression = HirExpr {
+                    kind: HirExprKind::Field {
+                        base: Box::new(expression),
+                        field: segment.text.clone(),
+                    },
+                    span: Span::new(self.path, first.span.start_byte(), segment.span.end_byte())
+                        .expect("validated path span"),
+                };
+            }
+            return expression.kind;
+        }
+
+        if let Some(constructor) = self.resolve_constructor_parts(&parts) {
+            return HirExprKind::Path(ValueRef::Constructor(constructor));
+        }
+
+        if self.current_lookup().import(&first.text).is_some() {
+            self.used_imports.insert(first.text.clone());
+            if parts.segments.len() == 2
+                && let Some(import) = self.current_lookup().import(&first.text)
+                && let Some(target) = import.target
+                && let Some(value) = self.resolve_member_value(target, &parts)
+            {
+                return HirExprKind::Path(value);
+            }
+            self.nested_member(&parts);
+            return HirExprKind::Invalid;
+        }
+
+        self.unresolved(&parts.text(), parts.span.clone());
+        HirExprKind::Invalid
+    }
+
+    fn resolve_record(&mut self, node: &SyntaxNode) -> HirExprKind {
+        let Some(path_expr) = direct_child(node, SyntaxKind::PATH_EXPR) else {
+            return HirExprKind::Invalid;
+        };
+        let Some(path) = direct_child(&path_expr, SyntaxKind::PATH) else {
+            return HirExprKind::Invalid;
+        };
+        let Some(parts) = lower::path_parts(self.path, &path) else {
+            return HirExprKind::Invalid;
+        };
+        let declaration = self.lookup_type_path(&parts);
+        let mut names = BTreeSet::new();
+        let mut fields = Vec::new();
+        for field_node in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::RECORD_FIELD)
+        {
+            let Some(name_node) = direct_child(&field_node, SyntaxKind::NAME) else {
+                continue;
+            };
+            let Some(name_token) = direct_token(&name_node, SyntaxKind::IDENT) else {
+                continue;
+            };
+            let name = name_token.text().to_owned();
+            if !names.insert(name.clone()) {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1002,
+                    format!("duplicate record field `{name}`"),
+                    Some(span_for_token(self.path, &name_token)),
+                ));
+            }
+            let Some(value) = direct_expression_child(&field_node) else {
+                continue;
+            };
+            fields.push(HirFieldInit {
+                name,
+                value: self.resolve_expression(&value),
+                span: span_for_node(self.path, &field_node),
+            });
+        }
+        HirExprKind::Struct {
+            declaration,
+            fields,
+        }
+    }
+
+    fn resolve_match(&mut self, node: &SyntaxNode) -> HirExprKind {
+        let Some(scrutinee) = direct_expression_child(node) else {
+            return HirExprKind::Invalid;
+        };
+        let scrutinee = self.resolve_expression(&scrutinee);
+        let mut arms = Vec::new();
+        for arm_node in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::MATCH_ARM)
+        {
+            self.push_scope();
+            let pattern_node = arm_node
+                .children()
+                .find(|child| child.kind() == SyntaxKind::PATTERN);
+            let pattern = pattern_node
+                .as_ref()
+                .map(|pattern| self.resolve_pattern(pattern, 0))
+                .unwrap_or(HirPattern {
+                    kind: HirPatternKind::Wildcard,
+                    span: span_for_node(self.path, &arm_node),
+                });
+            let value = direct_expression_child(&arm_node)
+                .map(|value| self.resolve_expression(&value))
+                .unwrap_or(HirExpr {
+                    kind: HirExprKind::Invalid,
+                    span: span_for_node(self.path, &arm_node),
+                });
+            self.pop_scope();
+            arms.push(HirMatchArm {
+                pattern,
+                value,
+                span: span_for_node(self.path, &arm_node),
+            });
+        }
+        HirExprKind::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+        }
+    }
+
+    fn resolve_pattern(&mut self, node: &SyntaxNode, depth: usize) -> HirPattern {
+        let span = span_for_node(self.path, node);
+        if depth >= 128 {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                "pattern nesting limit reached",
+                Some(span.clone()),
+            ));
+            return HirPattern {
+                kind: HirPatternKind::Wildcard,
+                span,
+            };
+        }
+        if direct_token(node, SyntaxKind::UNDERSCORE).is_some() {
+            return HirPattern {
+                kind: HirPatternKind::Wildcard,
+                span,
+            };
+        }
+        if direct_token(node, SyntaxKind::TRUE).is_some() {
+            return HirPattern {
+                kind: HirPatternKind::Bool(true),
+                span,
+            };
+        }
+        if direct_token(node, SyntaxKind::FALSE).is_some() {
+            return HirPattern {
+                kind: HirPatternKind::Bool(false),
+                span,
+            };
+        }
+        if let Some(token) = direct_token(node, SyntaxKind::INT_LITERAL) {
+            let prefix = if direct_token(node, SyntaxKind::MINUS).is_some() {
+                "-"
+            } else {
+                ""
+            };
+            return HirPattern {
+                kind: HirPatternKind::Int(format!("{prefix}{}", token.text())),
+                span,
+            };
+        }
+        if let Some(tuple) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::PATTERN_TUPLE)
+        {
+            let elements = tuple
+                .children()
+                .filter(|child| child.kind() == SyntaxKind::PATTERN)
+                .map(|child| self.resolve_pattern(&child, depth + 1))
+                .collect();
+            return HirPattern {
+                kind: HirPatternKind::Tuple(elements),
+                span,
+            };
+        }
+
+        let variant_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::PATTERN_VARIANT);
+        let binding_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::PATTERN_BINDING);
+        let path_node = node
+            .descendants()
+            .find(|child| child.kind() == SyntaxKind::PATH);
+        if binding_node.is_some()
+            && let Some(path_node) = path_node.as_ref()
+            && let Some(parts) = lower::path_parts(self.path, path_node)
+            && parts.segments.len() == 1
+        {
+            let name = parts.segments[0].text.clone();
+            let name_span = parts.segments[0].span.clone();
+            let local = self.declare_local(&name, false, None, &name_span);
+            return HirPattern {
+                kind: HirPatternKind::Binding {
+                    local,
+                    name: Some(name),
+                },
+                span,
+            };
+        }
+        if let Some(path_node) = path_node.as_ref()
+            && let Some(parts) = lower::path_parts(self.path, path_node)
+        {
+            let target = self.resolve_constructor_parts(&parts);
+            let payload = variant_node
+                .and_then(|variant| {
+                    variant
+                        .children()
+                        .find(|child| child.kind() == SyntaxKind::PATTERN_PAYLOAD)
+                })
+                .map(|payload| {
+                    payload
+                        .children()
+                        .filter(|child| child.kind() == SyntaxKind::PATTERN)
+                        .map(|child| self.resolve_pattern(&child, depth + 1))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if target.is_none() {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2018,
+                    format!("invalid constructor pattern `{}`", parts.text()),
+                    Some(parts.span),
+                ));
+            }
+            return HirPattern {
+                kind: HirPatternKind::Constructor { target, payload },
+                span,
+            };
+        }
+        self.diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E2018,
+            "invalid pattern",
+            Some(span.clone()),
+        ));
+        HirPattern {
+            kind: HirPatternKind::Wildcard,
+            span,
+        }
     }
 
     fn resolve_call(&mut self, node: &SyntaxNode) -> HirExprKind {
@@ -394,9 +710,96 @@ impl<'a, 'd> Resolver<'a, 'd> {
         None
     }
 
+    fn lookup_type_path(&mut self, parts: &PathParts) -> Option<crate::NominalTypeId> {
+        let current = self.current_lookup();
+        if parts.segments.len() == 1
+            && let Some(info) = current.type_map.get(&parts.segments[0].text)
+        {
+            return Some(info.id);
+        }
+        if parts.segments.len() == 2 {
+            let alias = &parts.segments[0].text;
+            let member = &parts.segments[1].text;
+            if let Some(import) = current.import(alias)
+                && let Some(ModuleTarget::Source(module_id)) = import.target
+            {
+                let info = self.lookups[module_id.as_u32() as usize]
+                    .type_map
+                    .get(member)
+                    .cloned();
+                if let Some(info) = info {
+                    self.used_imports.insert(alias.clone());
+                    self.check_type_visibility(module_id, &info, parts.span.clone());
+                    return Some(info.id);
+                }
+            }
+        }
+        self.diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E1001,
+            format!("unresolved type `{}`", parts.text()),
+            Some(parts.span.clone()),
+        ));
+        None
+    }
+
+    fn resolve_constructor_parts(&mut self, parts: &PathParts) -> Option<Constructor> {
+        if parts.segments.len() == 1 {
+            return match parts.segments[0].text.as_str() {
+                "Some" => Some(Constructor::OptionSome),
+                "None" => Some(Constructor::OptionNone),
+                "Ok" => Some(Constructor::ResultOk),
+                "Err" => Some(Constructor::ResultErr),
+                _ => None,
+            };
+        }
+
+        let current = self.current_lookup();
+        if parts.segments.len() == 2 {
+            let first = &parts.segments[0].text;
+            if let Some(info) = current.type_map.get(first).cloned()
+                && let Some(variant) = info.variants.get(&parts.segments[1].text)
+            {
+                return Some(Constructor::Nominal {
+                    declaration: info.id,
+                    variant: *variant,
+                });
+            }
+        }
+
+        if parts.segments.len() == 3 {
+            let alias = &parts.segments[0].text;
+            if let Some(import) = current.import(alias)
+                && let Some(ModuleTarget::Source(module_id)) = import.target
+            {
+                let target = &self.lookups[module_id.as_u32() as usize];
+                if let Some(info) = target.type_map.get(&parts.segments[1].text).cloned()
+                    && let Some(variant) = info.variants.get(&parts.segments[2].text)
+                {
+                    self.used_imports.insert(alias.clone());
+                    self.check_type_visibility(module_id, &info, parts.span.clone());
+                    return Some(Constructor::Nominal {
+                        declaration: info.id,
+                        variant: *variant,
+                    });
+                }
+            }
+        }
+        None
+    }
+
     fn resolve_callee(&mut self, parts: &PathParts) -> Option<CallTarget> {
         if parts.segments.len() == 1 {
             let segment = &parts.segments[0];
+            let constructor = match segment.text.as_str() {
+                "Some" => Some(Constructor::OptionSome),
+                "None" => Some(Constructor::OptionNone),
+                "Ok" => Some(Constructor::ResultOk),
+                "Err" => Some(Constructor::ResultErr),
+                _ => None,
+            };
+            if let Some(constructor) = constructor {
+                return Some(CallTarget::Constructor(constructor));
+            }
             if self.lookup_local(&segment.text).is_some() {
                 self.diagnostics.push(Diagnostic::error(
                     DiagnosticCode::E0003,
@@ -419,6 +822,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
             self.field_access(parts);
             return None;
         }
+        if let Some(constructor) = self.resolve_constructor_parts(parts) {
+            return Some(CallTarget::Constructor(constructor));
+        }
         if let Some(target) = self
             .current_lookup()
             .import(&first.text)
@@ -437,6 +843,16 @@ impl<'a, 'd> Resolver<'a, 'd> {
     }
 
     fn resolve_single_value(&mut self, name: &str, span: Span) -> Option<ValueRef> {
+        let constructor = match name {
+            "Some" => Some(Constructor::OptionSome),
+            "None" => Some(Constructor::OptionNone),
+            "Ok" => Some(Constructor::ResultOk),
+            "Err" => Some(Constructor::ResultErr),
+            _ => None,
+        };
+        if let Some(constructor) = constructor {
+            return Some(ValueRef::Constructor(constructor));
+        }
         if let Some(local) = self.lookup_local(name) {
             return Some(ValueRef::Local(local));
         }
@@ -535,6 +951,29 @@ impl<'a, 'd> Resolver<'a, 'd> {
         }
     }
 
+    fn check_type_visibility(
+        &mut self,
+        module_id: ModuleId,
+        info: &crate::analysis::TypeInfo,
+        reference: Span,
+    ) {
+        if module_id != self.current_module && info.visibility == Visibility::Private {
+            self.diagnostics.push(Diagnostic {
+                code: DiagnosticCode::E1003,
+                severity: Severity::Error,
+                message: "referenced type is private in its module".to_owned(),
+                primary: Some(reference),
+                expected: None,
+                actual: None,
+                related: vec![RelatedDiagnostic {
+                    span: info.name_span.clone(),
+                    message: "private declaration is here".to_owned(),
+                }],
+                fixes: Vec::new(),
+            });
+        }
+    }
+
     fn declare_local(
         &mut self,
         name: &str,
@@ -617,7 +1056,13 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::LITERAL_EXPR
             | SyntaxKind::PATH_EXPR
             | SyntaxKind::PAREN_EXPR
+            | SyntaxKind::TUPLE_EXPR
+            | SyntaxKind::RECORD_EXPR
+            | SyntaxKind::FIELD_EXPR
+            | SyntaxKind::TUPLE_FIELD
             | SyntaxKind::CALL_EXPR
+            | SyntaxKind::TRY_EXPR
+            | SyntaxKind::MATCH_EXPR
             | SyntaxKind::UNARY_EXPR
             | SyntaxKind::BINARY_EXPR
     )

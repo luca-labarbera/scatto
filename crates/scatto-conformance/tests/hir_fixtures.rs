@@ -54,8 +54,8 @@ fn analyze_case(case: &Path) -> Analysis {
     analyze(sources)
 }
 
-fn type_name(ty: Option<Type>) -> &'static str {
-    ty.map_or("?", Type::name)
+fn type_name(analysis: &Analysis, ty: Option<Type>) -> String {
+    ty.map_or_else(|| "?".to_owned(), |ty| analysis.types.name(ty))
 }
 
 fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
@@ -69,6 +69,26 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
             }
         }
         HirExprKind::Group(expression) => collect_expr_calls(expression, calls),
+        HirExprKind::Tuple(elements) => {
+            for element in elements {
+                collect_expr_calls(element, calls);
+            }
+        }
+        HirExprKind::Struct { fields, .. } => {
+            for field in fields {
+                collect_expr_calls(&field.value, calls);
+            }
+        }
+        HirExprKind::Field { base, .. } | HirExprKind::TupleField { base, .. } => {
+            collect_expr_calls(base, calls);
+        }
+        HirExprKind::Try(operand) => collect_expr_calls(operand, calls),
+        HirExprKind::Match { scrutinee, arms } => {
+            collect_expr_calls(scrutinee, calls);
+            for arm in arms {
+                collect_expr_calls(&arm.value, calls);
+            }
+        }
         HirExprKind::Unary(_, operand) => collect_expr_calls(operand, calls),
         HirExprKind::Binary(_, left, right) => {
             collect_expr_calls(left, calls);
@@ -77,6 +97,7 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         HirExprKind::Unit
         | HirExprKind::Bool(_)
         | HirExprKind::Int(_)
+        | HirExprKind::Float(_)
         | HirExprKind::Path(_)
         | HirExprKind::Invalid => {}
     }
@@ -138,6 +159,7 @@ fn call_name(analysis: &Analysis, target: CallTarget) -> String {
         CallTarget::Builtin(function) => {
             format!("builtin {}.{}", function.module().name(), function.name())
         }
+        CallTarget::Constructor(constructor) => format!("constructor {constructor:?}"),
     }
 }
 
@@ -150,7 +172,7 @@ fn dump_function(analysis: &Analysis, output: &mut String, function: &HirFunctio
         .signature
         .parameters
         .iter()
-        .map(|parameter| format!("{}: {}", parameter.name, type_name(parameter.ty)))
+        .map(|parameter| format!("{}: {}", parameter.name, type_name(analysis, parameter.ty)))
         .collect::<Vec<_>>()
         .join(", ");
     let effects = function
@@ -166,7 +188,7 @@ fn dump_function(analysis: &Analysis, output: &mut String, function: &HirFunctio
         output,
         "  fn {visibility} {}({parameters}) -> {} effects [{effects}]",
         function.name,
-        type_name(function.signature.return_type)
+        type_name(analysis, function.signature.return_type)
     )
     .unwrap();
     for local in &function.locals {
@@ -179,7 +201,7 @@ fn dump_function(analysis: &Analysis, output: &mut String, function: &HirFunctio
             output,
             "    local {}: {}{mutable} {kind}",
             local.name,
-            type_name(local.ty)
+            type_name(analysis, local.ty)
         )
         .unwrap();
     }

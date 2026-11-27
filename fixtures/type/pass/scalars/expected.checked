@@ -1,12 +1,12 @@
 module src/main.scatto => main
-  fn choose(flag: Bool) -> Int declared [] actual []
+  fn choose(flag: Bool) -> I64 declared [] actual []
     local flag: Bool parameter used
-    local left: Int let used
-    local right: Int let used
-    let local left : Int = Int(20):Int
-    let local right : Int = Int(22):Int
+    local left: I64 let used
+    local right: I64 let used
+    let local left : I64 = Int(20):I64
+    let local right : I64 = Int(22):I64
     if (Local(flag):Bool && (!Bool(false):Bool):Bool):Bool
       then
-        return (Local(left):Int + Local(right):Int):Int
+        return (Local(left):I64 + Local(right):I64):I64
       else
-        return (Local(left):Int * Local(right):Int):Int
+        return (Local(left):I64 * Local(right):I64):I64

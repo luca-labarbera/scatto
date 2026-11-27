@@ -2,6 +2,7 @@ use scatto_diagnostics::{Diagnostic, DiagnosticReport, Span};
 use scatto_syntax::SyntaxNode;
 
 use crate::ModulePath;
+use crate::types::{NominalTypeId, Type, TypeTable};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnalysisOptions {
@@ -84,20 +85,15 @@ pub enum Visibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Type {
-    Unit,
-    Bool,
-    Int,
-}
-
-impl Type {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Unit => "Unit",
-            Self::Bool => "Bool",
-            Self::Int => "Int",
-        }
-    }
+pub enum Constructor {
+    Nominal {
+        declaration: NominalTypeId,
+        variant: u32,
+    },
+    OptionSome,
+    OptionNone,
+    ResultOk,
+    ResultErr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -191,12 +187,14 @@ pub enum ValueRef {
     Local(LocalId),
     Function(FunctionId),
     Builtin(BuiltinFunction),
+    Constructor(Constructor),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CallTarget {
     Function(FunctionId),
     Builtin(BuiltinFunction),
+    Constructor(Constructor),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -264,15 +262,70 @@ pub enum HirExprKind {
     Unit,
     Bool(bool),
     Int(String),
+    Float(String),
     Path(ValueRef),
     Group(Box<HirExpr>),
+    Tuple(Vec<HirExpr>),
+    Struct {
+        declaration: Option<NominalTypeId>,
+        fields: Vec<HirFieldInit>,
+    },
+    Field {
+        base: Box<HirExpr>,
+        field: String,
+    },
+    TupleField {
+        base: Box<HirExpr>,
+        index: u32,
+    },
     Call {
         target: Option<CallTarget>,
         arguments: Vec<HirExpr>,
     },
+    Try(Box<HirExpr>),
+    Match {
+        scrutinee: Box<HirExpr>,
+        arms: Vec<HirMatchArm>,
+    },
     Unary(UnaryOp, Box<HirExpr>),
     Binary(BinaryOp, Box<HirExpr>, Box<HirExpr>),
     Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirFieldInit {
+    pub name: String,
+    pub value: HirExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirMatchArm {
+    pub pattern: HirPattern,
+    pub value: HirExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirPattern {
+    pub kind: HirPatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HirPatternKind {
+    Wildcard,
+    Binding {
+        local: Option<LocalId>,
+        name: Option<String>,
+    },
+    Bool(bool),
+    Int(String),
+    Tuple(Vec<HirPattern>),
+    Constructor {
+        target: Option<Constructor>,
+        payload: Vec<HirPattern>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -355,6 +408,59 @@ pub struct HirFunction {
     pub name_span: Span,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TypeDeclKind {
+    Struct,
+    Enum,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirTypeDecl {
+    pub id: NominalTypeId,
+    pub name: String,
+    pub visibility: Visibility,
+    pub kind: TypeDeclKind,
+    pub fields: Vec<HirField>,
+    pub variants: Vec<HirVariant>,
+    pub span: Span,
+    pub name_span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirField {
+    pub name: String,
+    pub visibility: Visibility,
+    pub ty: Type,
+    pub span: Span,
+    pub name_span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HirVariant {
+    pub name: String,
+    pub payload: Vec<Type>,
+    pub span: Span,
+    pub name_span: Span,
+}
+
+impl HirTypeDecl {
+    pub fn field(&self, name: &str) -> Option<(u32, &HirField)> {
+        self.fields
+            .iter()
+            .enumerate()
+            .find(|(_, field)| field.name == name)
+            .map(|(index, field)| (index as u32, field))
+    }
+
+    pub fn variant(&self, name: &str) -> Option<(u32, &HirVariant)> {
+        self.variants
+            .iter()
+            .enumerate()
+            .find(|(_, variant)| variant.name == name)
+            .map(|(index, variant)| (index as u32, variant))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HirModule {
     pub id: ModuleId,
@@ -362,6 +468,7 @@ pub struct HirModule {
     pub path: ModulePath,
     pub syntax: SyntaxNode,
     pub imports: Vec<HirImport>,
+    pub types: Vec<HirTypeDecl>,
     pub functions: Vec<HirFunction>,
 }
 
@@ -373,11 +480,22 @@ impl HirModule {
     pub fn import(&self, alias: &str) -> Option<&HirImport> {
         self.imports.iter().find(|import| import.alias == alias)
     }
+
+    pub fn type_decl(&self, name: &str) -> Option<&HirTypeDecl> {
+        self.types
+            .iter()
+            .find(|declaration| declaration.name == name)
+    }
+
+    pub fn type_decl_by_id(&self, id: NominalTypeId) -> Option<&HirTypeDecl> {
+        self.types.get(id.index() as usize)
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Analysis {
     pub modules: Vec<HirModule>,
+    pub types: TypeTable,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -402,6 +520,14 @@ impl Analysis {
 
     pub fn function(&self, id: FunctionId) -> Option<&HirFunction> {
         self.module(id.module())?.functions.get(id.index() as usize)
+    }
+
+    pub fn type_decl(&self, id: NominalTypeId) -> Option<&HirTypeDecl> {
+        self.module(id.module())?.type_decl_by_id(id)
+    }
+
+    pub fn type_name(&self, ty: Type) -> String {
+        self.types.name(ty)
     }
 
     pub fn diagnostic_report(

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use scatto_hir::{Analysis, BinaryOp, CallTarget, ModuleSource, Type, UnaryOp, analyze};
 use scatto_types::{
-    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedProgram, CheckedStmt,
-    ElseBranch, check,
+    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedPatternKind,
+    CheckedProgram, CheckedStmt, ElseBranch, check,
 };
 
 fn fixture_root() -> PathBuf {
@@ -55,8 +55,8 @@ fn analyze_case(case: &Path) -> Analysis {
     analyze(sources)
 }
 
-fn type_name(ty: Type) -> &'static str {
-    ty.name()
+fn type_name(program: &CheckedProgram, ty: Type) -> String {
+    program.types.name(ty)
 }
 
 fn call_name(program: &CheckedProgram, target: CallTarget) -> String {
@@ -69,6 +69,7 @@ fn call_name(program: &CheckedProgram, target: CallTarget) -> String {
         CallTarget::Builtin(function) => {
             format!("builtin {}.{}", function.module().name(), function.name())
         }
+        CallTarget::Constructor(constructor) => format!("constructor {constructor:?}"),
     }
 }
 
@@ -101,6 +102,31 @@ fn unary_name(operator: UnaryOp) -> &'static str {
     }
 }
 
+fn pattern_name(pattern: &CheckedPatternKind) -> String {
+    match pattern {
+        CheckedPatternKind::Wildcard => "_".to_owned(),
+        CheckedPatternKind::Binding(local) => format!("binding({})", local.as_u32()),
+        CheckedPatternKind::Bool(value) => format!("Bool({value})"),
+        CheckedPatternKind::Int(value) => format!("Int({value})"),
+        CheckedPatternKind::Tuple(elements) => format!(
+            "tuple({})",
+            elements
+                .iter()
+                .map(|element| pattern_name(&element.kind))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        CheckedPatternKind::Constructor { target, payload } => format!(
+            "constructor {target:?}({})",
+            payload
+                .iter()
+                .map(|element| pattern_name(&element.kind))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 fn dump_expr(
     program: &CheckedProgram,
     function: &CheckedFunction,
@@ -110,6 +136,7 @@ fn dump_expr(
         CheckedExprKind::Unit => "()".to_owned(),
         CheckedExprKind::Bool(value) => format!("Bool({value})"),
         CheckedExprKind::Int(value) => format!("Int({value})"),
+        CheckedExprKind::Float(value) => format!("Float({:016x})", value.to_bits()),
         CheckedExprKind::Local(local) => format!("Local({})", local_name(function, *local)),
         CheckedExprKind::Group(inner) => {
             format!("({})", dump_expr(program, function, inner))
@@ -122,6 +149,65 @@ fn dump_expr(
                 .join(", ");
             format!("call {}({arguments})", call_name(program, *target))
         }
+        CheckedExprKind::Tuple(elements) => format!(
+            "tuple({})",
+            elements
+                .iter()
+                .map(|element| dump_expr(program, function, element))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        CheckedExprKind::Struct {
+            declaration,
+            fields,
+        } => format!(
+            "struct {} {{{}}}",
+            declaration.index(),
+            fields
+                .iter()
+                .map(|field| format!(
+                    "{}={}",
+                    field.name,
+                    dump_expr(program, function, &field.value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        CheckedExprKind::Field { base, index } => format!(
+            "field {}.{}:{}",
+            dump_expr(program, function, base),
+            index,
+            type_name(program, expression.ty)
+        ),
+        CheckedExprKind::TupleField { base, index } => format!(
+            "tuple_field {}.{}:{}",
+            dump_expr(program, function, base),
+            index,
+            type_name(program, expression.ty)
+        ),
+        CheckedExprKind::Constructor { target, arguments } => format!(
+            "constructor {target:?}({})",
+            arguments
+                .iter()
+                .map(|argument| dump_expr(program, function, argument))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        CheckedExprKind::Try(operand) => {
+            format!("try {}", dump_expr(program, function, operand))
+        }
+        CheckedExprKind::Match { scrutinee, arms } => format!(
+            "match {} [{}]",
+            dump_expr(program, function, scrutinee),
+            arms.iter()
+                .map(|arm| format!(
+                    "{} => {}",
+                    pattern_name(&arm.pattern.kind),
+                    dump_expr(program, function, &arm.value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         CheckedExprKind::Unary(operator, operand) => format!(
             "({}{})",
             unary_name(*operator),
@@ -134,7 +220,7 @@ fn dump_expr(
             dump_expr(program, function, right)
         ),
     };
-    format!("{value}:{}", type_name(expression.ty))
+    format!("{value}:{}", type_name(program, expression.ty))
 }
 
 fn dump_block(
@@ -163,7 +249,7 @@ fn dump_block(
                     output,
                     "{prefix}let {binding}{} : {} = {}",
                     if *mutable { " mut" } else { "" },
-                    type_name(*ty),
+                    type_name(program, *ty),
                     dump_expr(program, function, value)
                 )
                 .unwrap();
@@ -261,7 +347,9 @@ fn dump_program(program: &CheckedProgram) -> String {
                 .signature
                 .parameters
                 .iter()
-                .map(|parameter| format!("{}: {}", parameter.name, type_name(parameter.ty)))
+                .map(|parameter| {
+                    format!("{}: {}", parameter.name, type_name(program, parameter.ty))
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             let declared = function
@@ -285,7 +373,7 @@ fn dump_program(program: &CheckedProgram) -> String {
                 output,
                 "  fn {}({parameters}) -> {} declared [{declared}] actual [{actual}]",
                 function.name,
-                type_name(function.signature.return_type)
+                type_name(program, function.signature.return_type)
             )
             .unwrap();
             for local in &function.locals {
@@ -293,7 +381,7 @@ fn dump_program(program: &CheckedProgram) -> String {
                     output,
                     "    local {}: {} {}{}{}",
                     local.name,
-                    type_name(local.ty),
+                    type_name(program, local.ty),
                     match local.kind {
                         scatto_hir::LocalKind::Parameter => "parameter",
                         scatto_hir::LocalKind::Let => "let",

@@ -140,6 +140,27 @@ pub extern "C" fn scatto_rt_int_neg(value: i64) -> i64 {
         .unwrap_or_else(|| trap(TRAP_INTEGER_OVERFLOW))
 }
 
+/// Copies one complete aggregate value between non-overlapping stack objects.
+///
+/// # Safety
+///
+/// `destination` must be writable for `length` bytes, `source` must be readable
+/// for the same length, and the two ranges must not overlap. Generated code
+/// upholds this with distinct frame slots and caller-provided result storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_copy_bytes(
+    destination: *mut u8,
+    source: *const u8,
+    length: usize,
+) {
+    if length == 0 {
+        return;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(source, destination, length);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +189,16 @@ mod tests {
     fn passing_test_assertions_return_normally() {
         scatto_rt_test_assert_eq_i64(42, 42);
         scatto_rt_test_assert_bool(1);
+    }
+
+    #[test]
+    fn aggregate_copy_preserves_all_bytes() {
+        let source = [0_u8, 1, 2, 3, 4, 5, 6, 7];
+        let mut destination = [0xff_u8; 8];
+        unsafe {
+            scatto_rt_copy_bytes(destination.as_mut_ptr(), source.as_ptr(), source.len());
+        }
+        assert_eq!(destination, source);
     }
 
     #[test]

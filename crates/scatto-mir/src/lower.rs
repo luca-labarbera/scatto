@@ -3,12 +3,12 @@ use std::error::Error;
 use std::fmt;
 
 use scatto_hir::{
-    BinaryOp as HirBinaryOp, BuiltinFunction, CallTarget, FunctionId as HirFunctionId, Span, Type,
-    UnaryOp as HirUnaryOp,
+    BinaryOp as HirBinaryOp, BuiltinFunction, CallTarget, Constructor, FunctionId as HirFunctionId,
+    Span, Type, UnaryOp as HirUnaryOp,
 };
 use scatto_types::{
-    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedProgram, CheckedStmt,
-    ElseBranch,
+    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedMatchArm, CheckedPattern,
+    CheckedPatternKind, CheckedProgram, CheckedStmt, ElseBranch,
 };
 
 use crate::model::{
@@ -49,17 +49,32 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
             next_function += 1;
         }
     }
+    let declarations = program
+        .type_declarations
+        .iter()
+        .map(|declaration| (declaration.id, declaration.clone()))
+        .collect::<BTreeMap<_, _>>();
 
     let mut functions = Vec::with_capacity(function_ids.len());
     for module in &program.modules {
         let module_path = module.path.to_string();
         for function in &module.functions {
-            let lowerer =
-                FunctionLowerer::new(function, &module.source_path, &module_path, &function_ids);
+            let lowerer = FunctionLowerer::new(
+                function,
+                &module.source_path,
+                &module_path,
+                &function_ids,
+                &program.types,
+                &declarations,
+            );
             functions.push(lowerer.lower()?);
         }
     }
-    Ok(Program { functions })
+    Ok(Program {
+        types: program.types.clone(),
+        type_declarations: program.type_declarations.clone(),
+        functions,
+    })
 }
 
 struct FunctionLowerer<'a> {
@@ -67,6 +82,8 @@ struct FunctionLowerer<'a> {
     source_path: &'a str,
     module_path: &'a str,
     function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
+    types: &'a scatto_hir::TypeTable,
+    declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     locals: Vec<Local>,
     params: Vec<LocalId>,
     blocks: Vec<BlockDraft>,
@@ -81,6 +98,18 @@ struct LoopTargets {
     continue_to: BlockId,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PatternSubject {
+    local: LocalId,
+    ty: Type,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PatternTargets {
+    success: BlockId,
+    failure: BlockId,
+}
+
 struct BlockDraft {
     id: BlockId,
     instructions: Vec<Inst>,
@@ -93,6 +122,8 @@ impl<'a> FunctionLowerer<'a> {
         source_path: &'a str,
         module_path: &'a str,
         function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
+        types: &'a scatto_hir::TypeTable,
+        declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     ) -> Self {
         let locals = checked
             .locals
@@ -118,6 +149,8 @@ impl<'a> FunctionLowerer<'a> {
             source_path,
             module_path,
             function_ids,
+            types,
+            declarations,
             locals,
             params,
             blocks: Vec::new(),
@@ -411,7 +444,10 @@ impl<'a> FunctionLowerer<'a> {
                 let result = self.new_value();
                 self.emit_value(Inst::Const {
                     result,
-                    value: Constant::Int(*value),
+                    value: Constant::Integer {
+                        value: *value,
+                        ty: expression.ty,
+                    },
                 })
             }
             CheckedExprKind::Local(local) => {
@@ -421,7 +457,70 @@ impl<'a> FunctionLowerer<'a> {
                     local: LocalId::new(local.as_u32()),
                 })
             }
+            CheckedExprKind::Float(value) => {
+                let result = self.new_value();
+                self.emit_value(Inst::Const {
+                    result,
+                    value: Constant::Float {
+                        bits: value.to_bits(),
+                        ty: expression.ty,
+                    },
+                })
+            }
             CheckedExprKind::Group(inner) => self.lower_expression(inner),
+            CheckedExprKind::Tuple(elements) => {
+                let fields = elements
+                    .iter()
+                    .map(|element| self.lower_expression(element))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = self.new_value();
+                self.emit_value(Inst::Aggregate {
+                    result,
+                    ty: expression.ty,
+                    variant: None,
+                    fields,
+                })
+            }
+            CheckedExprKind::Struct { fields, .. } => {
+                let fields = fields
+                    .iter()
+                    .map(|field| self.lower_expression(&field.value))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = self.new_value();
+                self.emit_value(Inst::Aggregate {
+                    result,
+                    ty: expression.ty,
+                    variant: None,
+                    fields,
+                })
+            }
+            CheckedExprKind::Field { base, index }
+            | CheckedExprKind::TupleField { base, index } => {
+                let base = self.lower_expression(base)?;
+                let result = self.new_value();
+                self.emit_value(Inst::Extract {
+                    result,
+                    base,
+                    index: *index,
+                })
+            }
+            CheckedExprKind::Constructor { target, arguments } => {
+                let fields = arguments
+                    .iter()
+                    .map(|argument| self.lower_expression(argument))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = self.new_value();
+                self.emit_value(Inst::Aggregate {
+                    result,
+                    ty: expression.ty,
+                    variant: Some(constructor_tag(*target)),
+                    fields,
+                })
+            }
+            CheckedExprKind::Try(operand) => self.lower_try(operand, expression.ty),
+            CheckedExprKind::Match { scrutinee, arms } => {
+                self.lower_match(scrutinee, arms, expression.ty)
+            }
             CheckedExprKind::Call { target, arguments } => {
                 let mut values = Vec::with_capacity(arguments.len());
                 let mut temporaries = Vec::with_capacity(arguments.len());
@@ -495,6 +594,10 @@ impl<'a> FunctionLowerer<'a> {
                             condition: *condition,
                         })
                     }
+                    CallTarget::Constructor(_) => Err(self.invalid(
+                        "constructor call was not lowered as a constructor expression",
+                        Some(expression.span.clone()),
+                    )),
                 }
             }
             CheckedExprKind::Unary(operator, operand) => {
@@ -540,6 +643,345 @@ impl<'a> FunctionLowerer<'a> {
                     })
                 }
             },
+        }
+    }
+
+    fn lower_try(
+        &mut self,
+        operand: &CheckedExpr,
+        result_type: Type,
+    ) -> Result<ValueId, LowerError> {
+        let operand_value = self.lower_expression(operand)?;
+        let operand_local = self.store_temporary(operand.ty, operand_value)?;
+        let error_block = self.new_block();
+        let success_block = self.new_block();
+        let join = self.new_block();
+        let current = self.current_or_error(&operand.span)?;
+        let tag_value = self.load_temporary(operand_local)?;
+        self.terminate_in(
+            current,
+            Terminator::SwitchTag {
+                value: tag_value,
+                cases: vec![(1, success_block)],
+                default: error_block,
+            },
+        )?;
+
+        self.switch_to(error_block);
+        let error_base = self.load_temporary(operand_local)?;
+        let error_value = self.new_value();
+        self.emit_value(Inst::ExtractVariant {
+            result: error_value,
+            base: error_base,
+            tag: 0,
+            index: 0,
+        })?;
+        let returned = self.new_value();
+        self.emit_value(Inst::Aggregate {
+            result: returned,
+            ty: self.checked.signature.return_type,
+            variant: Some(0),
+            fields: vec![error_value],
+        })?;
+        self.terminate_in(error_block, Terminator::Return(Some(returned)))?;
+
+        self.switch_to(success_block);
+        let success_base = self.load_temporary(operand_local)?;
+        let success_value = self.new_value();
+        self.emit_value(Inst::ExtractVariant {
+            result: success_value,
+            base: success_base,
+            tag: 1,
+            index: 0,
+        })?;
+        let temporary = self.store_temporary(result_type, success_value)?;
+        let Some(success_end) = self.current else {
+            return Err(self.invalid(
+                "try success path has no current block",
+                Some(operand.span.clone()),
+            ));
+        };
+        self.terminate_in(success_end, Terminator::Goto(join))?;
+
+        self.switch_to(join);
+        self.load_temporary(temporary)
+    }
+
+    fn lower_match(
+        &mut self,
+        scrutinee: &CheckedExpr,
+        arms: &[CheckedMatchArm],
+        result_type: Type,
+    ) -> Result<ValueId, LowerError> {
+        let scrutinee_value = self.lower_expression(scrutinee)?;
+        let scrutinee_local = self.store_temporary(scrutinee.ty, scrutinee_value)?;
+        let result_local = self.allocate_temporary(result_type);
+        let join = self.new_block();
+        let last_arm = arms.len().saturating_sub(1);
+        for (index, arm) in arms.iter().enumerate() {
+            let body = self.new_block();
+            let irrefutable_last = index == last_arm && pattern_is_irrefutable(&arm.pattern);
+            let failure = if irrefutable_last {
+                join
+            } else {
+                self.new_block()
+            };
+            self.lower_pattern(
+                &arm.pattern,
+                scrutinee_local,
+                scrutinee.ty,
+                body,
+                failure,
+                0,
+            )?;
+            self.switch_to(body);
+            let value = self.lower_expression(&arm.value)?;
+            self.emit(Inst::StoreLocal {
+                local: result_local,
+                value,
+            })?;
+            let Some(body_end) = self.current else {
+                return Err(self.invalid("match arm has no current block", Some(arm.span.clone())));
+            };
+            self.terminate_in(body_end, Terminator::Goto(join))?;
+            if !irrefutable_last {
+                self.switch_to(failure);
+            }
+        }
+        if arms
+            .last()
+            .is_some_and(|arm| !pattern_is_irrefutable(&arm.pattern))
+        {
+            self.terminate_in(
+                self.current_or_error(&scrutinee.span)?,
+                Terminator::Trap(TrapCode::InternalUnreachable),
+            )?;
+        }
+        self.switch_to(join);
+        self.load_temporary(result_local)
+    }
+
+    fn lower_pattern(
+        &mut self,
+        pattern: &CheckedPattern,
+        subject: LocalId,
+        subject_ty: Type,
+        success: BlockId,
+        failure: BlockId,
+        depth: usize,
+    ) -> Result<(), LowerError> {
+        if depth >= 128 {
+            return Err(self.invalid(
+                "pattern nesting limit reached during MIR lowering",
+                Some(pattern.span.clone()),
+            ));
+        }
+        let current = self.current_or_error(&pattern.span)?;
+        match &pattern.kind {
+            CheckedPatternKind::Wildcard => self.terminate_in(current, Terminator::Goto(success)),
+            CheckedPatternKind::Binding(local) => {
+                let value = self.load_temporary(subject)?;
+                self.emit(Inst::StoreLocal {
+                    local: LocalId::new(local.as_u32()),
+                    value,
+                })?;
+                self.terminate_in(current, Terminator::Goto(success))
+            }
+            CheckedPatternKind::Bool(value) => {
+                let left = self.load_temporary(subject)?;
+                let constant = self.new_value();
+                self.emit_value(Inst::Const {
+                    result: constant,
+                    value: Constant::Bool(*value),
+                })?;
+                let condition = self.new_value();
+                self.emit_value(Inst::Binary {
+                    result: condition,
+                    operator: BinaryOp::Equal,
+                    left,
+                    right: constant,
+                })?;
+                self.terminate_in(
+                    current,
+                    Terminator::Branch {
+                        condition,
+                        then_block: success,
+                        else_block: failure,
+                    },
+                )
+            }
+            CheckedPatternKind::Int(value) => {
+                let left = self.load_temporary(subject)?;
+                let constant = self.new_value();
+                self.emit_value(Inst::Const {
+                    result: constant,
+                    value: Constant::Integer {
+                        value: *value,
+                        ty: subject_ty,
+                    },
+                })?;
+                let condition = self.new_value();
+                self.emit_value(Inst::Binary {
+                    result: condition,
+                    operator: BinaryOp::Equal,
+                    left,
+                    right: constant,
+                })?;
+                self.terminate_in(
+                    current,
+                    Terminator::Branch {
+                        condition,
+                        then_block: success,
+                        else_block: failure,
+                    },
+                )
+            }
+            CheckedPatternKind::Tuple(elements) => self.lower_tuple_pattern(
+                elements,
+                PatternSubject {
+                    local: subject,
+                    ty: subject_ty,
+                },
+                PatternTargets { success, failure },
+                depth,
+                &pattern.span,
+            ),
+            CheckedPatternKind::Constructor { target, payload } => self.lower_constructor_pattern(
+                *target,
+                payload,
+                PatternSubject {
+                    local: subject,
+                    ty: subject_ty,
+                },
+                PatternTargets { success, failure },
+                depth,
+                &pattern.span,
+            ),
+        }
+    }
+
+    fn lower_tuple_pattern(
+        &mut self,
+        patterns: &[CheckedPattern],
+        subject: PatternSubject,
+        targets: PatternTargets,
+        depth: usize,
+        span: &Span,
+    ) -> Result<(), LowerError> {
+        let elements = match self.types.kind(subject.ty) {
+            scatto_hir::TypeKind::Tuple(elements) => elements.clone(),
+            _ => {
+                return Err(self.invalid(
+                    "tuple pattern lowered against a non-tuple type",
+                    patterns.first().map(|pattern| pattern.span.clone()),
+                ));
+            }
+        };
+        if elements.len() != patterns.len() {
+            return Err(self.invalid(
+                "tuple pattern arity changed after checking",
+                patterns.first().map(|pattern| pattern.span.clone()),
+            ));
+        }
+        for (index, element_pattern) in patterns.iter().enumerate() {
+            let element_ty = elements[index];
+            let base = self.load_temporary(subject.local)?;
+            let element = self.new_value();
+            self.emit_value(Inst::Extract {
+                result: element,
+                base,
+                index: index as u32,
+            })?;
+            let local = self.store_temporary(element_ty, element)?;
+            let next = self.new_block();
+            self.lower_pattern(
+                element_pattern,
+                local,
+                element_ty,
+                next,
+                targets.failure,
+                depth + 1,
+            )?;
+            self.switch_to(next);
+        }
+        let current = self.current_or_error(span)?;
+        self.terminate_in(current, Terminator::Goto(targets.success))
+    }
+
+    fn lower_constructor_pattern(
+        &mut self,
+        target: Constructor,
+        patterns: &[CheckedPattern],
+        subject: PatternSubject,
+        targets: PatternTargets,
+        depth: usize,
+        span: &Span,
+    ) -> Result<(), LowerError> {
+        let tag = constructor_tag(target);
+        let payload_types = self.payload_types_for_tag(subject.ty, tag)?;
+        if payload_types.len() != patterns.len() {
+            return Err(self.invalid(
+                "constructor pattern payload arity changed after checking",
+                patterns.first().map(|pattern| pattern.span.clone()),
+            ));
+        }
+        let payload_block = self.new_block();
+        let current = self.current_or_error(span)?;
+        let base = self.load_temporary(subject.local)?;
+        self.terminate_in(
+            current,
+            Terminator::SwitchTag {
+                value: base,
+                cases: vec![(tag, payload_block)],
+                default: targets.failure,
+            },
+        )?;
+        self.switch_to(payload_block);
+        for (index, payload_pattern) in patterns.iter().enumerate() {
+            let payload_ty = payload_types[index];
+            let base = self.load_temporary(subject.local)?;
+            let payload = self.new_value();
+            self.emit_value(Inst::ExtractVariant {
+                result: payload,
+                base,
+                tag,
+                index: index as u32,
+            })?;
+            let local = self.store_temporary(payload_ty, payload)?;
+            let next = self.new_block();
+            self.lower_pattern(
+                payload_pattern,
+                local,
+                payload_ty,
+                next,
+                targets.failure,
+                depth + 1,
+            )?;
+            self.switch_to(next);
+        }
+        let current = self.current_or_error(span)?;
+        self.terminate_in(current, Terminator::Goto(targets.success))
+    }
+
+    fn payload_types_for_tag(&self, ty: Type, tag: u32) -> Result<Vec<Type>, LowerError> {
+        match self.types.kind(ty) {
+            scatto_hir::TypeKind::Option(payload) => match tag {
+                0 => Ok(Vec::new()),
+                1 => Ok(vec![*payload]),
+                _ => Err(self.invalid("invalid Option tag during MIR lowering", None)),
+            },
+            scatto_hir::TypeKind::Result(ok, error) => match tag {
+                0 => Ok(vec![*error]),
+                1 => Ok(vec![*ok]),
+                _ => Err(self.invalid("invalid Result tag during MIR lowering", None)),
+            },
+            scatto_hir::TypeKind::Nominal { declaration, .. } => self
+                .declarations
+                .get(declaration)
+                .and_then(|info| info.variants.get(tag as usize))
+                .map(|variant| variant.payload.clone())
+                .ok_or_else(|| self.invalid("invalid enum variant during MIR lowering", None)),
+            _ => Err(self.invalid("tagged pattern lowered against a non-tagged type", None)),
         }
     }
 
@@ -680,6 +1122,9 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::LoadLocal { result, .. }
             | Inst::Unary { result, .. }
             | Inst::Binary { result, .. }
+            | Inst::Aggregate { result, .. }
+            | Inst::Extract { result, .. }
+            | Inst::ExtractVariant { result, .. }
             | Inst::Call { result, .. }
             | Inst::ConsolePrintInt { result, .. }
             | Inst::TestAssertEqInt { result, .. }
@@ -735,14 +1180,42 @@ fn lower_binary_operator(operator: HirBinaryOp) -> Option<BinaryOp> {
     })
 }
 
+fn pattern_is_irrefutable(pattern: &CheckedPattern) -> bool {
+    match &pattern.kind {
+        CheckedPatternKind::Wildcard | CheckedPatternKind::Binding(_) => true,
+        CheckedPatternKind::Tuple(elements) => elements.iter().all(pattern_is_irrefutable),
+        CheckedPatternKind::Bool(_)
+        | CheckedPatternKind::Int(_)
+        | CheckedPatternKind::Constructor { .. } => false,
+    }
+}
+
+fn constructor_tag(constructor: Constructor) -> u32 {
+    match constructor {
+        Constructor::Nominal { variant, .. } => variant,
+        Constructor::OptionNone | Constructor::ResultErr => 0,
+        Constructor::OptionSome | Constructor::ResultOk => 1,
+    }
+}
+
 fn may_change_block(expression: &CheckedExpr) -> bool {
     match &expression.kind {
         CheckedExprKind::Unit
         | CheckedExprKind::Bool(_)
         | CheckedExprKind::Int(_)
+        | CheckedExprKind::Float(_)
         | CheckedExprKind::Local(_) => false,
         CheckedExprKind::Group(inner) => may_change_block(inner),
-        CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
+        CheckedExprKind::Tuple(elements) => elements.iter().any(may_change_block),
+        CheckedExprKind::Struct { fields, .. } => {
+            fields.iter().any(|field| may_change_block(&field.value))
+        }
+        CheckedExprKind::Field { base, .. } | CheckedExprKind::TupleField { base, .. } => {
+            may_change_block(base)
+        }
+        CheckedExprKind::Constructor { arguments, .. }
+        | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
+        CheckedExprKind::Try(_) | CheckedExprKind::Match { .. } => true,
         CheckedExprKind::Unary(_, operand) => may_change_block(operand),
         CheckedExprKind::Binary(HirBinaryOp::And | HirBinaryOp::Or, _, _) => true,
         CheckedExprKind::Binary(_, left, right) => {
