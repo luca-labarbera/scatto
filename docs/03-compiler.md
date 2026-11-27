@@ -77,6 +77,15 @@ sandbox.
    `ConsolePrintInt` and test assertions. `SwitchTag` handles variants and `?`;
    aggregate values are block-local pointers to frame storage. Root operations,
    heap allocation and resource cleanup remain staged for M3.
+
+   M2.2 adds session-local monomorphization under ADR 0011. The checker walks
+   concrete roots, canonicalizes `(template, type arguments)` keys, allocates
+   dense synthetic function IDs and checks each instance with substituted
+   signatures, locals, constructors, patterns and layouts. Generic templates
+   are not lowered to MIR. Instance requests from generic bodies are deferred
+   and become concrete when their caller is specialized. Depth, per-definition
+   and package-total budgets produce `E2020`; no runtime descriptor or dynamic
+   generic dispatch is introduced.
 6. Cranelift lowering: target ISA, calling convention, object module, local/imported/exported symbols and data, checked arithmetic trap branches, stack alignment, relocations, function/data definitions; deterministic emission order. M1 only scalar functions then structured values; no dynamic JIT of user code. Runtime helper names/version from `scatto-abi`; never invent imports per backend. Cranelift is a code generator, not a linker/GC/runtime. Debug info and source trap mapping incrementally introduced. Initially no whole-program optimization, aggressive inlining, or LTO. Optional LLVM backend remains experiment after equivalence test suite and measured need; bytecode optional after native semantics stable.
 
    M1.4 implements this boundary in `scatto-cranelift` (ADR 0007). Every

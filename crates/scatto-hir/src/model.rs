@@ -2,7 +2,7 @@ use scatto_diagnostics::{Diagnostic, DiagnosticReport, Span};
 use scatto_syntax::SyntaxNode;
 
 use crate::ModulePath;
-use crate::types::{NominalTypeId, Type, TypeTable};
+use crate::types::{NominalTypeId, Type, TypeParamId, TypeTable};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnalysisOptions {
@@ -52,7 +52,7 @@ pub struct FunctionId {
 }
 
 impl FunctionId {
-    pub(crate) const fn new(module: ModuleId, index: u32) -> Self {
+    pub const fn new(module: ModuleId, index: u32) -> Self {
         Self { module, index }
     }
 
@@ -246,9 +246,18 @@ pub struct Parameter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionSignature {
+    pub type_parameters: Vec<TypeParameter>,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
     pub effects: Vec<Effect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeParameter {
+    pub id: TypeParamId,
+    pub name: String,
+    pub ty: Option<Type>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +289,7 @@ pub enum HirExprKind {
     },
     Call {
         target: Option<CallTarget>,
+        type_arguments: Vec<Type>,
         arguments: Vec<HirExpr>,
     },
     Try(Box<HirExpr>),
@@ -419,6 +429,7 @@ pub struct HirTypeDecl {
     pub id: NominalTypeId,
     pub name: String,
     pub visibility: Visibility,
+    pub type_parameters: Vec<TypeParameter>,
     pub kind: TypeDeclKind,
     pub fields: Vec<HirField>,
     pub variants: Vec<HirVariant>,

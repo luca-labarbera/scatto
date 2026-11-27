@@ -42,6 +42,7 @@ pub(crate) struct TypeInfo {
     pub(crate) id: NominalTypeId,
     pub(crate) visibility: Visibility,
     pub(crate) name_span: Span,
+    pub(crate) type_parameter_count: usize,
     pub(crate) variants: BTreeMap<String, u32>,
 }
 
@@ -163,6 +164,20 @@ pub fn analyze_with_options(
                     id: declaration.id,
                     name: declaration.name,
                     visibility: declaration.visibility,
+                    type_parameters: declaration
+                        .type_parameters
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, parameter)| crate::TypeParameter {
+                            id: crate::TypeParamId::new(
+                                crate::TypeParamOwner::Declaration(declaration.id),
+                                index as u16,
+                            ),
+                            name: parameter.name,
+                            ty: parameter.ty,
+                            span: parameter.span,
+                        })
+                        .collect(),
                     kind: declaration.kind,
                     fields: declaration
                         .fields
@@ -245,6 +260,7 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
                 id: declaration.id,
                 visibility: declaration.visibility,
                 name_span: declaration.name_span.clone(),
+                type_parameter_count: declaration.type_parameters.len(),
                 variants,
             },
         );

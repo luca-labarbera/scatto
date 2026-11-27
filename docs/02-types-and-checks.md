@@ -8,7 +8,22 @@ Algorithm: collect declarations; resolve imported interfaces; resolve type names
 
 ## Generic strategy
 
-M2 supports first-order generics on functions, structs, enums. No generic methods, higher-kinded types, default type parameters, variance, specialization or arbitrary trait implementations. Explicit concrete call type arguments where expected type/arguments leave ambiguity. No inference from unrelated downstream calls. Built-in capabilities checked syntactically via finite table; no recursive user-defined resolution. Initial codegen bounded monomorphization: per definition/package 256 instances and depth 32 configurable within max, emit E2020 with instantiation chain; cap total 20,000/package to avoid compiler blowup. Detect polymorphic recursion that expands type structure, reject. Cache instance keys include canonical arguments, body hash, compiler ABI and target. Public generic bodies serialized separately from public signatures; changes invalidate only dependent instance code and required semantic checks. This is intentionally a tradeoff; generic code sharing via uniform boxed representation/type descriptor and specialized primitive shapes requires separate benchmark-backed ADR. No claim of zero duplication.
+M2.2 implements first-order generics on functions, structs and enums. No
+generic methods, higher-kinded types, default type parameters, variance,
+specialization or arbitrary trait implementations. Expected types, concrete
+arguments, constructor fields and complete explicit type-argument lists drive
+local finite inference; there is no inference from unrelated downstream calls.
+Capability bounds remain unavailable and report E0003. Initial codegen uses
+bounded monomorphization: at most 256 instances per definition, 32
+specialization levels and 20,000 instances per package; E2020 includes the
+specialization chain. Polymorphic recursion that expands type structure is
+rejected. The M2.2 key is session-local and contains the template declaration
+plus canonical arguments. M2.3 adds body hashes, compiler ABI and target to
+serialized keys. Public generic bodies will be serialized separately from
+public signatures so changes invalidate only dependent instance code and
+required semantic checks. Generic code sharing via a uniform boxed
+representation/type descriptor and specialized primitive shapes requires a
+separate benchmark-backed ADR. No claim of zero duplication is made.
 
 ## Pattern and flow
 

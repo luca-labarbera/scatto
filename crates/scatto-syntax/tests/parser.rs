@@ -189,16 +189,6 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "for item in items {}",
             "for statement",
         ),
-        (
-            "fn identity<T>(value: T) -> T { return value }",
-            "<T>",
-            "generic function declaration",
-        ),
-        (
-            "fn main() -> Unit { let x = identity<Int>(1) }",
-            "<Int>",
-            "generic call",
-        ),
         ("fn main(value: String) -> Unit {}", "String", "staged type"),
         (
             "fn main() -> Unit effects [Network] {}",
@@ -491,6 +481,88 @@ fn propagate(value: Result<I32, U8>) -> Result<I32, U8> {
             "missing {kind:?} in parsed M2.1 surface"
         );
     }
+}
+
+#[test]
+fn m2_2_generic_surface_parses_without_diagnostics() {
+    let source = r#"
+struct Box<T> {
+    value: T,
+}
+
+enum Pair<A, B> {
+    Both(A, B),
+    Empty,
+}
+
+fn identity<T>(value: T) -> T {
+    return value
+}
+
+fn first<A, B>(value: Pair<A, B>) -> Option<A> {
+    return match value {
+        Pair.Both(first, _) => Some(first),
+        Pair.Empty => None,
+    }
+}
+
+fn main() -> Unit {
+    let number = identity<Int>(1)
+    let inferred = identity(number)
+    let pair = Pair.Both(number, true)
+    let maybe = first<Int, Bool>(pair)
+}
+"#;
+    let parsed = parse(source);
+
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    for kind in [
+        SyntaxKind::TYPE_PARAM_LIST,
+        SyntaxKind::TYPE_PARAM,
+        SyntaxKind::TYPE_ARG_LIST,
+        SyntaxKind::CALL_EXPR,
+    ] {
+        assert!(
+            parsed.syntax.descendants().any(|node| node.kind() == kind),
+            "missing {kind:?} in parsed M2.2 surface"
+        );
+    }
+}
+
+#[test]
+fn m2_2_explicit_type_argument_limit_reports_e0004() {
+    let arguments = (0..65)
+        .map(|index| format!("T{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("fn main(value: Unsupported<{arguments}>) -> Unit {{\n}}\n");
+    let parsed = parse(&source);
+
+    assert!(
+        parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E0004 && diagnostic.range == range_of(&source, "T64")
+        }),
+        "expected E0004 at the 65th argument, got {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn m2_2_capability_bounds_remain_staged() {
+    let source = "fn identity<T: Copy>(value: T) -> T { return value }";
+    let parsed = parse(source);
+
+    assert!(
+        parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E0003 && diagnostic.range == range_of(source, "Copy")
+        }),
+        "expected E0003 at the bound, got {:?}",
+        parsed.diagnostics
+    );
 }
 
 #[test]

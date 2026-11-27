@@ -1651,7 +1651,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::Option(_)
         | TypeKind::Result(_, _)
         | TypeKind::Nominal { .. } => None,
-        TypeKind::Error => None,
+        TypeKind::Error | TypeKind::Parameter(_) => None,
     }
 }
 

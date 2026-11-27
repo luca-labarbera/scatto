@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 use scatto_hir::{
     Analysis, BinaryOp, CallTarget, Constructor, Effect, FunctionId, FunctionSignature, HirBlock,
     HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern, HirPatternKind, HirStmt,
-    HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type, TypeKind, TypeTable, UnaryOp,
-    ValueRef, Visibility,
+    HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type, TypeKind, TypeParamId,
+    TypeTable, UnaryOp, ValueRef, Visibility,
 };
 
 use crate::model::{
@@ -17,6 +17,9 @@ use crate::model::{
 
 const MAX_DIAGNOSTICS: usize = 1_000;
 const MAX_EXHAUSTIVENESS_STEPS: usize = 4_096;
+const MAX_INSTANCES_PER_DEFINITION: usize = 256;
+const MAX_INSTANTIATION_DEPTH: usize = 32;
+const MAX_TOTAL_INSTANCES: usize = 20_000;
 
 #[derive(Debug, Clone, Copy)]
 struct CoverageLimitExceeded;
@@ -44,26 +47,26 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
         .flat_map(|module| module.types.iter())
         .map(|declaration| (declaration.id, declaration.clone()))
         .collect::<BTreeMap<_, _>>();
-    let mut layout_roots = declarations
+    let layout_roots = declarations
         .values()
+        .filter(|declaration| declaration.type_parameters.is_empty())
         .filter_map(|declaration| {
             checked_types
                 .nominal_type(declaration.id)
                 .map(|ty| (ty, declaration.name_span.clone()))
         })
         .collect::<Vec<_>>();
-    for signature in context.signatures.values() {
-        layout_roots.extend(
-            signature
-                .parameter_types
-                .iter()
-                .copied()
-                .map(|ty| (ty, signature.name_span.clone())),
-        );
-        layout_roots.push((signature.return_type, signature.name_span.clone()));
-    }
     let mut draft = ProgramDraft {
-        modules: Vec::with_capacity(analysis.modules.len()),
+        modules: analysis
+            .modules
+            .iter()
+            .map(|module| ModuleDraft {
+                id: module.id,
+                source_path: module.source_path.clone(),
+                path: module.path.clone(),
+                functions: Vec::new(),
+            })
+            .collect(),
         types: TypeTable::default(),
         type_declarations: analysis
             .modules
@@ -71,13 +74,31 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
             .flat_map(|module| module.types.iter().cloned())
             .collect(),
     };
+    let mut instantiations = Instantiations::new(analysis);
 
     for module in &analysis.modules {
-        let mut functions = Vec::with_capacity(module.functions.len());
         for function in &module.functions {
-            let checker =
-                FunctionChecker::new(&context, &mut checked_types, function, &mut diagnostics);
-            functions.push(checker.check());
+            let generic = !function.signature.type_parameters.is_empty();
+            let checker = FunctionChecker::new(
+                &context,
+                &mut checked_types,
+                function,
+                &mut diagnostics,
+                &mut instantiations,
+                CheckSpec {
+                    output_id: function.id,
+                    display_name: function.name.clone(),
+                    substitutions: BTreeMap::new(),
+                    stack: Vec::new(),
+                    request_instances: !generic,
+                },
+            );
+            let checked = checker.check();
+            if !generic {
+                draft.modules[module.id.as_u32() as usize]
+                    .functions
+                    .push(checked);
+            }
         }
         for import in &module.imports {
             if !import.used && !import.alias.starts_with('_') {
@@ -88,12 +109,58 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
                 ));
             }
         }
-        draft.modules.push(ModuleDraft {
-            id: module.id,
-            source_path: module.source_path.clone(),
-            path: module.path.clone(),
-            functions,
-        });
+    }
+
+    while let Some(request) = instantiations.queue.pop_front() {
+        let Some(template) = analysis.function(request.template) else {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E9001,
+                "generic instantiation references a missing template",
+                None,
+            ));
+            continue;
+        };
+        let Some(signature) = context.signatures.get(&request.template) else {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E9001,
+                "generic instantiation references a missing signature",
+                None,
+            ));
+            continue;
+        };
+        if signature.type_parameters.len() != request.arguments.len() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E9001,
+                "generic instantiation argument count does not match its template",
+                None,
+            ));
+            continue;
+        }
+        let substitutions = signature
+            .type_parameters
+            .iter()
+            .zip(request.arguments.iter().copied())
+            .map(|(parameter, argument)| (parameter.id, argument))
+            .collect();
+        let display_name = specialized_name(&checked_types, &template.name, &request.arguments);
+        let checker = FunctionChecker::new(
+            &context,
+            &mut checked_types,
+            template,
+            &mut diagnostics,
+            &mut instantiations,
+            CheckSpec {
+                output_id: request.id,
+                display_name,
+                substitutions,
+                stack: request.stack,
+                request_instances: true,
+            },
+        );
+        let checked = checker.check();
+        draft.modules[template.id.module().as_u32() as usize]
+            .functions
+            .push(checked);
     }
 
     let mut local_layout_roots = Vec::new();
@@ -101,14 +168,31 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
         for function in &module.functions {
             for local in &function.locals {
                 if let Some(ty) = local.ty.public() {
+                    if ty != Type::Error && !type_is_concrete(&checked_types, ty) {
+                        diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2002,
+                            "unresolved type parameter survived into checked locals",
+                            Some(local.span.clone()),
+                        ));
+                    }
                     local_layout_roots.push((ty, local.span.clone()));
                 }
+            }
+            if let Some(return_type) = function.return_type.public() {
+                if return_type != Type::Error && !type_is_concrete(&checked_types, return_type) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "unresolved type parameter survived into a checked signature",
+                        Some(function.name_span.clone()),
+                    ));
+                }
+                local_layout_roots.push((return_type, function.name_span.clone()));
             }
         }
     }
     local_layout_roots.extend(layout_roots);
     crate::layout::validate_aggregate_layouts(
-        &checked_types,
+        &mut checked_types,
         &declarations,
         &local_layout_roots,
         &mut diagnostics,
@@ -186,10 +270,330 @@ fn diagnostic_key(diagnostic: &Diagnostic) -> (&str, usize, usize, &'static str)
 
 #[derive(Debug, Clone)]
 struct SignatureInfo {
+    type_parameters: Vec<scatto_hir::TypeParameter>,
     parameter_types: Vec<Type>,
     return_type: Type,
     effects: Vec<Effect>,
     name_span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct InstanceKey {
+    template: FunctionId,
+    arguments: Vec<Type>,
+}
+
+#[derive(Debug, Clone)]
+struct InstantiationFrame {
+    template: FunctionId,
+    arguments: Vec<Type>,
+    span: Span,
+}
+
+struct InstanceRequest {
+    id: FunctionId,
+    template: FunctionId,
+    arguments: Vec<Type>,
+    stack: Vec<InstantiationFrame>,
+}
+
+struct Instantiations {
+    ids: BTreeMap<InstanceKey, FunctionId>,
+    queue: VecDeque<InstanceRequest>,
+    next_index: BTreeMap<ModuleId, u32>,
+    per_definition: BTreeMap<FunctionId, usize>,
+    total: usize,
+}
+
+impl Instantiations {
+    fn new(analysis: &Analysis) -> Self {
+        Self {
+            ids: BTreeMap::new(),
+            queue: VecDeque::new(),
+            next_index: analysis
+                .modules
+                .iter()
+                .map(|module| (module.id, module.functions.len() as u32))
+                .collect(),
+            per_definition: BTreeMap::new(),
+            total: 0,
+        }
+    }
+
+    fn request(
+        &mut self,
+        template: FunctionId,
+        arguments: Vec<Type>,
+        types: &TypeTable,
+        caller_stack: &[InstantiationFrame],
+        span: &Span,
+        diagnostics: &mut DiagnosticSink,
+    ) -> Option<FunctionId> {
+        let key = InstanceKey {
+            template,
+            arguments: arguments.clone(),
+        };
+        if let Some(id) = self.ids.get(&key) {
+            return Some(*id);
+        }
+        let depth = caller_stack.len() + 1;
+        if depth > MAX_INSTANTIATION_DEPTH {
+            diagnostics.push(instantiation_limit(
+                types,
+                span,
+                format!(
+                    "generic instantiation exceeds the {MAX_INSTANTIATION_DEPTH}-level depth limit"
+                ),
+                template,
+                caller_stack,
+            ));
+            return None;
+        }
+        if let Some(previous) = caller_stack
+            .iter()
+            .rev()
+            .find(|frame| frame.template == template)
+            && type_list_weight(types, &arguments) > type_list_weight(types, &previous.arguments)
+        {
+            diagnostics.push(instantiation_limit(
+                types,
+                span,
+                "polymorphic recursion expands the instantiated type".to_owned(),
+                template,
+                caller_stack,
+            ));
+            return None;
+        }
+        let definition_count = self.per_definition.entry(template).or_default();
+        if *definition_count >= MAX_INSTANCES_PER_DEFINITION {
+            diagnostics.push(instantiation_limit(
+                types,
+                span,
+                format!(
+                    "generic definition exceeds the {MAX_INSTANCES_PER_DEFINITION}-instance limit"
+                ),
+                template,
+                caller_stack,
+            ));
+            return None;
+        }
+        if self.total >= MAX_TOTAL_INSTANCES {
+            diagnostics.push(instantiation_limit(
+                types,
+                span,
+                format!(
+                    "package exceeds the {MAX_TOTAL_INSTANCES}-instance monomorphization limit"
+                ),
+                template,
+                caller_stack,
+            ));
+            return None;
+        }
+        let module = template.module();
+        let index = self.next_index.entry(module).or_insert(0);
+        let id = FunctionId::new(module, *index);
+        *index += 1;
+        *definition_count += 1;
+        self.total += 1;
+        self.ids.insert(key, id);
+        let mut stack = caller_stack.to_vec();
+        stack.push(InstantiationFrame {
+            template,
+            arguments: arguments.clone(),
+            span: span.clone(),
+        });
+        self.queue.push_back(InstanceRequest {
+            id,
+            template,
+            arguments,
+            stack,
+        });
+        Some(id)
+    }
+}
+
+fn instantiation_limit(
+    types: &TypeTable,
+    span: &Span,
+    message: String,
+    template: FunctionId,
+    caller_stack: &[InstantiationFrame],
+) -> Diagnostic {
+    let mut diagnostic = Diagnostic::error(DiagnosticCode::E2020, message, Some(span.clone()));
+    diagnostic.actual = Some(format!(
+        "template function {} in module {}",
+        template.index(),
+        template.module().as_u32()
+    ));
+    diagnostic.related = caller_stack
+        .iter()
+        .map(|frame| RelatedDiagnostic {
+            span: frame.span.clone(),
+            message: format!(
+                "instantiated function {} with [{}]",
+                frame.template.index(),
+                frame
+                    .arguments
+                    .iter()
+                    .map(|argument| types.name(*argument))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        })
+        .collect();
+    diagnostic
+}
+
+fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
+    if depth >= 128 {
+        return usize::MAX;
+    }
+    let nested = |elements: &[Type]| {
+        elements.iter().fold(1usize, |total, element| {
+            total.saturating_add(type_weight(types, *element, depth + 1))
+        })
+    };
+    match types.kind(ty) {
+        TypeKind::Tuple(elements) => nested(elements),
+        TypeKind::Option(payload) => 1usize.saturating_add(type_weight(types, *payload, depth + 1)),
+        TypeKind::Result(ok, error) => 1usize
+            .saturating_add(type_weight(types, *ok, depth + 1))
+            .saturating_add(type_weight(types, *error, depth + 1)),
+        TypeKind::Nominal { arguments, .. } => nested(arguments),
+        TypeKind::Error
+        | TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::Parameter(_) => 1,
+    }
+}
+
+fn type_list_weight(types: &TypeTable, items: &[Type]) -> usize {
+    items.iter().fold(0usize, |total, item| {
+        total.saturating_add(type_weight(types, *item, 0))
+    })
+}
+
+#[derive(Debug)]
+struct CallInference {
+    substitutions: BTreeMap<TypeParamId, Type>,
+}
+
+impl CallInference {
+    fn new(_parameters: &[scatto_hir::TypeParameter]) -> Self {
+        Self {
+            substitutions: BTreeMap::new(),
+        }
+    }
+
+    fn bind_explicit(&mut self, parameters: &[scatto_hir::TypeParameter], arguments: &[Type]) {
+        self.substitutions = parameters
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| (parameter.id, *argument))
+            .collect();
+    }
+
+    fn unify(&mut self, pattern: Type, actual: Type, types: &TypeTable) {
+        if pattern == actual {
+            return;
+        }
+        match (types.kind(pattern), types.kind(actual)) {
+            (TypeKind::Parameter(parameter), _) => {
+                if let Some(existing) = self.substitutions.get(parameter).copied() {
+                    if existing != pattern {
+                        self.unify(existing, actual, types);
+                    }
+                } else {
+                    self.substitutions.insert(*parameter, actual);
+                }
+            }
+            (TypeKind::Tuple(pattern), TypeKind::Tuple(actual)) => {
+                for (pattern, actual) in pattern.iter().zip(actual) {
+                    self.unify(*pattern, *actual, types);
+                }
+            }
+            (TypeKind::Option(pattern), TypeKind::Option(actual)) => {
+                self.unify(*pattern, *actual, types);
+            }
+            (
+                TypeKind::Result(pattern_ok, pattern_error),
+                TypeKind::Result(actual_ok, actual_error),
+            ) => {
+                self.unify(*pattern_ok, *actual_ok, types);
+                self.unify(*pattern_error, *actual_error, types);
+            }
+            (
+                TypeKind::Nominal {
+                    declaration: pattern_declaration,
+                    arguments: pattern_arguments,
+                },
+                TypeKind::Nominal {
+                    declaration: actual_declaration,
+                    arguments: actual_arguments,
+                },
+            ) if pattern_declaration == actual_declaration
+                && pattern_arguments.len() == actual_arguments.len() =>
+            {
+                for (pattern, actual) in pattern_arguments.iter().zip(actual_arguments) {
+                    self.unify(*pattern, *actual, types);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn substitute(&mut self, types: &mut TypeTable, ty: Type) -> Type {
+        types.substitute(ty, &self.substitutions)
+    }
+
+    fn unresolved(&self, types: &TypeTable, ty: Type) -> bool {
+        match types.kind(ty) {
+            TypeKind::Parameter(parameter) => !self.substitutions.contains_key(parameter),
+            TypeKind::Tuple(elements) => elements
+                .iter()
+                .any(|element| self.unresolved(types, *element)),
+            TypeKind::Option(payload) => self.unresolved(types, *payload),
+            TypeKind::Result(ok, error) => {
+                self.unresolved(types, *ok) || self.unresolved(types, *error)
+            }
+            TypeKind::Nominal { arguments, .. } => arguments
+                .iter()
+                .any(|argument| self.unresolved(types, *argument)),
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. } => false,
+        }
+    }
+}
+
+fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
+    match types.kind(ty) {
+        TypeKind::Tuple(elements) => elements
+            .iter()
+            .all(|element| type_is_concrete(types, *element)),
+        TypeKind::Option(payload) => type_is_concrete(types, *payload),
+        TypeKind::Result(ok, error) => {
+            type_is_concrete(types, *ok) && type_is_concrete(types, *error)
+        }
+        TypeKind::Nominal { arguments, .. } => arguments
+            .iter()
+            .all(|argument| type_is_concrete(types, *argument)),
+        TypeKind::Parameter(_) | TypeKind::Error => false,
+        TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => true,
+    }
+}
+
+fn specialized_name(types: &TypeTable, name: &str, arguments: &[Type]) -> String {
+    let arguments = arguments
+        .iter()
+        .map(|argument| types.name(*argument))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{name}<{arguments}>")
 }
 
 struct CheckContext<'a> {
@@ -205,6 +609,7 @@ fn build_signatures(
     for module in &analysis.modules {
         for function in &module.functions {
             let FunctionSignature {
+                type_parameters,
                 parameters,
                 return_type,
                 effects,
@@ -239,6 +644,7 @@ fn build_signatures(
             signatures.insert(
                 function.id,
                 SignatureInfo {
+                    type_parameters: type_parameters.clone(),
                     parameter_types,
                     return_type: *return_type,
                     effects: effects.clone(),
@@ -302,23 +708,39 @@ impl Flow {
     };
 }
 
-struct FunctionChecker<'a, 'd> {
+struct CheckSpec {
+    output_id: FunctionId,
+    display_name: String,
+    substitutions: BTreeMap<TypeParamId, Type>,
+    stack: Vec<InstantiationFrame>,
+    request_instances: bool,
+}
+
+struct FunctionChecker<'a, 'd, 'i> {
     context: &'a CheckContext<'a>,
     types: &'a mut TypeTable,
     function: &'a HirFunction,
     diagnostics: &'d mut DiagnosticSink,
+    instantiations: &'i mut Instantiations,
+    output_id: FunctionId,
+    display_name: String,
+    instance_stack: Vec<InstantiationFrame>,
+    request_instances: bool,
+    return_type: Ty,
     locals: Vec<Option<LocalState>>,
     declared_effects: BTreeSet<Effect>,
     actual_effects: BTreeSet<Effect>,
     loop_depth: usize,
 }
 
-impl<'a, 'd> FunctionChecker<'a, 'd> {
+impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
     fn new(
         context: &'a CheckContext<'a>,
         types: &'a mut TypeTable,
         function: &'a HirFunction,
         diagnostics: &'d mut DiagnosticSink,
+        instantiations: &'i mut Instantiations,
+        spec: CheckSpec,
     ) -> Self {
         let mut locals = vec![None; function.locals.len()];
         for binding in &function.locals {
@@ -337,7 +759,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             locals[index] = Some(LocalState {
                 id: binding.id,
                 name: binding.name.clone(),
-                ty: binding.ty.map(Ty::from_public),
+                ty: binding
+                    .ty
+                    .map(|ty| Ty::from_public(types.substitute(ty, &spec.substitutions))),
                 mutable: binding.mutable,
                 kind: binding.kind,
                 span: binding.span.clone(),
@@ -345,11 +769,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             });
         }
         let declared_effects = function.signature.effects.iter().copied().collect();
+        let return_type = function
+            .signature
+            .return_type
+            .map(|ty| Ty::from_public(types.substitute(ty, &spec.substitutions)))
+            .unwrap_or(Ty::Error);
         Self {
             context,
             types,
             function,
             diagnostics,
+            instantiations,
+            output_id: spec.output_id,
+            display_name: spec.display_name,
+            instance_stack: spec.stack,
+            request_instances: spec.request_instances,
+            return_type,
             locals,
             declared_effects,
             actual_effects: BTreeSet::new(),
@@ -359,13 +794,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     fn check(mut self) -> FunctionDraft {
         let body = self.check_block(&self.function.body, true);
-        let return_type = self
-            .context
-            .signatures
-            .get(&self.function.id)
-            .map_or(Ty::Error, |signature| {
-                Ty::from_public(signature.return_type)
-            });
+        let return_type = self.return_type;
         if return_type != Ty::Unit && body.flow.falls_through {
             let return_name = return_type
                 .public()
@@ -405,8 +834,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
 
         FunctionDraft {
-            id: self.function.id,
-            name: self.function.name.clone(),
+            id: self.output_id,
+            name: self.display_name,
             visibility: self.function.visibility,
             return_type,
             effects: self.function.signature.effects.clone(),
@@ -783,7 +1212,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 ExprKindDraft::Invalid
             }
             HirExprKind::Path(ValueRef::Constructor(constructor)) => {
-                self.check_constructor(*constructor, &[], expected, reachable, &span)
+                self.check_constructor(*constructor, &[], &[], expected, reachable, &span)
             }
             HirExprKind::Group(inner) => ExprKindDraft::Group(Box::new(
                 self.check_expression_expected(inner, reachable, expected),
@@ -792,14 +1221,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             HirExprKind::Struct {
                 declaration,
                 fields,
-            } => self.check_struct(declaration.as_ref().copied(), fields, reachable, &span),
+            } => self.check_struct(
+                declaration.as_ref().copied(),
+                fields,
+                expected,
+                reachable,
+                &span,
+            ),
             HirExprKind::Field { base, field } => self.check_field(base, field, reachable, &span),
             HirExprKind::TupleField { base, index } => {
                 self.check_tuple_field(base, *index, reachable, &span)
             }
-            HirExprKind::Call { target, arguments } => {
-                self.check_call(target, arguments, expected, reachable, &span)
-            }
+            HirExprKind::Call {
+                target,
+                type_arguments,
+                arguments,
+            } => self.check_call(
+                target,
+                type_arguments,
+                arguments,
+                expected,
+                reachable,
+                &span,
+            ),
             HirExprKind::Try(operand) => self.check_try(operand, expected, reachable, &span),
             HirExprKind::Match { scrutinee, arms } => {
                 self.check_match(scrutinee, arms, expected, reachable, &span)
@@ -881,9 +1325,110 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         ExprKindDraft::Float(value, ty)
     }
 
+    fn start_nominal_inference(
+        &mut self,
+        declaration: &HirTypeDecl,
+        explicit: &[Type],
+        expected: Option<Ty>,
+        span: &Span,
+    ) -> Option<CallInference> {
+        if !explicit.is_empty() && explicit.len() != declaration.type_parameters.len() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "type `{}` expects {} type argument(s), found {}",
+                    declaration.name,
+                    declaration.type_parameters.len(),
+                    explicit.len()
+                ),
+                Some(span.clone()),
+            ));
+            return None;
+        }
+        let mut inference = CallInference::new(&declaration.type_parameters);
+        if !explicit.is_empty() {
+            inference.bind_explicit(&declaration.type_parameters, explicit);
+        }
+        if let Some(expected) = expected.and_then(Ty::public)
+            && let TypeKind::Nominal {
+                declaration: expected_declaration,
+                arguments,
+            } = self.types.kind(expected)
+            && *expected_declaration == declaration.id
+            && arguments.len() == declaration.type_parameters.len()
+        {
+            for (parameter, argument) in declaration.type_parameters.iter().zip(arguments) {
+                let Some(pattern) = parameter.ty else {
+                    continue;
+                };
+                inference.unify(pattern, *argument, self.types);
+            }
+        }
+        Some(inference)
+    }
+
+    fn finish_nominal_inference(
+        &mut self,
+        declaration: &HirTypeDecl,
+        inference: CallInference,
+        span: &Span,
+    ) -> Option<Type> {
+        let missing = declaration
+            .type_parameters
+            .iter()
+            .filter(|parameter| !inference.substitutions.contains_key(&parameter.id))
+            .map(|parameter| parameter.name.as_str())
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            let names = missing.join(", ");
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2002,
+                format!(
+                    "type `{}` has unresolved type parameter{}: {names}",
+                    declaration.name,
+                    if missing.len() == 1 { "" } else { "s" }
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.actual = Some(names);
+            self.diagnostics.push(diagnostic);
+            return None;
+        }
+        let arguments = declaration
+            .type_parameters
+            .iter()
+            .map(|parameter| inference.substitutions[&parameter.id])
+            .collect();
+        Some(self.types.nominal(declaration.id, arguments))
+    }
+
+    fn nominal_argument_type(&mut self, nominal: Type, member: Type) -> Option<Type> {
+        let (declaration, arguments) = match self.types.kind(nominal) {
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => (*declaration, arguments.clone()),
+            _ => return None,
+        };
+        let info = self.context.analysis.type_decl(declaration)?;
+        if info.type_parameters.len() != arguments.len() {
+            return None;
+        }
+        let mut substitutions = BTreeMap::new();
+        for (parameter, argument) in info.type_parameters.iter().zip(arguments) {
+            let parameter_type = parameter.ty?;
+            let TypeKind::Parameter(parameter_id) = self.types.kind(parameter_type) else {
+                return None;
+            };
+            substitutions.insert(*parameter_id, argument);
+        }
+        Some(self.types.substitute(member, &substitutions))
+    }
+
     fn check_constructor(
         &mut self,
         constructor: Constructor,
+        type_arguments: &[Type],
         arguments: &[HirExpr],
         expected: Option<Ty>,
         reachable: bool,
@@ -905,54 +1450,109 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.internal_error("constructor variant is missing", span);
                     return ExprKindDraft::Invalid;
                 };
-                let result = self.types.nominal(declaration, Vec::new());
-                if let Some(expected_type) = expected_type
-                    && expected_type != result
-                {
-                    self.type_mismatch_at(
-                        result,
-                        expected_type,
-                        span.clone(),
-                        "constructor result",
+                let Some(mut inference) =
+                    self.start_nominal_inference(&declaration_info, type_arguments, expected, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let mut checked: Vec<Option<ExprDraft>> =
+                    arguments.iter().map(|_| None).collect::<Vec<_>>();
+                let mut deferred = Vec::new();
+                for (index, argument) in arguments.iter().enumerate() {
+                    let Some(pattern) = variant_info.payload.get(index).copied() else {
+                        checked[index] = Some(self.check_expression(argument, reachable));
+                        continue;
+                    };
+                    let substituted = inference.substitute(self.types, pattern);
+                    if expression_is_literal_only(argument)
+                        && inference.unresolved(self.types, substituted)
+                    {
+                        deferred.push(index);
+                        continue;
+                    }
+                    let checked_argument = self.check_expression_expected(
+                        argument,
+                        reachable,
+                        Some(Ty::Known(substituted)),
                     );
+                    if let Some(actual) = checked_argument.ty.public() {
+                        inference.unify(pattern, actual, self.types);
+                    }
+                    checked[index] = Some(checked_argument);
                 }
-                let argument_types = arguments
+                for index in deferred {
+                    let Some(pattern) = variant_info.payload.get(index).copied() else {
+                        continue;
+                    };
+                    let substituted = inference.substitute(self.types, pattern);
+                    let expected_argument = (!inference.unresolved(self.types, substituted))
+                        .then_some(Ty::Known(substituted));
+                    let checked_argument = self.check_expression_expected(
+                        &arguments[index],
+                        reachable,
+                        expected_argument,
+                    );
+                    if let Some(actual) = checked_argument.ty.public() {
+                        inference.unify(pattern, actual, self.types);
+                    }
+                    checked[index] = Some(checked_argument);
+                }
+                if arguments.len() != variant_info.payload.len() {
+                    self.constructor_arity(variant_info.payload.len(), arguments.len(), span);
+                }
+                let Some(result) =
+                    self.finish_nominal_inference(&declaration_info, inference, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let Some(argument_types) = checked.into_iter().collect::<Option<Vec<_>>>() else {
+                    self.internal_error("constructor did not check every payload value", span);
+                    return ExprKindDraft::Invalid;
+                };
+                for (argument, expected_payload) in argument_types
                     .iter()
-                    .enumerate()
-                    .map(|(index, argument)| {
-                        self.check_expression_expected(
-                            argument,
-                            reachable,
-                            variant_info
-                                .payload
-                                .get(index)
-                                .copied()
-                                .map(Ty::from_public),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                if argument_types.len() != variant_info.payload.len() {
-                    self.constructor_arity(variant_info.payload.len(), argument_types.len(), span);
-                }
-                for (argument, expected_payload) in
-                    argument_types.iter().zip(variant_info.payload.iter())
+                    .zip(variant_info.payload.iter().copied())
                 {
+                    let expected_payload = self
+                        .nominal_argument_type(result, expected_payload)
+                        .unwrap_or(Type::Error);
                     self.expect_type(
                         argument.ty,
-                        Ty::Known(*expected_payload),
+                        Ty::Known(expected_payload),
                         &argument.span,
                         "variant payload",
                     );
                 }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
                 self.finish_constructor(constructor, argument_types, Ty::Known(result))
             }
             Constructor::OptionSome => {
-                let expected_payload = expected_type.and_then(|ty| {
-                    if let TypeKind::Option(payload) = self.types.kind(ty) {
-                        Some(*payload)
-                    } else {
-                        None
-                    }
+                if !type_arguments.is_empty() && type_arguments.len() != 1 {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        format!(
+                            "Option expects 1 type argument, found {}",
+                            type_arguments.len()
+                        ),
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                let explicit_payload = type_arguments.first().copied();
+                let expected_payload = explicit_payload.or_else(|| {
+                    expected_type.and_then(|ty| {
+                        if let TypeKind::Option(payload) = self.types.kind(ty) {
+                            Some(*payload)
+                        } else {
+                            None
+                        }
+                    })
                 });
                 let argument_types = self.check_arguments(arguments, expected_payload, reachable);
                 if argument_types.len() != 1 {
@@ -969,32 +1569,77 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     "variant payload",
                 );
                 let result = self.types.option(payload);
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
                 self.finish_constructor(constructor, argument_types, Ty::Known(result))
             }
             Constructor::OptionNone => {
                 if !arguments.is_empty() {
                     self.constructor_arity(0, arguments.len(), span);
                 }
-                let Some(payload) = expected_type.and_then(|ty| {
-                    if let TypeKind::Option(payload) = self.types.kind(ty) {
-                        Some(*payload)
-                    } else {
-                        None
-                    }
+                if !type_arguments.is_empty() && type_arguments.len() != 1 {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        format!(
+                            "Option expects 1 type argument, found {}",
+                            type_arguments.len()
+                        ),
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                let Some(payload) = type_arguments.first().copied().or_else(|| {
+                    expected_type.and_then(|ty| {
+                        if let TypeKind::Option(payload) = self.types.kind(ty) {
+                            Some(*payload)
+                        } else {
+                            None
+                        }
+                    })
                 }) else {
                     self.ambiguous_constructor(span);
                     return ExprKindDraft::Invalid;
                 };
                 let result = self.types.option(payload);
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(result))
             }
             Constructor::ResultOk | Constructor::ResultErr => {
-                let expected_parts = expected_type.and_then(|ty| {
-                    if let TypeKind::Result(ok, error) = self.types.kind(ty) {
-                        Some((*ok, *error))
-                    } else {
-                        None
-                    }
+                if !type_arguments.is_empty() && type_arguments.len() != 2 {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        format!(
+                            "Result expects 2 type arguments, found {}",
+                            type_arguments.len()
+                        ),
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                let explicit_parts = if type_arguments.len() == 2 {
+                    Some((type_arguments[0], type_arguments[1]))
+                } else {
+                    None
+                };
+                let expected_parts = explicit_parts.or_else(|| {
+                    expected_type.and_then(|ty| {
+                        if let TypeKind::Result(ok, error) = self.types.kind(ty) {
+                            Some((*ok, *error))
+                        } else {
+                            None
+                        }
+                    })
                 });
                 let payload_expected = expected_parts.map(|(ok, error)| {
                     if constructor == Constructor::ResultOk {
@@ -1024,6 +1669,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     "variant payload",
                 );
                 let result = self.types.result(ok, error);
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
                 self.finish_constructor(constructor, argument_types, Ty::Known(result))
             }
         }
@@ -1146,6 +1798,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         &mut self,
         declaration: Option<NominalTypeId>,
         fields: &[scatto_hir::HirFieldInit],
+        expected: Option<Ty>,
         reachable: bool,
         span: &Span,
     ) -> ExprKindDraft {
@@ -1164,8 +1817,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ));
             return ExprKindDraft::Invalid;
         }
+        let Some(mut inference) = self.start_nominal_inference(&info, &[], expected, span) else {
+            return ExprKindDraft::Invalid;
+        };
         let mut initialized: Vec<Option<FieldDraft>> =
             (0..info.fields.len()).map(|_| None).collect();
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::new();
+        let mut deferred = Vec::new();
         for field in fields {
             let Some((index, declaration_field)) = info.field(&field.name) else {
                 self.diagnostics.push(Diagnostic::error(
@@ -1184,36 +1843,72 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     Some(field.span.clone()),
                 ));
             }
-            let value = self.check_expression_expected(
-                &field.value,
-                reachable,
-                Some(Ty::Known(declaration_field.ty)),
-            );
-            self.expect_type(
-                value.ty,
-                Ty::Known(declaration_field.ty),
-                &value.span,
-                "record field",
-            );
-            if initialized[index as usize].is_some() {
+            if !seen.insert(index) {
                 self.diagnostics.push(Diagnostic::error(
                     DiagnosticCode::E1002,
                     format!("duplicate record field `{}`", field.name),
                     Some(field.span.clone()),
                 ));
+                continue;
+            }
+            let substituted = inference.substitute(self.types, declaration_field.ty);
+            if expression_is_literal_only(&field.value)
+                && inference.unresolved(self.types, substituted)
+            {
+                deferred.push((index, field, declaration_field.ty));
             } else {
-                initialized[index as usize] = Some(FieldDraft {
-                    name: field.name.clone(),
-                    index,
-                    value,
-                    span: field.span.clone(),
-                });
+                pending.push((index, field, declaration_field.ty, substituted));
             }
         }
+        for (index, field, pattern, substituted) in pending {
+            let value = self.check_expression_expected(
+                &field.value,
+                reachable,
+                Some(Ty::Known(substituted)),
+            );
+            if let Some(actual) = value.ty.public() {
+                inference.unify(pattern, actual, self.types);
+            }
+            initialized[index as usize] = Some(FieldDraft {
+                name: field.name.clone(),
+                index,
+                value,
+                span: field.span.clone(),
+            });
+        }
+        for (index, field, pattern) in deferred {
+            let substituted = inference.substitute(self.types, pattern);
+            let expected_value =
+                (!inference.unresolved(self.types, substituted)).then_some(Ty::Known(substituted));
+            let value = self.check_expression_expected(&field.value, reachable, expected_value);
+            if let Some(actual) = value.ty.public() {
+                inference.unify(pattern, actual, self.types);
+            }
+            initialized[index as usize] = Some(FieldDraft {
+                name: field.name.clone(),
+                index,
+                value,
+                span: field.span.clone(),
+            });
+        }
+        let Some(ty) = self.finish_nominal_inference(&info, inference, span) else {
+            return ExprKindDraft::Invalid;
+        };
         let mut complete = Vec::with_capacity(initialized.len());
         for (index, field) in initialized.into_iter().enumerate() {
             match field {
-                Some(field) => complete.push(field),
+                Some(field) => {
+                    let expected_field = self
+                        .nominal_argument_type(ty, info.fields[index].ty)
+                        .unwrap_or(Type::Error);
+                    self.expect_type(
+                        field.value.ty,
+                        Ty::Known(expected_field),
+                        &field.value.span,
+                        "record field",
+                    );
+                    complete.push(field);
+                }
                 None => self.diagnostics.push(Diagnostic::error(
                     DiagnosticCode::E2005,
                     format!("record is missing field `{}`", info.fields[index].name),
@@ -1221,7 +1916,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )),
             }
         }
-        let ty = self.types.nominal(declaration, Vec::new());
+        if let Some(expected) = expected
+            && expected
+                .public()
+                .is_some_and(|ty| type_is_concrete(self.types, ty))
+        {
+            self.expect_type(Ty::Known(ty), expected, span, "struct literal");
+        }
         ExprKindDraft::Struct {
             declaration,
             fields: complete,
@@ -1272,10 +1973,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Some(span.clone()),
             ));
         }
+        let field_type = self
+            .nominal_argument_type(base_type, field_info.ty)
+            .unwrap_or(Type::Error);
         ExprKindDraft::Field {
             base: Box::new(base),
             index,
-            ty: Ty::Known(field_info.ty),
+            ty: Ty::Known(field_type),
         }
     }
 
@@ -1543,7 +2247,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 let info = self.context.analysis.type_decl(declaration)?.clone();
                 let variant = info.variants.get(variant as usize)?;
-                Some(variant.payload.clone())
+                let nominal = expected_type;
+                variant
+                    .payload
+                    .iter()
+                    .copied()
+                    .map(|payload| self.nominal_argument_type(nominal, payload))
+                    .collect()
             }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
@@ -1663,7 +2373,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let first_type = types[0];
         let rest = &types[1..];
         match self.types.kind(first_type) {
-            TypeKind::Integer { .. } | TypeKind::Float { .. } => {
+            TypeKind::Integer { .. } | TypeKind::Float { .. } | TypeKind::Parameter(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
                     Ok(false)
@@ -1804,6 +2514,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn check_call(
         &mut self,
         target: &Option<CallTarget>,
+        type_arguments: &[Type],
         arguments: &[HirExpr],
         expected: Option<Ty>,
         reachable: bool,
@@ -1813,38 +2524,93 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.internal_error("checked call has no resolved target", span);
             return ExprKindDraft::Invalid;
         };
-        let (parameter_types, return_type, effects, callee_span) = match target {
+        match target {
             CallTarget::Constructor(constructor) => {
-                return self.check_constructor(*constructor, arguments, expected, reachable, span);
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "constructors infer their type arguments and do not accept an explicit list",
+                        Some(span.clone()),
+                    ));
+                }
+                self.check_constructor(
+                    *constructor,
+                    type_arguments,
+                    arguments,
+                    expected,
+                    reachable,
+                    span,
+                )
             }
             CallTarget::Function(function) => {
                 let Some(signature) = self.context.signatures.get(function).cloned() else {
                     self.internal_error("call target has no signature", span);
                     return ExprKindDraft::Invalid;
                 };
-                (
-                    signature
-                        .parameter_types
-                        .into_iter()
-                        .map(Ty::from_public)
-                        .collect::<Vec<Ty>>(),
-                    Ty::from_public(signature.return_type),
-                    signature.effects,
-                    Some(signature.name_span),
+                if signature.type_parameters.is_empty() {
+                    if !type_arguments.is_empty() {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2006,
+                            "non-generic functions do not accept type arguments",
+                            Some(span.clone()),
+                        ));
+                    }
+                    self.check_concrete_call(
+                        CallTarget::Function(*function),
+                        &signature.parameter_types,
+                        signature.return_type,
+                        &signature.effects,
+                        Some(&signature.name_span),
+                        arguments,
+                        reachable,
+                        span,
+                    )
+                } else {
+                    self.check_generic_function_call(
+                        *function,
+                        &signature,
+                        type_arguments,
+                        arguments,
+                        expected,
+                        reachable,
+                        span,
+                    )
+                }
+            }
+            CallTarget::Builtin(function) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "built-in functions do not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                self.check_concrete_call(
+                    CallTarget::Builtin(*function),
+                    function.parameter_types(),
+                    function.return_type(),
+                    function.effects(),
+                    None,
+                    arguments,
+                    reachable,
+                    span,
                 )
             }
-            CallTarget::Builtin(function) => (
-                function
-                    .parameter_types()
-                    .iter()
-                    .copied()
-                    .map(Ty::from_public)
-                    .collect::<Vec<Ty>>(),
-                Ty::from_public(function.return_type()),
-                function.effects().to_vec(),
-                None,
-            ),
-        };
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_concrete_call(
+        &mut self,
+        target: CallTarget,
+        parameter_types: &[Type],
+        return_type: Type,
+        effects: &[Effect],
+        callee_span: Option<&Span>,
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
         let checked_arguments: Vec<_> = arguments
             .iter()
             .enumerate()
@@ -1852,7 +2618,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.check_expression_expected(
                     argument,
                     reachable,
-                    parameter_types.get(index).copied(),
+                    parameter_types.get(index).copied().map(Ty::from_public),
                 )
             })
             .collect();
@@ -1873,24 +2639,224 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         for (argument, expected) in checked_arguments
             .iter()
-            .zip(parameter_types.iter().copied())
+            .zip(parameter_types.iter().copied().map(Ty::from_public))
         {
             self.expect_type(argument.ty, expected, &argument.span, "call argument");
         }
 
+        self.check_call_effects(effects, callee_span, reachable, span);
+        ExprKindDraft::Call {
+            target,
+            arguments: checked_arguments,
+            return_type: Ty::Known(return_type),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_generic_function_call(
+        &mut self,
+        function: FunctionId,
+        signature: &SignatureInfo,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let mut inference = CallInference::new(&signature.type_parameters);
+        if !type_arguments.is_empty() {
+            if type_arguments.len() != signature.type_parameters.len() {
+                let mut diagnostic = Diagnostic::error(
+                    DiagnosticCode::E2006,
+                    format!(
+                        "generic function expects {} type argument(s), found {}",
+                        signature.type_parameters.len(),
+                        type_arguments.len()
+                    ),
+                    Some(span.clone()),
+                );
+                diagnostic.expected = Some(signature.type_parameters.len().to_string());
+                diagnostic.actual = Some(type_arguments.len().to_string());
+                self.diagnostics.push(diagnostic);
+                return ExprKindDraft::Invalid;
+            }
+            inference.bind_explicit(&signature.type_parameters, type_arguments);
+        }
+        if let Some(expected) = expected.and_then(Ty::public) {
+            inference.unify(signature.return_type, expected, self.types);
+        }
+
+        let mut checked: Vec<Option<ExprDraft>> =
+            arguments.iter().map(|_| None).collect::<Vec<_>>();
+        let mut deferred = Vec::new();
+        for (index, argument) in arguments.iter().enumerate() {
+            let Some(pattern) = signature.parameter_types.get(index).copied() else {
+                let checked_argument = self.check_expression(argument, reachable);
+                checked[index] = Some(checked_argument);
+                continue;
+            };
+            let substituted = inference.substitute(self.types, pattern);
+            if expression_is_literal_only(argument) && inference.unresolved(self.types, substituted)
+            {
+                deferred.push(index);
+                continue;
+            }
+            let checked_argument =
+                self.check_expression_expected(argument, reachable, Some(Ty::Known(substituted)));
+            if let Some(actual) = checked_argument.ty.public() {
+                inference.unify(pattern, actual, self.types);
+            }
+            checked[index] = Some(checked_argument);
+        }
+        for index in deferred {
+            let argument = &arguments[index];
+            let Some(pattern) = signature.parameter_types.get(index).copied() else {
+                continue;
+            };
+            let substituted = inference.substitute(self.types, pattern);
+            let expected_argument =
+                (!inference.unresolved(self.types, substituted)).then_some(Ty::Known(substituted));
+            let checked_argument =
+                self.check_expression_expected(argument, reachable, expected_argument);
+            if let Some(actual) = checked_argument.ty.public() {
+                inference.unify(pattern, actual, self.types);
+            }
+            checked[index] = Some(checked_argument);
+        }
+
+        if arguments.len() != signature.parameter_types.len() {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "call expects {} argument{}, found {}",
+                    signature.parameter_types.len(),
+                    if signature.parameter_types.len() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    },
+                    arguments.len()
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some(signature.parameter_types.len().to_string());
+            diagnostic.actual = Some(arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+        }
+
+        let unresolved = signature
+            .type_parameters
+            .iter()
+            .filter(|parameter| !inference.substitutions.contains_key(&parameter.id))
+            .map(|parameter| parameter.name.as_str())
+            .collect::<Vec<_>>();
+        if !unresolved.is_empty() {
+            let names = unresolved.join(", ");
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2002,
+                format!(
+                    "generic call has unresolved type parameter{}: {names}",
+                    if unresolved.len() == 1 { "" } else { "s" }
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.actual = Some(names);
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        let parameter_types = signature
+            .parameter_types
+            .iter()
+            .map(|ty| inference.substitute(self.types, *ty))
+            .collect::<Vec<_>>();
+        let return_type = inference.substitute(self.types, signature.return_type);
+        let checked_arguments = checked.into_iter().collect::<Option<Vec<_>>>();
+        let Some(checked_arguments) = checked_arguments else {
+            self.internal_error("generic call did not check every argument", span);
+            return ExprKindDraft::Invalid;
+        };
+        for (argument, expected) in checked_arguments
+            .iter()
+            .zip(parameter_types.iter().copied())
+        {
+            self.expect_type(
+                argument.ty,
+                Ty::Known(expected),
+                &argument.span,
+                "call argument",
+            );
+        }
+
+        let mut call_target = CallTarget::Function(function);
+        if self.request_instances {
+            let arguments = signature
+                .type_parameters
+                .iter()
+                .map(|parameter| inference.substitutions[&parameter.id])
+                .collect::<Vec<_>>();
+            let retained = parameter_types
+                .iter()
+                .copied()
+                .chain(std::iter::once(return_type))
+                .find(|ty| !type_is_concrete(self.types, *ty));
+            if let Some(ty) = retained {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2002,
+                    format!(
+                        "generic instantiation retained a type parameter in `{}`",
+                        self.types.name(ty)
+                    ),
+                    Some(span.clone()),
+                ));
+            } else {
+                let instantiations = &mut *self.instantiations;
+                if let Some(instance) = instantiations.request(
+                    function,
+                    arguments,
+                    self.types,
+                    &self.instance_stack,
+                    span,
+                    self.diagnostics,
+                ) {
+                    call_target = CallTarget::Function(instance);
+                }
+            }
+        }
+
+        self.check_call_effects(
+            &signature.effects,
+            Some(&signature.name_span),
+            reachable,
+            span,
+        );
+        ExprKindDraft::Call {
+            target: call_target,
+            arguments: checked_arguments,
+            return_type: Ty::Known(return_type),
+        }
+    }
+
+    fn check_call_effects(
+        &mut self,
+        effects: &[Effect],
+        callee_span: Option<&Span>,
+        reachable: bool,
+        span: &Span,
+    ) {
         if reachable {
             self.actual_effects.extend(effects.iter().copied());
             for effect in effects {
-                if !self.declared_effects.contains(&effect) {
+                if !self.declared_effects.contains(effect) {
                     let mut diagnostic = Diagnostic::error(
                         DiagnosticCode::E3001,
                         format!(
                             "call requires effect `{}` which is absent from the function contract",
-                            effect_name(effect)
+                            effect_name(*effect)
                         ),
                         Some(span.clone()),
                     );
-                    diagnostic.expected = Some(format!("effects [{}]", effect_name(effect)));
+                    diagnostic.expected = Some(format!("effects [{}]", effect_name(*effect)));
                     diagnostic.actual = Some(format!(
                         "effects [{}]",
                         self.declared_effects
@@ -1901,18 +2867,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ));
                     if let Some(callee_span) = &callee_span {
                         diagnostic.related.push(RelatedDiagnostic {
-                            span: callee_span.clone(),
+                            span: (*callee_span).clone(),
                             message: "called function declares this effect".to_owned(),
                         });
                     }
                     self.diagnostics.push(diagnostic);
                 }
             }
-        }
-        ExprKindDraft::Call {
-            target: *target,
-            arguments: checked_arguments,
-            return_type,
         }
     }
 
@@ -2186,50 +3147,56 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    fn is_equality_capable(&self, ty: Type, depth: usize) -> bool {
+    fn is_equality_capable(&mut self, ty: Type, depth: usize) -> bool {
         if depth >= 128 {
             return false;
         }
-        match self.types.kind(ty) {
+        let kind = self.types.kind(ty).clone();
+        match kind {
             TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => {
                 true
             }
             TypeKind::Tuple(elements) => elements
                 .iter()
-                .all(|element| self.is_equality_capable(*element, depth + 1)),
-            TypeKind::Option(payload) => self.is_equality_capable(*payload, depth + 1),
+                .copied()
+                .all(|element| self.is_equality_capable(element, depth + 1)),
+            TypeKind::Option(payload) => self.is_equality_capable(payload, depth + 1),
             TypeKind::Result(ok, error) => {
-                self.is_equality_capable(*ok, depth + 1)
-                    && self.is_equality_capable(*error, depth + 1)
+                self.is_equality_capable(ok, depth + 1)
+                    && self.is_equality_capable(error, depth + 1)
             }
-            TypeKind::Nominal { declaration, .. } => {
-                let Some(info) = self.context.analysis.type_decl(*declaration) else {
+            TypeKind::Parameter(_) => false,
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let Some(info) = self.context.analysis.type_decl(declaration).cloned() else {
                     return false;
                 };
-                if info.kind == scatto_hir::TypeDeclKind::Struct {
-                    info.fields
-                        .iter()
-                        .all(|field| self.is_equality_capable(field.ty, depth + 1))
-                } else {
-                    info.variants.iter().all(|variant| {
-                        variant
-                            .payload
-                            .iter()
-                            .all(|payload| self.is_equality_capable(*payload, depth + 1))
-                    })
+                if info.type_parameters.len() != arguments.len() {
+                    return false;
                 }
+                let members = if info.kind == scatto_hir::TypeDeclKind::Struct {
+                    info.fields.iter().map(|field| field.ty).collect::<Vec<_>>()
+                } else {
+                    info.variants
+                        .iter()
+                        .flat_map(|variant| variant.payload.iter().copied())
+                        .collect::<Vec<_>>()
+                };
+                members.into_iter().all(|member| {
+                    let Some(member) = self.nominal_argument_type(ty, member) else {
+                        return false;
+                    };
+                    self.is_equality_capable(member, depth + 1)
+                })
             }
             TypeKind::Error => false,
         }
     }
 
     fn return_type(&self) -> Ty {
-        self.context
-            .signatures
-            .get(&self.function.id)
-            .map_or(Ty::Error, |signature| {
-                Ty::from_public(signature.return_type)
-            })
+        self.return_type
     }
 
     fn local(&self, id: LocalId) -> Option<&LocalState> {
@@ -2921,5 +3888,71 @@ impl ElseDraft {
             Self::Block(block) => Ok(CheckedElseBranch::Block(block.into_public()?)),
             Self::If(statement) => Ok(CheckedElseBranch::If(Box::new(statement.into_public()?))),
         }
+    }
+}
+
+#[cfg(test)]
+mod instantiation_tests {
+    use super::*;
+    use scatto_hir::ModuleSource;
+
+    fn fixture() -> (Analysis, FunctionId) {
+        let analysis = scatto_hir::analyze([ModuleSource::new("src/main.scatto", "")]);
+        let template = FunctionId::new(analysis.modules[0].id, 0);
+        (analysis, template)
+    }
+
+    #[test]
+    fn total_instantiation_budget_reports_e2020() {
+        let (analysis, template) = fixture();
+        let mut instantiations = Instantiations::new(&analysis);
+        instantiations.total = MAX_TOTAL_INSTANCES;
+        let mut diagnostics = DiagnosticSink::default();
+        let span = Span::new("src/main.scatto", 0, 0).expect("valid fixture span");
+
+        assert!(
+            instantiations
+                .request(
+                    template,
+                    vec![Type::U8],
+                    &TypeTable::default(),
+                    &[],
+                    &span,
+                    &mut diagnostics,
+                )
+                .is_none()
+        );
+        assert_eq!(diagnostics.items.len(), 1);
+        assert_eq!(diagnostics.items[0].code, DiagnosticCode::E2020);
+    }
+
+    #[test]
+    fn instantiation_depth_budget_reports_e2020() {
+        let (analysis, template) = fixture();
+        let mut instantiations = Instantiations::new(&analysis);
+        let stack = (0..MAX_INSTANTIATION_DEPTH)
+            .map(|index| InstantiationFrame {
+                template: FunctionId::new(template.module(), index as u32 + 1),
+                arguments: vec![Type::U8],
+                span: Span::new("src/main.scatto", 0, 0).expect("valid fixture span"),
+            })
+            .collect::<Vec<_>>();
+        let mut diagnostics = DiagnosticSink::default();
+        let span = Span::new("src/main.scatto", 0, 0).expect("valid fixture span");
+
+        assert!(
+            instantiations
+                .request(
+                    template,
+                    vec![Type::U8],
+                    &TypeTable::default(),
+                    &stack,
+                    &span,
+                    &mut diagnostics,
+                )
+                .is_none()
+        );
+        assert_eq!(diagnostics.items.len(), 1);
+        assert_eq!(diagnostics.items[0].code, DiagnosticCode::E2020);
     }
 }

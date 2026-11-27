@@ -299,6 +299,72 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn generic_program_builds_runs_and_prints_through_the_cli() {
+    let project = TempProject::new("generics");
+    project.source(
+        "\
+import std.io
+
+struct Box<T> {
+    value: T,
+}
+
+enum Maybe<T> {
+    None,
+    Some(T),
+}
+
+fn unwrap<T>(box: Box<T>) -> T {
+    return box.value
+}
+
+fn choose<T>(value: Maybe<T>, fallback: T) -> T {
+    return match value {
+        Maybe.Some(item) => item,
+        Maybe.None => fallback,
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let box: Box<Int> = Box { value: choose(Maybe.Some(20), 0) }
+    io.print_int(unwrap(box) + 22)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stdout.is_empty());
+    assert!(build.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn effect_denial_blocks_build_and_run() {
     let project = TempProject::new("effect");
     project.source("import std.io\n\nfn main() -> Unit {\n    io.print_int(1)\n}\n");

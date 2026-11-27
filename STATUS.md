@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.1 verified. M2.2 is the next dependency.
+Current phase: M2.2 verified. M2.3 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -602,6 +602,63 @@ exit 0
 The release compiler reports ABI `0.2.0` and is 5,556,960 bytes on this host.
 This is functional evidence, not a compiler-speed benchmark.
 
+## M2.2 Bounded generics and monomorphization
+
+Status: verified. ADR 0011 remains provisional pending owner review.
+
+- Implementation commit: recorded by the `feat: implement M2.2 bounded
+  generics` commit after this evidence update.
+- Surface: first-order type parameters on functions, structs and enums;
+  complete explicit type-argument lists in type and call positions; local
+  inference from expected types, argument types and constructor fields.
+- Reachability: concrete roots request dense, deterministic function
+  instances. Generic templates emit no native code, duplicate instance keys are
+  reused and generic bodies propagate specialization requests transitively.
+- Layout and MIR: nominal type arguments participate in type identity and are
+  substituted before struct/enum layout, construction, field extraction,
+  patterns and calls. Unresolved parameters cannot enter checked locals,
+  signatures or MIR.
+- Limits: 64 type parameters per declaration and 64 explicit type arguments,
+  256 instances per generic definition, 32 specialization levels and 20,000
+  instances per package. Failures report `E2020`, including related spans for
+  the active specialization chain; recursive nominal layout still reports
+  `E2007`.
+- Bounds: `where` and capability bounds remain unavailable and report `E0003`.
+  Generic bodies may copy, bind, pass, return, aggregate and call compatible
+  generic code; numeric, equality and ordering operations require a concrete
+  instantiation.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Syntax | Parser tests cover generic declarations, explicit calls/types, staged bounds and the 64-argument limit | pass |
+| Inference | Explicit and inferred function calls, generic struct literals, field reads and enum constructor patterns specialize correctly | pass |
+| Identity | `Box<U8>` and `Box<I8>` retain distinct nominal identities and mismatch reports `E2001` | pass |
+| Monomorphization | Dense instances, duplicate-key reuse, generic-to-generic propagation, MIR calls and specialised aggregate layout are tested | pass |
+| Budgets | Polymorphic recursion, per-definition, depth and package-total limits report `E2020`; the chain is present in related diagnostics | pass |
+| Native path | Public `check`, `build` and `run` execute a generic struct/enum/function program that prints `42` | pass |
+| Regression | Excessive layout depth reports only `E0004`; the previous `E2007` cascade is covered by the M2.1 suite | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+259 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked
+1 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli generic_program_builds_runs_and_prints_through_the_cli --locked
+1 passed, 0 failed
+```
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -614,6 +671,8 @@ This is functional evidence, not a compiler-speed benchmark.
 - ADR 0008 is provisional and requires owner review before the 0.1 release.
 - ADR 0009 is provisional and requires owner review before the 0.1 release.
 - ADR 0010 is provisional and requires owner review before the M2 release is
+  called stable.
+- ADR 0011 is provisional and requires owner review before the M2 release is
   called stable.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
@@ -635,13 +694,16 @@ This is functional evidence, not a compiler-speed benchmark.
 - A production `run` child terminated by a signal has no numeric exit code and
   is currently reported as internal failure 70; signal propagation is not
   specified. A test child with no numeric exit code is a test failure.
-- M2.1 has no user generics, managed references, heap aggregates, native
-  aggregate exports or aggregate-capable Console formatter. Those remain
-  gated by later roadmap tickets.
+- M2.2 generic bounds, generic methods, defaults, variance, specialization,
+  higher-kinded types and runtime generic descriptors remain unavailable.
+- The M2.2 instance key is session-local; serialization, persistent interfaces
+  and cross-project cache reuse belong to M2.3.
+- M2.2 has no managed references, heap aggregates, native aggregate exports or
+  aggregate-capable Console formatter. Those remain gated by later roadmap
+  tickets.
 
 ## Next ticket
 
-M2.2: bounded generic functions/types and instantiation limits. Start with a
-scoped ADR covering inference, explicit type arguments, monomorphization keys,
-recursive-instantiation detection and cache-facing interface hashes. M2.1
-conformance and native tests must remain green.
+M2.3: serialized public interfaces, semantic hashes and a
+content-addressed, corruption-safe build cache. M2.2 conformance and native
+tests must remain green.

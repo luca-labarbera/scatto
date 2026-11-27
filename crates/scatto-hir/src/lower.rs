@@ -6,7 +6,7 @@ use scatto_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::{
     AnalysisOptions, BuiltinModule, Effect, FunctionId, FunctionSignature, HirBlock, HirImport,
     LocalBinding, LocalId, ModuleId, ModulePath, ModuleTarget, NominalTypeId, Parameter, Type,
-    TypeDeclKind, TypeTable, Visibility,
+    TypeDeclKind, TypeParamId, TypeParamOwner, TypeParameter, TypeTable, Visibility,
 };
 
 const MAX_AGGREGATE_MEMBERS: usize = 256;
@@ -28,6 +28,7 @@ pub(crate) struct TypeDeclBuild {
     pub(crate) id: NominalTypeId,
     pub(crate) name: String,
     pub(crate) visibility: Visibility,
+    pub(crate) type_parameters: Vec<TypeParameterBuild>,
     pub(crate) kind: TypeDeclKind,
     pub(crate) fields: Vec<FieldBuild>,
     pub(crate) variants: Vec<VariantBuild>,
@@ -55,10 +56,18 @@ pub(crate) struct VariantBuild {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct TypeParameterBuild {
+    pub(crate) name: String,
+    pub(crate) ty: Option<Type>,
+    pub(crate) span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct FunctionBuild {
     pub(crate) id: FunctionId,
     pub(crate) name: String,
     pub(crate) visibility: Visibility,
+    pub(crate) type_parameters: Vec<TypeParameterBuild>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) parameter_type_nodes: Vec<Option<SyntaxNode>>,
     pub(crate) return_type_node: Option<SyntaxNode>,
@@ -74,6 +83,17 @@ pub(crate) struct FunctionBuild {
 impl FunctionBuild {
     pub(crate) fn signature(&self) -> FunctionSignature {
         FunctionSignature {
+            type_parameters: self
+                .type_parameters
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| TypeParameter {
+                    id: TypeParamId::new(TypeParamOwner::Function(self.id), index as u16),
+                    name: parameter.name.clone(),
+                    ty: parameter.ty,
+                    span: parameter.span.clone(),
+                })
+                .collect(),
             parameters: self.parameters.clone(),
             return_type: self.return_type,
             effects: self.effects.clone(),
@@ -272,6 +292,8 @@ fn lower_type_decl(
     } else {
         Visibility::Private
     };
+    let type_parameters =
+        lower_type_parameters(module, declaration_node, "type declaration", diagnostics);
 
     let mut fields = Vec::new();
     let mut variants = Vec::new();
@@ -386,12 +408,63 @@ fn lower_type_decl(
         id,
         name,
         visibility,
+        type_parameters,
         kind,
         fields,
         variants,
         span: span_for_node(&module.source_path, declaration_node),
         name_span,
     });
+}
+
+fn lower_type_parameters(
+    module: &ModuleBuild,
+    declaration_node: &SyntaxNode,
+    owner: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<TypeParameterBuild> {
+    let mut type_parameters = Vec::new();
+    let mut type_parameter_names = BTreeMap::<String, Span>::new();
+    let Some(parameter_list) = direct_child(declaration_node, SyntaxKind::TYPE_PARAM_LIST) else {
+        return type_parameters;
+    };
+    for parameter_node in parameter_list
+        .children()
+        .filter(|node| node.kind() == SyntaxKind::TYPE_PARAM)
+    {
+        let Some(parameter_name_node) = direct_child(&parameter_node, SyntaxKind::NAME) else {
+            continue;
+        };
+        let Some(parameter_name_token) = direct_token(&parameter_name_node, SyntaxKind::IDENT)
+        else {
+            continue;
+        };
+        let parameter_name = parameter_name_token.text().to_owned();
+        let parameter_span = span_for_token(&module.source_path, &parameter_name_token);
+        if let Some(first_span) = type_parameter_names.get(&parameter_name) {
+            diagnostics.push(duplicate_declaration(
+                format!("duplicate type parameter `{parameter_name}`"),
+                parameter_span,
+                first_span.clone(),
+            ));
+            continue;
+        }
+        if type_parameters.len() == 64 {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0004,
+                format!("{owner} exceeds the 64-type-parameter limit"),
+                Some(parameter_span),
+            ));
+            break;
+        }
+        type_parameter_names.insert(parameter_name.clone(), parameter_span.clone());
+        type_parameters.push(TypeParameterBuild {
+            name: parameter_name,
+            ty: None,
+            span: parameter_span,
+        });
+    }
+    type_parameters
 }
 
 fn lower_function(
@@ -416,6 +489,8 @@ fn lower_function(
         ));
         return;
     }
+
+    let type_parameters = lower_type_parameters(module, function_node, "function", diagnostics);
 
     let mut parameters = Vec::new();
     let mut parameter_type_nodes = Vec::new();
@@ -471,6 +546,7 @@ fn lower_function(
         id,
         name,
         visibility,
+        type_parameters,
         parameters,
         parameter_type_nodes,
         return_type_node,
@@ -502,12 +578,35 @@ fn resolve_effects(module_path: &str, effect_set: &SyntaxNode) -> Vec<Effect> {
     effects
 }
 
+fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Unit"
+            | "Bool"
+            | "Int"
+            | "I8"
+            | "I16"
+            | "I32"
+            | "I64"
+            | "U8"
+            | "U16"
+            | "U32"
+            | "U64"
+            | "Float"
+            | "F32"
+            | "F64"
+            | "Option"
+            | "Result"
+    )
+}
+
 pub(crate) fn resolve_type_ref(
     module_path: &str,
     current_module: ModuleId,
     lookups: &[crate::analysis::ModuleLookup],
     types: &mut TypeTable,
     type_ref: &SyntaxNode,
+    type_parameters: &BTreeMap<String, Type>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
     resolve_type_ref_at(
@@ -516,6 +615,7 @@ pub(crate) fn resolve_type_ref(
         lookups,
         types,
         type_ref,
+        type_parameters,
         diagnostics,
         0,
     )
@@ -533,11 +633,49 @@ pub(crate) fn resolve_module_types(
 
         let declarations = module.types.clone();
         for (declaration_index, declaration) in declarations.iter().enumerate() {
+            let mut type_parameters = BTreeMap::new();
+            let mut resolved_parameters = declaration.type_parameters.clone();
+            for (index, parameter) in resolved_parameters.iter_mut().enumerate() {
+                check_type_parameter_name(
+                    module_id,
+                    lookups,
+                    &parameter.name,
+                    &parameter.span,
+                    diagnostics,
+                );
+                let id =
+                    TypeParamId::new(TypeParamOwner::Declaration(declaration.id), index as u16);
+                let ty = types.parameter(id, parameter.name.clone());
+                parameter.ty = Some(ty);
+                type_parameters.insert(parameter.name.clone(), ty);
+            }
+            for field in &declaration.fields {
+                if type_parameters.contains_key(&field.name) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E1002,
+                        format!(
+                            "field `{}` shadows type parameter `{}`",
+                            field.name, field.name
+                        ),
+                        Some(field.name_span.clone()),
+                    ));
+                }
+            }
+            module.types[declaration_index].type_parameters = resolved_parameters;
+
             let fields = declaration.fields.clone();
             let mut resolved_fields = Vec::with_capacity(fields.len());
             for mut field in fields {
                 field.ty = field.type_node.as_ref().and_then(|node| {
-                    resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                    resolve_type_ref(
+                        &module_path,
+                        module_id,
+                        lookups,
+                        types,
+                        node,
+                        &type_parameters,
+                        diagnostics,
+                    )
                 });
                 resolved_fields.push(field);
             }
@@ -548,9 +686,15 @@ pub(crate) fn resolve_module_types(
             for mut variant in variants {
                 let mut payload = Vec::with_capacity(variant.payload_nodes.len());
                 for node in &variant.payload_nodes {
-                    if let Some(ty) =
-                        resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
-                    {
+                    if let Some(ty) = resolve_type_ref(
+                        &module_path,
+                        module_id,
+                        lookups,
+                        types,
+                        node,
+                        &type_parameters,
+                        diagnostics,
+                    ) {
                         payload.push(ty);
                     }
                 }
@@ -561,28 +705,94 @@ pub(crate) fn resolve_module_types(
         }
 
         for function in &mut module.functions {
+            let mut type_parameters = BTreeMap::new();
+            for (index, parameter) in function.type_parameters.iter_mut().enumerate() {
+                check_type_parameter_name(
+                    module_id,
+                    lookups,
+                    &parameter.name,
+                    &parameter.span,
+                    diagnostics,
+                );
+                if function
+                    .parameters
+                    .iter()
+                    .any(|value| value.name == parameter.name)
+                {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E1002,
+                        format!(
+                            "type parameter `{}` shadows a function parameter",
+                            parameter.name
+                        ),
+                        Some(parameter.span.clone()),
+                    ));
+                }
+                let id = TypeParamId::new(TypeParamOwner::Function(function.id), index as u16);
+                let ty = types.parameter(id, parameter.name.clone());
+                parameter.ty = Some(ty);
+                type_parameters.insert(parameter.name.clone(), ty);
+            }
             let parameter_nodes = function.parameter_type_nodes.clone();
             for (parameter_index, node) in parameter_nodes.iter().enumerate() {
                 let ty = node.as_ref().and_then(|node| {
-                    resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                    resolve_type_ref(
+                        &module_path,
+                        module_id,
+                        lookups,
+                        types,
+                        node,
+                        &type_parameters,
+                        diagnostics,
+                    )
                 });
                 function.parameters[parameter_index].ty = ty;
             }
             let return_node = function.return_type_node.clone();
             let return_type = return_node.as_ref().and_then(|node| {
-                resolve_type_ref(&module_path, module_id, lookups, types, node, diagnostics)
+                resolve_type_ref(
+                    &module_path,
+                    module_id,
+                    lookups,
+                    types,
+                    node,
+                    &type_parameters,
+                    diagnostics,
+                )
             });
             function.return_type = return_type;
         }
     }
 }
 
+fn check_type_parameter_name(
+    module_id: ModuleId,
+    lookups: &[crate::analysis::ModuleLookup],
+    name: &str,
+    span: &Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let lookup = &lookups[module_id.as_u32() as usize];
+    let shadows_value = lookup.function_map.contains_key(name)
+        || lookup.imports.iter().any(|import| import.alias == name);
+    let shadows_type = lookup.type_map.contains_key(name);
+    if is_builtin_type_name(name) || shadows_type || shadows_value {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E1002,
+            format!("type parameter `{name}` shadows a visible declaration"),
+            Some(span.clone()),
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_type_ref_at(
     module_path: &str,
     current_module: ModuleId,
     lookups: &[crate::analysis::ModuleLookup],
     types: &mut TypeTable,
     type_ref: &SyntaxNode,
+    type_parameters: &BTreeMap<String, Type>,
     diagnostics: &mut Vec<Diagnostic>,
     depth: usize,
 ) -> Option<Type> {
@@ -607,6 +817,7 @@ fn resolve_type_ref_at(
                     lookups,
                     types,
                     &element,
+                    type_parameters,
                     diagnostics,
                     depth + 1,
                 )
@@ -657,25 +868,19 @@ fn resolve_type_ref_at(
         })
         .unwrap_or_default();
 
-    let base = match name.as_str() {
-        "Unit" => Some(Type::Unit),
-        "Bool" => Some(Type::Bool),
-        "Int" => Some(Type::Int),
-        "I8" => Some(Type::I8),
-        "I16" => Some(Type::I16),
-        "I32" => Some(Type::I32),
-        "I64" => Some(Type::I64),
-        "U8" => Some(Type::U8),
-        "U16" => Some(Type::U16),
-        "U32" => Some(Type::U32),
-        "U64" => Some(Type::U64),
-        "Float" => Some(Type::Float),
-        "F32" => Some(Type::F32),
-        "F64" => Some(Type::F64),
-        "Option" | "Result" => None,
-        _ => lookup_named_type(current_module, lookups, &parts, diagnostics, type_ref)
-            .map(|info| types.nominal(info.id, Vec::new())),
-    };
+    if parts.segments.len() == 1
+        && let Some(ty) = type_parameters.get(&name)
+    {
+        if !type_arguments.is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("type parameter `{name}` does not accept type arguments"),
+                Some(span),
+            ));
+            return None;
+        }
+        return Some(*ty);
+    }
 
     let base = if name == "Option" || name == "Result" {
         let expected = if name == "Option" { 1 } else { 2 };
@@ -695,6 +900,7 @@ fn resolve_type_ref_at(
                 lookups,
                 types,
                 argument,
+                type_parameters,
                 diagnostics,
                 depth + 1,
             )?;
@@ -705,16 +911,44 @@ fn resolve_type_ref_at(
         } else {
             types.result(resolved[0], resolved[1])
         })
-    } else {
+    } else if let Some(base) = builtin_type(&name) {
         if !type_arguments.is_empty() {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2006,
-                format!("type `{name}` does not accept type arguments in M2.1"),
+                format!("type `{name}` does not accept type arguments"),
                 Some(span.clone()),
             ));
             return None;
         }
-        base
+        Some(base)
+    } else {
+        let info = lookup_named_type(current_module, lookups, &parts, diagnostics, type_ref)?;
+        if type_arguments.len() != info.type_parameter_count {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "type `{name}` expects {} type argument(s), found {}",
+                    info.type_parameter_count,
+                    type_arguments.len()
+                ),
+                Some(span.clone()),
+            ));
+            return None;
+        }
+        let mut resolved = Vec::with_capacity(type_arguments.len());
+        for argument in &type_arguments {
+            resolved.push(resolve_type_ref_at(
+                module_path,
+                current_module,
+                lookups,
+                types,
+                argument,
+                type_parameters,
+                diagnostics,
+                depth + 1,
+            )?);
+        }
+        Some(types.nominal(info.id, resolved))
     };
 
     let base = base?;
@@ -722,6 +956,26 @@ fn resolve_type_ref_at(
         Some(types.option(base))
     } else {
         Some(base)
+    }
+}
+
+fn builtin_type(name: &str) -> Option<Type> {
+    match name {
+        "Unit" => Some(Type::Unit),
+        "Bool" => Some(Type::Bool),
+        "Int" => Some(Type::Int),
+        "I8" => Some(Type::I8),
+        "I16" => Some(Type::I16),
+        "I32" => Some(Type::I32),
+        "I64" => Some(Type::I64),
+        "U8" => Some(Type::U8),
+        "U16" => Some(Type::U16),
+        "U32" => Some(Type::U32),
+        "U64" => Some(Type::U64),
+        "Float" => Some(Type::Float),
+        "F32" => Some(Type::F32),
+        "F64" => Some(Type::F64),
+        _ => None,
     }
 }
 

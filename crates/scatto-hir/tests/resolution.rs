@@ -27,7 +27,9 @@ fn function<'a>(analysis: &'a Analysis, module_path: &str, name: &str) -> &'a Hi
 
 fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
     match &expression.kind {
-        HirExprKind::Call { target, arguments } => {
+        HirExprKind::Call {
+            target, arguments, ..
+        } => {
             if let Some(target) = target {
                 calls.push(*target);
             }

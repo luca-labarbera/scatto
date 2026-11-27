@@ -54,6 +54,7 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
         .iter()
         .map(|declaration| (declaration.id, declaration.clone()))
         .collect::<BTreeMap<_, _>>();
+    let mut types = program.types.clone();
 
     let mut functions = Vec::with_capacity(function_ids.len());
     for module in &program.modules {
@@ -64,14 +65,14 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
                 &module.source_path,
                 &module_path,
                 &function_ids,
-                &program.types,
+                &mut types,
                 &declarations,
             );
             functions.push(lowerer.lower()?);
         }
     }
     Ok(Program {
-        types: program.types.clone(),
+        types,
         type_declarations: program.type_declarations.clone(),
         functions,
     })
@@ -82,7 +83,7 @@ struct FunctionLowerer<'a> {
     source_path: &'a str,
     module_path: &'a str,
     function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
-    types: &'a scatto_hir::TypeTable,
+    types: &'a mut scatto_hir::TypeTable,
     declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     locals: Vec<Local>,
     params: Vec<LocalId>,
@@ -122,7 +123,7 @@ impl<'a> FunctionLowerer<'a> {
         source_path: &'a str,
         module_path: &'a str,
         function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
-        types: &'a scatto_hir::TypeTable,
+        types: &'a mut scatto_hir::TypeTable,
         declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     ) -> Self {
         let locals = checked
@@ -963,24 +964,60 @@ impl<'a> FunctionLowerer<'a> {
         self.terminate_in(current, Terminator::Goto(targets.success))
     }
 
-    fn payload_types_for_tag(&self, ty: Type, tag: u32) -> Result<Vec<Type>, LowerError> {
-        match self.types.kind(ty) {
+    fn payload_types_for_tag(&mut self, ty: Type, tag: u32) -> Result<Vec<Type>, LowerError> {
+        let kind = self.types.kind(ty).clone();
+        match kind {
             scatto_hir::TypeKind::Option(payload) => match tag {
                 0 => Ok(Vec::new()),
-                1 => Ok(vec![*payload]),
+                1 => Ok(vec![payload]),
                 _ => Err(self.invalid("invalid Option tag during MIR lowering", None)),
             },
             scatto_hir::TypeKind::Result(ok, error) => match tag {
-                0 => Ok(vec![*error]),
-                1 => Ok(vec![*ok]),
+                0 => Ok(vec![error]),
+                1 => Ok(vec![ok]),
                 _ => Err(self.invalid("invalid Result tag during MIR lowering", None)),
             },
-            scatto_hir::TypeKind::Nominal { declaration, .. } => self
-                .declarations
-                .get(declaration)
-                .and_then(|info| info.variants.get(tag as usize))
-                .map(|variant| variant.payload.clone())
-                .ok_or_else(|| self.invalid("invalid enum variant during MIR lowering", None)),
+            scatto_hir::TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let source = self
+                    .declarations
+                    .get(&declaration)
+                    .cloned()
+                    .ok_or_else(|| {
+                        self.invalid("invalid enum variant during MIR lowering", None)
+                    })?;
+                if source.type_parameters.len() != arguments.len() {
+                    return Err(self.invalid("generic enum arity changed after checking", None));
+                }
+                let mut substitutions = BTreeMap::new();
+                for (parameter, argument) in source.type_parameters.iter().zip(arguments) {
+                    let Some(parameter_type) = parameter.ty else {
+                        return Err(
+                            self.invalid("generic enum parameter has no type identity", None)
+                        );
+                    };
+                    let scatto_hir::TypeKind::Parameter(parameter_id) =
+                        self.types.kind(parameter_type)
+                    else {
+                        return Err(self
+                            .invalid("generic enum parameter has an invalid type identity", None));
+                    };
+                    substitutions.insert(*parameter_id, argument);
+                }
+                source
+                    .variants
+                    .get(tag as usize)
+                    .map(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .map(|payload| self.types.substitute(*payload, &substitutions))
+                            .collect()
+                    })
+                    .ok_or_else(|| self.invalid("invalid enum variant during MIR lowering", None))
+            }
             _ => Err(self.invalid("tagged pattern lowered against a non-tagged type", None)),
         }
     }

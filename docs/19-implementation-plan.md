@@ -9,14 +9,15 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.1. M0.1-M0.3, M1.1-M1.6 and M2.1 are verified;
-M2.2 is the next dependency. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.2. M0.1-M0.3, M1.1-M1.6, M2.1 and M2.2 are
+verified; M2.3 is the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
-aggregates, a public native `check`/`build`/`run` path, a conservative canonical
-formatter, bounded manifest handling, isolated native tests and a safe project
-generator. It remains an early compiler: there is no generic engine, package
-system, lockfile, cache, managed runtime or environment/argument API.
+aggregates, bounded first-order generics with monomorphization, a public native
+`check`/`build`/`run` path, a conservative canonical formatter, bounded manifest
+handling, isolated native tests and a safe project generator. It remains an
+early compiler: there is no serialized interface cache, package system,
+lockfile, managed runtime or environment/argument API.
 
 The implementation order is:
 
@@ -61,6 +62,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Resolved provisionally by ADR 0007: checked arithmetic helpers, trap codes 1-3, deterministic stderr and exit 70. |
 | G014 | The language `main` wrapper, bootstrap project-root subset, Console lowering, runtime sidecar lookup, build/run locking and stale-artifact policy are unspecified. | M1.5 | Resolved provisionally by ADR 0008; owner review remains required. |
 | G015 | The executable layout, aggregate internal ABI, literal specialization, analysis budgets and usefulness-matrix form for the M2.1 surface are unspecified. | M2.1 | Resolved provisionally by ADR 0010 and the M2.1 conformance/native fixtures. |
+| G016 | Generic syntax, inference domains, instance identity, budget placement, layout substitution and diagnostic-chain form for M2.2 are unspecified. | M2.2 | Resolved provisionally by ADR 0011 and the M2.2 type/MIR/CLI tests. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -228,8 +230,23 @@ Implementation is governed by provisional ADR 0010 and is verified as of
 fixed-width integer/float primitives, tuples, nominal structs/enums,
 `Option`/`Result`, exhaustive `match` and exact postfix `?`. Aggregate values
 stay on the native stack; GC, managed references and resource cleanup remain
-M3. M2.2 generic declarations/calls remain unavailable. Evidence is recorded in
-`STATUS.md`; the next ticket is M2.2.
+M3. Evidence is recorded in `STATUS.md`; the following ticket was M2.2.
+
+### M2.2 Bounded generics and monomorphization
+
+Implementation is governed by provisional ADR 0011 and is verified as of
+2026-11-27. The ticket enables first-order type parameters on functions,
+structs and enums, complete explicit type-argument lists, local finite
+inference, canonical monomorphized instances, substituted aggregate layouts and
+native calls through ordinary MIR functions. Generic templates emit no machine
+code. Limits cover 64 declaration parameters, 64 explicit arguments, 256
+instances per definition, 32 specialization levels and 20,000 instances per
+package; `E2020` carries the active specialization chain.
+
+Capability bounds, generic methods, defaults, variance, specialization,
+higher-kinded types and runtime reflection remain unavailable. Instance keys
+are session-local by design; durable interfaces and cross-project cache reuse
+belong to M2.3. Evidence is recorded in `STATUS.md`; M2.3 is the next ticket.
 
 ## Change control
 

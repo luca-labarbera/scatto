@@ -333,6 +333,8 @@ define_syntax_kinds!(
     EFFECT_SET,
     TYPE_REF,
     TYPE_ARG_LIST,
+    TYPE_PARAM_LIST,
+    TYPE_PARAM,
     BLOCK,
     LET_STMT,
     ASSIGN_STMT,

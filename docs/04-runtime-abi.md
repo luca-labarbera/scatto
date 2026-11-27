@@ -51,6 +51,14 @@ the runtime `scatto_rt_copy_bytes` helper copies non-overlapping frame objects.
 ABI `0.2.0` records this boundary. Heap descriptors, managed references and GC
 roots remain M3.
 
+M2.2 monomorphization replaces every type parameter before layout and MIR
+lowering. Each concrete nominal application has its own declaration identity
+and canonical argument list; layout equality never merges instances. Generic
+templates have no runtime representation. Native calls target ordinary dense
+instance functions, with the same borrowed-parameter and hidden-result-pointer
+convention as non-generic aggregates. ABI `0.2.0` remains unchanged because no
+runtime symbol or calling convention changed.
+
 ## GC algorithm
 
 Precise nonmoving stop-the-world mark/sweep, initially exactly one managed thread. Allocate through `rt_alloc(descriptor,size)`; checked size arithmetic and max allocation; zero initialize pointer slots before publishing. Trigger at heap threshold (start configurable 4 MiB, grow based on live bytes, stress every allocation mode). Maintain allocation list, iterative mark worklist, scan precise descriptors and registered roots, sweep unreachable blocks. Root sources: explicit shadow stack, globals only runtime-owned roots, pending task frames, native handle table. No conservative scanning; no pointer-to-integer trick. Runtime has `rt_roots_push(frame)` / `rt_roots_pop(frame)` with compiler-generated fixed slots and initialized null sentinel internal only. Every live managed reference, including nested aggregate fields, is in rooted slots before any allocation/call that may allocate/safepoint. Clear dead slots after last use when safe. Push at function entry before allocation, pop on all returns, root caller's result slot across call; no trap unwinding (process exits). MIR verifier validates root operations and allocation points; liveness pass computes root slots; stress tests catch mistakes. Nonmoving means addresses stable only while alive. Native bridge must register handles for any value retained across call. Borrowed native slices valid only during call, cannot be retained or modified. GC must scan closures/task frames once introduced. Native allocations accounted separately; enforce limits, no unbounded retained handles.

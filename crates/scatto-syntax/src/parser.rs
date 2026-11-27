@@ -180,12 +180,7 @@ impl Parser<'_, '_> {
         self.parse_name();
 
         if self.at(SyntaxKind::LT) {
-            let range = self.consume_angle_list();
-            self.error(
-                DiagnosticCode::E0003,
-                "generic function declarations are not available in M1",
-                range,
-            );
+            self.parse_type_param_list();
         }
 
         self.parse_param_list();
@@ -216,12 +211,7 @@ impl Parser<'_, '_> {
         self.parse_name();
 
         if self.at(SyntaxKind::LT) {
-            let range = self.consume_angle_list();
-            self.error(
-                DiagnosticCode::E0003,
-                "generic struct declarations are not available until M2.2",
-                range,
-            );
+            self.parse_type_param_list();
         }
 
         if !self.expect(SyntaxKind::L_BRACE, "expected `{` after struct name") {
@@ -276,12 +266,7 @@ impl Parser<'_, '_> {
         self.parse_name();
 
         if self.at(SyntaxKind::LT) {
-            let range = self.consume_angle_list();
-            self.error(
-                DiagnosticCode::E0003,
-                "generic enum declarations are not available until M2.2",
-                range,
-            );
+            self.parse_type_param_list();
         }
 
         if !self.expect(SyntaxKind::L_BRACE, "expected `{` after enum name") {
@@ -495,14 +480,7 @@ impl Parser<'_, '_> {
         }
 
         if self.at(SyntaxKind::LT) {
-            let range = self.parse_type_arg_list();
-            if path != "Option" && path != "Result" {
-                self.error(
-                    DiagnosticCode::E0003,
-                    "user generic types are not available until M2.2",
-                    range,
-                );
-            }
+            self.parse_type_arg_list();
         }
         if self.at(SyntaxKind::QUESTION) {
             self.bump();
@@ -516,8 +494,18 @@ impl Parser<'_, '_> {
         self.expect(SyntaxKind::LT, "expected `<`");
         self.delimiter_depth += 1;
         self.bump_trivia();
+        let mut count = 0usize;
         loop {
+            let argument_start = self.index;
             self.parse_type();
+            count += 1;
+            if count == 65 {
+                self.error(
+                    DiagnosticCode::E0004,
+                    "type argument list exceeds the 64-argument limit",
+                    self.significant_range_since(argument_start),
+                );
+            }
             if self.at(SyntaxKind::COMMA) {
                 self.bump();
                 self.bump_trivia();
@@ -892,15 +880,15 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::LT if self.generic_call_ahead().is_some() => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
-                    let range = self.consume_angle_list();
-                    self.error(
-                        DiagnosticCode::E0003,
-                        "generic calls are not available in M1",
-                        range,
-                    );
+                        .start_node_at(checkpoint, to_raw(SyntaxKind::CALL_EXPR));
+                    self.parse_type_arg_list();
                     if self.at(SyntaxKind::L_PAREN) {
                         self.parse_argument_list();
+                    } else {
+                        self.error_current(
+                            DiagnosticCode::E0002,
+                            "expected arguments after explicit type arguments",
+                        );
                     }
                     self.finish();
                     callee_is_path = false;
@@ -1320,6 +1308,56 @@ impl Parser<'_, '_> {
         self.finish();
     }
 
+    fn parse_type_param_list(&mut self) {
+        self.start(SyntaxKind::TYPE_PARAM_LIST);
+        self.expect(SyntaxKind::LT, "expected `<`");
+        self.delimiter_depth += 1;
+        self.bump_trivia();
+        loop {
+            self.parse_type_param();
+            if self.at(SyntaxKind::COMMA) {
+                self.bump();
+                self.bump_trivia();
+                if self.at(SyntaxKind::GT) {
+                    self.error_current(
+                        DiagnosticCode::E0002,
+                        "trailing commas are not allowed in type parameters",
+                    );
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect(SyntaxKind::GT, "expected `>` after type parameters");
+        self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn parse_type_param(&mut self) {
+        self.start(SyntaxKind::TYPE_PARAM);
+        self.parse_name();
+        if self.at(SyntaxKind::COLON) {
+            self.bump();
+            self.bump_trivia();
+            if self.at(SyntaxKind::IDENT) {
+                let range = self.current_range();
+                self.error(
+                    DiagnosticCode::E0003,
+                    "generic capability bounds are not available in M2.2",
+                    range,
+                );
+                self.bump();
+            } else {
+                self.error_current(
+                    DiagnosticCode::E0002,
+                    "expected a capability name after `:`",
+                );
+            }
+        }
+        self.finish();
+    }
+
     fn parse_unsupported_declaration(&mut self) {
         let marker = self
             .unsupported_declaration_marker()
@@ -1451,34 +1489,6 @@ impl Parser<'_, '_> {
                 }
             }
         }
-    }
-
-    fn consume_angle_list(&mut self) -> ByteRange {
-        let start = self.index;
-        let mut depth = 0usize;
-        while !self.at_eof() {
-            match self.current_kind() {
-                SyntaxKind::LT => {
-                    depth += 1;
-                    self.bump();
-                }
-                SyntaxKind::GT => {
-                    depth = depth.saturating_sub(1);
-                    self.bump();
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                SyntaxKind::L_BRACE | SyntaxKind::R_BRACE | SyntaxKind::SEMICOLON => break,
-                _ => {
-                    self.bump();
-                }
-            }
-        }
-        if depth != 0 {
-            self.error_current(DiagnosticCode::E0002, "unterminated generic argument list");
-        }
-        self.significant_range_since(start)
     }
 
     fn consume_balanced_group(&mut self) -> ByteRange {

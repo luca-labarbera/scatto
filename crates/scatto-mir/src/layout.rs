@@ -38,7 +38,8 @@ pub enum LayoutError {
     MissingNominalType(NominalTypeId),
     MissingNominalDeclaration(NominalTypeId),
     RecursiveNominal(NominalTypeId),
-    GenericNominal,
+    GenericArity { expected: usize, actual: usize },
+    UnresolvedParameter(scatto_hir::TypeParamId),
     InvalidErrorType,
     SizeOverflow,
     LayoutTooLarge(Type),
@@ -65,9 +66,15 @@ impl fmt::Display for LayoutError {
                 "nominal type {} has a recursive value layout",
                 id.index()
             ),
-            Self::GenericNominal => {
-                formatter.write_str("generic nominal layouts are unavailable in M2.1")
-            }
+            Self::GenericArity { expected, actual } => write!(
+                formatter,
+                "generic nominal layout expects {expected} type argument(s), found {actual}"
+            ),
+            Self::UnresolvedParameter(id) => write!(
+                formatter,
+                "type parameter {} survived into MIR layout",
+                id.index()
+            ),
             Self::InvalidErrorType => formatter.write_str("error type has no native layout"),
             Self::SizeOverflow => formatter.write_str("type layout size overflowed"),
             Self::LayoutTooLarge(ty) => {
@@ -90,6 +97,8 @@ pub struct Layouts {
     types: TypeTable,
     declarations: BTreeMap<NominalTypeId, HirTypeDecl>,
     layouts: BTreeMap<Type, Layout>,
+    fields: BTreeMap<Type, Vec<Type>>,
+    variants: BTreeMap<Type, Vec<Vec<Type>>>,
 }
 
 impl Layouts {
@@ -103,13 +112,18 @@ impl Layouts {
             types: program.types.clone(),
             declarations,
             layouts: BTreeMap::new(),
+            fields: BTreeMap::new(),
+            variants: BTreeMap::new(),
         };
         let mut roots = BTreeSet::new();
-        for id in layouts.declarations.keys().copied().collect::<Vec<_>>() {
+        for declaration in layouts.declarations.values() {
+            if !declaration.type_parameters.is_empty() {
+                continue;
+            }
             let ty = layouts
                 .types
-                .nominal_type(id)
-                .ok_or(LayoutError::MissingNominalType(id))?;
+                .nominal_type(declaration.id)
+                .ok_or(LayoutError::MissingNominalType(declaration.id))?;
             roots.insert(ty);
         }
         for function in &program.functions {
@@ -141,7 +155,13 @@ impl Layouts {
             TypeKind::Nominal {
                 declaration,
                 arguments,
-            } if arguments.is_empty() => {
+            } => {
+                if let Some(fields) = self.fields.get(&ty) {
+                    return Some(fields.clone());
+                }
+                if !arguments.is_empty() {
+                    return None;
+                }
                 let declaration = self.declarations.get(declaration)?;
                 (declaration.kind == TypeDeclKind::Struct)
                     .then(|| declaration.fields.iter().map(|field| field.ty).collect())
@@ -157,7 +177,13 @@ impl Layouts {
             TypeKind::Nominal {
                 declaration,
                 arguments,
-            } if arguments.is_empty() => {
+            } => {
+                if let Some(variants) = self.variants.get(&ty) {
+                    return Some(variants.clone());
+                }
+                if !arguments.is_empty() {
+                    return None;
+                }
                 let declaration = self.declarations.get(declaration)?;
                 (declaration.kind == TypeDeclKind::Enum).then(|| {
                     declaration
@@ -211,7 +237,7 @@ impl Layouts {
         &mut self,
         ty: Type,
         depth: usize,
-        visiting: &mut BTreeSet<NominalTypeId>,
+        visiting: &mut BTreeSet<Type>,
     ) -> Result<Layout, LayoutError> {
         if let Some(layout) = self.layouts.get(&ty) {
             return Ok(*layout);
@@ -222,6 +248,9 @@ impl Layouts {
         let kind = self.types.kind(ty).clone();
         let layout = match kind {
             TypeKind::Error => return Err(LayoutError::InvalidErrorType),
+            TypeKind::Parameter(id) => {
+                return Err(LayoutError::UnresolvedParameter(id));
+            }
             TypeKind::Unit => Layout::new(0, 1),
             TypeKind::Bool => Layout::new(1, 1),
             TypeKind::Integer { bits, .. } | TypeKind::Float { bits } => {
@@ -251,10 +280,7 @@ impl Layouts {
                 declaration,
                 arguments,
             } => {
-                if !arguments.is_empty() {
-                    return Err(LayoutError::GenericNominal);
-                }
-                if !visiting.insert(declaration) {
+                if !visiting.insert(ty) {
                     return Err(LayoutError::RecursiveNominal(declaration));
                 }
                 let source = self
@@ -262,18 +288,56 @@ impl Layouts {
                     .get(&declaration)
                     .cloned()
                     .ok_or(LayoutError::MissingNominalDeclaration(declaration))?;
-                let fields = match source.kind {
-                    TypeDeclKind::Struct => source
-                        .fields
-                        .iter()
-                        .map(|field| self.compute(field.ty, depth + 1, visiting))
-                        .collect::<Result<Vec<_>, _>>()?,
+                if source.type_parameters.len() != arguments.len() {
+                    return Err(LayoutError::GenericArity {
+                        expected: source.type_parameters.len(),
+                        actual: arguments.len(),
+                    });
+                }
+                let mut substitutions = BTreeMap::new();
+                for (parameter, argument) in source.type_parameters.iter().zip(&arguments) {
+                    let parameter_type = parameter.ty.ok_or(LayoutError::GenericArity {
+                        expected: source.type_parameters.len(),
+                        actual: arguments.len(),
+                    })?;
+                    let TypeKind::Parameter(parameter_id) = self.types.kind(parameter_type) else {
+                        return Err(LayoutError::GenericArity {
+                            expected: source.type_parameters.len(),
+                            actual: arguments.len(),
+                        });
+                    };
+                    substitutions.insert(*parameter_id, *argument);
+                }
+                match source.kind {
+                    TypeDeclKind::Struct => {
+                        let field_types = source
+                            .fields
+                            .iter()
+                            .map(|field| self.types.substitute(field.ty, &substitutions))
+                            .collect::<Vec<_>>();
+                        let fields = field_types
+                            .iter()
+                            .map(|field| self.compute(*field, depth + 1, visiting))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        self.fields.insert(ty, field_types);
+                        fields_layout(&fields)?
+                    }
                     TypeDeclKind::Enum => {
+                        let variant_types = source
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| self.types.substitute(*payload, &substitutions))
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect::<Vec<_>>();
                         let mut payload_size = 0usize;
                         let mut payload_align = 1usize;
-                        for variant in &source.variants {
+                        for variant in &variant_types {
                             let fields = variant
-                                .payload
                                 .iter()
                                 .map(|payload| self.compute(*payload, depth + 1, visiting))
                                 .collect::<Result<Vec<_>, _>>()?;
@@ -281,19 +345,13 @@ impl Layouts {
                             payload_size = payload_size.max(payload.size());
                             payload_align = payload_align.max(payload.align());
                         }
-                        vec![Layout::new(payload_size, payload_align)]
-                    }
-                };
-                visiting.remove(&declaration);
-                match source.kind {
-                    TypeDeclKind::Struct => fields_layout(&fields)?,
-                    TypeDeclKind::Enum => {
-                        let payload = fields.first().copied().unwrap_or(Layout::new(0, 1));
-                        tagged_layout(payload)?
+                        self.variants.insert(ty, variant_types);
+                        tagged_layout(Layout::new(payload_size, payload_align))?
                     }
                 }
             }
         };
+        visiting.remove(&ty);
         if layout.size() > MAX_LAYOUT_SIZE {
             return Err(LayoutError::LayoutTooLarge(ty));
         }

@@ -42,7 +42,7 @@ impl Error for VerifyError {}
 
 pub fn verify(program: &Program) -> Result<(), VerifyError> {
     verify_type_declarations(program)?;
-    Layouts::new(program)
+    let layouts = Layouts::new(program)
         .map_err(|error| program_error(format!("type layout is invalid: {error}")))?;
     for (index, function) in program.functions.iter().enumerate() {
         if function.id.as_u32() as usize != index {
@@ -50,7 +50,7 @@ pub fn verify(program: &Program) -> Result<(), VerifyError> {
                 "function IDs must be contiguous and match their vector index",
             ));
         }
-        verify_function(program, function)?;
+        verify_function(program, &layouts, function)?;
     }
     Ok(())
 }
@@ -84,13 +84,17 @@ fn verify_type_declarations(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
-fn verify_function(program: &Program, function: &Function) -> Result<(), VerifyError> {
+fn verify_function(
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+) -> Result<(), VerifyError> {
     verify_locals(function)?;
     verify_params(function)?;
     verify_blocks_shape(function)?;
     verify_reachability(function)?;
     let initialized = definite_initialization(function);
-    verify_blocks(program, function, &initialized)?;
+    verify_blocks(program, layouts, function, &initialized)?;
     Ok(())
 }
 
@@ -293,6 +297,7 @@ fn block_successors(function: &Function, block_id: BlockId) -> Vec<BlockId> {
 
 fn verify_blocks(
     program: &Program,
+    layouts: &Layouts,
     function: &Function,
     initialized: &[BTreeSet<LocalId>],
 ) -> Result<(), VerifyError> {
@@ -303,6 +308,7 @@ fn verify_blocks(
         for instruction in &block.instructions {
             verify_instruction(
                 program,
+                layouts,
                 function,
                 block.id,
                 instruction,
@@ -311,13 +317,22 @@ fn verify_blocks(
                 &mut initialized,
             )?;
         }
-        verify_terminator(program, function, block.id, &block.terminator, &values)?;
+        verify_terminator(
+            program,
+            layouts,
+            function,
+            block.id,
+            &block.terminator,
+            &values,
+        )?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_instruction(
     program: &Program,
+    layouts: &Layouts,
     function: &Function,
     block: BlockId,
     instruction: &Inst,
@@ -409,8 +424,9 @@ fn verify_instruction(
         } => {
             let left_ty = value_type(function, block, *left, values)?;
             let right_ty = value_type(function, block, *right, values)?;
-            let result_ty =
-                binary_result_type(program, function, block, *operator, left_ty, right_ty)?;
+            let result_ty = binary_result_type(
+                program, layouts, function, block, *operator, left_ty, right_ty,
+            )?;
             define_value(function, block, *result, result_ty, values, seen_values)
         }
         Inst::Aggregate {
@@ -419,7 +435,8 @@ fn verify_instruction(
             variant,
             fields,
         } => {
-            let field_types = aggregate_field_types(program, *ty, *variant, function, block)?;
+            let field_types =
+                aggregate_field_types(program, layouts, *ty, *variant, function, block)?;
             if fields.len() != field_types.len() {
                 return Err(function_error(
                     function,
@@ -451,7 +468,7 @@ fn verify_instruction(
             index,
         } => {
             let base_ty = value_type(function, block, *base, values)?;
-            let fields = extractable_field_types(program, base_ty, function, block)?;
+            let fields = extractable_field_types(program, layouts, base_ty, function, block)?;
             let ty = fields.get(*index as usize).copied().ok_or_else(|| {
                 function_error(
                     function,
@@ -468,7 +485,7 @@ fn verify_instruction(
             index,
         } => {
             let base_ty = value_type(function, block, *base, values)?;
-            let payload = tag_payload_types(program, base_ty, *tag, function, block)?;
+            let payload = tag_payload_types(program, layouts, base_ty, *tag, function, block)?;
             let ty = payload.get(*index as usize).copied().ok_or_else(|| {
                 function_error(
                     function,
@@ -570,6 +587,7 @@ fn verify_instruction(
 
 fn verify_terminator(
     program: &Program,
+    layouts: &Layouts,
     function: &Function,
     block: BlockId,
     terminator: &Terminator,
@@ -612,7 +630,7 @@ fn verify_terminator(
                         format!("SwitchTag repeats case tag {tag}"),
                     ));
                 }
-                let _ = tag_payload_types(program, ty, *tag, function, block)?;
+                let _ = tag_payload_types(program, layouts, ty, *tag, function, block)?;
             }
         }
         Terminator::Return(value) => match (function.signature.return_type, value) {
@@ -689,6 +707,7 @@ fn value_type(
 
 fn binary_result_type(
     program: &Program,
+    layouts: &Layouts,
     function: &Function,
     block: BlockId,
     operator: BinaryOp,
@@ -737,7 +756,7 @@ fn binary_result_type(
             }
         }
         BinaryOp::Equal | BinaryOp::NotEqual => {
-            if left == right && is_equality_capable(program, left, 0) {
+            if left == right && is_equality_capable(program, layouts, left, 0) {
                 Ok(Type::Bool)
             } else {
                 Err(function_error(
@@ -809,6 +828,7 @@ fn constant_type(
 
 fn aggregate_field_types(
     program: &Program,
+    layouts: &Layouts,
     ty: Type,
     variant: Option<u32>,
     function: &Function,
@@ -844,16 +864,8 @@ fn aggregate_field_types(
             )),
         },
         TypeKind::Nominal {
-            declaration: id,
-            arguments,
+            declaration: id, ..
         } => {
-            if !arguments.is_empty() {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "generic nominal arguments are unavailable in M2.1 MIR",
-                ));
-            }
             let declaration = declaration_info(program, *id, function, block)?;
             match declaration.kind {
                 TypeDeclKind::Struct => {
@@ -864,7 +876,13 @@ fn aggregate_field_types(
                             "struct construction must not carry a variant tag",
                         ));
                     }
-                    Ok(declaration.fields.iter().map(|field| field.ty).collect())
+                    layouts.fields(ty).ok_or_else(|| {
+                        function_error(
+                            function,
+                            Some(block),
+                            "generic struct layout is unavailable",
+                        )
+                    })
                 }
                 TypeDeclKind::Enum => {
                     let variant = variant.ok_or_else(|| {
@@ -874,10 +892,9 @@ fn aggregate_field_types(
                             "enum construction requires a variant tag",
                         )
                     })?;
-                    declaration
-                        .variants
-                        .get(variant as usize)
-                        .map(|variant| variant.payload.clone())
+                    layouts
+                        .variants(ty)
+                        .and_then(|variants| variants.get(variant as usize).cloned())
                         .ok_or_else(|| {
                             function_error(
                                 function,
@@ -898,16 +915,14 @@ fn aggregate_field_types(
 
 fn extractable_field_types(
     program: &Program,
+    layouts: &Layouts,
     ty: Type,
     function: &Function,
     block: BlockId,
 ) -> Result<Vec<Type>, VerifyError> {
     match program.types.kind(ty) {
         TypeKind::Tuple(elements) => Ok(elements.clone()),
-        TypeKind::Nominal {
-            declaration,
-            arguments,
-        } if arguments.is_empty() => {
+        TypeKind::Nominal { declaration, .. } => {
             let declaration = declaration_info(program, *declaration, function, block)?;
             if declaration.kind != TypeDeclKind::Struct {
                 return Err(function_error(
@@ -916,7 +931,13 @@ fn extractable_field_types(
                     "field extraction requires a struct, not an enum",
                 ));
             }
-            Ok(declaration.fields.iter().map(|field| field.ty).collect())
+            layouts.fields(ty).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "generic struct layout is unavailable",
+                )
+            })
         }
         _ => Err(function_error(
             function,
@@ -928,6 +949,7 @@ fn extractable_field_types(
 
 fn tag_payload_types(
     program: &Program,
+    layouts: &Layouts,
     ty: Type,
     tag: u32,
     function: &Function,
@@ -953,16 +975,8 @@ fn tag_payload_types(
             )),
         },
         TypeKind::Nominal {
-            declaration: id,
-            arguments,
+            declaration: id, ..
         } => {
-            if !arguments.is_empty() {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "generic nominal arguments are unavailable in M2.1 MIR",
-                ));
-            }
             let declaration = declaration_info(program, *id, function, block)?;
             if declaration.kind != TypeDeclKind::Enum {
                 return Err(function_error(
@@ -971,10 +985,9 @@ fn tag_payload_types(
                     "tag inspection requires an enum, Option or Result value",
                 ));
             }
-            declaration
-                .variants
-                .get(tag as usize)
-                .map(|variant| variant.payload.clone())
+            layouts
+                .variants(ty)
+                .and_then(|variants| variants.get(tag as usize).cloned())
                 .ok_or_else(|| {
                     function_error(
                         function,
@@ -1021,7 +1034,7 @@ fn is_integer_type(program: &Program, ty: Type) -> bool {
     matches!(program.types.kind(ty), TypeKind::Integer { .. })
 }
 
-fn is_equality_capable(program: &Program, ty: Type, depth: usize) -> bool {
+fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: usize) -> bool {
     if depth >= 128 {
         return false;
     }
@@ -1030,19 +1043,17 @@ fn is_equality_capable(program: &Program, ty: Type, depth: usize) -> bool {
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()
-            .all(|element| is_equality_capable(program, *element, depth + 1)),
-        TypeKind::Option(payload) => is_equality_capable(program, *payload, depth + 1),
+            .all(|element| is_equality_capable(program, layouts, *element, depth + 1)),
+        TypeKind::Option(payload) => is_equality_capable(program, layouts, *payload, depth + 1),
         TypeKind::Result(ok, error) => {
-            is_equality_capable(program, *ok, depth + 1)
-                && is_equality_capable(program, *error, depth + 1)
+            is_equality_capable(program, layouts, *ok, depth + 1)
+                && is_equality_capable(program, layouts, *error, depth + 1)
         }
+        TypeKind::Parameter(_) => false,
         TypeKind::Nominal {
             declaration: id,
-            arguments,
+            arguments: _,
         } => {
-            if !arguments.is_empty() {
-                return false;
-            }
             let Some(declaration) = program
                 .type_declarations
                 .iter()
@@ -1054,13 +1065,14 @@ fn is_equality_capable(program: &Program, ty: Type, depth: usize) -> bool {
                 TypeDeclKind::Struct => declaration
                     .fields
                     .iter()
-                    .all(|field| is_equality_capable(program, field.ty, depth + 1)),
-                TypeDeclKind::Enum => declaration.variants.iter().all(|variant| {
-                    variant
-                        .payload
-                        .iter()
-                        .all(|payload| is_equality_capable(program, *payload, depth + 1))
-                }),
+                    .zip(layouts.fields(ty).unwrap_or_default())
+                    .all(|(_, field)| is_equality_capable(program, layouts, field, depth + 1)),
+                TypeDeclKind::Enum => layouts
+                    .variants(ty)
+                    .unwrap_or_default()
+                    .iter()
+                    .flatten()
+                    .all(|payload| is_equality_capable(program, layouts, *payload, depth + 1)),
             }
         }
     }

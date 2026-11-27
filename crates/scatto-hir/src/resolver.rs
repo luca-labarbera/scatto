@@ -31,7 +31,14 @@ pub(crate) fn resolve_bodies(
             .collect();
 
         for (function_index, input) in inputs.into_iter().enumerate() {
-            let resolver = Resolver::new(&module_path, module_id, lookups, types, diagnostics);
+            let resolver = Resolver::new(
+                &module_path,
+                module_id,
+                lookups,
+                types,
+                input.type_parameters.clone(),
+                diagnostics,
+            );
             let resolution = resolver.resolve_function(&input);
             used_imports.extend(resolution.used_imports);
             module.functions[function_index].locals = resolution.locals;
@@ -45,6 +52,7 @@ pub(crate) fn resolve_bodies(
 
 struct FunctionInput {
     body_node: Option<SyntaxNode>,
+    type_parameters: BTreeMap<String, Type>,
     parameters: Vec<Parameter>,
     span: Span,
 }
@@ -53,6 +61,12 @@ impl FunctionInput {
     fn from_function(function: &FunctionBuild) -> Self {
         Self {
             body_node: function.body_node.clone(),
+            type_parameters: function
+                .signature()
+                .type_parameters
+                .into_iter()
+                .filter_map(|parameter| parameter.ty.map(|ty| (parameter.name, ty)))
+                .collect(),
             parameters: function.parameters.clone(),
             span: function.span.clone(),
         }
@@ -65,6 +79,7 @@ struct Resolver<'a, 'd> {
     lookups: &'a [ModuleLookup],
     types: &'a mut crate::TypeTable,
     diagnostics: &'d mut Vec<Diagnostic>,
+    type_parameters: BTreeMap<String, Type>,
     scopes: Vec<BTreeMap<String, LocalId>>,
     locals: Vec<LocalBinding>,
     next_local: u32,
@@ -83,6 +98,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
         current_module: ModuleId,
         lookups: &'a [ModuleLookup],
         types: &'a mut crate::TypeTable,
+        type_parameters: BTreeMap<String, Type>,
         diagnostics: &'d mut Vec<Diagnostic>,
     ) -> Self {
         Self {
@@ -91,6 +107,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
             lookups,
             types,
             diagnostics,
+            type_parameters,
             scopes: Vec::new(),
             locals: Vec::new(),
             next_local: 0,
@@ -203,6 +220,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 self.lookups,
                 self.types,
                 &type_ref,
+                &self.type_parameters,
                 self.diagnostics,
             )
         });
@@ -668,6 +686,25 @@ impl<'a, 'd> Resolver<'a, 'd> {
             .and_then(|path_expr| direct_child(&path_expr, SyntaxKind::PATH))
             .and_then(|path| lower::path_parts(self.path, &path))
             .and_then(|parts| self.resolve_callee(&parts));
+        let type_arguments = direct_child(node, SyntaxKind::TYPE_ARG_LIST)
+            .map(|arguments| {
+                arguments
+                    .children()
+                    .filter(|child| child.kind() == SyntaxKind::TYPE_REF)
+                    .filter_map(|argument| {
+                        lower::resolve_type_ref(
+                            self.path,
+                            self.current_module,
+                            self.lookups,
+                            self.types,
+                            &argument,
+                            &self.type_parameters,
+                            self.diagnostics,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let arguments = direct_child(node, SyntaxKind::ARG_LIST)
             .map(|arguments| {
                 arguments
@@ -677,7 +714,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                     .collect()
             })
             .unwrap_or_default();
-        HirExprKind::Call { target, arguments }
+        HirExprKind::Call {
+            target,
+            type_arguments,
+            arguments,
+        }
     }
 
     fn resolve_value_path(&mut self, parts: &PathParts) -> Option<ValueRef> {

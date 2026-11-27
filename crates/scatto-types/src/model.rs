@@ -40,7 +40,10 @@ impl CheckedProgram {
     }
 
     pub fn function(&self, id: FunctionId) -> Option<&CheckedFunction> {
-        self.module(id.module())?.functions.get(id.index() as usize)
+        self.module(id.module())?
+            .functions
+            .iter()
+            .find(|function| function.id == id)
     }
 }
 

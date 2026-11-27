@@ -60,7 +60,9 @@ fn type_name(analysis: &Analysis, ty: Option<Type>) -> String {
 
 fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
     match &expression.kind {
-        HirExprKind::Call { target, arguments } => {
+        HirExprKind::Call {
+            target, arguments, ..
+        } => {
             if let Some(target) = target {
                 calls.push(*target);
             }

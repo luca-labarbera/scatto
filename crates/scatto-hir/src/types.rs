@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::ModuleId;
+use crate::{FunctionId, ModuleId};
 
 /// Interned type identity for one analysis session.
 ///
@@ -53,6 +53,32 @@ impl NominalTypeId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TypeParamOwner {
+    Function(FunctionId),
+    Declaration(NominalTypeId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TypeParamId {
+    owner: TypeParamOwner,
+    index: u16,
+}
+
+impl TypeParamId {
+    pub const fn new(owner: TypeParamOwner, index: u16) -> Self {
+        Self { owner, index }
+    }
+
+    pub const fn owner(self) -> TypeParamOwner {
+        self.owner
+    }
+
+    pub const fn index(self) -> u16 {
+        self.index
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TypeKind {
     Error,
@@ -68,6 +94,7 @@ pub enum TypeKind {
     Tuple(Vec<Type>),
     Option(Type),
     Result(Type, Type),
+    Parameter(TypeParamId),
     Nominal {
         declaration: NominalTypeId,
         arguments: Vec<Type>,
@@ -96,6 +123,7 @@ pub struct TypeTable {
     kinds: Vec<TypeKind>,
     interned: BTreeMap<TypeKind, Type>,
     nominal_names: BTreeMap<NominalTypeId, String>,
+    parameter_names: BTreeMap<TypeParamId, String>,
 }
 
 impl Default for TypeTable {
@@ -104,6 +132,7 @@ impl Default for TypeTable {
             kinds: Vec::new(),
             interned: BTreeMap::new(),
             nominal_names: BTreeMap::new(),
+            parameter_names: BTreeMap::new(),
         };
         for (id, kind) in [
             (Type::Error, TypeKind::Error),
@@ -191,6 +220,73 @@ impl TypeTable {
         self.intern(TypeKind::Result(ok, error))
     }
 
+    pub fn parameter(&mut self, id: TypeParamId, name: String) -> Type {
+        self.parameter_names.insert(id, name);
+        self.intern(TypeKind::Parameter(id))
+    }
+
+    pub fn parameter_name(&self, id: TypeParamId) -> Option<&str> {
+        self.parameter_names.get(&id).map(String::as_str)
+    }
+
+    pub fn contains_parameter(&self, ty: Type, id: TypeParamId) -> bool {
+        match self.kind(ty) {
+            TypeKind::Parameter(candidate) => *candidate == id,
+            TypeKind::Tuple(elements) => elements
+                .iter()
+                .any(|element| self.contains_parameter(*element, id)),
+            TypeKind::Option(payload) => self.contains_parameter(*payload, id),
+            TypeKind::Result(ok, error) => {
+                self.contains_parameter(*ok, id) || self.contains_parameter(*error, id)
+            }
+            TypeKind::Nominal { arguments, .. } => arguments
+                .iter()
+                .any(|argument| self.contains_parameter(*argument, id)),
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. } => false,
+        }
+    }
+
+    pub fn substitute(&mut self, ty: Type, substitutions: &BTreeMap<TypeParamId, Type>) -> Type {
+        match self.kind(ty).clone() {
+            TypeKind::Parameter(id) => substitutions.get(&id).copied().unwrap_or(ty),
+            TypeKind::Tuple(elements) => {
+                let elements = elements
+                    .into_iter()
+                    .map(|element| self.substitute(element, substitutions))
+                    .collect();
+                self.tuple(elements)
+            }
+            TypeKind::Option(payload) => {
+                let payload = self.substitute(payload, substitutions);
+                self.option(payload)
+            }
+            TypeKind::Result(ok, error) => {
+                let ok = self.substitute(ok, substitutions);
+                let error = self.substitute(error, substitutions);
+                self.result(ok, error)
+            }
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let arguments = arguments
+                    .into_iter()
+                    .map(|argument| self.substitute(argument, substitutions))
+                    .collect();
+                self.nominal(declaration, arguments)
+            }
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. } => ty,
+        }
+    }
+
     pub fn register_nominal(&mut self, declaration: NominalTypeId, name: String) -> Type {
         self.nominal_names.insert(declaration, name);
         self.nominal(declaration, Vec::new())
@@ -251,6 +347,10 @@ impl TypeTable {
             TypeKind::Result(ok, error) => {
                 format!("Result<{}, {}>", self.name(*ok), self.name(*error))
             }
+            TypeKind::Parameter(id) => self
+                .parameter_name(*id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("<T{}>", id.index())),
             TypeKind::Nominal {
                 declaration,
                 arguments,

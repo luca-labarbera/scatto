@@ -76,8 +76,10 @@ complete developer loop now creates, checks, formats, tests and runs a native
 scalar project. M2.1 adds fixed-width integers and floats, tuples, nominal
 structs/enums, `Option`/`Result`, exhaustive `match`, exact postfix `?`, stack
 aggregate layout and cross-function value copies. The public CLI builds and runs
-these aggregate programs; managed references, generics and user-defined
-resource types remain gated.
+these aggregate programs. M2.2 adds first-order generic functions, structs and
+enums with local inference, explicit type arguments, deterministic
+monomorphization, bounded instantiation and native execution. Generic methods,
+bounds, managed references and user-defined resource types remain gated.
 
 ```sh
 ./scripts/cargo build --locked
@@ -105,7 +107,7 @@ places `libscatto_runtime.a` beside the compiler and supports:
 
 Current projects use the current directory as the project root. Ancestor manifest
 discovery, package resolution, lockfiles, `--offline`/`--locked`, run arguments
-and M2.2 generics are not yet implemented.
+and interface/cache reuse are not yet implemented.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

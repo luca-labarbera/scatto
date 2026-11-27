@@ -10,15 +10,15 @@ const MAX_LAYOUT_DEPTH: usize = 128;
 
 #[derive(Default)]
 struct LayoutState {
-    states: BTreeMap<NominalTypeId, u8>,
-    layouts: BTreeMap<NominalTypeId, (usize, usize)>,
-    cycles_reported: BTreeSet<NominalTypeId>,
+    states: BTreeMap<Type, u8>,
+    layouts: BTreeMap<Type, (usize, usize)>,
+    cycles_reported: BTreeSet<Type>,
     depth_reported: bool,
     sizes_reported: BTreeSet<Type>,
 }
 
 pub(crate) fn validate_aggregate_layouts(
-    types: &TypeTable,
+    types: &mut TypeTable,
     declarations: &BTreeMap<NominalTypeId, HirTypeDecl>,
     roots: &[(Type, Span)],
     diagnostics: &mut DiagnosticSink,
@@ -34,21 +34,22 @@ pub(crate) fn validate_aggregate_layouts(
 }
 
 fn nominal_layout(
-    id: NominalTypeId,
-    types: &TypeTable,
+    ty: Type,
+    types: &mut TypeTable,
     declarations: &BTreeMap<NominalTypeId, HirTypeDecl>,
     state: &mut LayoutState,
     diagnostics: &mut DiagnosticSink,
     root_span: &Span,
     depth: usize,
 ) -> Option<(usize, usize)> {
-    if let Some(layout) = state.layouts.get(&id) {
+    if let Some(layout) = state.layouts.get(&ty) {
         return Some(*layout);
     }
-    match state.states.get(&id).copied() {
+    match state.states.get(&ty).copied() {
         Some(1) => {
-            if state.cycles_reported.insert(id)
-                && let Some(declaration) = declarations.get(&id)
+            if state.cycles_reported.insert(ty)
+                && let TypeKind::Nominal { declaration, .. } = types.kind(ty)
+                && let Some(declaration) = declarations.get(declaration)
             {
                 diagnostics.push(Diagnostic::error(
                     DiagnosticCode::E2007,
@@ -58,53 +59,40 @@ fn nominal_layout(
             }
             return None;
         }
-        Some(2) => {
-            return declaration_layout(
-                declarations.get(&id)?,
-                types,
-                declarations,
-                state,
-                diagnostics,
-                root_span,
-                depth,
-            );
-        }
+        Some(2) => return None,
         _ => {}
     }
-    state.states.insert(id, 1);
-    let layout = declaration_layout(
-        declarations.get(&id)?,
-        types,
-        declarations,
-        state,
-        diagnostics,
-        root_span,
-        depth,
-    );
-    if let Some(layout) = layout {
-        state.states.insert(id, 2);
-        state.layouts.insert(id, layout);
-    } else {
-        state.states.insert(id, 0);
+    let TypeKind::Nominal {
+        declaration,
+        arguments,
+    } = types.kind(ty).clone()
+    else {
+        return None;
+    };
+    let source = declarations.get(&declaration)?.clone();
+    let mut substitutions = BTreeMap::new();
+    for (parameter, argument) in source.type_parameters.iter().zip(arguments) {
+        let parameter_type = parameter.ty?;
+        let TypeKind::Parameter(parameter_id) = types.kind(parameter_type) else {
+            return None;
+        };
+        substitutions.insert(*parameter_id, argument);
     }
-    layout
-}
-
-fn declaration_layout(
-    declaration: &HirTypeDecl,
-    types: &TypeTable,
-    declarations: &BTreeMap<NominalTypeId, HirTypeDecl>,
-    state: &mut LayoutState,
-    diagnostics: &mut DiagnosticSink,
-    root_span: &Span,
-    depth: usize,
-) -> Option<(usize, usize)> {
-    match declaration.kind {
+    if substitutions.len() != source.type_parameters.len() {
+        return None;
+    }
+    state.states.insert(ty, 1);
+    let layout = (|| match source.kind {
         TypeDeclKind::Struct => {
-            let mut layouts = Vec::with_capacity(declaration.fields.len());
-            for field in &declaration.fields {
+            let fields = source
+                .fields
+                .iter()
+                .map(|field| types.substitute(field.ty, &substitutions))
+                .collect::<Vec<_>>();
+            let mut layouts = Vec::with_capacity(fields.len());
+            for field in fields {
                 layouts.push(type_layout(
-                    field.ty,
+                    field,
                     types,
                     declarations,
                     state,
@@ -116,13 +104,24 @@ fn declaration_layout(
             sequence_layout(layouts)
         }
         TypeDeclKind::Enum => {
+            let variants = source
+                .variants
+                .iter()
+                .map(|variant| {
+                    variant
+                        .payload
+                        .iter()
+                        .map(|payload| types.substitute(*payload, &substitutions))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
             let mut payload_size = 0usize;
             let mut payload_align = 1usize;
-            for variant in &declaration.variants {
-                let mut fields = Vec::with_capacity(variant.payload.len());
-                for field in &variant.payload {
+            for payload in variants {
+                let mut fields = Vec::with_capacity(payload.len());
+                for field in payload {
                     fields.push(type_layout(
-                        *field,
+                        field,
                         types,
                         declarations,
                         state,
@@ -137,12 +136,19 @@ fn declaration_layout(
             }
             tagged_layout(payload_size, payload_align)
         }
+    })();
+    if let Some(layout) = layout {
+        state.states.insert(ty, 2);
+        state.layouts.insert(ty, layout);
+    } else {
+        state.states.insert(ty, 0);
     }
+    layout
 }
 
 fn type_layout(
     ty: Type,
-    types: &TypeTable,
+    types: &mut TypeTable,
     declarations: &BTreeMap<NominalTypeId, HirTypeDecl>,
     state: &mut LayoutState,
     diagnostics: &mut DiagnosticSink,
@@ -160,19 +166,21 @@ fn type_layout(
         }
         return None;
     }
-    let layout = match types.kind(ty) {
+    let kind = types.kind(ty).clone();
+    let layout = match kind {
         TypeKind::Error => return None,
         TypeKind::Unit => (0, 1),
         TypeKind::Bool => (1, 1),
+        TypeKind::Parameter(_) => return None,
         TypeKind::Integer { bits, .. } | TypeKind::Float { bits } => {
-            let size = (*bits as usize) / 8;
+            let size = (bits as usize) / 8;
             (size, size)
         }
         TypeKind::Tuple(elements) => {
             let mut layouts = Vec::with_capacity(elements.len());
             for element in elements {
                 layouts.push(type_layout(
-                    *element,
+                    element,
                     types,
                     declarations,
                     state,
@@ -184,7 +192,7 @@ fn type_layout(
             sequence_layout(layouts)?
         }
         TypeKind::Option(payload) => tagged_layout_payload(type_layout(
-            *payload,
+            payload,
             types,
             declarations,
             state,
@@ -194,7 +202,7 @@ fn type_layout(
         )?)?,
         TypeKind::Result(ok, error) => {
             let ok = type_layout(
-                *ok,
+                ok,
                 types,
                 declarations,
                 state,
@@ -203,7 +211,7 @@ fn type_layout(
                 depth + 1,
             )?;
             let error = type_layout(
-                *error,
+                error,
                 types,
                 declarations,
                 state,
@@ -213,8 +221,8 @@ fn type_layout(
             )?;
             tagged_layout(ok.0.max(error.0), ok.1.max(error.1))?
         }
-        TypeKind::Nominal { declaration, .. } => nominal_layout(
-            *declaration,
+        TypeKind::Nominal { .. } => nominal_layout(
+            ty,
             types,
             declarations,
             state,
