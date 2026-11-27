@@ -44,6 +44,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D038 | OPEN | M1 checked-AST boundary, primitive/CFG/usage rules and M1.3-versus-M1.5 effect ownership; ADR 0006 is provisional until owner review |
 | D039 | OPEN | M1 MIR/local representation, verifier, checked arithmetic helpers, trap codes and internal native export; ADR 0007 is provisional until owner review |
 | D040 | OPEN | M1 Console lowering, process entry, bootstrap project root, runtime sidecar discovery and build/run locking; ADR 0008 is provisional until owner review |
+| D041 | OPEN | M1 minimal manifest, formatter style, test module mapping, `std.test` contract, `scatto test` output and `scatto new` template; ADR 0009 is provisional until owner review |
 
 ## Deliberate tradeoffs
 
