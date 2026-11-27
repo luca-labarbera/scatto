@@ -1,0 +1,16 @@
+# DESIGN example: trusted operator policy, not yet a recognized Scatto manifest.
+profile = "isolated"
+[permissions]
+filesystem_read = ["./fixtures/input"]
+filesystem_write = []
+network = []
+process = []
+env = []
+[limits]
+wall_ms = 30000
+memory_bytes = 268435456
+stdout_bytes = 1048576
+stderr_bytes = 1048576
+max_open_files = 64
+max_extra_processes = 0
+scratch_bytes = 33554432

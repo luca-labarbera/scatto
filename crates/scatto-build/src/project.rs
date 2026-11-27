@@ -4,6 +4,7 @@ use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use scatto_cache::Cache;
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
@@ -93,6 +94,23 @@ pub struct BuildOutput {
     pub source_revision: String,
     pub cache_hit: bool,
     pub cache_corruption_recovered: bool,
+    pub timings: BuildTimings,
+}
+
+/// Monotonic phase measurements from one real production build.
+///
+/// `None` means the phase was not executed, typically because a verified cache
+/// hit skipped MIR, code generation and linking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildTimings {
+    pub check: Option<Duration>,
+    pub cache_lookup: Option<Duration>,
+    pub mir: Option<Duration>,
+    pub codegen: Option<Duration>,
+    pub object_write: Option<Duration>,
+    pub link: Option<Duration>,
+    pub cache_publish: Option<Duration>,
+    pub total: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -247,12 +265,16 @@ impl Project {
     }
 
     fn build_locked(&self, options: &BuildOptions) -> Result<BuildOutput, BuildError> {
+        let build_started = Instant::now();
+        let mut timings = BuildTimings::default();
         if !options.runtime_archive.is_file() {
             return Err(BuildError::RuntimeArchiveMissing(
                 options.runtime_archive.clone(),
             ));
         }
+        let check_started = Instant::now();
         let checked = self.check_sources(false, true)?;
+        timings.check = Some(check_started.elapsed());
         if !checked.success() {
             return Err(BuildError::Diagnostics(checked.report().clone()));
         }
@@ -272,6 +294,7 @@ impl Project {
         })?;
         validate_entry(&checked_program, &revision)?;
 
+        let cache_started = Instant::now();
         let cache = Cache::open(resolve_cache_root(options)).map_err(BuildError::Cache)?;
         let cache_key = build_cache_key(options, &revision, &interfaces)?;
         let _cache_lock = cache
@@ -280,6 +303,7 @@ impl Project {
         let lookup = cache
             .lookup(CACHE_NAMESPACE, &cache_key)
             .map_err(BuildError::Cache)?;
+        timings.cache_lookup = Some(cache_started.elapsed());
         let dist = self.root.join("dist");
         require_or_create_directory(&dist)?;
         let temporary_dir = self.root.join(".scatto/tmp");
@@ -287,15 +311,19 @@ impl Project {
         let artifact = self.root.join(ARTIFACT_RELATIVE_PATH);
         if let Some(cached) = lookup.artifact {
             materialize_cached_artifact(&cached, &artifact, &temporary_dir)?;
+            timings.total = Some(build_started.elapsed());
             return Ok(BuildOutput {
                 artifact,
                 source_revision: revision,
                 cache_hit: true,
                 cache_corruption_recovered: lookup.corruption_recovered,
+                timings,
             });
         }
 
+        let mir_started = Instant::now();
         let mir = lower(&checked_program).map_err(BuildError::Lower)?;
+        timings.mir = Some(mir_started.elapsed());
         let entry = mir
             .functions
             .iter()
@@ -312,12 +340,17 @@ impl Project {
             BuildProfile::Debug => CodegenProfile::Debug,
             BuildProfile::Release => CodegenProfile::Release,
         };
+        let codegen_started = Instant::now();
         let object = emit_program_object_with_profile(&mir, Some(&export), profile)
             .map_err(BuildError::Codegen)?;
+        timings.codegen = Some(codegen_started.elapsed());
 
+        let object_write_started = Instant::now();
         let object_path = temporary_dir.join(format!("program-{}.o", std::process::id()));
         let _ = fs::remove_file(&object_path);
         write_object(&object_path, &object)?;
+        timings.object_write = Some(object_write_started.elapsed());
+        let link_started = Instant::now();
         let link_result = SystemLinker::new(&options.linker).link(
             &object_path,
             &options.runtime_archive,
@@ -325,6 +358,8 @@ impl Project {
         );
         let _ = fs::remove_file(&object_path);
         link_result.map_err(BuildError::Link)?;
+        timings.link = Some(link_started.elapsed());
+        let publish_started = Instant::now();
         cache
             .publish_file(
                 CACHE_NAMESPACE,
@@ -352,11 +387,14 @@ impl Project {
                 ]),
             )
             .map_err(BuildError::Cache)?;
+        timings.cache_publish = Some(publish_started.elapsed());
+        timings.total = Some(build_started.elapsed());
         Ok(BuildOutput {
             artifact,
             source_revision: revision,
             cache_hit: false,
             cache_corruption_recovered: lookup.corruption_recovered,
+            timings,
         })
     }
 

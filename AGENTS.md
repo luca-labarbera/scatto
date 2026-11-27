@@ -4,6 +4,9 @@
 
 The owner-approved name is Scatto. The owner asked for a fast, strictly typed agent-friendly native language and a practical rewrite path. All other design choices are proposed baseline decisions; treat **LOCKED** entries in `docs/00-decisions.md` as binding for implementation until an explicit ADR changes them. An unresolved feature is not permission to invent it. `docs/01-language.md`, `02-types-and-checks.md` and `16-grammar.md` together define the language; the grammar is subordinate to semantic rules. If two normative statements conflict, stop implementing that piece, file a specific issue with both passages and a proposed resolution; implement unrelated tickets only. Roadmap determines what is available in each release. Research and examples are not authority over the specification.
 
+`AGENTS-ADDENDUM.md` and `docs/extensions/` are additive staged contracts.
+They remain subordinate to this file and the original normative documents.
+
 ## Work method
 
 - Read this file, decision register and the relevant specifications before editing.

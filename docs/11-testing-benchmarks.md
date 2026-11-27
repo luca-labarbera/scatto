@@ -84,6 +84,41 @@ diagnostics, hover, definition, close-time disk reload, UTF-16 positions,
 file-URI round trips, queued cancellation, shutdown and exit. These tests do
 not claim function-level invalidation or preemption of an active package check.
 
+M2.5 adds the separate `benches/scatto-bench` developer crate. It generates
+deterministic W0-W3 projects under the SSD-local `target`/`benches/tmp` tree,
+isolates `SCATTO_HOME`, uses the release `scatto` executable for process
+measurements and reads phase durations from the same production build path.
+`SCATTO_BENCH_TIMINGS_PATH` is an explicit benchmark-only diagnostic output:
+the CLI writes the real `BuildTimings` for that invocation and never changes
+compiler decisions when it is set.
+
+The harness has `list`, `run`, `compare` and `report` subcommands. The report
+matches `schemas/extensions/benchmark-report.schema.json`; raw JSON and
+Markdown are generated from the same sample array. Cold runs clear project
+artifacts and the isolated cache. Warm no-op, leaf-edit and interface-edit
+conditions retain or deliberately mutate the same project. The 100k check is
+limited to three full-profile samples to keep the local run bounded; the
+limitation is written into the report instead of being hidden. HIR and checking
+remain package-wide, so edit cases are not partial-check measurements.
+
+Baseline command and evidence:
+
+```text
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+./scripts/cargo run -p scatto-bench --offline -- run \
+  --profile full --scatto target/release/scatto \
+  --output benches/raw/m2.5-baseline-full.json
+./scripts/cargo run -p scatto-bench --offline -- report \
+  --input benches/raw/m2.5-baseline-full.json --format markdown \
+  --output benches/baselines/aarch64-apple-darwin/full/m2.5-baseline.md
+```
+
+The reviewed baseline is in
+`benches/baselines/aarch64-apple-darwin/full/`. It records the actual host,
+toolchains, power source, cache state, raw samples, CPU/RSS and phase values.
+Missing or unsupported measurements remain `null`; no budget is claimed as
+passed beyond what the report shows.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

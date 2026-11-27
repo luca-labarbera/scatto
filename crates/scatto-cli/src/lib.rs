@@ -2,8 +2,10 @@ mod metadata;
 
 use std::env;
 use std::ffi::OsString;
+use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
@@ -31,6 +33,7 @@ const COMMAND_NEW: &str = "new";
 const COMMAND_FMT: &str = "fmt";
 const COMMAND_TEST: &str = "test";
 const COMMAND_LSP: &str = "lsp";
+const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
     Command::new("scatto")
@@ -197,9 +200,41 @@ fn run_build(release: bool, _stdout: &mut impl Write, stderr: &mut impl Write) -
         }
     };
     match project.build(&options) {
-        Ok(_) => Ok(0),
+        Ok(output) => {
+            write_benchmark_timings(&output)?;
+            Ok(0)
+        }
         Err(error) => write_build_error(&error, stderr),
     }
+}
+
+fn write_benchmark_timings(output: &scatto_build::BuildOutput) -> io::Result<()> {
+    let Some(path) = env::var_os(BENCH_TIMINGS_ENV) else {
+        return Ok(());
+    };
+    let timings = output.timings;
+    let value = serde_json::json!({
+        "schema_version": 1,
+        "cache_hit": output.cache_hit,
+        "cache_corruption_recovered": output.cache_corruption_recovered,
+        "phases_ms": {
+            "check": duration_ms(timings.check),
+            "cache_lookup": duration_ms(timings.cache_lookup),
+            "mir": duration_ms(timings.mir),
+            "codegen": duration_ms(timings.codegen),
+            "object_write": duration_ms(timings.object_write),
+            "link": duration_ms(timings.link),
+            "cache_publish": duration_ms(timings.cache_publish),
+            "total": duration_ms(timings.total),
+        }
+    });
+    let bytes = serde_json::to_vec(&value)
+        .map_err(|error| io::Error::other(format!("cannot serialize build timings: {error}")))?;
+    fs::write(path, bytes)
+}
+
+fn duration_ms(duration: Option<Duration>) -> Option<f64> {
+    duration.map(|duration| duration.as_secs_f64() * 1000.0)
 }
 
 fn run_program(_stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {

@@ -17,7 +17,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.2 | generic functions/types, bounded instantiation | inference, explicit args, recursive budget error, generic body invalidation |
 | M2.3 | interfaces/semantic hashes, cache | body vs signature edit, generic/layout changes, cross-project reuse, corruption handling |
 | M2.4 | Salsa query integration + initial LSP | warm incremental equivalence to clean, cancellation, hover/definition, revision tests |
-| M2.5 | numeric helpers, benchmark harness | checked conversions, workload W0–W3, raw measurements |
+| M2.5 | numeric helpers, B0/B1 benchmark harness | checked conversions, workload W0–W3, raw baseline, phase/RSS/disk evidence |
 | M3.1 | GC shadow stack, object descriptors, Strings/Bytes | roots, stress allocations, cycles, malformed UTF-8, native ABI tests |
 | M3.2 | immutable Array/Map and text | aliasing semantics, bounds, deterministic iteration, key rules |
 | M3.3 | full finite effects + permission requests | transitive/recursive effect violation, no unauthorized adapters |
@@ -62,8 +62,37 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.2 | VERIFIED | Commit recorded in `STATUS.md`; generic functions/structs/enums, local inference, explicit arguments, monomorphized layout/calls, bounded instantiation and native CLI execution under provisional ADR 0011. |
 | M2.3 | VERIFIED | Commit recorded in `STATUS.md`; public/layout/private/generic hashes, content-addressed executable cache, compiler/runtime/linker identity, cross-project reuse and corruption recovery under provisional ADR 0012. |
 | M2.4 | VERIFIED | Commit recorded in `STATUS.md`; pinned Salsa semantic snapshots, per-file parse memos, stale-revision rejection, cancellation, checked hover/definition and stdio LSP under provisional ADR 0013. Whole-package HIR/check invalidation remains a documented M2 gate. |
-| M2.5 | NEXT | Checked numeric helpers and reproducible workload harness. |
+| M2.5 | IN PROGRESS | B0/B1 harness and baseline first; checked numeric helpers follow in the same gate. |
 | M2.6-M7.4 | PLANNED | Not started. |
+
+## Additive extension ledger
+
+These tickets supplement, rather than renumber, the base milestones. Their
+full acceptance criteria and safety boundaries live in
+`docs/extensions/25-roadmap-integration.md`.
+
+| Ticket | Dependency | Status | Concrete output |
+|---|---|---|---|
+| B0 | M2.4 | VERIFIED | Real W0-W3 support audit and raw performance baseline. |
+| B1 | B0 | VERIFIED | Cold/warm cache, phase, RSS, disk, startup and comparison evidence. |
+| X0.1 | M2.5-M3 | PLANNED | Read-only doctor extension from actual local state. |
+| X0.2 | M2.5-M3 | PLANNED | CLI command registry schema and local command search. |
+| X1.1 | M3.6 | PLANNED | Offline audit of lock, hashes and permissions. |
+| X1.2 | M3.6+ | PLANNED | Deterministic public documentation generator. |
+| X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |
+| X2.2 | M5.2 | PLANNED | Explain, schema, skills export and retrieval-only ask. |
+| X2.3 | M5.2 | PLANNED | Read-only MCP tools with CLI parity. |
+| X2.4 | M5.4 | PLANNED | Opt-in model-assisted ask and A2 evaluation. |
+| X3.1 | M3.4 + M4.5 | PLANNED | Cosigned native adapter descriptors and copied buffers. |
+| X3.2 | M5.5 + M6.2 | PLANNED | SQLite schema/query binding with prepared statements. |
+| X3.3 | M3.5 + M4.2 + M4.5 | PLANNED | Framed process bridge and generated Go SDK. |
+| X3.4 | X3.3 + M6 | PLANNED | Go orchestrator recipes with explicit retry semantics. |
+| X3.5 | M6.3 + X3.2 | PLANNED | PostgreSQL/Redis typed interfaces; other bindings require ADR. |
+| X4.1 | M3.3-M4.5 | PLANNED | Sandbox planning, restricted mode and capability reporting. |
+| X4.2 | M4.5 + X4.1 | PLANNED | Linux OS-isolated backend and adversarial tests. |
+| X4.3 | X4.2 | PLANNED | macOS isolation provider research; no unsupported claim. |
+| X5.1 | M7.1 | PLANNED | Advisory snapshots, SBOM and security review. |
+| X5.2 | M7.1 | PLANNED | Full B2-B6/A1-A2 dedicated-runner gates. |
 
 ## First coding sprint (agent checklist)
 

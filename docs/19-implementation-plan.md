@@ -9,8 +9,9 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.4. M0.1-M0.3, M1.1-M1.6, M2.1-M2.4 are verified;
-M2.5 is the next dependency. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.4 and addendum integration. M0.1-M0.3,
+M1.1-M1.6, M2.1-M2.4 are verified; M2.5 is in progress, with B0/B1 before its
+numeric helpers. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
@@ -31,9 +32,12 @@ The implementation order is:
    loop.
 5. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache and
    semantic queries.
-6. M3.1-M3.6: managed runtime, effects, resources, standard I/O and packages.
-7. M4.1-M4.5: structured async, networking and Linux support.
-8. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
+6. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
+7. X0.1/X0.2: small read-only doctor and command-discovery slices.
+8. M3.1-M3.6: managed runtime, effects, resources, standard I/O and packages.
+9. M4.1-M4.5: structured async, networking and Linux support.
+10. X1/X2/X3/X4/X5 as their documented prerequisites become available.
+11. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
 
 No later-stage crate or syntax is created merely to make the tree look complete.

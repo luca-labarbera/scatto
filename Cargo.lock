@@ -1092,6 +1092,18 @@ name = "scatto-abi"
 version = "0.1.0"
 
 [[package]]
+name = "scatto-bench"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "clap",
+ "jsonschema",
+ "scatto-build",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "scatto-build"
 version = "0.1.0"
 dependencies = [

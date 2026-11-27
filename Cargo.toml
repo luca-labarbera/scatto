@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "benches/scatto-bench",
     "crates/scatto-abi",
     "crates/scatto-cli",
     "crates/scatto-conformance",

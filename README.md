@@ -47,6 +47,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/19-implementation-plan.md` | Milestone execution plan, readiness gaps and verification gates |
 | `docs/20-m1-feature-gates.md` | Provisional parse/E0003 matrix for the M1 frontend |
 | `docs/21-m2-feature-gates.md` | Provisional M2.1 availability matrix |
+| `AGENTS-ADDENDUM.md` | Additive extension working rules; subordinate to `AGENTS.md` |
+| `README-ADDENDUM.md` | Additive agent-tooling, interoperability and performance direction |
+| `docs/extensions/` | Staged extension tickets, schemas and explicit dependency gates |
 | `brand/` | Lightning, outlined logos, identity rules and typography |
 | `schemas/` | Draft versioned diagnostic and migration JSON Schemas |
 | `examples/` | Illustrative source fixtures, not yet executable |
@@ -54,9 +57,11 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M2.4 is verified and M2.5 is next. Continue in dependency order.
-3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
-4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
+2. Follow the ledger in `docs/12-roadmap.md`: M2.4 is verified and M2.5 is in progress. Continue in dependency order.
+3. Read the additive extension material only after the original authority
+   documents. B0/B1 run before further M2.5 work; X-tickets remain gated.
+4. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
+5. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
 ## Implementation status
 

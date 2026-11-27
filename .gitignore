@@ -1,4 +1,5 @@
 /target/
+/benches/tmp/
 /dist/
 /.cache/
 .DS_Store

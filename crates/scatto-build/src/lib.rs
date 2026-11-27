@@ -17,8 +17,8 @@ pub use manifest::{
 };
 pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};
 pub use project::{
-    ARTIFACT_RELATIVE_PATH, BuildOptions, BuildOutput, BuildProfile, CheckOutput, Project,
-    RunOutput,
+    ARTIFACT_RELATIVE_PATH, BuildOptions, BuildOutput, BuildProfile, BuildTimings, CheckOutput,
+    Project, RunOutput,
 };
 pub use runner::{TestReport, TestResult};
 pub use runtime::{RuntimeArchiveError, resolve_runtime_archive};

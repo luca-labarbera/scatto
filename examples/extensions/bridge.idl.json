@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "service": "example.Transform",
+  "methods": [{"name": "normalize", "params": {"record": {"name": "TextInput", "fields": [{"name": "text", "type": "String", "max_bytes": 4096}]}}, "result": {"record": {"name": "TextOutput", "fields": [{"name": "text", "type": "String", "max_bytes": 4096}]}}, "errors": ["InvalidInput"], "idempotent": true}]
+}

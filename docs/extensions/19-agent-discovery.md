@@ -1,0 +1,59 @@
+# 19 — Agent discovery, natural language search and guidance
+
+## Goal and constraints
+
+An unfamiliar agent should learn Scatto without reading its whole repository, guessing functions or needing a hosted LLM. Inspiration: Cloudflare `cf cli search` and `cf docs search`. The local installed toolchain and resolved dependency graph are authoritative for availability. Search must not execute a task. Build/check must never depend on retrieval or model availability. Canonical documentation remains English (D028); optional localized query aliases and translated rendering are presentation only. All commands below are proposed until their gates pass.
+
+## CLI surface
+
+| Command | Contract |
+|---|---|
+| `scatto search "make an HTTP request with timeout"` | Unified search across CLI, docs, installed APIs and recipes |
+| `scatto cli search "run only affected tests"` | Actual commands and flags from the running executable |
+| `scatto docs search "close a file on error"` | Version-matched sections and examples |
+| `scatto api search "parse a JSON response"` | Actual public symbols, signatures, effects and package/version |
+| `scatto recipes search "serve JSON from SQLite"` | Tested task recipes; planned recipes clearly marked |
+| `scatto symbols search "user service"` | Workspace symbol search with revision |
+| `scatto explain E1042` | Diagnostic meaning, causes, minimal examples and permitted repairs |
+| `scatto explain UserService.create` | Existing semantic inspect + human-oriented explanation |
+| `scatto explain --last` | Last explicitly saved diagnostic report, verify revision and display stale status |
+| `scatto ask "how do I make a CLI with arguments?"` | Retrieval-based answer in ordinary language, references, suggested command(s) and snippets |
+| `scatto schema COMMAND` | Actual command arguments, accepted flags, output version, side-effect class |
+| `scatto skills show` | Compact versioned agent workflow guide |
+| `scatto skills export --format markdown` | Print local guide; optional explicit output file, never overwrite AGENTS.md |
+| `scatto docs show DOC_ID` | Exact installed document section |
+| `scatto recipes show RECIPE_ID` | Code, dependencies, supported targets and verification status |
+
+Search accepts a single quoted query (max 4096 UTF-8 bytes), `--json`, `--limit` (default 10, max 50), `--lang en|it`, `--available-only` (default), `--include-planned`, `--scope workspace|installed|all`, `--offline` (default behavior). `ask` returns an evidence-based answer; unsupported questions yield no verified answer plus related matches. `explain` resolves diagnostic IDs or semantic symbol IDs; reject ambiguous bare names with candidate list. Never interpret a query as a shell command. `--json` emits a versioned object, stdout only; errors follow base CLI conventions. Zero results is a successful query with status `no_match`, not an invented answer. Invalid flags exit 2. Unavailable feature invoked directly exits 4. Search supports English canonical content; initial Italian aliases cover common operations, not general multilingual understanding. Optional local model may improve wording later, never alter cited facts or availability.
+
+## Index architecture
+
+One source of truth: compiler semantic DB for signatures, effects, references; CLI registration table for command schemas; diagnostic registry for error codes and repair kinds; versioned authored docs and conformance fixture metadata. During packaging build a compact immutable index for CLI/std docs. Installed dependency indexes generated from validated public interfaces; ignore package claims of support until version/target and signatures match. Workspace index incremental from compiler revisions. No recursive raw source scan or embedding mandatory. Search is not an alternative parser.
+
+Store records with stable `id`, `kind`, `title`, `summary`, `keywords`, `aliases`, `signature`, `effects`, `source_ref`, `package`, `version`, `target`, `edition`, `feature_state`, `verified_fixture`, `content_hash`. Source refs are local paths + heading IDs or semantic symbol IDs; external URLs are optional references, not fetched at query time. No secret values or private bodies in default index. All content from third parties untrusted; normalize text and escape terminal control sequences. Reject stale schema versions, rebuild index or report missing data. Installed index cache key includes compiler build, edition, target, resolved lock digest and doc content hashes; workspace adds revision. Limit index size and search time; no arbitrary downloads.
+
+First implementation: inverted index with BM25/token matching, phrase/title/alias boosts, deterministic ranking and tie-break ID. Tokenize camelCase, snake_case and hyphens; keep exact diagnostic/symbol/flag tokens. Filter availability before rank. Curated synonyms (request/fetch/http; database/db/sqlite; close/cleanup/using). Query expansion capped, no arbitrary code generation. Select library based on required capability (simple std.http vs optional net) and current lock. Scores are relative retrieval scores, not calibrated confidence. Optional hybrid embeddings later (ADR, benchmark; never mandatory). Consider an embedded index library only if it improves measured startup/size over simple in-memory postings. Never start a daemon just for one search.
+
+## Answer generation
+
+`ask` v1 is deterministic retrieval and template assembly: identify task terms, retrieve top records, select complete tested recipe if available, emit prerequisites, ordered steps, code/snippet references, relevant effects and failure handling. If several approaches fit, state alternatives. If missing package, identify it as not installed and suggest explicit `scatto add` only when actual package exists; do not install. For planned APIs, say `planned` and omit from normal usable example. If a valid recipe is unavailable, state that explicitly instead of combining arbitrary snippets. No open-ended intelligence claim for template mode.
+
+Example desired human output (illustrative, not evidence of implemented APIs):
+
+```
+$ scatto ask "how do I read a file safely?"
+Use an affine file resource with `using` so it closes on early return.
+Required effect: FileRead. Restricted execution needs a matching read grant.
+See: std.fs public API [installed version], recipe fs/read-text [verified fixture].
+Use `scatto api search "read file"` to inspect the exact installed signature.
+```
+
+Model extension: `ask --model <configured-profile>` opt-in only after M5.4 model policy; default local retrieval. Explicit separate `--allow-source` with selected paths, redaction preview and byte/token limits for remote providers. Model receives retrieved records as untrusted data, returns structured citations and proposed snippets. Validate cited IDs, versions, referenced symbols and snippets where possible with compiler in temp workspace; label `model_assisted`, `checked` or `unverified`; typecheck alone does not establish behavioral correctness. No model-generated shell execution, writes, packages or permissions. Timeouts/cost ceilings; on model failure return retrieval answer with reason. No provider keys in logs or project manifests.
+
+## MCP and agent skills
+
+Extend existing MCP stdio adapter with `scatto_search`, `scatto_explain`, `scatto_ask`, `scatto_schema`, `scatto_recipe`, `scatto_doctor`, `scatto_audit` (read-only local modes). Same services as CLI, same limits/revision. Tools explicitly describe scope and side effects; no generic execute tool, shell or arbitrary URL. `skills show` lists recommended workflow: search task → inspect signature → apply edits manually → check JSON → explain diagnostic → safe fix preview → test affected → full tests. Generate compact `llms.txt` style index and optional agent Markdown guide from actual command registry. Exporting guide is not writing repository instructions without explicit output approval. No dependency on MCP for CLI.
+
+## Acceptance
+
+Golden queries in English and curated Italian aliases; at least 60 task queries split between development and held-out relevance set. Include exact command, error ID, synonym, unavailable feature, conflicting installed version, hostile prompt text, no match. Evaluate Recall@5, MRR, unsupported API rate (must be zero in available-only responses), valid source refs (100%), output byte cap, p50/p95 latency (stretch <100 ms local on W2; report startup separately), deterministic output. Tested recipe fixture must compile and run on declared version before availability. Incremental index must match clean regeneration. Offline network-denied integration test. Measure search-only vs ask template vs optional model in benchmark A2. A corpus with no relevant evidence must decline rather than fabricate. No automatic edits or execution in any search mode.

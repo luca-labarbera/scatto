@@ -70,3 +70,74 @@ not linked into that binary yet.
 The test emits one `native-spike` record with sizes and component timings.
 Do not update this record from another host without recording its hardware,
 OS, toolchain, flags and cache state.
+
+## M2.5 B0/B1 compiler baseline
+
+Recorded 2026-11-27 on the reference host. This is the first end-to-end
+Scatto workload baseline after M2.4; it is not a cross-language release claim.
+
+Environment:
+
+| Field | Value |
+|---|---|
+| Host | macOS 27.3, Apple M4 Pro, 24 GiB |
+| Target | `aarch64-apple-darwin` |
+| Compiler | release `scatto`, Rust 1.97.1 |
+| Linker | Apple clang 21.0.0 through system `cc` |
+| Power | AC |
+| Compiler/runtime distribution bytes | 15,159,152 |
+| Samples | full profile: 20 warm samples where applicable; 100k check 3 |
+
+Workloads:
+
+| Case | Median wall | p95 | Notes |
+|---|---:|---:|---|
+| Startup (`--version`) | 7.701 ms | 7.933 ms | 20 samples |
+| W0 check | 7.831 ms | 13.239 ms | 20 samples |
+| W0 cold build | 73.907 ms | 78.064 ms | cache cleared, linker included |
+| W0 warm cache build | 21.835 ms | 29.400 ms | verified executable-cache hit |
+| W0 native run | 7.725 ms | 7.825 ms | 409,120-byte executable |
+| W1 1k check | 7.741 ms | 12.251 ms | 20 samples |
+| W1 10k check | 28.278 ms | 30.812 ms | 20 samples |
+| W1 10k cold build | 109.092 ms | 116.326 ms | linker included |
+| W1 100k check | 193.343 ms | 193.552 ms | only 3 samples; p95 limited |
+| W2 100-module no-op | 28.618 ms | 30.329 ms | executable-cache hit |
+| W2 leaf edit | 79.517 ms | 85.636 ms | whole-package check |
+| W2 public-layout edit | 82.772 ms | 86.816 ms | whole-package check |
+| W3 generic check | 7.691 ms | 8.042 ms | 50 declarations |
+| W3 generic run | 107.951 ms | 190.234 ms | build/cache plus execution |
+| E2020 budget check | 7.757 ms | 13.348 ms | expected diagnostic |
+| Rust hello compile | 102.678 ms | 139.287 ms | `rustc -O` |
+| Go hello compile | 125.321 ms | 1,896.058 ms | Go cache warmup included; p95 is noisy |
+| Rust hello run | 7.688 ms | 7.752 ms | equivalent scalar output |
+| Go hello run | 7.714 ms | 7.795 ms | equivalent scalar output |
+
+Observed budgets:
+
+- startup is below the 30 ms stretch target;
+- warm native rebuild/edit is below the 200 ms target on W2;
+- 10k cold build is below the 2 s target;
+- the scalar hello executable is 409,120 bytes, below 1 MiB;
+- compiler plus runtime distribution is about 14.5 MiB, below the proposed
+  base range after excluding the host Rust toolchain;
+- the daemon-only 50 ms warm semantic check is not tested because no daemon
+  exists;
+- cache eviction/512 MiB enforcement and W1 100k build are not measured.
+
+The complete raw report is
+`raw/m2.5-baseline-full.json`; the reviewed copy is under
+`baselines/aarch64-apple-darwin/full/`. Reproduce with:
+
+```sh
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+./scripts/cargo run -p scatto-bench --offline -- run \
+  --profile full --scatto target/release/scatto \
+  --output benches/raw/m2.5-baseline-full.json
+./scripts/cargo run -p scatto-bench --offline -- report \
+  --input benches/raw/m2.5-baseline-full.json --format markdown \
+  --output benches/raw/m2.5-baseline-full.md
+```
+
+Peak RSS is the wrapped compiler process peak; linker child peaks are not
+summed. All filesystem writes for the harness stay under the SSD workspace
+except the platform temporary-file directory when the compiler itself needs it.
