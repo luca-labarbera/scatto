@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.1 verified. M1.2 is the next dependency.
+Current phase: M1.2 verified. M1.3 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -217,18 +217,72 @@ target/release/scatto --version --json
 The parser is a library boundary. The public CLI still exposes only the M0.1
 identity/help contract and does not parse source files.
 
+## M1.2 HIR and name resolution
+
+Status: verified against provisional ADR 0005.
+
+- Implementation commit: `dfcc0a5` (`feat: implement M1.2 HIR and name
+  resolution`).
+- Module graph: canonical logical `src/**/*.scatto` paths, stable analysis-local
+  module/function/local IDs, the `std.io` built-in and deterministic ordering.
+- Name resolution: declaration-first module lookup, lexical scopes, forward
+  calls, local-first shadowing of module functions, deliberate outer-shadowing
+  rejection and sibling-scope reuse.
+- Imports: exact source/builtin targets, deterministic E1004 cycle reporting for
+  every member and private cross-module access as E1003 with a related
+  declaration span.
+- HIR: typed signatures (`Int`, `Bool`, `Unit`), Console effects, statements,
+  expressions, resolved value/call targets and exact source spans.
+- Conformance fixtures: semantic HIR snapshots and exact code/spans for private
+  access, cycles and scope violations.
+- Parser regression: `PATH`, `NAME` and binary-expression nodes exclude leading
+  trivia at the CST boundary.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Forward declarations | Calls resolve independently of source order in module and cross-module fixtures | pass |
+| Scopes | Visibility after initializer, parameters, branch/loop scopes, sibling reuse and shadowing rejection | pass |
+| Imports and visibility | Public imports resolve; private access, missing modules and alias collisions are diagnosed | pass |
+| Import DAG | Self, two-module, three-module and conformance cycle fixtures report every member once | pass |
+| Signatures and built-ins | Primitive types, Console effects and `std.io.print_int` resolve to explicit HIR targets | pass |
+| Diagnostics | Exact E1001/E1002/E1003/E1004 spans and deterministic reporting | pass |
+| Conformance | Two pass fixtures and three fail fixtures match checked-in snapshots | pass |
+| Workspace | fmt and Clippy with `-D warnings` pass; 87 tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+87 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+14 passed, 0 failed
+```
+
+Name resolution is a library boundary. The public CLI still exposes only the
+M0.1 identity/help contract and does not analyze source files.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
 - ADR 0002 is provisional and requires owner review before the 0.1 release.
 - ADR 0003 is provisional and requires owner review before the 0.1 release.
 - ADR 0004 is provisional and requires owner review before the 0.1 release.
+- ADR 0005 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- M1.1 syntax trees are not yet lowered to HIR and no name resolution, type
-  checking, effects analysis, formatting or code generation exists.
-- `a.b` remains a `PATH_EXPR` until M1.2 name resolution decides whether it is
-  a qualified symbol or field access.
+- HIR is not yet type-checked, CFG-validated, lowered to MIR, formatted or
+  connected to code generation.
+- HIR `None` types and invalid nodes mark unresolved signatures and staged
+  expressions; M1.3 must not lower them to MIR.
 - The parser is not exposed through the public CLI.
 - The native backend spike is not connected to the public CLI; M1.4 owns MIR
   and general scalar lowering.
@@ -241,6 +295,7 @@ identity/help contract and does not parse source files.
 
 ## Next ticket
 
-M1.2: lower the M1 syntax tree to HIR, collect declarations, resolve names,
-validate function signatures, scopes and imports, and reject cycles/private
-access with exact diagnostics.
+M1.3: implement the primitive type checker and control-flow checks for
+`Int`, `Bool` and `Unit`, including operators, calls, returns, definite
+initialization, mutability, constant-condition diagnostics and unused
+local/import errors.

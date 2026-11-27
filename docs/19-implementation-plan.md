@@ -9,11 +9,11 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M1.1. M0.1-M0.3 and M1.1 are verified; M1.2 is the
-next dependency. The workspace now has a reproducible Rust build, isolated
-native/source/diagnostic foundations, a lossless Rowan CST and a bounded M1
-parser. It is still not a complete compiler and the parser is not exposed by
-the public CLI.
+Updated 2026-11-27 after M1.2. M0.1-M0.3, M1.1 and M1.2 are verified; M1.3 is
+the next dependency. The workspace now has a reproducible Rust build, isolated
+native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser
+and a resolved HIR with scoped names and imports. It is still not a complete
+compiler and semantic analysis is not exposed by the public CLI.
 
 The implementation order is:
 
