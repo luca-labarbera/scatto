@@ -1052,7 +1052,8 @@ new full B0/B1 baseline.
 
 Status: verified. ADR 0018 remains provisional pending owner review.
 
-- Implementation commit: recorded in the verification follow-up.
+- Implementation commit: `75afc8f` (`feat: implement M3.3 closed effects and
+  restricted permissions`).
 - Effect vocabulary: the complete closed set is centralised in
   `scatto-effects`: `Console`, `Network`, `FileRead`, `FileWrite`, `Database`,
   `Process`, `Clock`, `Random`, `Env`, `Trap`, `Native`, `Task`.

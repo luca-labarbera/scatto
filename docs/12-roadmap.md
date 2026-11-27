@@ -65,7 +65,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.5 | VERIFIED | Commits `8259e2d` and `9cf2cf3`; checked `std.num` helpers, fixed `NumericError` prelude, verified MIR/native lowering, CLI execution, B0/B1 harness and measured baseline. ADR 0014 and ADR 0015 remain provisional. |
 | M3.1 | VERIFIED | Commit `ded3f04`; non-moving managed heap, precise shadow roots, descriptor validation, String/Bytes, initial `std.text`, GC-stress/native tests and HIR/type fixtures under provisional ADR 0016. |
 | M3.2 | VERIFIED | Commit `dcf489e`; persistent immutable Array/Map, runtime ABI `0.4.0`, fixed `IndexError`, Hash-key validation, managed element/key/value GC scanning, MIR verifier coverage, conformance fixtures, native CLI tests and a quick benchmark smoke under provisional ADR 0017. |
-| M3.3 | VERIFIED | Closed twelve-effect vocabulary, canonical/transitive/recursive checking, non-blocking unused-effect warnings, documented manifest requests, explicit operator grants and deny-by-default `run`/test preflight under provisional ADR 0018. |
+| M3.3 | VERIFIED | Commit `75afc8f`; closed twelve-effect vocabulary, canonical/transitive/recursive checking, non-blocking unused-effect warnings, documented manifest requests, explicit operator grants and deny-by-default `run`/test preflight under provisional ADR 0018. |
 | M3.4-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger

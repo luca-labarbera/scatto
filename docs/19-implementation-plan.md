@@ -367,8 +367,9 @@ the recorded quick regression smoke is made.
 
 ### M3.3 Closed effects and permission preflight
 
-Implementation is governed by provisional ADR 0018 and is verified as of
-2026-11-27. The compiler now accepts the complete closed M3 effect vocabulary,
+Implementation commit: `75afc8f`. Implementation is governed by provisional
+ADR 0018 and is verified as of 2026-11-27. The compiler now accepts the complete
+closed M3 effect vocabulary,
 canonicalizes declarations, rejects duplicate/unknown names and checks
 transitive and recursive upper bounds. Reachable unions are recorded; a
 declared effect with no reachable operation is a non-blocking warning.
