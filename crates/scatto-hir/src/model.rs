@@ -1,5 +1,4 @@
 use scatto_diagnostics::{Diagnostic, DiagnosticReport, Span};
-use scatto_syntax::SyntaxNode;
 
 use crate::ModulePath;
 use crate::types::{NominalTypeId, Type, TypeParamId, TypeTable};
@@ -477,7 +476,6 @@ pub struct HirModule {
     pub id: ModuleId,
     pub source_path: String,
     pub path: ModulePath,
-    pub syntax: SyntaxNode,
     pub imports: Vec<HirImport>,
     pub types: Vec<HirTypeDecl>,
     pub functions: Vec<HirFunction>,

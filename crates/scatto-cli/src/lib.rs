@@ -30,6 +30,7 @@ const COMMAND_RUN: &str = "run";
 const COMMAND_NEW: &str = "new";
 const COMMAND_FMT: &str = "fmt";
 const COMMAND_TEST: &str = "test";
+const COMMAND_LSP: &str = "lsp";
 
 pub fn command() -> Command {
     Command::new("scatto")
@@ -81,6 +82,7 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(Command::new(COMMAND_TEST).about("Build and run project tests"))
+        .subcommand(Command::new(COMMAND_LSP).about("Run the Scatto language server on stdio"))
         .subcommand(
             Command::new(COMMAND_NEW)
                 .about("Create a new Scatto project")
@@ -136,6 +138,7 @@ where
         Some((COMMAND_RUN, _)) => run_program(stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
         Some((COMMAND_TEST, _)) => run_tests(stdout, stderr),
+        Some((COMMAND_LSP, _)) => run_lsp(stderr),
         Some((COMMAND_NEW, matches)) => run_new(
             matches.get_one::<String>(ARG_NAME).map(String::as_str),
             stdout,
@@ -144,6 +147,16 @@ where
         _ => {
             command().write_help(stderr)?;
             Ok(EXIT_USAGE)
+        }
+    }
+}
+
+fn run_lsp(stderr: &mut impl Write) -> io::Result<u8> {
+    match scatto_lsp::run_stdio() {
+        Ok(()) => Ok(0),
+        Err(error) => {
+            writeln!(stderr, "scatto lsp: {error}")?;
+            Ok(EXIT_INTERNAL)
         }
     }
 }
@@ -418,5 +431,21 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(stdout.is_empty());
         assert!(!stderr.is_empty());
+    }
+
+    #[test]
+    fn lsp_help_is_available_without_starting_the_server() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        let code = run(["scatto", "lsp", "--help"], &mut stdout, &mut stderr).unwrap();
+
+        assert_eq!(code, 0);
+        assert!(
+            String::from_utf8(stdout)
+                .unwrap()
+                .contains("language server")
+        );
+        assert!(stderr.is_empty());
     }
 }

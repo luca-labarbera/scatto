@@ -9,16 +9,18 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.3. M0.1-M0.3, M1.1-M1.6, M2.1, M2.2 and M2.3 are
-verified; M2.4 is the next dependency. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.4. M0.1-M0.3, M1.1-M1.6, M2.1-M2.4 are verified;
+M2.5 is the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
 interface hashes, a verified cross-project executable cache, a public native
 `check`/`build`/`run` path, a conservative canonical formatter, bounded manifest
-handling, isolated native tests and a safe project generator. It remains an
-early compiler: there is no dependency-aware query graph, partial checking,
-package system, lockfile, managed runtime or environment/argument API.
+handling, isolated native tests, a safe project generator, a Salsa semantic
+snapshot and an initial stdio LSP. It remains an early compiler: HIR and
+checking are still package-wide, and there is no function-level partial
+checking, package system, lockfile, managed runtime or environment/argument
+API.
 
 The implementation order is:
 
@@ -64,7 +66,8 @@ The following gaps are material and are tracked before their dependent ticket:
 | G014 | The language `main` wrapper, bootstrap project-root subset, Console lowering, runtime sidecar lookup, build/run locking and stale-artifact policy are unspecified. | M1.5 | Resolved provisionally by ADR 0008; owner review remains required. |
 | G015 | The executable layout, aggregate internal ABI, literal specialization, analysis budgets and usefulness-matrix form for the M2.1 surface are unspecified. | M2.1 | Resolved provisionally by ADR 0010 and the M2.1 conformance/native fixtures. |
 | G016 | Generic syntax, inference domains, instance identity, budget placement, layout substitution and diagnostic-chain form for M2.2 are unspecified. | M2.2 | Resolved provisionally by ADR 0011 and the M2.2 type/MIR/CLI tests. |
-| G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains assigned to M2.4. |
+| G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains open after M2.4. |
+| G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -267,6 +270,26 @@ dependency-aware partial invalidation belongs to M2.4. LRU eviction,
 `cache stats/prune/limit`, intermediate MIR/object entries and remote cache
 remain future work. Evidence is recorded in `STATUS.md`; M2.4 is the next
 ticket.
+
+### M2.4 Semantic database and initial LSP
+
+Implementation is governed by provisional ADR 0013 and is verified as of
+2026-11-27. Salsa `0.28.6` stores sorted source inputs, a BLAKE3 revision,
+per-file parse summaries, whole-package HIR, checked AST and M2.3 interface
+hashes. Parse memos remain valid across unrelated edits; a revision-bound
+snapshot rejects stale requests and exposes cancellation.
+
+`scatto lsp` uses `lsp-server` and `lsp-types` over stdio. It accepts bounded
+incremental UTF-16 overlays under `src/`, publishes diagnostics, and serves
+checked hover and definition. Open/close never writes source; close reloads the
+current disk file. The adapter is intentionally single-threaded, so queued
+cancellation and Salsa token cancellation are supported, but preempting an
+active package-wide check is not claimed.
+
+The M2 go/no-go on avoiding downstream checks remains open: any source edit
+still invalidates whole-package HIR and checking. Function-level invalidation,
+interface deserialization, MIR/object query reuse and active cancellation need
+a later ADR. Evidence is recorded in `STATUS.md`; M2.5 is the next ticket.
 
 ## Change control
 

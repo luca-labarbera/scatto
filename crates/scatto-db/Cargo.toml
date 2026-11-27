@@ -1,0 +1,14 @@
+[package]
+name = "scatto-db"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+blake3.workspace = true
+salsa.workspace = true
+scatto-hir.workspace = true
+scatto-interface.workspace = true
+scatto-syntax.workspace = true
+scatto-types.workspace = true

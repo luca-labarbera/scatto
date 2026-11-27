@@ -155,7 +155,6 @@ pub fn analyze_with_options(
             id: module.id,
             source_path: module.source_path,
             path: module.path,
-            syntax: module.syntax,
             imports: module.imports,
             types: module
                 .types

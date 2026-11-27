@@ -48,6 +48,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D042 | OPEN | M2.1 fixed-width literal specialization, stack aggregate layout/ABI, internal copy helper, pattern coverage and `?` lowering; ADR 0010 is provisional until owner review |
 | D043 | OPEN | M2.2 generic syntax, finite inference domains, canonical instance identity, budget placement, layout substitution and specialization-chain diagnostics; ADR 0011 is provisional until owner review |
 | D044 | OPEN | M2.3 interface/layout/generic-body hashes, executable cache key, integrity recovery, per-key locking and the deliberate exclusion of partial checking; ADR 0012 is provisional until owner review |
+| D045 | OPEN | M2.4 Salsa query granularity, revision-bound snapshots, overlay policy and initial LSP surface; ADR 0013 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

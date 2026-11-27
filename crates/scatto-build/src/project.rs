@@ -192,7 +192,7 @@ impl Project {
         })
     }
 
-    pub(crate) fn source_paths(&self, include_tests: bool) -> Result<Vec<String>, ProjectError> {
+    pub fn source_paths(&self, include_tests: bool) -> Result<Vec<String>, ProjectError> {
         let mut paths = discover_source_paths(&self.root.join("src"), "src")?;
         if paths.is_empty() {
             return Err(ProjectError::NoSourceFiles(self.root.join("src")));

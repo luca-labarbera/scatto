@@ -4,8 +4,8 @@ use std::process::ExitCode;
 use scatto_cli::{EXIT_INTERNAL, run};
 
 fn main() -> ExitCode {
-    let mut stdout = io::stdout().lock();
-    let mut stderr = io::stderr().lock();
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
 
     match run(std::env::args_os(), &mut stdout, &mut stderr) {
         Ok(code) => ExitCode::from(code),

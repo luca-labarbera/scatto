@@ -38,6 +38,17 @@ network- and cache-independent. Cache lookup happens only after a successful
 source check and entry validation; corruption is a cache miss followed by a
 normal rebuild.
 
+M2.4 adds `scatto lsp` as a stdio-only initial language server. It loads the
+current project under `src/`, maintains in-memory incremental overlays without
+writing source files, publishes compiler diagnostics, and serves hover and
+definition from the Salsa-backed semantic database. Positions are UTF-16 on the
+wire and compiler spans remain UTF-8 byte ranges. The protocol surface is
+limited to initialize/initialized/shutdown/exit, open/change/close,
+`publishDiagnostics`, hover, definition and queued request cancellation.
+Completion, references, rename, code actions, formatting, semantic tokens,
+pull diagnostics, listeners and multiple workspace roots are not available
+yet.
+
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.

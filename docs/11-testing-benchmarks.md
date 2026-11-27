@@ -76,6 +76,14 @@ release separation, runtime-identity invalidation and automatic recovery after
 an artifact is corrupted. These tests do not claim partial checking: source is
 still parsed and checked on every build.
 
+M2.4 adds semantic-database tests for per-file parse memo reuse, warm/clean
+equivalence, stale-revision rejection, cancellation, checked hover/definition
+and public/private interface separation across body edits. The stdio LSP test
+uses an in-memory connection and covers initialize, incremental overlays,
+diagnostics, hover, definition, close-time disk reload, UTF-16 positions,
+file-URI round trips, queued cancellation, shutdown and exit. These tests do
+not claim function-level invalidation or preemption of an active package check.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

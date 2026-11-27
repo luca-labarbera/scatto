@@ -120,8 +120,8 @@ sandbox.
    to source revision, compiler executable, ABI, target, profile, runtime,
    linker and deterministic SDK environment. A verified cross-project hit
    skips MIR/codegen/link and atomically installs the cached executable;
-   malformed entries are deleted and rebuilt. Source analysis and checking
-   remain full-project until M2.4 introduces the query graph.
+   malformed entries are deleted and rebuilt. M2.4 adds a session Salsa
+   database for editor overlays and revision-bound semantic queries.
 
 ## Incremental database
 
@@ -146,6 +146,22 @@ per module initially (function-granular object emission only after linker
 profiling). Incremental compile target refers to measured whole command
 including link, not just codegen. `check` has no link/codegen. Keep fast and
 optimized cache namespaces separate.
+
+M2.4 implements the first in-process query graph under ADR 0013. `scatto-db`
+owns sorted source inputs, a BLAKE3 workspace revision, per-file parse summaries,
+whole-package HIR, checked AST and M2.3 interface hashes. Parse summaries are
+memoized per source and remain valid when an unrelated file changes. HIR
+resolution and type checking still cover the complete package because imports,
+visibility, layouts and generic instances cross module boundaries; the compiler
+does not claim function-level invalidation or downstream-check avoidance yet.
+
+`WorkspaceState` binds analysis and checking to a revision. `snapshot_at`
+rejects stale requests, and the Salsa cancellation token is tested before a new
+query executes. The initial stdio LSP server uses those queries directly,
+accepts bounded UTF-16 incremental overlays under `src/`, publishes the standard
+diagnostic envelope, and serves hover and definition without a second parser or
+symbol index. Active-query preemption and multi-root workspaces remain future
+work.
 
 ## Backend acceptance spike
 

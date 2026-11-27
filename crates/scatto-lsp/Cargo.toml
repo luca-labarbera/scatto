@@ -1,0 +1,16 @@
+[package]
+name = "scatto-lsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+lsp-server.workspace = true
+lsp-types.workspace = true
+scatto-build.workspace = true
+scatto-db.workspace = true
+scatto-diagnostics.workspace = true
+scatto-source.workspace = true
+serde.workspace = true
+serde_json.workspace = true

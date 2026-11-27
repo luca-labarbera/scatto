@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.3 verified. M2.4 is the next dependency.
+Current phase: M2.4 verified. M2.5 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -708,10 +708,68 @@ exit 0
 267 passed, 0 failed
 ```
 
-This ticket does not yet deserialize interfaces to skip parsing/checking
-unchanged modules, and it does not cache MIR or per-module objects. The M2
-release go/no-go on avoiding downstream checks therefore remains open for
-M2.4.
+This ticket does not deserialize interfaces to skip parsing/checking unchanged
+modules, and it does not cache MIR or per-module objects. M2.4 adds the session
+query graph and per-file parse memos, but the M2 release go/no-go on avoiding
+downstream whole-package checks remains open after M2.4.
+
+## M2.4 Semantic database and initial LSP
+
+Status: verified. ADR 0013 remains provisional pending owner review.
+
+- Implementation commit: recorded below after publication.
+- Semantic database: Salsa `0.28.6` stores sorted source inputs, a BLAKE3
+  workspace revision, per-file parse summaries, whole-package HIR, checked AST
+  and M2.3 interface hashes. Rowan `SyntaxNode` is not stored in Salsa because
+  its cursor is not `Send + Sync`.
+- Incremental evidence: editing one source reuses the unchanged file's parse
+  memo; the warm semantic result matches a fresh database after edits.
+- Revision safety: `snapshot_at` returns a typed stale-revision error after the
+  source changes; semantic snapshots join revision, HIR and checked results.
+- Cancellation: the Salsa token reports `Cancelled` before a new query executes;
+  queued LSP requests return `RequestCanceled`.
+- Navigation: function/local hover uses checked, inferred canonical types and
+  definition targets preserve cross-module source spans.
+- LSP: `scatto lsp` uses `lsp-server` `0.10.0` and `lsp-types` `0.97.0` over
+  stdio. It supports initialize/initialized/shutdown/exit, full and incremental
+  `src/` overlays, diagnostics, hover, definition and close-time disk reload.
+  Overlay positions are UTF-16; compiler spans remain normalized UTF-8 bytes.
+- Process integration: a real `scatto lsp` subprocess test exercises
+  Content-Length framing and clean exit without an inherited stdout lock.
+- Scope: HIR resolution and type checking remain whole-package. The M2 go/no-go
+  on avoiding downstream checks is still open.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Warm/clean equivalence | Salsa edit test compares diagnostics and checked-program presence with a clean database | pass |
+| Partial parse invalidation | Unrelated source parse memo remains pointer-identical after an edit; edited source gets a new memo | pass |
+| Revision tests | Current snapshot succeeds; stale snapshot is rejected with expected/actual revisions | pass |
+| Cancellation | Pre-cancelled Salsa query and queued LSP request are rejected | pass |
+| Hover/definition | Checked inferred local type is displayed; local and cross-module definition spans match source | pass |
+| LSP lifecycle | In-memory initialize, initialized, didOpen, didChange, didClose, shutdown and exit succeed | pass |
+| Diagnostics | Incremental edit introduces a type error and publishes one source-`scatto` diagnostic | pass |
+| Overlay safety | UTF-16 edits, CRLF normalization, file-URI round trip, bounded source and no disk writes | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+282 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked
+1 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli generic_program_builds_runs_and_prints_through_the_cli --locked
+1 passed, 0 failed
+```
 
 ## Known gaps
 
@@ -729,6 +787,8 @@ M2.4.
 - ADR 0011 is provisional and requires owner review before the M2 release is
   called stable.
 - ADR 0012 is provisional and requires owner review before the M2 release is
+  called stable.
+- ADR 0013 is provisional and requires owner review before the M2 release is
   called stable.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
@@ -756,13 +816,20 @@ M2.4.
   executables but does not yet deserialize interfaces or reuse checked modules.
 - The executable cache has no LRU eviction, soft-limit accounting or
   `cache stats/prune/limit` commands yet.
-- Shared/remote cache, partial checking, MIR/object cache and per-module reuse
-  remain M2.4 or later work.
+- Salsa memoizes per-file parsing and the whole-package semantic queries, but
+  any source edit still invalidates HIR and type checking for every module.
+  Function-level invalidation, interface deserialization, MIR/object query
+  reuse and separate compilation remain future work.
+- The initial LSP is single-root and supports only `src/`. It has no
+  completion, references, rename, code actions, formatting, semantic tokens,
+  pull diagnostics or preemption of an already-running check.
+- The semantic database and LSP overlays are session-local; there is no
+  persistent query cache.
 - M2.2 has no managed references, heap aggregates, native aggregate exports or
   aggregate-capable Console formatter. Those remain gated by later roadmap
   tickets.
 
 ## Next ticket
 
-M2.4: dependency-aware semantic queries, partial invalidation and the initial
-LSP. M2.3 interface/cache tests and native tests must remain green.
+M2.5: checked numeric helpers and the reproducible workload harness. M2.3
+interface/cache, M2.4 semantic/LSP and native tests must remain green.

@@ -61,8 +61,9 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.1 | VERIFIED | Commit `d37c1f7`; fixed-width values, aggregates, exhaustive match, exact propagation, bounded layouts, conformance and native evidence in `STATUS.md`. |
 | M2.2 | VERIFIED | Commit recorded in `STATUS.md`; generic functions/structs/enums, local inference, explicit arguments, monomorphized layout/calls, bounded instantiation and native CLI execution under provisional ADR 0011. |
 | M2.3 | VERIFIED | Commit recorded in `STATUS.md`; public/layout/private/generic hashes, content-addressed executable cache, compiler/runtime/linker identity, cross-project reuse and corruption recovery under provisional ADR 0012. |
-| M2.4 | NEXT | Salsa query integration, dependency-aware invalidation and initial LSP. |
-| M2.5-M7.4 | PLANNED | Not started. |
+| M2.4 | VERIFIED | Commit recorded in `STATUS.md`; pinned Salsa semantic snapshots, per-file parse memos, stale-revision rejection, cancellation, checked hover/definition and stdio LSP under provisional ADR 0013. Whole-package HIR/check invalidation remains a documented M2 gate. |
+| M2.5 | NEXT | Checked numeric helpers and reproducible workload harness. |
+| M2.6-M7.4 | PLANNED | Not started. |
 
 ## First coding sprint (agent checklist)
 
