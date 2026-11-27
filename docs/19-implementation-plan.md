@@ -435,7 +435,8 @@ canonical target. Missing children inside a permitted directory return
 `FsError.Denied`. Runner, runtime and native CLI tests cover allowed roots,
 outside paths, traversal, symlink escape, absent policy and missing paths.
 
-ADR 0021 adds `std.fs.read(path, max_bytes)` under runtime ABI `0.6.0`. The
+ADR 0021 (commit `197e4ff`) adds `std.fs.read(path, max_bytes)` under runtime
+ABI `0.6.0`. The
 adapter checks the limit before opening, shares the canonical-root policy,
 reads at most the requested prefix into managed `Bytes`, and creates no
 resource handle. HIR/type/MIR, runtime and native CLI tests cover the success,

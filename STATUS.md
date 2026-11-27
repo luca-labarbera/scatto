@@ -2,10 +2,10 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M3.4 verified. M0-M2.5, B0/B1, the managed text/container
-runtime, closed effects, restricted permission preflight and the first affine
-file-resource adapter are complete. ADR 0014-ADR 0019 remain provisional
-pending owner review.
+Current phase: M3.5 in progress. M0-M2.5, B0/B1, the managed text/container
+runtime, closed effects, restricted permission preflight, affine file
+resources, canonical read roots and bounded whole-file reads are implemented.
+ADR 0014-ADR 0021 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1316,11 +1316,11 @@ target/debug/scatto --version --json
 
 Limitations:
 
-- M3.4 has no path allowlist enforcement, canonical-root validation or
-  descriptor-relative TOCTOU resistance. The retained manifest path strings
-  are not yet applied; M3.5/X4.1 remain required.
-- Only `ReadFile` exists. Atomic write, `std.path`, environment, clock, random
-  and JSON are still staged.
+- M3.4 alone had no path allowlist enforcement. M3.5 now applies canonical
+  manifest roots, but descriptor-relative TOCTOU resistance remains X4.1 work.
+- M3.4 exposed only the `ReadFile` streaming API. M3.5 adds bounded
+  `std.fs.read`; atomic write, `std.path`, environment, clock, random and JSON
+  are still staged.
 - The resource table is process-wide and mutex-protected. Resources cannot be
   shared with workers, stored in aggregates, used as generic arguments or
   captured by closures.
@@ -1331,6 +1331,78 @@ Limitations:
 - Close is infallible at the language boundary and best-effort. A trap or
   process termination can leave external state unrecovered.
 - M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
+
+## M3.5 Canonical bounded reads
+
+Status: in progress. Implementation commit: `197e4ff`
+(`feat: add canonical roots and bounded file reads`).
+
+ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
+canonicalizes `filesystem_read` manifest values and passes them through bounded
+indexed internal variables only when the manifest requests and the operator
+grants the capability. The runtime resolves `.`, `..` and symlinks before
+comparison. File roots permit one exact file, directory roots permit canonical
+descendants, missing policy and outside targets fail with `FsError.Denied`, and
+missing paths inside an allowed root return `FsError.NotFound`.
+
+ADR 0021 adds `std.fs.read(path, max_bytes)` and runtime ABI `0.6.0`. The
+adapter rejects negative and over-64-MiB limits before opening or allocating,
+shares the ADR 0020 path policy, reads at most the requested prefix and returns
+managed `Bytes` through the existing 16-byte `Result` layout. It creates no
+resource handle. `std.fs.open` and `std.fs.read` cannot diverge on roots.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Canonical path policy | Runner/runtime/CLI tests cover file and directory roots, traversal, symlink escape, missing policy and outside targets | pass |
+| Builtin surface | HIR metadata and type tests cover signature, `FileRead`, wrong type, wrong arity and missing effect | pass |
+| Verified lowering | Explicit `FsRead` MIR instruction validates operand/result types and is imported by Cranelift | pass |
+| Bounds and allocation | Runtime tests cover content, zero limit, negative/oversized limit and managed `Bytes` allocation | pass |
+| Native execution | CLI reads an allowed file, applies a short limit, denies another path and matches `FsError.Limit` under GC stress | pass |
+| ABI consistency | Version JSON reports `0.6.0`; conformance and workspace suites remain green | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-runtime --lib --locked
+28 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+
+./scripts/cargo test -p scatto-types --test m3_5 --locked
+4 passed, 0 failed
+
+./scripts/cargo test -p scatto-mir --test mir --locked
+18 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli native_whole_file_reads_are_bounded_and_enforce_manifest_roots --locked -- --nocapture
+1 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; CLI 31, HIR 29, runtime 28 plus 6 ignored, and every other suite green
+
+./scripts/cargo test -p scatto-conformance --locked
+17 passed, 0 failed across unit and integration targets
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+target/debug/scatto --version --json
+{"abi":"0.6.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+Limitations:
+
+- The canonical check/open sequence still has a residual TOCTOU window. This is
+  not descriptor-relative enforcement and not an OS sandbox.
+- `std.fs.read` returns the requested prefix; it does not report whether more
+  bytes remain. Streaming callers continue to use `open`/`read_chunk`.
+- `scatto test` has no operator-grant surface, so filesystem reads in tests
+  remain denied.
+- Atomic write/write roots, `std.path`, environment, clock, random, JSON and the
+  CLI/testkit subset remain open M3.5 work.
 
 ## Next ticket
 
