@@ -67,6 +67,7 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         | HirExprKind::Bool(_)
         | HirExprKind::Int(_)
         | HirExprKind::Float(_)
+        | HirExprKind::String(_)
         | HirExprKind::Path(_)
         | HirExprKind::Invalid => {}
     }
@@ -555,10 +556,8 @@ fn main() -> Int {
 
 #[test]
 fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
-    let analysis = analyze_sources(&[(
-        "src/main.scatto",
-        "fn main( -> Unit { let value = \"staged\" }",
-    )]);
+    let analysis =
+        analyze_sources(&[("src/main.scatto", "fn main(value: Map) -> Unit { return }")]);
 
     assert!(
         analysis
@@ -977,5 +976,46 @@ fn main() -> Unit effects [Console] {
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::ConsolePrintInt)]
+    );
+}
+
+#[test]
+fn string_literals_and_text_builtins_are_resolved_as_m3_values() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.io as console
+import std.text as text
+
+fn main() -> Unit effects [Console] {
+    let message = \"h\\u{e9}llo\"
+    console.print(message)
+    console.print_int(text.char_count(message))
+    let part = text.slice_bytes(message, 0, 1)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    let HirStmt::Let { value: message, .. } = &main.body.statements[0] else {
+        panic!("expected string binding");
+    };
+    assert!(matches!(
+        &message.kind,
+        HirExprKind::String(value) if value == "héllo"
+    ));
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::ConsolePrintString),
+            CallTarget::Builtin(BuiltinFunction::ConsolePrintInt),
+            CallTarget::Builtin(BuiltinFunction::TextCharCount),
+            CallTarget::Builtin(BuiltinFunction::TextSlice),
+        ]
     );
 }

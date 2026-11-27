@@ -9,18 +9,18 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.5. M0.1-M0.3, M1.1-M1.6 and M2.1-M2.5 are
-verified. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M3.1. M0.1-M0.3, M1.1-M1.6 and M2.1-M2.5 plus M3.1
+are verified. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
 interface hashes, a verified cross-project executable cache, a public native
 `check`/`build`/`run` path, a conservative canonical formatter, bounded manifest
 handling, isolated native tests, a safe project generator, a Salsa semantic
-snapshot and an initial stdio LSP. It remains an early compiler: HIR and
+snapshot, an initial stdio LSP and a precise non-moving managed heap with the
+initial String/Bytes and text surface. It remains an early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
-checking, package system, lockfile, managed runtime or environment/argument
-API.
+checking, package system, lockfile or environment/argument API.
 
 The implementation order is:
 
@@ -33,10 +33,11 @@ The implementation order is:
    queries and checked numeric helpers.
 6. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
 7. X0.1/X0.2: small read-only doctor and command-discovery slices.
-8. M3.1-M3.6: managed runtime, effects, resources, standard I/O and packages.
-9. M4.1-M4.5: structured async, networking and Linux support.
-10. X1/X2/X3/X4/X5 as their documented prerequisites become available.
-11. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
+8. M3.1: managed heap, precise roots and initial text.
+9. M3.2-M3.6: collections, effects, resources, standard I/O and packages.
+10. M4.1-M4.5: structured async, networking and Linux support.
+11. X1/X2/X3/X4/X5 as their documented prerequisites become available.
+12. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
 
 No later-stage crate or syntax is created merely to make the tree look complete.
@@ -292,8 +293,38 @@ active package-wide check is not claimed.
 The M2 go/no-go on avoiding downstream checks remains open: any source edit
 still invalidates whole-package HIR and checking. Function-level invalidation,
 interface deserialization, MIR/object query reuse and active cancellation need
-a later ADR. M2.5 is now verified in `STATUS.md`; M3.1 is the next base
-milestone, with X0.1/X0.2 available as smaller extension slices.
+a later ADR.
+
+### M2.5 Checked numeric helpers and benchmark evidence
+
+Implementation is governed by provisional ADRs 0014 and 0015 and is verified
+as of 2026-11-27. The ticket adds the five documented `std.num` helpers, the
+fixed `NumericError` result identities, verified MIR/native lowering and the
+real W0-W3 B0/B1 benchmark harness. Raw JSON, generated reports and the
+reviewed machine baseline are versioned under `benches/`; `STATUS.md` records
+the exact commands, host, flags and measured outcomes. The performance results
+do not claim equivalence between Scatto and the Rust/Go comparison workloads.
+
+### M3.1 Managed heap, precise roots and initial text
+
+Implementation is governed by provisional ADR 0016 and is verified as of
+2026-11-27. The ticket adds a non-moving stop-the-world mark/sweep heap,
+payload-to-header validation, deterministic allocation and threshold behavior,
+precise compiler-generated root frames, relative root descriptor blobs for
+pointer/struct/enum layouts and runtime diagnostics for malformed descriptors,
+non-object managed pointers, malformed UTF-8 and allocation limits.
+
+The language surface is the documented M3.1 text subset: immutable managed
+`String` and `Bytes`, `std.io.print`, `char_count`, half-open `slice_bytes`,
+`from_utf8`, `to_utf8` and the fixed `TextError` variants. Native tests cover
+locals, temporaries, aggregate/enum fields, recursion, early returns, text
+conversion/slicing under GC stress and reclamation of unreachable cycles.
+HIR and checked-AST conformance fixtures cover the new builtins and an E2001
+String/Bytes mismatch. `STATUS.md` records exact commands, counts and evidence.
+
+Arrays, maps, managed containers, native retained handles, tasks, concurrent
+collection and liveness-based early root clearing remain M3.2 or later. M3.1
+does not claim a safe OS sandbox or shared managed heap across threads.
 
 ## Change control
 

@@ -116,6 +116,12 @@ impl Layouts {
             variants: BTreeMap::new(),
         };
         let mut roots = BTreeSet::new();
+        roots.extend([
+            Type::String,
+            Type::Bytes,
+            Type::TextError,
+            Type::StringTextResult,
+        ]);
         for declaration in layouts.declarations.values() {
             if !declaration.type_parameters.is_empty() {
                 continue;
@@ -175,6 +181,7 @@ impl Layouts {
             TypeKind::Option(payload) => Some(vec![Vec::new(), vec![*payload]]),
             TypeKind::Result(ok, error) => Some(vec![vec![*error], vec![*ok]]),
             TypeKind::NumericError => Some(vec![Vec::new(); 4]),
+            TypeKind::TextError => Some(vec![Vec::new(); 3]),
             TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -258,7 +265,9 @@ impl Layouts {
                 let size = usize::from(bits) / 8;
                 Layout::new(size, size)
             }
+            TypeKind::String | TypeKind::Bytes => Layout::new(8, 8),
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::TextError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::Tuple(elements) => {
                 let fields = elements
                     .iter()

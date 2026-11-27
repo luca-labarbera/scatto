@@ -104,11 +104,15 @@ impl TempProject {
     }
 
     fn command_with_cc(&self, args: &[&str], cc: &Path) -> Output {
-        self.command_with_optional_cc(&self.root, args, runtime_archive(), Some(cc))
+        self.command_with_optional_cc(&self.root, args, runtime_archive(), Some(cc), &[])
     }
 
     fn command_at(&self, directory: &Path, args: &[&str], archive: &Path) -> Output {
-        self.command_with_optional_cc(directory, args, archive, None)
+        self.command_with_optional_cc(directory, args, archive, None, &[])
+    }
+
+    fn command_with_env(&self, args: &[&str], environment: &[(&str, &str)]) -> Output {
+        self.command_with_optional_cc(&self.root, args, runtime_archive(), None, environment)
     }
 
     fn command_with_optional_cc(
@@ -117,6 +121,7 @@ impl TempProject {
         args: &[&str],
         archive: &Path,
         cc: Option<&Path>,
+        environment: &[(&str, &str)],
     ) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scatto"));
         command
@@ -128,6 +133,7 @@ impl TempProject {
             .env("TMPDIR", self.root.join("tmp"))
             .env("SCATTO_RUNTIME_ARCHIVE", archive)
             .env("TZ", "UTC")
+            .envs(environment.iter().copied())
             .env("LC_ALL", "C")
             .env("LANG", "C");
         if let Some(cc) = cc {
@@ -170,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.2.0");
+    assert_eq!(object["abi"], "0.3.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -295,6 +301,229 @@ fn main() -> Unit effects [Console] {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn text_program_builds_runs_and_reports_text_errors_through_the_cli() {
+    let project = TempProject::new("text");
+    project.source(
+        "\
+import std.io
+import std.text as txt
+
+fn choose(value: Result<String, TextError>) -> String {
+    return match value {
+        Ok(text) => text,
+        Err(TextError.InvalidUtf8) => \"utf8\",
+        Err(TextError.InvalidBoundary) => \"boundary\",
+        Err(TextError.OutOfRange) => \"range\",
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let message = \"héllo\"
+    io.print(message)
+    io.print_int(txt.char_count(message))
+    io.print(choose(txt.slice_bytes(message, 0, 1)))
+    io.print(choose(txt.slice_bytes(message, 0, 2)))
+    io.print(choose(txt.from_utf8(txt.to_utf8(message))))
+    let mut equal = 0
+    if message == \"héllo\" {
+        equal = 1
+    }
+    io.print_int(equal)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, "héllo\n5\nh\nboundary\nhéllo\n1\n".as_bytes());
+    assert!(run.stderr.is_empty());
+
+    let stressed = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        stressed.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&stressed.stdout),
+        String::from_utf8_lossy(&stressed.stderr)
+    );
+    assert_eq!(
+        stressed.stdout,
+        "héllo\n5\nh\nboundary\nhéllo\n1\n".as_bytes()
+    );
+    assert!(stressed.stderr.is_empty());
+}
+
+#[test]
+fn text_roots_survive_gc_stress_across_locals_and_allocations() {
+    let project = TempProject::new("gc-stress");
+    project.source(
+        "\
+import std.io
+
+fn main() -> Unit effects [Console] {
+    let mut last = \"start\"
+    let mut index = 0
+    while index < 32 {
+        let item = \"héllo-🙂\"
+        last = item
+        index = index + 1
+    }
+    io.print(last)
+    io.print_int(index)
+}
+",
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, "héllo-🙂\n32\n".as_bytes());
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn nested_aggregate_text_roots_survive_gc_stress() {
+    let project = TempProject::new("gc-nested-roots");
+    project.source(
+        "\
+import std.io
+import std.text as txt
+
+struct Envelope {
+    label: String,
+    count: Int,
+}
+
+enum Slot {
+    Empty,
+    Full(Envelope),
+}
+
+fn build(index: Int) -> Slot {
+    let envelope = Envelope { label: \"héllo-🙂\", count: index }
+    return Slot.Full(envelope)
+}
+
+fn main() -> Unit effects [Console] {
+    let mut last = \"start\"
+    let mut index = 0
+    while index < 24 {
+        let slot = build(index)
+        last = match slot {
+            Slot.Full(value) => value.label,
+            Slot.Empty => \"empty\",
+        }
+        index = index + 1
+    }
+    io.print(last)
+    io.print_int(txt.char_count(last))
+}
+",
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, "héllo-🙂\n7\n".as_bytes());
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn recursive_text_roots_and_early_returns_survive_gc_stress() {
+    let project = TempProject::new("gc-recursive-roots");
+    project.source(
+        "\
+import std.io
+import std.text as txt
+
+fn descend(index: Int) -> String {
+    if index <= 0 {
+        return \"done\"
+    }
+    let _current = \"wave-🙂\"
+    return descend(index - 1)
+}
+
+fn main() -> Unit effects [Console] {
+    let value = descend(20)
+    io.print(value)
+    io.print_int(txt.char_count(value))
+}
+",
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, "done\n4\n".as_bytes());
     assert!(run.stderr.is_empty());
 }
 

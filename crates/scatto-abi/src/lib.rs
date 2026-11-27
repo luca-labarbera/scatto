@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.2.0";
+pub const ABI_VERSION: &str = "0.3.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -12,7 +12,42 @@ pub const RUNTIME_INT_DIV_SYMBOL: &str = "scatto_rt_int_div";
 pub const RUNTIME_INT_REM_SYMBOL: &str = "scatto_rt_int_rem";
 pub const RUNTIME_INT_NEG_SYMBOL: &str = "scatto_rt_int_neg";
 pub const RUNTIME_COPY_BYTES_SYMBOL: &str = "scatto_rt_copy_bytes";
+pub const RUNTIME_ROOTS_PUSH_SYMBOL: &str = "scatto_rt_roots_push";
+pub const RUNTIME_ROOTS_POP_SYMBOL: &str = "scatto_rt_roots_pop";
+pub const RUNTIME_ALLOC_SYMBOL: &str = "scatto_rt_alloc";
+pub const RUNTIME_STRING_NEW_SYMBOL: &str = "scatto_rt_string_new";
+pub const RUNTIME_BYTES_NEW_SYMBOL: &str = "scatto_rt_bytes_new";
+pub const RUNTIME_STRING_LEN_SYMBOL: &str = "scatto_rt_string_len";
+pub const RUNTIME_TEXT_EQUAL_SYMBOL: &str = "scatto_rt_text_equal";
+pub const RUNTIME_TEXT_CHAR_COUNT_SYMBOL: &str = "scatto_rt_text_char_count";
+pub const RUNTIME_TEXT_FROM_UTF8_SYMBOL: &str = "scatto_rt_text_from_utf8";
+pub const RUNTIME_TEXT_TO_UTF8_SYMBOL: &str = "scatto_rt_text_to_utf8";
+pub const RUNTIME_TEXT_SLICE_SYMBOL: &str = "scatto_rt_text_slice";
+pub const RUNTIME_CONSOLE_PRINT_STRING_SYMBOL: &str = "scatto_rt_console_print_string";
+pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
+pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
+pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
+
+pub const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
+pub const ROOT_DESCRIPTOR_VERSION: u16 = 1;
+pub const ROOT_HEADER_SIZE: usize = 48;
+pub const ROOT_FIELD_RECORD_SIZE: usize = 16;
+pub const ROOT_VARIANT_RECORD_SIZE: usize = 16;
+pub const ROOT_DESCRIPTOR_MAX_DEPTH: usize = 128;
+
+pub const ROOT_KIND_POINTER: u16 = 1;
+pub const ROOT_KIND_STRUCT: u16 = 2;
+pub const ROOT_KIND_ENUM: u16 = 3;
+
+pub const OBJECT_DESCRIPTOR_MAGIC: u32 = 0x5343_4f42;
+pub const OBJECT_DESCRIPTOR_VERSION: u16 = 1;
+pub const OBJECT_DESCRIPTOR_SIZE: usize = 16;
+pub const OBJECT_KIND_STRING: u16 = 1;
+pub const OBJECT_KIND_BYTES: u16 = 2;
+
+pub const GC_DEFAULT_THRESHOLD: usize = 4 * 1024 * 1024;
+pub const GC_MAX_ALLOCATION: usize = 64 * 1024 * 1024;
 
 pub const TRAP_EXIT_CODE: i32 = 70;
 pub const TRAP_INTEGER_OVERFLOW: u32 = 1;
@@ -46,6 +81,34 @@ pub const M2_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_INT_NEG_SYMBOL,
     RUNTIME_COPY_BYTES_SYMBOL,
 ];
+pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
+    RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
+    RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL,
+    RUNTIME_TEST_ASSERT_BOOL_SYMBOL,
+    RUNTIME_TRAP_SYMBOL,
+    RUNTIME_INT_ADD_SYMBOL,
+    RUNTIME_INT_SUB_SYMBOL,
+    RUNTIME_INT_MUL_SYMBOL,
+    RUNTIME_INT_DIV_SYMBOL,
+    RUNTIME_INT_REM_SYMBOL,
+    RUNTIME_INT_NEG_SYMBOL,
+    RUNTIME_COPY_BYTES_SYMBOL,
+    RUNTIME_ROOTS_PUSH_SYMBOL,
+    RUNTIME_ROOTS_POP_SYMBOL,
+    RUNTIME_ALLOC_SYMBOL,
+    RUNTIME_STRING_NEW_SYMBOL,
+    RUNTIME_BYTES_NEW_SYMBOL,
+    RUNTIME_STRING_LEN_SYMBOL,
+    RUNTIME_TEXT_EQUAL_SYMBOL,
+    RUNTIME_TEXT_CHAR_COUNT_SYMBOL,
+    RUNTIME_TEXT_FROM_UTF8_SYMBOL,
+    RUNTIME_TEXT_TO_UTF8_SYMBOL,
+    RUNTIME_TEXT_SLICE_SYMBOL,
+    RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,
+    RUNTIME_GC_COLLECT_SYMBOL,
+    RUNTIME_GC_STRESS_SYMBOL,
+    RUNTIME_GC_LIVE_BYTES_SYMBOL,
+];
 
 #[cfg(test)]
 mod tests {
@@ -53,18 +116,19 @@ mod tests {
 
     #[test]
     fn bootstrap_symbols_are_ascii_and_unique() {
-        let mut symbols = M2_RUNTIME_SYMBOLS.to_vec();
+        let mut symbols = M3_RUNTIME_SYMBOLS.to_vec();
         symbols.sort_unstable();
         symbols.dedup();
 
-        assert_eq!(symbols.len(), M2_RUNTIME_SYMBOLS.len());
+        assert_eq!(symbols.len(), M3_RUNTIME_SYMBOLS.len());
         assert!(
-            M2_RUNTIME_SYMBOLS
+            M3_RUNTIME_SYMBOLS
                 .iter()
                 .all(|symbol| symbol.is_ascii() && !symbol.is_empty())
         );
         assert!(ENTRYPOINT_SYMBOL.is_ascii());
-        assert!(M2_RUNTIME_SYMBOLS.contains(&RUNTIME_COPY_BYTES_SYMBOL));
+        assert!(M3_RUNTIME_SYMBOLS.contains(&RUNTIME_COPY_BYTES_SYMBOL));
+        assert!(M3_RUNTIME_SYMBOLS.contains(&RUNTIME_ROOTS_PUSH_SYMBOL));
         assert_eq!(TRAP_EXIT_CODE, 70);
     }
 }

@@ -27,6 +27,10 @@ impl Type {
     pub const NumericError: Self = Self(13);
     pub const IntNumericResult: Self = Self(14);
     pub const I32NumericResult: Self = Self(15);
+    pub const String: Self = Self(16);
+    pub const Bytes: Self = Self(17);
+    pub const TextError: Self = Self(18);
+    pub const StringTextResult: Self = Self(19);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -95,6 +99,9 @@ pub enum TypeKind {
         bits: u16,
     },
     NumericError,
+    String,
+    Bytes,
+    TextError,
     Tuple(Vec<Type>),
     Option(Type),
     Result(Type, Type),
@@ -209,6 +216,13 @@ impl Default for TypeTable {
                 Type::I32NumericResult,
                 TypeKind::Result(Type::I32, Type::NumericError),
             ),
+            (Type::String, TypeKind::String),
+            (Type::Bytes, TypeKind::Bytes),
+            (Type::TextError, TypeKind::TextError),
+            (
+                Type::StringTextResult,
+                TypeKind::Result(Type::String, Type::TextError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -260,7 +274,10 @@ impl TypeTable {
             | TypeKind::Bool
             | TypeKind::Integer { .. }
             | TypeKind::Float { .. }
-            | TypeKind::NumericError => false,
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError => false,
         }
     }
 
@@ -298,7 +315,10 @@ impl TypeTable {
             | TypeKind::Bool
             | TypeKind::Integer { .. }
             | TypeKind::Float { .. }
-            | TypeKind::NumericError => ty,
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError => ty,
         }
     }
 
@@ -351,6 +371,9 @@ impl TypeTable {
             }
             TypeKind::Float { bits } => format!("F{bits}"),
             TypeKind::NumericError => "NumericError".to_owned(),
+            TypeKind::String => "String".to_owned(),
+            TypeKind::Bytes => "Bytes".to_owned(),
+            TypeKind::TextError => "TextError".to_owned(),
             TypeKind::Tuple(elements) => {
                 let elements = elements
                     .iter()

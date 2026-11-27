@@ -466,6 +466,9 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::Integer { .. }
         | TypeKind::Float { .. }
         | TypeKind::NumericError
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::TextError
         | TypeKind::Parameter(_) => 1,
     }
 }
@@ -567,7 +570,10 @@ impl CallInference {
             | TypeKind::Bool
             | TypeKind::Integer { .. }
             | TypeKind::Float { .. }
-            | TypeKind::NumericError => false,
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError => false,
         }
     }
 }
@@ -589,7 +595,10 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::Bool
         | TypeKind::Integer { .. }
         | TypeKind::Float { .. }
-        | TypeKind::NumericError => true,
+        | TypeKind::NumericError
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::TextError => true,
     }
 }
 
@@ -1205,6 +1214,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             HirExprKind::Bool(value) => ExprKindDraft::Bool(*value),
             HirExprKind::Int(text) => self.check_integer_literal(text, expected, &span),
             HirExprKind::Float(text) => self.check_float_literal(text, expected, &span),
+            HirExprKind::String(value) => ExprKindDraft::String(value.clone()),
             HirExprKind::Path(ValueRef::Local(local)) => {
                 let ty = self.use_local(*local, &span);
                 ExprKindDraft::Local(*local, ty)
@@ -1562,6 +1572,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     );
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::NumericError))
+            }
+            Constructor::TextError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "TextError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::TextError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::TextError))
             }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
@@ -2294,6 +2329,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::TextError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::TextError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2412,7 +2455,11 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         let first_type = types[0];
         let rest = &types[1..];
         match self.types.kind(first_type) {
-            TypeKind::Integer { .. } | TypeKind::Float { .. } | TypeKind::Parameter(_) => {
+            TypeKind::Integer { .. }
+            | TypeKind::Float { .. }
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::Parameter(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
                     Ok(false)
@@ -2457,6 +2504,25 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     ),
                     (
                         Constructor::NumericError(scatto_hir::NumericErrorVariant::NotIntegral),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::TextError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::TextError(scatto_hir::TextErrorVariant::InvalidUtf8),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::TextError(scatto_hir::TextErrorVariant::InvalidBoundary),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::TextError(scatto_hir::TextErrorVariant::OutOfRange),
                         Vec::new(),
                     ),
                 ],
@@ -3136,6 +3202,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             ExprKindDraft::Unit => Ty::Unit,
             ExprKindDraft::Bool(_) => Ty::Bool,
             ExprKindDraft::Int(_, ty) | ExprKindDraft::Float(_, ty) => Ty::Known(*ty),
+            ExprKindDraft::String(_) => Ty::Known(Type::String),
             ExprKindDraft::Local(_, ty) | ExprKindDraft::Struct { ty, .. } => *ty,
             ExprKindDraft::Group(inner) => inner.ty,
             ExprKindDraft::Tuple(elements) => {
@@ -3219,7 +3286,10 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Bool
             | TypeKind::Integer { .. }
             | TypeKind::Float { .. }
-            | TypeKind::NumericError => true,
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()
@@ -3343,9 +3413,11 @@ fn parse_negated_integer_literal(text: &str, ty: Type, types: &TypeTable) -> Opt
 
 fn expression_is_literal_only(expression: &HirExpr) -> bool {
     match &expression.kind {
-        HirExprKind::Unit | HirExprKind::Bool(_) | HirExprKind::Int(_) | HirExprKind::Float(_) => {
-            true
-        }
+        HirExprKind::Unit
+        | HirExprKind::Bool(_)
+        | HirExprKind::Int(_)
+        | HirExprKind::Float(_)
+        | HirExprKind::String(_) => true,
         HirExprKind::Group(inner) => expression_is_literal_only(inner),
         HirExprKind::Unary(UnaryOp::Negate, operand) => expression_is_literal_only(operand),
         HirExprKind::Binary(_, left, right) => {
@@ -3492,6 +3564,7 @@ enum ExprKindDraft {
     Bool(bool),
     Int(i128, Type),
     Float(f64, Type),
+    String(String),
     Local(LocalId, Ty),
     Group(Box<ExprDraft>),
     Tuple(Vec<ExprDraft>),
@@ -3746,6 +3819,7 @@ impl ExprDraft {
             ExprKindDraft::Bool(value) => CheckedExprKind::Bool(value),
             ExprKindDraft::Int(value, _) => CheckedExprKind::Int(value),
             ExprKindDraft::Float(value, _) => CheckedExprKind::Float(value),
+            ExprKindDraft::String(value) => CheckedExprKind::String(value),
             ExprKindDraft::Local(local, _) => CheckedExprKind::Local(local),
             ExprKindDraft::Group(inner) => CheckedExprKind::Group(Box::new(inner.into_public()?)),
             ExprKindDraft::Tuple(elements) => CheckedExprKind::Tuple(

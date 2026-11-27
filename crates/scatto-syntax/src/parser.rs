@@ -916,14 +916,8 @@ impl Parser<'_, '_> {
                 self.finish();
             }
             SyntaxKind::STRING_LITERAL => {
-                self.start(SyntaxKind::UNSUPPORTED);
-                let range = self.current_range();
+                self.start(SyntaxKind::LITERAL_EXPR);
                 self.bump();
-                self.error(
-                    DiagnosticCode::E0003,
-                    "string values are not available until M3",
-                    range,
-                );
                 self.finish();
             }
             SyntaxKind::IDENT => {
@@ -1877,10 +1871,7 @@ fn binding_power(kind: SyntaxKind) -> Option<(u8, Associativity)> {
 }
 
 fn is_staged_type(path: &str) -> bool {
-    matches!(
-        path,
-        "String" | "Bytes" | "Array" | "Map" | "Task" | "ReadFile"
-    )
+    matches!(path, "Array" | "Map" | "Task" | "ReadFile")
 }
 
 fn to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {

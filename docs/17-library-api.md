@@ -31,9 +31,13 @@ Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError Inva
 Status (2026-11-27): the five `std.num` signatures above are implemented as
 compiler builtins under ADR 0015. `NumericError` is a fixed prelude algebraic
 type with variants `Overflow`, `DivisionByZero`, `OutOfRange` and
-`NotIntegral`. The testing-only `std.test` subset and the initial `std.io`
-print-int intrinsic are the other implemented standard-library pieces; all
-remaining signatures in this document remain design contracts.
+`NotIntegral`. The testing-only `std.test` subset and `std.io.print_int` remain
+implemented. M3.1 adds `std.io.print` and the four `std.text` signatures shown
+above as compiler/runtime builtins with the fixed `TextError` type under ADR
+0016. The M3.1 surface has no constructor for arbitrary invalid Bytes, so a
+Scatto program cannot yet produce `TextError.InvalidUtf8` from source; the
+runtime conversion path is tested directly. All remaining signatures in this
+document remain design contracts.
 
 ## std I/O and data
 

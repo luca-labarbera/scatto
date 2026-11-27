@@ -596,6 +596,9 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "F32"
             | "F64"
             | "NumericError"
+            | "String"
+            | "Bytes"
+            | "TextError"
             | "Option"
             | "Result"
     )
@@ -977,6 +980,9 @@ fn builtin_type(name: &str) -> Option<Type> {
         "F32" => Some(Type::F32),
         "F64" => Some(Type::F64),
         "NumericError" => Some(Type::NumericError),
+        "String" => Some(Type::String),
+        "Bytes" => Some(Type::Bytes),
+        "TextError" => Some(Type::TextError),
         _ => None,
     }
 }

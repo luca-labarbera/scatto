@@ -57,9 +57,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M2.5 is verified. Continue with the
-   base M3 dependency chain; the small X0.1/X0.2 extension slices remain gated
-   separately.
+2. Follow the ledger in `docs/12-roadmap.md`: M3.1 is verified. Continue with
+   M3.2 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
+   remain available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -87,7 +87,7 @@ aggregate layout and cross-function value copies. The public CLI builds and runs
 these aggregate programs. M2.2 adds first-order generic functions, structs and
 enums with local inference, explicit type arguments, deterministic
 monomorphization, bounded instantiation and native execution. Generic methods,
-bounds, managed references and user-defined resource types remain gated. M2.3
+bounds and user-defined resource types remain gated. M2.3
 adds deterministic public/layout/private/generic hashes and a verified
 cross-project executable cache keyed by source, compiler, ABI, target, profile,
 runtime and linker identity; corrupt entries are discarded and rebuilt.
@@ -97,7 +97,13 @@ hover/definition and the initial stdio `scatto lsp` editor server. HIR and type
 checking remain package-wide; function-level invalidation is still future work.
 M2.5 adds the five documented checked `std.num` helpers, a fixed
 `NumericError` prelude, non-trapping native lowering and the reproducible
-B0/B1 W0-W3 benchmark harness with a recorded baseline.
+B0/B1 W0-W3 benchmark harness with a recorded baseline. M3.1 adds the first
+managed runtime: a non-moving precise mark/sweep heap, compiler-generated shadow
+root frames with relative descriptor blobs, immutable `String`/`Bytes` values,
+content equality and the initial `std.text` surface (`char_count`,
+`slice_bytes`, `from_utf8`, `to_utf8`) together with `std.io.print`. Managed
+text is exercised under per-allocation GC stress across locals, aggregates,
+recursion and early returns. ADR 0016 remains provisional.
 
 ```sh
 ./scripts/cargo build --locked

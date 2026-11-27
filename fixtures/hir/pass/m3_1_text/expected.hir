@@ -1,0 +1,16 @@
+module src/main.scatto => main
+  import std.io as io -> std.io
+  import std.text as text -> std.text
+  fn private main() -> Unit effects [Console]
+    local message: ? let
+    local bytes: ? let
+    local sliced: ? let
+    local converted: ? let
+    call builtin std.text.to_utf8
+    call builtin std.io.print
+    call builtin std.io.print_int
+    call builtin std.text.char_count
+    call builtin std.text.slice_bytes
+    call builtin std.text.from_utf8
+    call builtin std.io.print_int
+    call builtin std.io.print_int

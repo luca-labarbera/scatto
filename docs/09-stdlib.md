@@ -23,11 +23,14 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 
 Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` recognizes parameterless `test_*() -> Unit` functions in `tests/` modules with no syntax attributes. Its M1 signatures are `assert_eq_int(expected: Int, actual: Int) -> Unit` and `assert_bool(condition: Bool) -> Unit`; both are effect-free from the language view and lower to stable runtime assertions. Failure writes `scatto test assertion failed: expected E, found A` or `scatto test assertion failed: condition is false` and exits that isolated test process with 1. Tests run sequentially by sorted source path and declaration order, with one process per test and a manifest-configured timeout. Failure snapshots are escaped and bounded. Test modules may import public project modules; no private access magic. Later property testing is an external package.
 
-Implemented status (2026-11-27): `std.io.print_int`, the testing-only
-`std.test` assertions and the five `std.num` helpers are available. `std.num`
-uses fixed prelude types `Result<Int, NumericError>` and
-`Result<I32, NumericError>`; recoverable numeric failures do not trap. See ADR
-0015. Other modules and signatures in this document remain staged contracts.
+Implemented status (2026-11-27): `std.io.print_int`, `std.io.print`, the
+initial `std.text` subset, the testing-only `std.test` assertions and the five
+`std.num` helpers are available. The text subset is `char_count`,
+`slice_bytes`, `from_utf8` and `to_utf8`, with the fixed `TextError` variants
+and managed `String`/`Bytes` values under ADR 0016. `std.num` uses fixed
+prelude types `Result<Int, NumericError>` and `Result<I32, NumericError>`;
+recoverable numeric failures do not trap. See ADR 0015. Other modules and
+signatures in this document remain staged contracts.
 
 ## JSON design
 

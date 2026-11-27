@@ -1,0 +1,14 @@
+module src/main.scatto => main
+  fn main() -> Unit declared [Console] actual [Console]
+    local message: String let used
+    local bytes: Bytes let used
+    local sliced: Result<String, TextError> let used
+    local converted: Result<String, TextError> let used
+    let local message : String = String("héllo"):String
+    let local bytes : Bytes = call builtin std.text.to_utf8(Local(message):String):Bytes
+    expr call builtin std.io.print(Local(message):String):Unit
+    expr call builtin std.io.print_int(call builtin std.text.char_count(Local(message):String):I64):Unit
+    let local sliced : Result<String, TextError> = call builtin std.text.slice_bytes(Local(message):String, Int(0):I64, Int(1):I64):Result<String, TextError>
+    let local converted : Result<String, TextError> = call builtin std.text.from_utf8(Local(bytes):Bytes):Result<String, TextError>
+    expr call builtin std.io.print_int(match Local(sliced):Result<String, TextError> [constructor ResultOk(_) => Int(1):I64, constructor ResultErr(_) => Int(0):I64]:I64):Unit
+    expr call builtin std.io.print_int(match Local(converted):Result<String, TextError> [constructor ResultOk(_) => Int(1):I64, constructor ResultErr(_) => Int(0):I64]:I64):Unit

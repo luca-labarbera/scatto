@@ -468,6 +468,13 @@ impl<'a> FunctionLowerer<'a> {
                     },
                 })
             }
+            CheckedExprKind::String(value) => {
+                let result = self.new_value();
+                self.emit_value(Inst::StringLiteral {
+                    result,
+                    value: value.clone(),
+                })
+            }
             CheckedExprKind::Group(inner) => self.lower_expression(inner),
             CheckedExprKind::Tuple(elements) => {
                 let fields = elements
@@ -566,6 +573,73 @@ impl<'a> FunctionLowerer<'a> {
                         self.emit_value(Inst::ConsolePrintInt {
                             result,
                             argument: *argument,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ConsolePrintString) => {
+                        let [argument] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "string print requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ConsolePrintString {
+                            result,
+                            argument: *argument,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TextCharCount) => {
+                        let [argument] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "character count requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TextCharCount {
+                            result,
+                            argument: *argument,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TextFromUtf8) => {
+                        let [argument] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "UTF-8 conversion requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TextFromUtf8 {
+                            result,
+                            argument: *argument,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TextToUtf8) => {
+                        let [argument] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "UTF-8 export requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TextToUtf8 {
+                            result,
+                            argument: *argument,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TextSlice) => {
+                        let [string, start, end] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "text slice requires string, start and end arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TextSlice {
+                            result,
+                            string: *string,
+                            start: *start,
+                            end: *end,
                         })
                     }
                     CallTarget::Builtin(
@@ -1021,6 +1095,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=3 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid NumericError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::TextError => match tag {
+                0..=2 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid TextError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1200,6 +1278,7 @@ impl<'a> FunctionLowerer<'a> {
     fn emit_value(&mut self, instruction: Inst) -> Result<ValueId, LowerError> {
         let result = match &instruction {
             Inst::Const { result, .. }
+            | Inst::StringLiteral { result, .. }
             | Inst::LoadLocal { result, .. }
             | Inst::Unary { result, .. }
             | Inst::Binary { result, .. }
@@ -1209,6 +1288,11 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ExtractVariant { result, .. }
             | Inst::Call { result, .. }
             | Inst::ConsolePrintInt { result, .. }
+            | Inst::ConsolePrintString { result, .. }
+            | Inst::TextCharCount { result, .. }
+            | Inst::TextFromUtf8 { result, .. }
+            | Inst::TextToUtf8 { result, .. }
+            | Inst::TextSlice { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -1276,6 +1360,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
     match constructor {
         Constructor::Nominal { variant, .. } => variant,
         Constructor::NumericError(variant) => variant.index(),
+        Constructor::TextError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }
@@ -1287,6 +1372,7 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         | CheckedExprKind::Bool(_)
         | CheckedExprKind::Int(_)
         | CheckedExprKind::Float(_)
+        | CheckedExprKind::String(_)
         | CheckedExprKind::Local(_) => false,
         CheckedExprKind::Group(inner) => may_change_block(inner),
         CheckedExprKind::Tuple(elements) => elements.iter().any(may_change_block),

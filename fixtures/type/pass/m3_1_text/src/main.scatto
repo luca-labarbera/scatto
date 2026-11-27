@@ -1,0 +1,19 @@
+import std.io as io
+import std.text as text
+
+fn main() -> Unit effects [Console] {
+    let message = "héllo"
+    let bytes = text.to_utf8(message)
+    io.print(message)
+    io.print_int(text.char_count(message))
+    let sliced = text.slice_bytes(message, 0, 1)
+    let converted = text.from_utf8(bytes)
+    io.print_int(match sliced {
+        Ok(_) => 1,
+        Err(_) => 0,
+    })
+    io.print_int(match converted {
+        Ok(_) => 1,
+        Err(_) => 0,
+    })
+}

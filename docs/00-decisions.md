@@ -51,6 +51,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D045 | OPEN | M2.4 Salsa query granularity, revision-bound snapshots, overlay policy and initial LSP surface; ADR 0013 is provisional until owner review |
 | D046 | OPEN | M2.5 benchmark harness ownership, timing instrumentation and additive-extension sequencing; ADR 0014 is provisional until owner review |
 | D047 | OPEN | M2.5 fixed prelude numeric result types, recoverable checked-arithmetic lowering and `NumericError` mapping; ADR 0015 is provisional until owner review |
+| D048 | OPEN | M3.1 non-moving managed heap, precise shadow roots, relative descriptor blobs, String/Bytes representation and text ABI; ADR 0016 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

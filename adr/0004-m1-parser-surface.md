@@ -110,6 +110,14 @@ This ADR does not implement name resolution, type checking, effects analysis,
 formatting, AST wrappers or later grammar. It does not make an invalid CST
 compile-ready.
 
+### Amendment after M3.1
+
+M3.1 opens `String` literals and the documented `String` type for managed text
+values. The parser now produces a `LITERAL_EXPR` for string literals and leaves
+UTF-8 validity, layout, lowering and GC behavior to the later stages. All other
+future constructs in this ADR remain gated unless a later milestone explicitly
+opens them and updates the matrix and fixtures.
+
 ## Alternatives
 
 - Parse the complete future grammar now: rejected because future node shapes and

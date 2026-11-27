@@ -121,6 +121,7 @@ pub enum CheckedExprKind {
     Bool(bool),
     Int(i128),
     Float(f64),
+    String(String),
     Local(LocalId),
     Group(Box<CheckedExpr>),
     Tuple(Vec<CheckedExpr>),

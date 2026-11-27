@@ -11,8 +11,8 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, HirBlock, HirExpr, HirExprKind,
     HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, LocalBinding, LocalId,
-    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, Type, UnaryOp, ValueRef,
-    Visibility,
+    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, TextErrorVariant, Type,
+    UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -330,6 +330,18 @@ impl<'a, 'd> Resolver<'a, 'd> {
                     HirExprKind::Int(token.text().to_owned())
                 } else if let Some(token) = direct_token(node, SyntaxKind::FLOAT_LITERAL) {
                     HirExprKind::Float(token.text().to_owned())
+                } else if let Some(token) = direct_token(node, SyntaxKind::STRING_LITERAL) {
+                    match decode_string_literal(token.text()) {
+                        Some(value) => HirExprKind::String(value),
+                        None => {
+                            self.diagnostics.push(Diagnostic::error(
+                                DiagnosticCode::E0001,
+                                "invalid string literal",
+                                Some(span_for_token(self.path, &token)),
+                            ));
+                            HirExprKind::Invalid
+                        }
+                    }
                 } else {
                     HirExprKind::Invalid
                 }
@@ -803,6 +815,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
             {
                 return Some(Constructor::NumericError(variant));
             }
+            if first == "TextError"
+                && let Some(variant) = TextErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::TextError(variant));
+            }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)
             {
@@ -1094,6 +1111,48 @@ impl<'a, 'd> Resolver<'a, 'd> {
 fn direct_expression_child(node: &SyntaxNode) -> Option<SyntaxNode> {
     node.children()
         .find(|child| is_expression_kind(child.kind()))
+}
+
+fn decode_string_literal(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    let mut chars = inner.chars().peekable();
+    let mut decoded = String::with_capacity(inner.len());
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            decoded.push(character);
+            continue;
+        }
+        match chars.next()? {
+            'n' => decoded.push('\n'),
+            'r' => decoded.push('\r'),
+            't' => decoded.push('\t'),
+            '\\' => decoded.push('\\'),
+            '"' => decoded.push('"'),
+            'u' => {
+                if chars.next()? != '{' {
+                    return None;
+                }
+                let mut digits = String::new();
+                loop {
+                    let character = chars.next()?;
+                    if character == '}' {
+                        break;
+                    }
+                    if !character.is_ascii_hexdigit() || digits.len() == 6 {
+                        return None;
+                    }
+                    digits.push(character);
+                }
+                if digits.is_empty() {
+                    return None;
+                }
+                let value = u32::from_str_radix(&digits, 16).ok()?;
+                decoded.push(char::from_u32(value)?);
+            }
+            _ => return None,
+        }
+    }
+    Some(decoded)
 }
 
 fn is_expression_kind(kind: SyntaxKind) -> bool {

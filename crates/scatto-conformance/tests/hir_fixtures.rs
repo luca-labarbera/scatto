@@ -100,6 +100,7 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         | HirExprKind::Bool(_)
         | HirExprKind::Int(_)
         | HirExprKind::Float(_)
+        | HirExprKind::String(_)
         | HirExprKind::Path(_)
         | HirExprKind::Invalid => {}
     }

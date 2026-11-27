@@ -137,6 +137,7 @@ fn dump_expr(
         CheckedExprKind::Bool(value) => format!("Bool({value})"),
         CheckedExprKind::Int(value) => format!("Int({value})"),
         CheckedExprKind::Float(value) => format!("Float({:016x})", value.to_bits()),
+        CheckedExprKind::String(value) => format!("String({value:?})"),
         CheckedExprKind::Local(local) => format!("Local({})", local_name(function, *local)),
         CheckedExprKind::Group(inner) => {
             format!("({})", dump_expr(program, function, inner))

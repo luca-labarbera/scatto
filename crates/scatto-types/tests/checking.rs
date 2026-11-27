@@ -709,6 +709,68 @@ fn score(error: NumericError) -> Int {
 }
 
 #[test]
+fn text_builtins_produce_the_fixed_string_bytes_and_error_types() {
+    let source = "\
+import std.text as txt
+
+fn main() -> Unit {
+    let message = \"héllo\"
+    let _count = txt.char_count(message)
+    let _bytes = txt.to_utf8(message)
+    let _result = txt.from_utf8(_bytes)
+}
+";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("main module")
+        .function("main")
+        .expect("main function");
+    assert_eq!(
+        main.locals
+            .iter()
+            .filter(|local| local.kind == scatto_hir::LocalKind::Let)
+            .map(|local| (local.name.as_str(), local.ty))
+            .collect::<Vec<_>>(),
+        [
+            ("message", Type::String),
+            ("_count", Type::Int),
+            ("_bytes", Type::Bytes),
+            ("_result", Type::StringTextResult),
+        ]
+    );
+}
+
+#[test]
+fn text_type_mismatch_is_reported_at_the_string_literal() {
+    let source = "fn main() -> Unit {\n    let _bad: Bytes = \"text\"\n}\n";
+    let result = check(&analyze_one(source));
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "\"text\"")]
+    );
+}
+
+#[test]
+fn text_error_match_requires_every_variant() {
+    let source = "\
+fn describe(error: TextError) -> Int {
+    return match error {
+        TextError.InvalidUtf8 => 1,
+        TextError.InvalidBoundary => 2,
+    }
+}
+";
+    let result = check(&analyze_one(source));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E2010)
+    );
+}
+
+#[test]
 fn checker_diagnostic_limit_is_bounded() {
     let mut source = String::from("fn main() -> Int {\n");
     for index in 0..1_005 {

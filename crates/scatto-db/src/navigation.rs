@@ -233,7 +233,11 @@ fn collect_expr(
     candidates: &mut Vec<Candidate>,
 ) {
     match &expression.kind {
-        HirExprKind::Unit | HirExprKind::Bool(_) | HirExprKind::Int(_) | HirExprKind::Float(_) => {}
+        HirExprKind::Unit
+        | HirExprKind::Bool(_)
+        | HirExprKind::Int(_)
+        | HirExprKind::Float(_)
+        | HirExprKind::String(_) => {}
         HirExprKind::Path(value) => {
             if let Some(candidate) =
                 value_candidate(analysis, checked, module, function, *value, expression)
@@ -549,6 +553,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::ResultErr => "```scatto\nErr(E)\n```".to_owned(),
         Constructor::NumericError(variant) => {
             format!("```scatto\nNumericError.{variant:?}\n```")
+        }
+        Constructor::TextError(variant) => {
+            format!("```scatto\nTextError.{variant:?}\n```")
         }
     }
 }

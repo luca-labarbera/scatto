@@ -31,6 +31,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
         for instruction in &block.instructions {
             match instruction {
                 Inst::Const { result, .. }
+                | Inst::StringLiteral { result, .. }
                 | Inst::LoadLocal { result, .. }
                 | Inst::Unary { result, .. }
                 | Inst::Binary { result, .. }
@@ -40,6 +41,11 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ExtractVariant { result, .. }
                 | Inst::Call { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
+                | Inst::ConsolePrintString { result, .. }
+                | Inst::TextCharCount { result, .. }
+                | Inst::TextFromUtf8 { result, .. }
+                | Inst::TextToUtf8 { result, .. }
+                | Inst::TextSlice { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}

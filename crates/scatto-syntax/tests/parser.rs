@@ -161,11 +161,6 @@ fn newline_after_operator_continues_but_newline_before_operator_ends_expression(
 #[test]
 fn recognized_staged_features_emit_e0003_at_the_feature_span() {
     let cases = [
-        (
-            "fn main() -> Unit { let x = \"text\" }",
-            "\"text\"",
-            "string",
-        ),
         ("type T = Int", "type", "type declaration"),
         ("const C: Int = 1", "const", "const declaration"),
         (
@@ -189,7 +184,7 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "for item in items {}",
             "for statement",
         ),
-        ("fn main(value: String) -> Unit {}", "String", "staged type"),
+        ("fn main(value: Map) -> Unit {}", "Map", "staged type"),
         (
             "fn main() -> Unit effects [Network] {}",
             "Network",
@@ -368,7 +363,7 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
         unknown.diagnostics
     );
 
-    let staged = parse("fn main(value: String) -> Unit { return }");
+    let staged = parse("fn main(value: Map) -> Unit { return }");
     assert!(
         staged
             .diagnostics
@@ -376,6 +371,23 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
             .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
         "expected staged-type E0003, got {:?}",
         staged.diagnostics
+    );
+
+    let string = parse("fn main() -> Unit { let value = \"text\" }");
+    assert!(
+        string
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != DiagnosticCode::E0003),
+        "String values are available in M3.1: {:?}",
+        string.diagnostics
+    );
+    assert!(
+        string
+            .syntax
+            .descendants()
+            .any(|node| node.kind() == SyntaxKind::LITERAL_EXPR),
+        "string literal must produce a LITERAL_EXPR node"
     );
 }
 

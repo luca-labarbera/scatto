@@ -349,6 +349,9 @@ fn verify_instruction(
             values,
             seen_values,
         ),
+        Inst::StringLiteral { result, .. } => {
+            define_value(function, block, *result, Type::String, values, seen_values)
+        }
         Inst::LoadLocal { result, local } => {
             require_local(function, block, *local)?;
             if !initialized.contains(local) {
@@ -587,6 +590,90 @@ fn verify_instruction(
                 ));
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
+        Inst::ConsolePrintString { result, argument } => {
+            let argument_type = value_type(function, block, *argument, values)?;
+            if argument_type != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("string print argument must be String, found {argument_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
+        Inst::TextCharCount { result, argument } => {
+            let argument_type = value_type(function, block, *argument, values)?;
+            if argument_type != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("character count argument must be String, found {argument_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
+        }
+        Inst::TextFromUtf8 { result, argument } => {
+            let argument_type = value_type(function, block, *argument, values)?;
+            if argument_type != Type::Bytes {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("UTF-8 conversion argument must be Bytes, found {argument_type:?}"),
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringTextResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::TextToUtf8 { result, argument } => {
+            let argument_type = value_type(function, block, *argument, values)?;
+            if argument_type != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("UTF-8 export argument must be String, found {argument_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Bytes, values, seen_values)
+        }
+        Inst::TextSlice {
+            result,
+            string,
+            start,
+            end,
+        } => {
+            let string_type = value_type(function, block, *string, values)?;
+            if string_type != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("text slice source must be String, found {string_type:?}"),
+                ));
+            }
+            for index in [start, end] {
+                let index_type = value_type(function, block, *index, values)?;
+                if index_type != Type::Int {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("text slice bound must be Int, found {index_type:?}"),
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringTextResult,
+                values,
+                seen_values,
+            )
         }
         Inst::TestAssertEqInt {
             result,
@@ -905,6 +992,14 @@ fn aggregate_field_types(
                 "NumericError construction requires tag 0..=3",
             )),
         },
+        TypeKind::TextError => match variant {
+            Some(tag) if (tag as usize) < 3 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "TextError construction requires tag 0..=2",
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1024,6 +1119,14 @@ fn tag_payload_types(
                 format!("NumericError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::TextError => match tag {
+            0..=2 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("TextError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1093,7 +1196,10 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::Bool
         | TypeKind::Integer { .. }
         | TypeKind::Float { .. }
-        | TypeKind::NumericError => true,
+        | TypeKind::NumericError
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::TextError => true,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

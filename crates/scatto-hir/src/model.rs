@@ -90,6 +90,7 @@ pub enum Constructor {
         variant: u32,
     },
     NumericError(NumericErrorVariant),
+    TextError(TextErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -133,6 +134,34 @@ impl NumericErrorVariant {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TextErrorVariant {
+    InvalidUtf8,
+    InvalidBoundary,
+    OutOfRange,
+}
+
+impl TextErrorVariant {
+    pub const ALL: [Self; 3] = [Self::InvalidUtf8, Self::InvalidBoundary, Self::OutOfRange];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InvalidUtf8 => 0,
+            Self::InvalidBoundary => 1,
+            Self::OutOfRange => 2,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InvalidUtf8" => Some(Self::InvalidUtf8),
+            "InvalidBoundary" => Some(Self::InvalidBoundary),
+            "OutOfRange" => Some(Self::OutOfRange),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Effect {
     Console,
 }
@@ -141,6 +170,7 @@ pub enum Effect {
 pub enum BuiltinModule {
     StdIo,
     StdNum,
+    StdText,
     StdTest,
 }
 
@@ -149,6 +179,7 @@ impl BuiltinModule {
         match self {
             Self::StdIo => "std.io",
             Self::StdNum => "std.num",
+            Self::StdText => "std.text",
             Self::StdTest => "std.test",
         }
     }
@@ -157,6 +188,7 @@ impl BuiltinModule {
         match path.to_string().as_str() {
             "std.io" => Some(Self::StdIo),
             "std.num" => Some(Self::StdNum),
+            "std.text" => Some(Self::StdText),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -172,11 +204,16 @@ pub enum ModuleTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinFunction {
     ConsolePrintInt,
+    ConsolePrintString,
     NumericCheckedAdd,
     NumericCheckedSub,
     NumericCheckedMul,
     NumericCheckedDiv,
     NumericToI32,
+    TextCharCount,
+    TextFromUtf8,
+    TextToUtf8,
+    TextSlice,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -185,11 +222,16 @@ impl BuiltinFunction {
     pub const fn name(self) -> &'static str {
         match self {
             Self::ConsolePrintInt => "print_int",
+            Self::ConsolePrintString => "print",
             Self::NumericCheckedAdd => "checked_add",
             Self::NumericCheckedSub => "checked_sub",
             Self::NumericCheckedMul => "checked_mul",
             Self::NumericCheckedDiv => "checked_div",
             Self::NumericToI32 => "to_i32",
+            Self::TextCharCount => "char_count",
+            Self::TextFromUtf8 => "from_utf8",
+            Self::TextToUtf8 => "to_utf8",
+            Self::TextSlice => "slice_bytes",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -198,11 +240,15 @@ impl BuiltinFunction {
     pub const fn module(self) -> BuiltinModule {
         match self {
             Self::ConsolePrintInt => BuiltinModule::StdIo,
+            Self::ConsolePrintString => BuiltinModule::StdIo,
             Self::NumericCheckedAdd
             | Self::NumericCheckedSub
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv
             | Self::NumericToI32 => BuiltinModule::StdNum,
+            Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
+                BuiltinModule::StdText
+            }
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -210,11 +256,16 @@ impl BuiltinFunction {
     pub const fn parameter_types(self) -> &'static [Type] {
         match self {
             Self::ConsolePrintInt => &[Type::Int],
+            Self::ConsolePrintString => &[Type::String],
             Self::NumericCheckedAdd
             | Self::NumericCheckedSub
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv => &[Type::Int, Type::Int],
             Self::NumericToI32 => &[Type::Int],
+            Self::TextCharCount => &[Type::String],
+            Self::TextFromUtf8 => &[Type::Bytes],
+            Self::TextToUtf8 => &[Type::String],
+            Self::TextSlice => &[Type::String, Type::Int, Type::Int],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -227,18 +278,29 @@ impl BuiltinFunction {
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv => Type::IntNumericResult,
             Self::NumericToI32 => Type::I32NumericResult,
-            Self::ConsolePrintInt | Self::TestAssertEqInt | Self::TestAssertBool => Type::Unit,
+            Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
+            Self::TextCharCount => Type::Int,
+            Self::TextToUtf8 => Type::Bytes,
+            Self::ConsolePrintInt
+            | Self::ConsolePrintString
+            | Self::TestAssertEqInt
+            | Self::TestAssertBool => Type::Unit,
         }
     }
 
     pub const fn effects(self) -> &'static [Effect] {
         match self {
             Self::ConsolePrintInt => &[Effect::Console],
+            Self::ConsolePrintString => &[Effect::Console],
             Self::NumericCheckedAdd
             | Self::NumericCheckedSub
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv
             | Self::NumericToI32
+            | Self::TextCharCount
+            | Self::TextFromUtf8
+            | Self::TextToUtf8
+            | Self::TextSlice
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
         }
@@ -247,11 +309,16 @@ impl BuiltinFunction {
     pub fn from_member(module: BuiltinModule, name: &str) -> Option<Self> {
         match (module, name) {
             (BuiltinModule::StdIo, "print_int") => Some(Self::ConsolePrintInt),
+            (BuiltinModule::StdIo, "print") => Some(Self::ConsolePrintString),
             (BuiltinModule::StdNum, "checked_add") => Some(Self::NumericCheckedAdd),
             (BuiltinModule::StdNum, "checked_sub") => Some(Self::NumericCheckedSub),
             (BuiltinModule::StdNum, "checked_mul") => Some(Self::NumericCheckedMul),
             (BuiltinModule::StdNum, "checked_div") => Some(Self::NumericCheckedDiv),
             (BuiltinModule::StdNum, "to_i32") => Some(Self::NumericToI32),
+            (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
+            (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
+            (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),
+            (BuiltinModule::StdText, "slice_bytes") => Some(Self::TextSlice),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,
@@ -349,6 +416,7 @@ pub enum HirExprKind {
     Bool(bool),
     Int(String),
     Float(String),
+    String(String),
     Path(ValueRef),
     Group(Box<HirExpr>),
     Tuple(Vec<HirExpr>),

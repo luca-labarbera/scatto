@@ -144,6 +144,10 @@ pub enum Inst {
         result: ValueId,
         value: Constant,
     },
+    StringLiteral {
+        result: ValueId,
+        value: String,
+    },
     LoadLocal {
         result: ValueId,
         local: LocalId,
@@ -193,6 +197,28 @@ pub enum Inst {
     ConsolePrintInt {
         result: ValueId,
         argument: ValueId,
+    },
+    ConsolePrintString {
+        result: ValueId,
+        argument: ValueId,
+    },
+    TextCharCount {
+        result: ValueId,
+        argument: ValueId,
+    },
+    TextFromUtf8 {
+        result: ValueId,
+        argument: ValueId,
+    },
+    TextToUtf8 {
+        result: ValueId,
+        argument: ValueId,
+    },
+    TextSlice {
+        result: ValueId,
+        string: ValueId,
+        start: ValueId,
+        end: ValueId,
     },
     TestAssertEqInt {
         result: ValueId,

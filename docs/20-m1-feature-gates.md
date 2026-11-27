@@ -12,7 +12,7 @@ does not make a construct available.
 | `true` / `false` | yes | yes | yes |
 | `()` Unit value | yes | yes | yes |
 | Float literal | yes | E0003 | M2 |
-| String literal and escapes | yes | E0003 | M3 |
+| String literal and escapes | yes | yes | yes (M3.1) |
 | Line/block/doc comments | yes | trivia | yes |
 | Imports and `as` aliases | yes | yes | syntax yes; resolution M1.2 |
 | `pub fn`, parameters, return type | yes | yes | yes |
