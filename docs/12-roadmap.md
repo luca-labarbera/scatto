@@ -62,7 +62,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.2 | VERIFIED | Commit recorded in `STATUS.md`; generic functions/structs/enums, local inference, explicit arguments, monomorphized layout/calls, bounded instantiation and native CLI execution under provisional ADR 0011. |
 | M2.3 | VERIFIED | Commit recorded in `STATUS.md`; public/layout/private/generic hashes, content-addressed executable cache, compiler/runtime/linker identity, cross-project reuse and corruption recovery under provisional ADR 0012. |
 | M2.4 | VERIFIED | Commit recorded in `STATUS.md`; pinned Salsa semantic snapshots, per-file parse memos, stale-revision rejection, cancellation, checked hover/definition and stdio LSP under provisional ADR 0013. Whole-package HIR/check invalidation remains a documented M2 gate. |
-| M2.5 | IN PROGRESS | B0/B1 harness and baseline first; checked numeric helpers follow in the same gate. |
+| M2.5 | VERIFIED | Commits `8259e2d` and `9cf2cf3`; checked `std.num` helpers, fixed `NumericError` prelude, verified MIR/native lowering, CLI execution, B0/B1 harness and measured baseline. ADR 0014 and ADR 0015 remain provisional. |
 | M2.6-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger

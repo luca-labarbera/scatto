@@ -57,9 +57,12 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M2.4 is verified and M2.5 is in progress. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M2.5 is verified. Continue with the
+   base M3 dependency chain; the small X0.1/X0.2 extension slices remain gated
+   separately.
 3. Read the additive extension material only after the original authority
-   documents. B0/B1 run before further M2.5 work; X-tickets remain gated.
+   documents. B0/B1 are measured; X-tickets remain gated by their own
+   dependencies.
 4. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 5. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -92,6 +95,9 @@ M2.4 adds a pinned Salsa semantic snapshot, per-file parse memoization,
 revision-bound stale-request rejection, queued cancellation, checked
 hover/definition and the initial stdio `scatto lsp` editor server. HIR and type
 checking remain package-wide; function-level invalidation is still future work.
+M2.5 adds the five documented checked `std.num` helpers, a fixed
+`NumericError` prelude, non-trapping native lowering and the reproducible
+B0/B1 W0-W3 benchmark harness with a recorded baseline.
 
 ```sh
 ./scripts/cargo build --locked

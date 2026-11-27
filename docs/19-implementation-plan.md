@@ -9,9 +9,8 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.4 and addendum integration. M0.1-M0.3,
-M1.1-M1.6, M2.1-M2.4 are verified; M2.5 is in progress, with B0/B1 before its
-numeric helpers. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.5. M0.1-M0.3, M1.1-M1.6 and M2.1-M2.5 are
+verified. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
@@ -30,8 +29,8 @@ The implementation order is:
 3. M0.3: source VFS, byte spans and diagnostic envelope.
 4. M1.1-M1.6: scalar language frontend, checks, native backend and toolchain
    loop.
-5. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache and
-   semantic queries.
+5. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache, semantic
+   queries and checked numeric helpers.
 6. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
 7. X0.1/X0.2: small read-only doctor and command-discovery slices.
 8. M3.1-M3.6: managed runtime, effects, resources, standard I/O and packages.
@@ -293,7 +292,8 @@ active package-wide check is not claimed.
 The M2 go/no-go on avoiding downstream checks remains open: any source edit
 still invalidates whole-package HIR and checking. Function-level invalidation,
 interface deserialization, MIR/object query reuse and active cancellation need
-a later ADR. Evidence is recorded in `STATUS.md`; M2.5 is the next ticket.
+a later ADR. M2.5 is now verified in `STATUS.md`; M3.1 is the next base
+milestone, with X0.1/X0.2 available as smaller extension slices.
 
 ## Change control
 

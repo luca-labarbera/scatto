@@ -28,6 +28,13 @@ std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
 
 Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
 
+Status (2026-11-27): the five `std.num` signatures above are implemented as
+compiler builtins under ADR 0015. `NumericError` is a fixed prelude algebraic
+type with variants `Overflow`, `DivisionByZero`, `OutOfRange` and
+`NotIntegral`. The testing-only `std.test` subset and the initial `std.io`
+print-int intrinsic are the other implemented standard-library pieces; all
+remaining signatures in this document remain design contracts.
+
 ## std I/O and data
 
 ```text

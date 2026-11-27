@@ -2,8 +2,8 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.5 in progress. B0/B1 are verified; checked numeric helpers
-remain.
+Current phase: M2.5 verified. B0/B1 and checked numeric helpers are complete.
+ADR 0014 and ADR 0015 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -33,12 +33,6 @@ Acceptance evidence:
 Commands and actual outcomes:
 
 ```text
-./scripts/cargo fmt --all -- --check
-exit 0
-
-./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
-exit 0
-
 ./scripts/cargo test --workspace --locked
 9 passed, 0 failed
 
@@ -772,13 +766,13 @@ exit 0
 1 passed, 0 failed
 ```
 
-## M2.5 B0/B1 benchmark harness and baseline
+## M2.5 checked numeric helpers and benchmark harness
 
-Status: B0/B1 verified; M2.5 remains in progress for checked numeric helpers.
-ADR 0014 remains provisional pending owner review.
+Status: verified. ADR 0014 and ADR 0015 remain provisional pending owner
+review.
 
-- Implementation commit: `8259e2d` (`feat: add M2.5 benchmark harness and
-  baseline`).
+- Implementation commits: `8259e2d` (`feat: add M2.5 benchmark harness and
+  baseline`) and `9cf2cf3` (`feat: implement M2.5 checked numeric helpers`).
 - Harness: `benches/scatto-bench`, a non-installed workspace crate that
   generates deterministic W0–W3 projects, isolates `SCATTO_HOME`, invokes the
   release `scatto` executable and records phase timings from the production
@@ -798,6 +792,15 @@ ADR 0014 remains provisional pending owner review.
 - Artifacts: hello 409,120 bytes; DAG 433,136 bytes; generic 431,440 bytes;
   compiler plus runtime sidecar 15,159,152 bytes. Target budgets are not
   claimed as universal results.
+- Numeric helpers: `std.num.checked_add`, `checked_sub`, `checked_mul`,
+  `checked_div` and `to_i32` are compiler builtins with the exact documented
+  signatures. `NumericError` and both documented result identities are fixed
+  prelude types; source `Result` annotations intern to the same identities.
+- Lowering: builtin calls become explicit `CheckedNumeric` MIR instructions.
+  The verifier enforces argument count, `Int` operands and the exact result
+  type. Cranelift writes the existing tagged aggregate layout without a new
+  runtime function or ABI. Overflow, division by zero, `Int::MIN / -1` and
+  `to_i32` range failures return `Err`; they do not trap.
 
 Acceptance evidence:
 
@@ -809,6 +812,9 @@ Acceptance evidence:
 | RSS/disk/startup | `/usr/bin/time` peak RSS, executable/cache/dist/toolchain bytes and process startup are recorded | pass |
 | Comparisons | Equivalent Rust/Go hello compile/run cases pass; compiler workloads are not claimed equivalent | pass |
 | Reproducibility | Raw JSON, generated Markdown, schema test, deterministic generator tests and compare/report tests pass | pass |
+| Numeric signatures | HIR tests cover all five builtins and exact fixed result identities; checker tests cover propagation and non-`Int` rejection | pass |
+| Numeric semantics | Native cases cover success, three overflow operations, division by zero, `Int::MIN / -1`, `I32` bounds and exhaustive `NumericError` matching | pass |
+| Public product path | A real CLI project invokes `checked_add`, `checked_div` and `to_i32`, then builds, runs and prints 42 | pass |
 
 Commands and actual outcomes:
 
@@ -832,8 +838,21 @@ exit 0
 ./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
 
-./scripts/cargo test --workspace --locked
+./scripts/cargo test --workspace --all-targets --offline
 all workspace, integration and doc tests passed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --offline
+1 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli \
+  checked_numeric_program_builds_runs_and_prints_through_the_cli --offline
+1 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --offline -- -D warnings
+exit 0
 ```
 
 The 100k check has only three samples, so its p95 is explicitly limited. HIR
@@ -862,8 +881,11 @@ build remain unmeasured.
   called stable.
 - ADR 0014 is provisional and requires owner review before benchmark
   regression gates or extension commands are called stable.
-- The `std` value in version metadata is a contract identifier; no std module
-  is implemented.
+- ADR 0015 is provisional and requires owner review before the numeric helpers
+  or fixed `NumericError` representation are called stable.
+- The `std` value in version metadata remains a contract identifier. Only
+  `std.io.print_int`, the testing-only `std.test` assertions and the five
+  `std.num` helpers are implemented.
 - The public project subset is current-directory-only and has no package
   resolution, lockfile, network, build script or application arguments.
 - Test executables are rebuilt individually without caching, as selected by
@@ -903,5 +925,6 @@ build remain unmeasured.
 
 ## Next ticket
 
-M2.5: checked numeric helpers and the reproducible workload harness. M2.3
-interface/cache, M2.4 semantic/LSP and native tests must remain green.
+M3.1: GC shadow-stack roots, object descriptors and Strings/Bytes. X0.1 and
+X0.2 are available smaller extension slices after M2.5. M2.3 interface/cache,
+M2.4 semantic/LSP, M2.5 numeric/native and benchmark tests must remain green.
