@@ -115,6 +115,28 @@ impl TempProject {
         self.command_with_optional_cc(&self.root, args, runtime_archive(), None, environment)
     }
 
+    #[cfg(unix)]
+    fn command_with_os_env(
+        &self,
+        args: &[&str],
+        environment: &[(&str, std::ffi::OsString)],
+    ) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scatto"));
+        command
+            .args(args)
+            .current_dir(&self.root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SCATTO_HOME", self.root.join("home"))
+            .env("TMPDIR", self.root.join("tmp"))
+            .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+            .env("TZ", "UTC")
+            .envs(environment.iter().map(|(name, value)| (*name, value)))
+            .env("LC_ALL", "C")
+            .env("LANG", "C");
+        command.output().expect("scatto project command must start")
+    }
+
     fn command_with_optional_cc(
         &self,
         directory: &Path,
@@ -176,7 +198,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.8.0");
+    assert_eq!(object["abi"], "0.9.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1131,6 +1153,79 @@ fn native_time_builtins_are_monotonic_and_epoch_based() {
     );
     assert_eq!(run.stdout, b"1\n1\n");
     assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn native_environment_lookup_is_exactly_allowlisted() {
+    let project = TempProject::new("environment");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"APP_MODE\", \"MISSING_VALUE\"]\n",
+    );
+    project.source(
+        "import std.io\n\
+         import std.env\n\
+         \n\
+         fn classify(name: String) -> Int effects [Env] {\n\
+             return match env.get(name) {\n\
+                 Ok(Some(_)) => 1,\n\
+                 Ok(None) => 2,\n\
+                 Err(EnvError.Denied) => 3,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, Env] {\n\
+             io.print_int(classify(\"APP_MODE\"))\n\
+             io.print_int(classify(\"MISSING_VALUE\"))\n\
+             io.print_int(classify(\"SECRET\"))\n\
+         }\n",
+    );
+
+    let run = project.command_with_env(
+        &["run", "--allow", "env"],
+        &[
+            ("APP_MODE", "production"),
+            ("SECRET", "must-not-be-visible"),
+            ("SCATTO_GC_STRESS", "1"),
+        ],
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"1\n2\n3\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_authorized_environment_value_fails_before_launch() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let project = TempProject::new("environment-non-utf8");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"BAD_ENV\"]\n",
+    );
+    project.source(
+        "import std.env\n\
+         \n\
+         fn main() -> Unit effects [Env] {\n\
+             let _value = env.get(\"BAD_ENV\")\n\
+         }\n",
+    );
+    let bad = std::ffi::OsString::from_vec(vec![b'x', 0xff]);
+
+    let run = project.command_with_os_env(&["run", "--allow", "env"], &[("BAD_ENV", bad)]);
+
+    assert_eq!(run.status.code(), Some(70));
+    assert!(run.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("authorized environment value must be valid UTF-8")
+    );
 }
 
 #[test]

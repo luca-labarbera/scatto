@@ -149,9 +149,11 @@ places `libscatto_runtime.a` beside the compiler and supports:
 
 Current projects use the current directory as the project root. Ancestor manifest
 discovery, package resolution, lockfiles, `--offline`/`--locked`, a source-level
-argument/environment API and dependency-aware partial checking are not yet
-implemented. `scatto run -- ...` forwards native arguments, but M3.3 exposes no
-Scatto API to inspect them.
+argument API and dependency-aware partial checking are not yet implemented.
+`std.env.get` is available only through an explicit manifest request and
+operator grant. `scatto run -- ...` forwards native arguments, but there is no
+Scatto API to inspect them yet because the arguments-only permission contract
+is unresolved (G020).
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

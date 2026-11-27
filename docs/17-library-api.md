@@ -70,6 +70,15 @@ documented `Clock` effect. The monotonic origin is process-local and opaque;
 Unix milliseconds are signed. Clock access has no manifest capability, and
 deterministic clock injection remains testkit work.
 
+ADR 0024 implements `std.env.get(name)` with the documented `Env` effect. An
+authorized present variable returns `Ok(Some(value))`, an authorized absent
+variable returns `Ok(None)`, and an unauthorized name returns
+`Err(EnvError.Denied)`. The fixed `EnvError` type currently has only the
+`Denied` variant. The runner forwards only exact manifest-authorized names
+after the operator grant; direct execution denies lookup. `std.env.args()`
+remains blocked by G020 because `[permissions] env` cannot authorize arguments
+alone without exposing an unrelated variable.
+
 ## std I/O and data
 
 ```text

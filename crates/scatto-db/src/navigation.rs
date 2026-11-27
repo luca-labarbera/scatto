@@ -593,6 +593,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::FsError(variant) => {
             format!("```scatto\nFsError.{variant:?}\n```")
         }
+        Constructor::EnvError(variant) => {
+            format!("```scatto\nEnvError.{variant:?}\n```")
+        }
     }
 }
 

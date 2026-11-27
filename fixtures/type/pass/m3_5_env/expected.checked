@@ -1,0 +1,7 @@
+module src/main.scatto => main
+  fn classify(name: String) -> I64 declared [Env] actual [Env]
+    local name: String parameter used
+    return match call builtin std.env.get(Local(name):String):Result<Option<String>, EnvError> [constructor ResultOk(constructor OptionSome(_)) => Int(1):I64, constructor ResultOk(constructor OptionNone()) => Int(2):I64, constructor ResultErr(constructor EnvError(Denied)()) => Int(3):I64]:I64
+  fn main() -> Unit declared [Env] actual [Env]
+    local _present: I64 let
+    let local _present : I64 = call function main.classify(String("APP_MODE"):String):I64

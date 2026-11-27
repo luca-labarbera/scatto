@@ -93,6 +93,7 @@ pub enum Constructor {
     TextError(TextErrorVariant),
     IndexError(IndexErrorVariant),
     FsError(FsErrorVariant),
+    EnvError(EnvErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -225,6 +226,28 @@ impl FsErrorVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EnvErrorVariant {
+    Denied,
+}
+
+impl EnvErrorVariant {
+    pub const ALL: [Self; 1] = [Self::Denied];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Denied => 0,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Denied" => Some(Self::Denied),
+            _ => None,
+        }
+    }
+}
+
 pub use scatto_effects::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -235,6 +258,7 @@ pub enum BuiltinModule {
     StdArray,
     StdMap,
     StdFs,
+    StdEnv,
     StdTime,
     StdTest,
 }
@@ -248,6 +272,7 @@ impl BuiltinModule {
             Self::StdArray => "std.array",
             Self::StdMap => "std.map",
             Self::StdFs => "std.fs",
+            Self::StdEnv => "std.env",
             Self::StdTime => "std.time",
             Self::StdTest => "std.test",
         }
@@ -261,6 +286,7 @@ impl BuiltinModule {
             "std.array" => Some(Self::StdArray),
             "std.map" => Some(Self::StdMap),
             "std.fs" => Some(Self::StdFs),
+            "std.env" => Some(Self::StdEnv),
             "std.time" => Some(Self::StdTime),
             "std.test" => Some(Self::StdTest),
             _ => None,
@@ -302,6 +328,7 @@ pub enum BuiltinFunction {
     FsReadChunk,
     FsCloseRead,
     FsWriteAtomic,
+    EnvGet,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -333,6 +360,7 @@ impl BuiltinFunction {
             Self::FsReadChunk => "read_chunk",
             Self::FsCloseRead => "close_read",
             Self::FsWriteAtomic => "write_atomic",
+            Self::EnvGet => "get",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -362,6 +390,7 @@ impl BuiltinFunction {
             | Self::FsReadChunk
             | Self::FsCloseRead
             | Self::FsWriteAtomic => BuiltinModule::StdFs,
+            Self::EnvGet => BuiltinModule::StdEnv,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -393,6 +422,7 @@ impl BuiltinFunction {
             Self::FsReadChunk => &[Type::ReadFile, Type::Int],
             Self::FsCloseRead => &[Type::ReadFile],
             Self::FsWriteAtomic => &[Type::String, Type::Bytes],
+            Self::EnvGet => &[Type::String],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -422,6 +452,7 @@ impl BuiltinFunction {
             Self::FsReadChunk => Type::BytesFsResult,
             Self::FsCloseRead => Type::Unit,
             Self::FsWriteAtomic => Type::UnitFsResult,
+            Self::EnvGet => Type::EnvGetResult,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -457,6 +488,7 @@ impl BuiltinFunction {
                 &[Effect::FileRead]
             }
             Self::FsWriteAtomic => &[Effect::FileWrite],
+            Self::EnvGet => &[Effect::Env],
         }
     }
 
@@ -500,6 +532,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdFs, "read_chunk") => Some(Self::FsReadChunk),
             (BuiltinModule::StdFs, "close_read") => Some(Self::FsCloseRead),
             (BuiltinModule::StdFs, "write_atomic") => Some(Self::FsWriteAtomic),
+            (BuiltinModule::StdEnv, "get") => Some(Self::EnvGet),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,

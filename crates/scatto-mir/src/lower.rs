@@ -851,6 +851,19 @@ impl<'a> FunctionLowerer<'a> {
                             data: *data,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::EnvGet) => {
+                        let [name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "env.get requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::EnvGet {
+                            result,
+                            name: *name,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TimeMonotonicMs) => {
                         let result = self.new_value();
                         self.emit_value(Inst::TimeMonotonicMs { result })
@@ -1325,6 +1338,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=4 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid FsError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::EnvError => match tag {
+                0 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid EnvError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1569,6 +1586,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::FsReadChunk { result, .. }
             | Inst::ResourceClose { result, .. }
             | Inst::FsWriteAtomic { result, .. }
+            | Inst::EnvGet { result, .. }
             | Inst::TimeMonotonicMs { result }
             | Inst::TimeUnixMs { result }
             | Inst::TestAssertEqInt { result, .. }
@@ -1641,6 +1659,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::TextError(variant) => variant.index(),
         Constructor::IndexError(variant) => variant.index(),
         Constructor::FsError(variant) => variant.index(),
+        Constructor::EnvError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

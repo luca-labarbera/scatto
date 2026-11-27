@@ -205,3 +205,66 @@ fn time_builtins_require_the_clock_effect() {
         [DiagnosticCode::E3001]
     );
 }
+
+#[test]
+fn environment_get_distinguishes_present_missing_and_denied_results() {
+    let result = check_one(
+        "import std.env\n\
+         \n\
+         fn lookup(name: String) -> Int effects [Env] {\n\
+             return match env.get(name) {\n\
+                 Ok(Some(_)) => 1,\n\
+                 Ok(None) => 2,\n\
+                 Err(EnvError.Denied) => 3,\n\
+             }\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn environment_get_requires_the_env_effect() {
+    assert_eq!(
+        error_codes(
+            "import std.env\n\
+             \n\
+             fn main() -> Result<Option<String>, EnvError> {\n\
+                 return env.get(\"APP_MODE\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+}
+
+#[test]
+fn environment_get_rejects_a_non_string_name_and_wrong_arity() {
+    assert_eq!(
+        error_codes(
+            "import std.env\n\
+             \n\
+             fn main() -> Result<Option<String>, EnvError> effects [Env] {\n\
+                 return env.get(42)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.env\n\
+             \n\
+             fn main() -> Result<Option<String>, EnvError> effects [Env] {\n\
+                 return env.get()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}

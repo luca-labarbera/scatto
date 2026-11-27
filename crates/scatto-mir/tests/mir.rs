@@ -59,6 +59,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::FsReadChunk { result, .. }
                 | Inst::ResourceClose { result, .. }
                 | Inst::FsWriteAtomic { result, .. }
+                | Inst::EnvGet { result, .. }
                 | Inst::TimeMonotonicMs { result }
                 | Inst::TimeUnixMs { result }
                 | Inst::TestAssertEqInt { result, .. }
@@ -349,6 +350,26 @@ fn main() -> Int {
         .collect();
 
     assert_eq!(operations, [NumericOp::CheckedAdd, NumericOp::ToI32]);
+}
+
+#[test]
+fn environment_get_lowers_to_a_verified_mir_operation() {
+    let program = lower_source(
+        "\
+import std.env
+
+fn main() -> Result<Option<String>, EnvError> effects [Env] {
+    return env.get(\"APP_MODE\")
+}
+",
+    );
+    let main = function(&program, "main");
+    assert!(main.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::EnvGet { .. }))
+    }));
 }
 
 #[test]

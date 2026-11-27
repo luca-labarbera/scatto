@@ -10,8 +10,8 @@ mod types;
 pub use analysis::{analyze, analyze_with_options};
 pub use model::{
     Analysis, AnalysisOptions, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Constructor,
-    Effect, ElseBranch, FsErrorVariant, FunctionId, FunctionSignature, HirBlock, HirExpr,
-    HirExprKind, HirField, HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule,
+    Effect, ElseBranch, EnvErrorVariant, FsErrorVariant, FunctionId, FunctionSignature, HirBlock,
+    HirExpr, HirExprKind, HirField, HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule,
     HirPattern, HirPatternKind, HirStmt, HirTypeDecl, HirVariant, IndexErrorVariant, LocalBinding,
     LocalId, LocalKind, ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter,
     ParameterMode, TextErrorVariant, TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,

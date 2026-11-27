@@ -257,6 +257,34 @@ pub(crate) fn restricted_execution_command(
         }
         command.env(scatto_abi::FS_WRITE_ROOT_COUNT_ENV, roots.len().to_string());
     }
+    if policy.grants(Capability::Env) && manifest.permissions().requested(Capability::Env) {
+        let names = manifest.permissions().values(Capability::Env);
+        if names.len() > scatto_abi::MAX_ENV_ACCESS_ENTRIES {
+            return Err(BuildError::Io {
+                operation: "apply env permission allowlist",
+                path: root.to_path_buf(),
+                source: io::Error::other("env permission entry count exceeds the runtime limit"),
+            });
+        }
+        for (index, name) in names.iter().enumerate() {
+            command.env(
+                format!("{}{index}", scatto_abi::ENV_ACCESS_NAME_ENV_PREFIX),
+                name,
+            );
+            if let Some(value) = std::env::var_os(name) {
+                let value = value.to_str().ok_or_else(|| BuildError::Io {
+                    operation: "validate env permission value",
+                    path: root.to_path_buf(),
+                    source: io::Error::other("authorized environment value must be valid UTF-8"),
+                })?;
+                command.env(
+                    format!("{}{index}", scatto_abi::ENV_ACCESS_VALUE_ENV_PREFIX),
+                    value,
+                );
+            }
+        }
+        command.env(scatto_abi::ENV_ACCESS_COUNT_ENV, names.len().to_string());
+    }
     Ok(command)
 }
 
@@ -588,6 +616,66 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restricted_command_installs_only_requested_and_granted_environment_names() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-permission-env-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"PATH\", \"SCATTO_TEST_MISSING_ENV\"]\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+
+        let mut granted = RunPolicy::restricted();
+        granted.grant(Capability::Env);
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &manifest, &granted)
+                .unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::ENV_ACCESS_COUNT_ENV)
+                && value == Some(std::ffi::OsStr::new("2"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_NAME_0")
+                && value == Some(std::ffi::OsStr::new("PATH"))
+        }));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_NAME_1") })
+        );
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_VALUE_0") })
+        );
+        assert!(
+            !command
+                .get_envs()
+                .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_VALUE_1") })
+        );
+
+        let denied = restricted_execution_command(
+            Path::new("/bin/true"),
+            &root,
+            &manifest,
+            &RunPolicy::restricted(),
+        )
+        .unwrap();
+        assert!(!denied.get_envs().any(|(name, _)| {
+            name.to_string_lossy()
+                .starts_with(scatto_abi::ENV_ACCESS_NAME_ENV_PREFIX)
+                || name == std::ffi::OsStr::new(scatto_abi::ENV_ACCESS_COUNT_ENV)
+        }));
     }
 
     #[test]

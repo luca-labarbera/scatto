@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.8.0";
+pub const ABI_VERSION: &str = "0.9.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -37,6 +37,7 @@ pub const RUNTIME_FS_READ_SYMBOL: &str = "scatto_rt_fs_read";
 pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
 pub const RUNTIME_FS_CLOSE_READ_SYMBOL: &str = "scatto_rt_fs_close_read";
 pub const RUNTIME_FS_WRITE_ATOMIC_SYMBOL: &str = "scatto_rt_fs_write_atomic";
+pub const RUNTIME_ENV_GET_SYMBOL: &str = "scatto_rt_env_get";
 pub const RUNTIME_TIME_MONOTONIC_MS_SYMBOL: &str = "scatto_rt_time_monotonic_ms";
 pub const RUNTIME_TIME_UNIX_MS_SYMBOL: &str = "scatto_rt_time_unix_ms";
 pub const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
@@ -45,6 +46,10 @@ pub const MAX_FS_READ_ROOTS: usize = 64;
 pub const FS_WRITE_ROOT_COUNT_ENV: &str = "SCATTO_FS_WRITE_ROOT_COUNT";
 pub const FS_WRITE_ROOT_ENV_PREFIX: &str = "SCATTO_FS_WRITE_ROOT_";
 pub const MAX_FS_WRITE_ROOTS: usize = 64;
+pub const ENV_ACCESS_COUNT_ENV: &str = "SCATTO_ENV_ACCESS_COUNT";
+pub const ENV_ACCESS_NAME_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_NAME_";
+pub const ENV_ACCESS_VALUE_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_VALUE_";
+pub const MAX_ENV_ACCESS_ENTRIES: usize = 64;
 pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
 pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
 pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
@@ -174,6 +179,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_FS_READ_CHUNK_SYMBOL,
     RUNTIME_FS_CLOSE_READ_SYMBOL,
     RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
+    RUNTIME_ENV_GET_SYMBOL,
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
     RUNTIME_TIME_UNIX_MS_SYMBOL,
     RUNTIME_GC_COLLECT_SYMBOL,

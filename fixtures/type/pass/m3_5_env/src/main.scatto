@@ -1,0 +1,13 @@
+import std.env
+
+fn classify(name: String) -> Int effects [Env] {
+    return match env.get(name) {
+        Ok(Some(_)) => 1,
+        Ok(None) => 2,
+        Err(EnvError.Denied) => 3,
+    }
+}
+
+fn main() -> Unit effects [Env] {
+    let _present = classify("APP_MODE")
+}

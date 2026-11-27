@@ -168,6 +168,21 @@ including pre-epoch values. Value overflow is a deterministic runtime failure,
 not wrapping. These symbols expose no manifest capability; callers still
 declare `Clock`.
 
+M3.5 environment lookup (ADR 0024): runtime ABI `0.9.0` adds
+`scatto_rt_env_get(name, output)`. The runner installs
+`SCATTO_ENV_ACCESS_COUNT`, indexed `SCATTO_ENV_ACCESS_NAME_<n>` and, only when
+present, `SCATTO_ENV_ACCESS_VALUE_<n>` after a manifest request and operator
+grant. The runtime performs exact name matching and reads only this internal
+allowlist; `SCATTO_GC_STRESS` and other ambient variables are not visible.
+Absent or malformed policy denies every lookup. A non-UTF-8 authorized value is
+rejected before process launch.
+
+`Result<Option<String>, EnvError>` uses the normal 24-byte aggregate layout:
+the outer `Result` tag is at offset 0, the inner `Option` tag at offset 8 and
+the managed `String` pointer at offset 16. `EnvError` is a tag-only enum with
+`Denied = 0`. An authorized absent variable is `Ok(None)`; an unauthorized
+name is `Err(EnvError.Denied)`.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

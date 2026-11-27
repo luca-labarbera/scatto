@@ -9,10 +9,11 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, FsErrorVariant, HirBlock,
-    HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt,
-    IndexErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
-    NumericErrorVariant, Parameter, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, EnvErrorVariant,
+    FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
+    HirPatternKind, HirStmt, IndexErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId,
+    ModuleTarget, NumericErrorVariant, Parameter, TextErrorVariant, Type, UnaryOp, ValueRef,
+    Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -848,6 +849,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = FsErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::FsError(variant));
+            }
+            if first == "EnvError"
+                && let Some(variant) = EnvErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::EnvError(variant));
             }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)

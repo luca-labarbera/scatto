@@ -977,6 +977,23 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::EnvGet { result, name } => {
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "env.get name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::EnvGetResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => {
             define_value(function, block, *result, Type::Int, values, seen_values)
         }
@@ -1456,6 +1473,14 @@ fn tag_payload_types(
                 format!("FsError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::EnvError => match tag {
+            0 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("EnvError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1530,7 +1555,8 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::Bytes
         | TypeKind::TextError
         | TypeKind::IndexError
-        | TypeKind::FsError => true,
+        | TypeKind::FsError
+        | TypeKind::EnvError => true,
         TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements

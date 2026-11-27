@@ -37,6 +37,9 @@ impl Type {
     pub const ReadFileResult: Self = Self(23);
     pub const BytesFsResult: Self = Self(24);
     pub const UnitFsResult: Self = Self(25);
+    pub const OptionString: Self = Self(26);
+    pub const EnvError: Self = Self(27);
+    pub const EnvGetResult: Self = Self(28);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -111,6 +114,7 @@ pub enum TypeKind {
     IndexError,
     Resource(ResourceKind),
     FsError,
+    EnvError,
     Array(Type),
     Map(Type, Type),
     Tuple(Vec<Type>),
@@ -254,6 +258,12 @@ impl Default for TypeTable {
                 Type::UnitFsResult,
                 TypeKind::Result(Type::Unit, Type::FsError),
             ),
+            (Type::OptionString, TypeKind::Option(Type::String)),
+            (Type::EnvError, TypeKind::EnvError),
+            (
+                Type::EnvGetResult,
+                TypeKind::Result(Type::OptionString, Type::EnvError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -334,6 +344,7 @@ impl TypeTable {
             | TypeKind::TextError
             | TypeKind::IndexError
             | TypeKind::FsError
+            | TypeKind::EnvError
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -389,6 +400,7 @@ impl TypeTable {
             | TypeKind::TextError
             | TypeKind::IndexError
             | TypeKind::FsError
+            | TypeKind::EnvError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -441,7 +453,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::IndexError => ty,
-            TypeKind::FsError | TypeKind::Resource(_) => ty,
+            TypeKind::FsError | TypeKind::EnvError | TypeKind::Resource(_) => ty,
         }
     }
 
@@ -500,6 +512,7 @@ impl TypeTable {
             TypeKind::IndexError => "IndexError".to_owned(),
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
+            TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Map(key, value) => {
                 format!("Map<{}, {}>", self.name(*key), self.name(*value))

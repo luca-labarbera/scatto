@@ -477,6 +477,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::TextError
         | TypeKind::IndexError
         | TypeKind::FsError
+        | TypeKind::EnvError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -599,6 +600,7 @@ impl CallInference {
             | TypeKind::TextError
             | TypeKind::IndexError
             | TypeKind::FsError
+            | TypeKind::EnvError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -631,6 +633,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::TextError
         | TypeKind::IndexError
         | TypeKind::FsError
+        | TypeKind::EnvError
         | TypeKind::Resource(_) => true,
     }
 }
@@ -1949,6 +1952,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::FsError))
             }
+            Constructor::EnvError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "EnvError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::EnvError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::EnvError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2764,6 +2792,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::EnvError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::EnvError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2993,6 +3029,15 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         Vec::new(),
                     ),
                 ],
+                rest,
+                budget,
+            ),
+            TypeKind::EnvError => self.constructor_rows_exhaustive(
+                rows,
+                &[(
+                    Constructor::EnvError(scatto_hir::EnvErrorVariant::Denied),
+                    Vec::new(),
+                )],
                 rest,
                 budget,
             ),
@@ -4133,7 +4178,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::IndexError
-            | TypeKind::FsError => true,
+            | TypeKind::FsError
+            | TypeKind::EnvError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()

@@ -80,6 +80,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains open after M2.4. |
 | G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
 | G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
+| G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There is no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Blocked pending an owner-approved capability representation; do not invent a reserved variable or hidden permit. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -459,11 +460,18 @@ Monotonic time uses an opaque process-local origin; Unix time is signed
 milliseconds. `Clock` has no manifest capability. Deterministic clock injection
 remains testkit work.
 
+ADR 0024 adds `std.env.get` under runtime ABI `0.9.0`. `scatto run` validates
+the manifest `env` name list, copies only present values into an internal
+indexed allowlist, and the runtime distinguishes authorized present, authorized
+missing and unauthorized lookup. `EnvError` has the sole variant `Denied`.
+Non-UTF-8 authorized values are rejected before launch. `std.env.args` is
+blocked by G020 because the manifest has no arguments-only authorization form.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
-M3.5 remains open: `std.path` (blocked by G019), env, random, JSON and the
-CLI/testkit subset. The milestone stays IN PROGRESS until those acceptance
-items and their tests exist.
+M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
+G020), random, JSON and the CLI/testkit subset. The milestone stays IN PROGRESS
+until those acceptance items and their tests exist.
 
 ## Change control
 

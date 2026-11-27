@@ -517,6 +517,31 @@ fn main() -> Unit effects [Clock] {
 }
 
 #[test]
+fn std_env_get_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.env
+
+fn main() -> Result<Option<String>, EnvError> effects [Env] {
+    return env.get(\"APP_MODE\")
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::EnvGet)]);
+    assert_eq!(BuiltinFunction::EnvGet.parameter_types(), &[Type::String]);
+    assert_eq!(BuiltinFunction::EnvGet.return_type(), Type::EnvGetResult);
+    assert_eq!(BuiltinFunction::EnvGet.effects(), &[Effect::Env]);
+}
+
+#[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
         ("src/main.scatto", "fn main() -> Unit {\n}\n"),

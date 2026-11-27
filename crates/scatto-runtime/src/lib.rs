@@ -36,6 +36,16 @@ const FS_ERROR_DENIED: u32 = 1;
 const FS_ERROR_LIMIT: u32 = 2;
 const FS_ERROR_INVALID_PATH: u32 = 3;
 const FS_ERROR_IO: u32 = 4;
+const ENV_ERROR_DENIED: u32 = 0;
+const ENV_RESULT_SIZE: usize = 24;
+const ENV_RESULT_TAG_OFFSET: usize = 0;
+const ENV_RESULT_PAYLOAD_OFFSET: usize = 8;
+const ENV_OPTION_TAG_OFFSET: usize = ENV_RESULT_PAYLOAD_OFFSET;
+const ENV_OPTION_PAYLOAD_OFFSET: usize = 16;
+const ENV_RESULT_OK: u32 = 1;
+const ENV_RESULT_ERR: u32 = 0;
+const ENV_OPTION_NONE: u32 = 0;
+const ENV_OPTION_SOME: u32 = 1;
 
 // Mirrored from `scatto-abi`; the runtime staticlib deliberately has no crate
 // dependency on the compiler-side ABI crate.
@@ -45,6 +55,11 @@ const FS_MAX_READ_ROOTS: usize = 64;
 const FS_WRITE_ROOT_COUNT_ENV: &str = "SCATTO_FS_WRITE_ROOT_COUNT";
 const FS_WRITE_ROOT_ENV_PREFIX: &str = "SCATTO_FS_WRITE_ROOT_";
 const FS_MAX_WRITE_ROOTS: usize = 64;
+const ENV_ACCESS_COUNT_ENV: &str = "SCATTO_ENV_ACCESS_COUNT";
+const ENV_ACCESS_NAME_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_NAME_";
+const ENV_ACCESS_VALUE_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_VALUE_";
+const ENV_MAX_ACCESS_ENTRIES: usize = 64;
+const ENV_MAX_NAME_BYTES: usize = 128;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -80,6 +95,121 @@ pub extern "C" fn scatto_rt_time_unix_ms() -> i64 {
     let value = i64::try_from(milliseconds)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: wall clock exceeds Int range\n"));
     if now < UNIX_EPOCH { -value } else { value }
+}
+
+/// Looks up one environment variable through the runner-provided allowlist.
+///
+/// # Safety
+///
+/// `name` must reference a live managed `String`; `output` must point to at
+/// least 24 writable bytes for `Result<Option<String>, EnvError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_env_get(name: *const u8, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null environment result storage\n");
+    }
+    if name.is_null() {
+        runtime_failure("scatto runtime: null environment name\n");
+    }
+    let name = validate_text_object(name as usize, OBJECT_KIND_STRING);
+    let policy = load_env_access_policy_from(|key| {
+        std::env::var_os(key).and_then(|value| value.into_string().ok())
+    });
+    let result = lookup_env_value(name, policy.as_deref(), |key| {
+        std::env::var_os(key).map(|value| {
+            value.into_string().unwrap_or_else(|_| {
+                runtime_failure("scatto runtime: authorized environment value is not valid UTF-8\n")
+            })
+        })
+    });
+    write_env_lookup_result(output, result);
+}
+
+fn load_env_access_policy_from(
+    mut read: impl FnMut(&str) -> Option<String>,
+) -> Option<Vec<String>> {
+    let count = read(ENV_ACCESS_COUNT_ENV)?.parse::<usize>().ok()?;
+    if count > ENV_MAX_ACCESS_ENTRIES {
+        return None;
+    }
+    let mut names = Vec::with_capacity(count);
+    for index in 0..count {
+        let key = format!("{ENV_ACCESS_NAME_ENV_PREFIX}{index}");
+        let name = read(&key)?;
+        if !valid_env_name(&name) || names.iter().any(|candidate| candidate == &name) {
+            return None;
+        }
+        names.push(name);
+    }
+    Some(names)
+}
+
+fn valid_env_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= ENV_MAX_NAME_BYTES
+        && !bytes[0].is_ascii_digit()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
+}
+
+fn lookup_env_value(
+    name: &[u8],
+    policy: Option<&[String]>,
+    mut read_value: impl FnMut(&str) -> Option<String>,
+) -> Result<Option<String>, u32> {
+    let Some(policy) = policy else {
+        return Err(ENV_ERROR_DENIED);
+    };
+    let Some(index) = policy
+        .iter()
+        .position(|candidate| candidate.as_bytes() == name)
+    else {
+        return Err(ENV_ERROR_DENIED);
+    };
+    let key = format!("{ENV_ACCESS_VALUE_ENV_PREFIX}{index}");
+    Ok(read_value(&key))
+}
+
+fn write_env_lookup_result(output: *mut u8, result: Result<Option<String>, u32>) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null environment result storage\n");
+    }
+    unsafe {
+        ptr::write_bytes(output, 0, ENV_RESULT_SIZE);
+        match result {
+            Ok(value) => {
+                ptr::write_unaligned(output.add(ENV_RESULT_TAG_OFFSET) as *mut u32, ENV_RESULT_OK);
+                match value {
+                    Some(value) => {
+                        let value = alloc_text(OBJECT_KIND_STRING, value.as_bytes());
+                        ptr::write_unaligned(
+                            output.add(ENV_OPTION_TAG_OFFSET) as *mut u32,
+                            ENV_OPTION_SOME,
+                        );
+                        ptr::write_unaligned(
+                            output.add(ENV_OPTION_PAYLOAD_OFFSET) as *mut usize,
+                            value,
+                        );
+                    }
+                    None => {
+                        ptr::write_unaligned(
+                            output.add(ENV_OPTION_TAG_OFFSET) as *mut u32,
+                            ENV_OPTION_NONE,
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                ptr::write_unaligned(
+                    output.add(ENV_RESULT_TAG_OFFSET) as *mut u32,
+                    ENV_RESULT_ERR,
+                );
+                ptr::write_unaligned(output.add(ENV_RESULT_PAYLOAD_OFFSET) as *mut u32, error);
+            }
+        }
+    }
 }
 
 /// Writes one decimal integer and a newline using the bootstrap runtime ABI.
@@ -2793,6 +2923,132 @@ mod tests {
         assert!(first >= 0);
         assert!(second >= first);
         assert!(scatto_rt_time_unix_ms() > 0);
+    }
+
+    #[test]
+    fn environment_policy_is_exact_bounded_and_fail_closed() {
+        let valid = std::collections::BTreeMap::from([
+            (ENV_ACCESS_COUNT_ENV, "2"),
+            ("SCATTO_ENV_ACCESS_NAME_0", "APP_MODE"),
+            ("SCATTO_ENV_ACCESS_NAME_1", "MISSING_VALUE"),
+        ]);
+        assert_eq!(
+            load_env_access_policy_from(|key| { valid.get(key).map(|value| (*value).to_owned()) }),
+            Some(vec!["APP_MODE".to_owned(), "MISSING_VALUE".to_owned()])
+        );
+
+        let invalid_name = std::collections::BTreeMap::from([
+            (ENV_ACCESS_COUNT_ENV, "1"),
+            ("SCATTO_ENV_ACCESS_NAME_0", "app_mode"),
+        ]);
+        assert_eq!(
+            load_env_access_policy_from(|key| {
+                invalid_name.get(key).map(|value| (*value).to_owned())
+            }),
+            None
+        );
+
+        let duplicate = std::collections::BTreeMap::from([
+            (ENV_ACCESS_COUNT_ENV, "2"),
+            ("SCATTO_ENV_ACCESS_NAME_0", "APP_MODE"),
+            ("SCATTO_ENV_ACCESS_NAME_1", "APP_MODE"),
+        ]);
+        assert_eq!(
+            load_env_access_policy_from(|key| {
+                duplicate.get(key).map(|value| (*value).to_owned())
+            }),
+            None
+        );
+
+        let oversized = std::collections::BTreeMap::from([(
+            ENV_ACCESS_COUNT_ENV,
+            (ENV_MAX_ACCESS_ENTRIES + 1).to_string(),
+        )]);
+        assert_eq!(
+            load_env_access_policy_from(|key| oversized.get(key).cloned()),
+            None
+        );
+    }
+
+    #[test]
+    fn environment_lookup_distinguishes_missing_empty_and_denied() {
+        let policy = vec!["APP_MODE".to_owned(), "MISSING_VALUE".to_owned()];
+        assert_eq!(
+            lookup_env_value(b"APP_MODE", Some(&policy), |key| {
+                (key == "SCATTO_ENV_ACCESS_VALUE_0").then(|| "production".to_owned())
+            }),
+            Ok(Some("production".to_owned()))
+        );
+        assert_eq!(
+            lookup_env_value(b"APP_MODE", Some(&policy), |key| {
+                (key == "SCATTO_ENV_ACCESS_VALUE_0").then(String::new)
+            }),
+            Ok(Some(String::new()))
+        );
+        assert_eq!(
+            lookup_env_value(b"MISSING_VALUE", Some(&policy), |_| None),
+            Ok(None)
+        );
+        assert_eq!(
+            lookup_env_value(b"SECRET", Some(&policy), |_| {
+                Some("must not be read".to_owned())
+            }),
+            Err(ENV_ERROR_DENIED)
+        );
+        assert_eq!(
+            lookup_env_value(b"APP_MODE", None, |_| Some("ignored".to_owned())),
+            Err(ENV_ERROR_DENIED)
+        );
+    }
+
+    #[test]
+    fn environment_result_layout_and_managed_string_survive_stress() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let mut missing = [0xff_u8; ENV_RESULT_SIZE];
+        write_env_lookup_result(missing.as_mut_ptr(), Ok(None));
+        assert_eq!(
+            u32::from_ne_bytes(missing[ENV_RESULT_TAG_OFFSET..][..4].try_into().unwrap()),
+            ENV_RESULT_OK
+        );
+        assert_eq!(
+            u32::from_ne_bytes(missing[ENV_OPTION_TAG_OFFSET..][..4].try_into().unwrap()),
+            ENV_OPTION_NONE
+        );
+
+        let mut denied = [0xff_u8; ENV_RESULT_SIZE];
+        write_env_lookup_result(denied.as_mut_ptr(), Err(ENV_ERROR_DENIED));
+        assert_eq!(
+            u32::from_ne_bytes(denied[ENV_RESULT_TAG_OFFSET..][..4].try_into().unwrap()),
+            ENV_RESULT_ERR
+        );
+        assert_eq!(
+            u32::from_ne_bytes(denied[ENV_RESULT_PAYLOAD_OFFSET..][..4].try_into().unwrap()),
+            ENV_ERROR_DENIED
+        );
+
+        scatto_rt_gc_stress(1);
+        scatto_rt_gc_collect();
+        let mut present = [0xff_u8; ENV_RESULT_SIZE];
+        write_env_lookup_result(present.as_mut_ptr(), Ok(Some("héllo".to_owned())));
+        let text = unsafe {
+            ptr::read_unaligned(
+                present
+                    .as_ptr()
+                    .add(ENV_OPTION_PAYLOAD_OFFSET)
+                    .cast::<usize>(),
+            )
+        };
+        let mut root = text;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        scatto_rt_gc_collect();
+        assert_eq!(unsafe { scatto_rt_text_char_count(text as *const u8) }, 5);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
     }
 
     #[test]

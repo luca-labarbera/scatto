@@ -61,8 +61,12 @@ applicable root with `FsError.Denied`; missing children inside a permitted
 directory remain `NotFound`. Atomic write uses a same-directory temporary file
 and rename and preserves the existing file's permission bits. Residual
 check/open and check/rename TOCTOU windows remain, so this is still not an OS
-sandbox. Network endpoints, process allowlists and environment-value policy
-remain future work.
+sandbox. ADR 0024 adds exact-name `std.env.get` policy: only manifest-requested
+and operator-granted names are copied through indexed internal channels, values
+must be UTF-8, and direct execution denies lookup. `std.env.args` remains
+blocked by G020 because the manifest cannot authorize arguments without also
+exposing an unrelated variable. Network endpoints and process allowlists remain
+future work.
 
 `Clock` is a closed effect but has no manifest capability. `std.time` exposes
 only opaque process-local monotonic milliseconds and signed Unix milliseconds;

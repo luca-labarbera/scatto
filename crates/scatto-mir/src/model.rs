@@ -284,6 +284,10 @@ pub enum Inst {
         path: ValueId,
         data: ValueId,
     },
+    EnvGet {
+        result: ValueId,
+        name: ValueId,
+    },
     TimeMonotonicMs {
         result: ValueId,
     },

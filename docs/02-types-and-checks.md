@@ -19,6 +19,11 @@ observed reachable union produces a non-blocking `E3001` warning.
 Effect checks are not permission checks. Manifest requests, operator grants and
 restricted-execution preflight are defined in `05` and `06`.
 
+M3.5 uses the fixed prelude type `EnvError` for `std.env.get`. It has the sole
+variant `Denied`. The successful type is
+`Result<Option<String>, EnvError>`; an absent authorized variable is
+`Ok(None)`, not an error.
+
 ## Affine resources (M3.4)
 
 M3.4 implements a deliberately bounded affine subset under ADR 0019. The only

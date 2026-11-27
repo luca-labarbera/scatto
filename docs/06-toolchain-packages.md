@@ -112,7 +112,12 @@ directory roots with fail-closed behavior. These variables are not a public
 language or environment API. `filesystem_write` uses a separate indexed
 channel and accepts canonical directories only; the runtime requires the
 destination parent below one of those roots and rejects a final symlink.
-Network endpoints and process allowlists remain adapter policy work.
+For `env`, `scatto run` validates the requested names and copies only the
+corresponding present values into the `SCATTO_ENV_ACCESS_*` internal channel
+after the operator grant. `std.env.get` performs exact matching against that
+channel; missing and denied remain distinct. Network endpoints and process
+allowlists remain adapter policy work. `std.env.args` is blocked by G020 until
+the manifest has a documented arguments-only authorization form.
 
 No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
 
