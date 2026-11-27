@@ -4,6 +4,12 @@
 
 M1 scalar-only codegen uses native stack locals, checked arithmetic helpers and print helper; M2/3 extend aggregate types and GC. `scatto-runtime` Rust staticlib linked into programs, small `extern "C"` entry points called by generated code. No Rust `String`, `Vec`, `Result`, trait object, panics or unstable Rust ABI across boundary. FFI boundary must catch internal panic or abort; never unwind into generated code. Internal ABI version increments on incompatible layout changes; compiler, std and runtime must match exactly. Public stable third-party binary ABI deferred. No GC finalizers, weak refs, raw pointer syntax or unmanaged heap API in user language initially.
 
+The M0.2 bootstrap concretization is ADR 0002. Its only runtime symbol is
+`scatto_rt_console_print_i64(i64) -> void`; generated `main` returns `i32`.
+Symbols and ABI version are owned by `scatto-abi`. This proves the native
+boundary without defining aggregate layout, GC or general Scatto entry-point
+semantics.
+
 ## Representation
 
 Target initially 64-bit little endian. Unit no payload (FFI represented void), Bool 8-bit storage normalized 0/1, integers/floats fixed width natural alignment. Tuples/struct fields declaration order with ABI alignment/padding; zero padding before exposing bytes to trusted adapters; do not serialize native memory as wire format. Enum layout = u32 tag (declaration-order numbering) plus aligned largest payload; validate tags at boundary. Option and Result use same tagged representation initially, no niche optimization. Distinct/refined layout identical to base but type identity kept in metadata. Strings/Bytes/Array/Map hold managed reference; object header contains kind/layout descriptor ID, size, mark bit; payload includes length, immutable content/element storage. Strings valid UTF-8 checked at creation, not NUL terminated by contract. No stable identity for value types. GC pointer = opaque managed address on nonmoving heap, only runtime/compiler manipulate it. A descriptor contains size, alignment, pointer field map or typed scanning routine for variable-sized arrays, enum tag-dependent scan; generated descriptors deterministic and validated. Aggregate return via hidden result pointer for non-scalar values initially, generated caller supplies rooted storage; scalars by platform ABI. Use one internal calling convention documented in `scatto-abi`, C bridge wrappers for native; never infer layout from Rust repr defaults.

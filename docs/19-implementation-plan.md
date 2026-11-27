@@ -46,7 +46,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G002 | `AGENTS.md` requires `cargo test -p scatto-conformance`, but the roadmap only says "test harness" for M0.1 and does not define that crate's boundary. | M0.1 | Provisional conformance/test boundary in ADR 0001. |
 | G003 | M1 enables only `Int`, `Bool`, `Unit` and `Console`, while the grammar also parses staged declarations and expressions. The exact parse-versus-E0003 boundary is not tabulated. | M1.1 | Add a feature-gate matrix before parser implementation. |
 | G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Add an ABI/runtime ADR before scalar lowering. |
-| G005 | Internal runtime helper names, entry-point convention and object symbol policy are not yet concrete. | M0.2 | Add a narrowly scoped internal ABI spike decision before linking. |
+| G005 | Internal runtime helper names, entry-point convention and object symbol policy are not yet concrete. | M0.2 | Resolved provisionally by ADR 0002; remains open until owner review. |
 | G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Add a project-template ADR after the M1 language subset is fixed. |
 | G007 | Canonical formatter layout rules are incomplete. | M1.6 | Add a formatter style ADR and golden fixtures before claiming `scatto fmt`. |
 | G008 | The meaning of the `std` version in M0.1 is ambiguous while no std library exists. | M0.1 | ADR 0001 records it as a contract identifier, not an availability claim. |

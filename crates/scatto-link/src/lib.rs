@@ -1,0 +1,266 @@
+use std::error::Error;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+
+const MAX_DIAGNOSTIC_CHARS: usize = 8_192;
+
+#[derive(Debug, Clone, Copy)]
+pub enum LinkInputKind {
+    Object,
+    RuntimeArchive,
+}
+
+impl fmt::Display for LinkInputKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Object => formatter.write_str("object"),
+            Self::RuntimeArchive => formatter.write_str("runtime archive"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum LinkError {
+    MissingInput {
+        kind: LinkInputKind,
+        path: PathBuf,
+    },
+    InvalidOutput(PathBuf),
+    CannotStart {
+        linker: PathBuf,
+        source: io::Error,
+    },
+    Failed {
+        linker: PathBuf,
+        status: ExitStatus,
+        stderr: String,
+    },
+    Io {
+        operation: &'static str,
+        path: PathBuf,
+        source: io::Error,
+    },
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingInput { kind, path } => {
+                write!(formatter, "missing {kind} input: {}", path.display())
+            }
+            Self::InvalidOutput(path) => write!(
+                formatter,
+                "link output must name a file inside an existing directory: {}",
+                path.display()
+            ),
+            Self::CannotStart { linker, source } => write!(
+                formatter,
+                "cannot start linker {}: {source}; install Xcode Command Line Tools or configure a linker",
+                linker.display()
+            ),
+            Self::Failed {
+                linker,
+                status,
+                stderr,
+            } => write!(
+                formatter,
+                "linker {} failed with {status}:\n{stderr}",
+                linker.display()
+            ),
+            Self::Io {
+                operation,
+                path,
+                source,
+            } => write!(formatter, "cannot {operation} {}: {source}", path.display()),
+        }
+    }
+}
+
+impl Error for LinkError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::CannotStart { source, .. } | Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SystemLinker {
+    executable: PathBuf,
+}
+
+impl SystemLinker {
+    pub fn new(executable: impl Into<PathBuf>) -> Self {
+        Self {
+            executable: executable.into(),
+        }
+    }
+
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    /// Links an object and runtime archive, replacing the output only on success.
+    pub fn link(
+        &self,
+        object: &Path,
+        runtime_archive: &Path,
+        output: &Path,
+    ) -> Result<(), LinkError> {
+        require_file(LinkInputKind::Object, object)?;
+        require_file(LinkInputKind::RuntimeArchive, runtime_archive)?;
+
+        let parent = output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !parent.is_dir() {
+            return Err(LinkError::InvalidOutput(output.to_path_buf()));
+        }
+        let file_name = output
+            .file_name()
+            .ok_or_else(|| LinkError::InvalidOutput(output.to_path_buf()))?;
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(file_name);
+        temporary_name.push(format!(".{}.tmp", std::process::id()));
+        let temporary_output = parent.join(temporary_name);
+
+        let _ = fs::remove_file(&temporary_output);
+        let result = Command::new(&self.executable)
+            .arg("-Wl,-dead_strip")
+            .arg("-o")
+            .arg(&temporary_output)
+            .arg(object)
+            .arg(runtime_archive)
+            .output()
+            .map_err(|source| LinkError::CannotStart {
+                linker: self.executable.clone(),
+                source,
+            })?;
+
+        if !result.status.success() {
+            let _ = fs::remove_file(&temporary_output);
+            return Err(LinkError::Failed {
+                linker: self.executable.clone(),
+                status: result.status,
+                stderr: bounded_diagnostic(&result.stderr),
+            });
+        }
+
+        fs::rename(&temporary_output, output).map_err(|source| {
+            let _ = fs::remove_file(&temporary_output);
+            LinkError::Io {
+                operation: "replace link output",
+                path: output.to_path_buf(),
+                source,
+            }
+        })
+    }
+}
+
+fn require_file(kind: LinkInputKind, path: &Path) -> Result<(), LinkError> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(LinkError::MissingInput {
+            kind,
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+fn bounded_diagnostic(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let mut chars: Vec<char> = text.chars().collect();
+    if chars.len() <= MAX_DIAGNOSTIC_CHARS {
+        return text.into_owned();
+    }
+
+    let suffix: String = chars
+        .split_off(chars.len() - MAX_DIAGNOSTIC_CHARS)
+        .into_iter()
+        .collect();
+    format!("[linker output truncated]\n{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("{name}-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn missing_linker_has_actionable_error_and_preserves_output() {
+        let directory = test_dir("missing-linker");
+        let object = directory.join("main.o");
+        let archive = directory.join("libscatto_runtime.a");
+        let output = directory.join("program");
+        fs::write(&object, b"object").unwrap();
+        fs::write(&archive, b"archive").unwrap();
+        fs::write(&output, b"old-output").unwrap();
+
+        let missing = directory.join("linker-does-not-exist");
+        let error = SystemLinker::new(&missing)
+            .link(&object, &archive, &output)
+            .unwrap_err();
+        let message = error.to_string();
+
+        assert!(message.contains("cannot start linker"));
+        assert!(message.contains("Xcode Command Line Tools"));
+        assert_eq!(fs::read(&output).unwrap(), b"old-output");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_link_preserves_existing_output() {
+        let directory = test_dir("failed-link");
+        let object = directory.join("main.o");
+        let archive = directory.join("libscatto_runtime.a");
+        let output = directory.join("program");
+        fs::write(&object, b"not an object").unwrap();
+        fs::write(&archive, b"not an archive").unwrap();
+        fs::write(&output, b"old-output").unwrap();
+
+        let error = SystemLinker::new("cc")
+            .link(&object, &archive, &output)
+            .unwrap_err();
+
+        assert!(matches!(error, LinkError::Failed { .. }));
+        assert_eq!(fs::read(&output).unwrap(), b"old-output");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn linker_diagnostic_is_bounded() {
+        let input = "x".repeat(MAX_DIAGNOSTIC_CHARS + 20);
+        let bounded = bounded_diagnostic(input.as_bytes());
+
+        assert!(bounded.starts_with("[linker output truncated]\n"));
+        assert_eq!(
+            bounded
+                .trim_start_matches("[linker output truncated]\n")
+                .chars()
+                .count(),
+            MAX_DIAGNOSTIC_CHARS
+        );
+    }
+}

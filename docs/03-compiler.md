@@ -53,3 +53,7 @@ Persistent cache separate from Salsa: normalized typed-interface serialization w
 ## Backend acceptance spike
 
 M0 emits and links a native function `main -> 42` via Cranelift on arm64 macOS and demonstrates external runtime call, symbol resolution, deterministic output flags and meaningful missing-linker error. Then test scalar i64 overflow, calling conventions, aggregate representation and stack alignment. Validate object with platform tooling, execute subprocess and assert exit/output. Use target-specific tests, not byte-for-byte comparison across OS. Measure compiler executable size, memory, process startup, cold/warm check/codegen/link separately. Cranelift stack map support exists but does not automatically track language roots; use explicit shadow roots first. Document any target restriction in STATUS.
+
+Concrete M0.2 bootstrap decisions are recorded in ADR 0002: aarch64 macOS
+only, Mach-O PIC with GOT-based runtime imports, the `main` C entry contract,
+the `scatto_rt_console_print_i64` helper and atomic system-linker output.
