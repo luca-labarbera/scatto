@@ -1,8 +1,18 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+    <img src="brand/logo-light.svg" alt="Scatto" width="280">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>Strict code. Instant feedback.</strong><br>
+  A native programming language for humans and AI agents.
+</p>
+
 # Scatto.
 
-**Strict code. Instant feedback.**
-
-A native programming language for humans and AI agents.
+> Native language design and implementation workspace.
 
 This repository seed is a **design specification, not an implemented compiler**. Version: design 0.1.0, 2026-11-27. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
 
