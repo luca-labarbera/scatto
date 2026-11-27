@@ -1,0 +1,10 @@
+[package]
+name = "scatto-syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rowan.workspace = true
+scatto-diagnostics.workspace = true

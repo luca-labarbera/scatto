@@ -39,6 +39,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D033 | OPEN | Exact bootstrap `--version --json` contract and M0.1 conformance-package boundary; ADR 0001 is provisional until owner review |
 | D034 | OPEN | Exact bootstrap C ABI symbol names and linker invocation; ADR 0002 is provisional until owner review |
 | D035 | OPEN | Exact VFS path/symlink policy, source limits and diagnostic span coordinates; ADR 0003 is provisional until owner review |
+| D036 | OPEN | Rowan CST foundation and the exact M1 parse-versus-E0003 matrix; ADR 0004 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

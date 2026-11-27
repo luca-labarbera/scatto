@@ -30,13 +30,21 @@ if_stmt     = "if", cond_expr, block, ["else", (if_stmt | block)] ;
 while_stmt  = "while", cond_expr, block ;
 using       = "using", ident, "=", expr ;
 expr        = pratt_expression ;
-primary     = literal | ident | "(", [expr, {",", expr}], ")" | match | record | hole ;
+primary     = literal | path_expr | "(", [expr, {",", expr}], ")" | match | record | hole ;
+path_expr   = path, {call} ;
+call        = "(", [expr, {",", expr}], ")" ;
 record      = path, "{", [ident, ":", expr, {",", ident, ":", expr}, [","]], "}" ;
 match       = "match", cond_expr, "{", arm, {",", arm}, [","], "}" ;
 arm         = pattern, "=>", expr ;
 pattern     = "_" | literal | ident | path, ["(", pattern, {",", pattern}, ")"] | "(", pattern, ",", pattern, {",", pattern}, ")" ;
 hole        = "??", ident ;
 ```
+
+`call` attaches initially to a path only; a call chain on its result is staged
+and emits E0003 in M1. Call arguments do not permit a trailing comma in M1.
+`a.b` is parsed as `path_expr`; M1.2 resolves whether it names an imported
+module member or a field, because M1.1 has no symbol information. A field
+access after a call is unambiguously staged.
 
 The EBNF describes staged constructs including effects, generics, using and holes; frontend must issue E0003 when stage unavailable. Module-level const/type aliases require SEP unless EOF; block-ending declarations may be adjacent with SEP preferred. `cond_expr` disables unparenthesized record literals in the top-level condition/scrutinee to disambiguate `{`; parenthesize a record if required. Tuple with one element not supported; `()` Unit; parentheses otherwise grouping. Plain capitalized variant path resolved by checker; lowercase unqualified identifier is binding, capitalized identifier is constructor (prelude variants), qualified path is constructor. Negative integer patterns permitted as a single signed literal syntactic form. Generic call `<...>` recognized by bounded speculative parse immediately after identifier/qualified reference when complete type list is followed immediately by `(`; otherwise `<` comparison. Ambiguous source like `a < b > (c)` must parenthesize comparison; chained comparisons rejected. No expression statement assignment nested. No array literal in M1; use array API M3. No array indexing or arbitrary record update in grammar. `fn` types and lambdas deferred; when introduced via ADR, update EBNF before implementing.
 

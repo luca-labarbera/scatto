@@ -44,6 +44,8 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/16-grammar.md` | Core EBNF and parsing decisions |
 | `docs/17-library-api.md` | Initial official package API contracts |
 | `docs/18-rewrite-recipes.md` | Mapping rules, behavior traps, golden migration fixtures |
+| `docs/19-implementation-plan.md` | Milestone execution plan, readiness gaps and verification gates |
+| `docs/20-m1-feature-gates.md` | Provisional parse/E0003 matrix for the M1 frontend |
 | `brand/` | Lightning, outlined logos, identity rules and typography |
 | `schemas/` | Draft versioned diagnostic and migration JSON Schemas |
 | `examples/` | Illustrative source fixtures, not yet executable |

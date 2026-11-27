@@ -1,0 +1,3 @@
+fn main() -> Unit effects [Network] {
+    let value = "not in M1"
+}

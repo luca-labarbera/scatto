@@ -1,0 +1,51 @@
+SOURCE_FILE
+  IMPORT_DECL
+    IMPORT "import"
+    PATH
+      IDENT "std"
+      DOT "."
+      IDENT "io"
+    ALIAS
+      AS "as"
+      NAME
+        IDENT "io"
+  FUNCTION_DECL
+    PUB "pub"
+    FN "fn"
+    NAME
+      IDENT "add"
+    PARAM_LIST
+      L_PAREN "("
+      PARAM
+        NAME
+          IDENT "a"
+        COLON ":"
+        TYPE_REF
+          PATH
+            IDENT "Int"
+      COMMA ","
+      PARAM
+        NAME
+          IDENT "b"
+        COLON ":"
+        TYPE_REF
+          PATH
+            IDENT "Int"
+      R_PAREN ")"
+    ARROW "->"
+    TYPE_REF
+      PATH
+        IDENT "Int"
+    BLOCK
+      L_BRACE "{"
+      RETURN_STMT
+        RETURN "return"
+        BINARY_EXPR
+          PATH_EXPR
+            PATH
+              IDENT "a"
+          PLUS "+"
+          PATH_EXPR
+            PATH
+              IDENT "b"
+      R_BRACE "}"

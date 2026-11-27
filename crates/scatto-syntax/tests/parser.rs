@@ -1,0 +1,507 @@
+use scatto_diagnostics::DiagnosticCode;
+use scatto_syntax::{
+    ByteRange, Parse, SyntaxKind, SyntaxLimits, SyntaxNode, parse, parse_with_limits,
+};
+
+fn range_of(source: &str, needle: &str) -> ByteRange {
+    let start = source
+        .find(needle)
+        .expect("fixture contains the expected text");
+    ByteRange::new(start, start + needle.len()).expect("fixture range is ordered")
+}
+
+fn first_descendant(parse: &Parse, kind: SyntaxKind) -> SyntaxNode {
+    parse
+        .syntax
+        .descendants()
+        .find(|node| node.kind() == kind)
+        .unwrap_or_else(|| panic!("missing {kind:?} in {}", parse.syntax.text()))
+}
+
+fn direct_operator(node: &SyntaxNode) -> Option<SyntaxKind> {
+    node.children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .map(|token| token.kind())
+        .find(|kind| {
+            matches!(
+                kind,
+                SyntaxKind::PLUS
+                    | SyntaxKind::MINUS
+                    | SyntaxKind::STAR
+                    | SyntaxKind::SLASH
+                    | SyntaxKind::PERCENT
+                    | SyntaxKind::LT
+                    | SyntaxKind::LT_EQ
+                    | SyntaxKind::GT
+                    | SyntaxKind::GT_EQ
+                    | SyntaxKind::EQ_EQ
+                    | SyntaxKind::BANG_EQ
+                    | SyntaxKind::AMP_AMP
+                    | SyntaxKind::PIPE_PIPE
+            )
+        })
+}
+
+fn return_expression(parse: &Parse) -> SyntaxNode {
+    let return_stmt = first_descendant(parse, SyntaxKind::RETURN_STMT);
+    return_stmt
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BINARY_EXPR)
+        .expect("return statement contains a binary expression")
+}
+
+#[test]
+fn parse_preserves_every_source_character_and_builds_a_function_tree() {
+    let source = "// lead\nimport std.io as io\n\npub fn add(a: Int, b: Int) -> Int {\n    return a + b\n}\n";
+    let parsed = parse(source);
+
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    assert_eq!(parsed.syntax.kind(), SyntaxKind::SOURCE_FILE);
+    assert_eq!(
+        parsed
+            .syntax
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::IMPORT_DECL)
+            .count(),
+        1
+    );
+    assert_eq!(
+        parsed
+            .syntax
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::FUNCTION_DECL)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn pratt_parser_applies_documented_precedence_and_associativity() {
+    let parsed = parse("fn main() -> Bool {\n    return 1 + 2 * 3 == 7 && !false\n}\n");
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+
+    let root = return_expression(&parsed);
+    assert_eq!(direct_operator(&root), Some(SyntaxKind::AMP_AMP));
+
+    let equality = root
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BINARY_EXPR)
+        .expect("left operand of && is equality");
+    assert_eq!(direct_operator(&equality), Some(SyntaxKind::EQ_EQ));
+
+    let addition = equality
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BINARY_EXPR)
+        .expect("left operand of == is addition");
+    assert_eq!(direct_operator(&addition), Some(SyntaxKind::PLUS));
+
+    let multiplication = addition
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BINARY_EXPR)
+        .expect("right operand of + is multiplication");
+    assert_eq!(direct_operator(&multiplication), Some(SyntaxKind::STAR));
+}
+
+#[test]
+fn m1_statements_imports_and_calls_parse_without_errors() {
+    let source = "\
+import std.io
+
+fn main() -> Unit effects [Console] {
+    let mut total: Int = 1
+    total = total + 2
+    if total < 10 {
+        total = total * 2
+    } else {
+        total = 10
+    }
+    while total > 0 {
+        if total == 5 {
+            break
+        }
+        total = total - 1
+        continue
+    }
+    io.print_int(total)
+}
+";
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(parsed.syntax.text().to_string(), source);
+}
+
+#[test]
+fn newline_after_operator_continues_but_newline_before_operator_ends_expression() {
+    let continued = parse("fn main() -> Int {\n    return 1 +\n        2\n}\n");
+    assert!(
+        continued.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        continued.diagnostics
+    );
+
+    let terminated = parse("fn main() -> Int {\n    return 1\n        + 2\n}\n");
+    assert!(
+        terminated
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0002),
+        "expected E0002, got {:?}",
+        terminated.diagnostics
+    );
+}
+
+#[test]
+fn recognized_staged_features_emit_e0003_at_the_feature_span() {
+    let cases = [
+        (
+            "fn main() -> Unit { let x = \"text\" }",
+            "\"text\"",
+            "string",
+        ),
+        ("fn main() -> Unit { let x = 1.5 }", "1.5", "float"),
+        ("struct S { x: Int }", "struct", "struct declaration"),
+        ("enum E { A }", "enum", "enum declaration"),
+        ("type T = Int", "type", "type declaration"),
+        ("const C: Int = 1", "const", "const declaration"),
+        (
+            "fn main() -> Int { match value { _ => 1 } }",
+            "match value { _ => 1 }",
+            "match expression",
+        ),
+        (
+            "fn main() -> Unit { let x = (1, 2) }",
+            "(1, 2)",
+            "tuple expression",
+        ),
+        (
+            "fn main() -> Unit { let x = f()?.value }",
+            ".value",
+            "field access after call",
+        ),
+        (
+            "fn main() -> Unit { let x = ??calculate }",
+            "??calculate",
+            "typed hole",
+        ),
+        (
+            "fn main() -> Unit { using file = open() }",
+            "using file = open()",
+            "using statement",
+        ),
+        ("async fn main() -> Unit {}", "async", "async function"),
+        (
+            "fn main() -> Unit { let x = await load() }",
+            "await",
+            "await expression",
+        ),
+        (
+            "fn main() -> Unit { for item in items {} }",
+            "for item in items {}",
+            "for statement",
+        ),
+        (
+            "fn identity<T>(value: T) -> T { return value }",
+            "<T>",
+            "generic function declaration",
+        ),
+        (
+            "fn main() -> Unit { let x = identity<Int>(1) }",
+            "<Int>",
+            "generic call",
+        ),
+        ("fn main(value: String) -> Unit {}", "String", "staged type"),
+        (
+            "fn main() -> Unit effects [Network] {}",
+            "Network",
+            "staged effect",
+        ),
+        (
+            "fn main() -> Unit { let x = Point { x: 1 } }",
+            "Point { x: 1 }",
+            "record expression",
+        ),
+    ];
+
+    for (source, feature, label) in cases {
+        let parsed = parse(source);
+        let expected = range_of(source, feature);
+        assert!(
+            parsed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == DiagnosticCode::E0003 && diagnostic.range == expected
+            }),
+            "{label}: expected E0003 at {expected:?}, got {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
+fn malformed_input_recovers_without_losing_source_or_panicking() {
+    let source = "fn main( -> Unit {\n    let value = ;\n    return 1\n";
+    let parsed = parse(source);
+
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0002)
+    );
+}
+
+#[test]
+fn parser_depth_and_diagnostic_counts_are_bounded() {
+    let limits = SyntaxLimits {
+        max_parser_depth: 4,
+        max_diagnostics: 3,
+        ..SyntaxLimits::default()
+    };
+    let source = "fn main() -> Unit { let x = (((((1))))) }";
+    let parsed = parse_with_limits(source, limits);
+
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    assert!(parsed.diagnostics.len() <= limits.max_diagnostics);
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0004)
+    );
+}
+
+#[test]
+fn deterministic_ascii_parser_smoke_never_panics_or_drops_source() {
+    let mut state = 0x5eed_cafeu32;
+    for _ in 0..256 {
+        let mut source = String::new();
+        for _ in 0..96 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            source.push((32 + (state % 95) as u8) as char);
+        }
+        let parsed = parse(&source);
+        assert_eq!(parsed.syntax.text().to_string(), source);
+    }
+}
+
+#[test]
+fn chained_nonassociative_comparisons_are_rejected_explicitly() {
+    let source = "fn main() -> Bool { return 1 < 2 < 3 }";
+    let parsed = parse(source);
+    let second_operator = range_of(source, "<").start();
+    let second_operator = source[second_operator + 1..]
+        .find('<')
+        .map(|offset| second_operator + 1 + offset)
+        .expect("fixture contains two comparison operators");
+    let expected = ByteRange::new(second_operator, second_operator + 1).unwrap();
+
+    assert!(
+        parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E0003 && diagnostic.range == expected
+        }),
+        "expected chained-comparison E0003 at {expected:?}, got {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn condition_brace_is_a_block_not_a_record_literal() {
+    let source = "fn main() -> Unit { if true { return } else { return } }";
+    let parsed = parse(source);
+
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    let if_statement = first_descendant(&parsed, SyntaxKind::IF_STMT);
+    assert_eq!(
+        if_statement
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::BLOCK)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn semicolons_separate_same_line_statements_and_missing_separators_are_diagnosed() {
+    let separated = parse("fn main() -> Unit { let x = 1; return }");
+    assert!(
+        separated.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        separated.diagnostics
+    );
+
+    let missing = parse("fn main() -> Unit { let x = 1 return }");
+    assert!(
+        missing
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0002),
+        "expected E0002, got {:?}",
+        missing.diagnostics
+    );
+}
+
+#[test]
+fn parameter_trailing_comma_and_multiline_calls_are_accepted() {
+    let source = "\
+fn add(
+    a: Int,
+    b: Int,
+) -> Int {
+    return a + b
+}
+
+fn main() -> Int {
+    return add(
+        20,
+        22
+    )
+}
+";
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(
+        parsed
+            .syntax
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::CALL_EXPR)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
+    let unknown = parse("fn main(value: LocalType) -> Unit { return }");
+    assert!(
+        unknown
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != DiagnosticCode::E0003),
+        "unknown names must not become E0003: {:?}",
+        unknown.diagnostics
+    );
+
+    let staged = parse("fn main(value: I32) -> Unit { return }");
+    assert!(
+        staged
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
+        "expected staged-type E0003, got {:?}",
+        staged.diagnostics
+    );
+}
+
+#[test]
+fn effect_sets_accept_console_and_empty_but_reject_other_names() {
+    for source in [
+        "fn main() -> Unit effects [] {}",
+        "fn main() -> Unit effects [Console] {}",
+    ] {
+        let parsed = parse(source);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+    }
+
+    let unsupported = parse("fn main() -> Unit effects [FileRead] {}");
+    assert!(
+        unsupported
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+    );
+}
+
+#[test]
+fn path_and_field_syntax_remain_syntactically_distinguishable_only_after_calls() {
+    let path = parse("fn main() -> Unit { std.io.print_int(1) }");
+    assert!(
+        path.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        path.diagnostics
+    );
+    assert!(
+        path.syntax
+            .descendants()
+            .any(|node| node.kind() == SyntaxKind::PATH_EXPR && node.text() == "std.io.print_int")
+    );
+
+    let field = parse("fn main() -> Unit { get_user().name }");
+    assert!(
+        field
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
+        "field access after a call must be gated: {:?}",
+        field.diagnostics
+    );
+}
+
+#[test]
+fn first_class_function_calls_are_not_silently_accepted_in_m1() {
+    let parsed = parse("fn main() -> Unit { factory()(1) }");
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
+        "expected E0003, got {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn reserved_top_level_declarations_are_rejected_as_staged_syntax() {
+    for source in [
+        "trait Printable {}",
+        "impl Printable {}",
+        "class User {}",
+        "macro make() {}",
+        "pub trait Public {}",
+    ] {
+        let parsed = parse(source);
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
+fn left_associative_arithmetic_groups_from_the_left() {
+    let parsed = parse("fn main() -> Int { return 10 - 3 - 2 }");
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    let root = return_expression(&parsed);
+    assert_eq!(direct_operator(&root), Some(SyntaxKind::MINUS));
+    let left = root
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BINARY_EXPR)
+        .expect("left operand is subtraction");
+    assert_eq!(direct_operator(&left), Some(SyntaxKind::MINUS));
+}

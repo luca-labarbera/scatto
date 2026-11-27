@@ -8,6 +8,7 @@ members = [
     "crates/scatto-link",
     "crates/scatto-runtime",
     "crates/scatto-source",
+    "crates/scatto-syntax",
 ]
 resolver = "3"
 
@@ -25,12 +26,14 @@ cranelift-module = { version = "=0.138.0", default-features = false, features = 
 cranelift-native = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-object = { version = "=0.138.0", default-features = false }
 libc = "=0.2.191"
+rowan = "=0.16.1"
 scatto-abi = { path = "crates/scatto-abi" }
 scatto-cli = { path = "crates/scatto-cli" }
 scatto-cranelift = { path = "crates/scatto-cranelift" }
 scatto-diagnostics = { path = "crates/scatto-diagnostics" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-source = { path = "crates/scatto-source" }
+scatto-syntax = { path = "crates/scatto-syntax" }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "=1.0.154"
 
