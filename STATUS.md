@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M0.1 verified. M0.2 is the next dependency.
+Current phase: M0.2 verified. M0.3 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -57,19 +57,73 @@ exit 2
 The 2.43 s value is build evidence, not a performance claim: it includes a
 clean local target and an already populated SSD-local registry cache.
 
+## M0.2 Native backend spike
+
+Status: verified for the supported `aarch64-apple-darwin` host.
+
+- Implementation commit: `2904cb1` (`feat: prove native Cranelift runtime spike`).
+- Backend: Cranelift 0.138.0.
+- Linker: Apple clang 21.0.0 through system `cc`.
+- Runtime: Rust 1.97.1 staticlib with the C ABI symbol
+  `scatto_rt_console_print_i64`.
+- All Cranelift crates are pinned at `0.138.0`; the lockfile is checked in.
+- Dependency license metadata is present for every package. Cranelift is
+  Apache-2.0 WITH LLVM-exception; the remaining dependencies use declared
+  permissive licenses.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Real deterministic object | 440-byte Mach-O, identical bytes across two emissions | pass |
+| Runtime call | Generated `main` calls the Rust staticlib helper with `i64` `42` | pass |
+| Real executable | Native executable exits 42 and writes exactly `42\n` | pass |
+| Dead-code reduction | Linked executable is 409,104 bytes | pass |
+| Missing linker | Actionable error names the path and Command Line Tools | pass |
+| Failed link safety | Existing output remains unchanged | pass |
+| Native library export | `nm` finds `_scatto_rt_console_print_i64` in the archive | pass |
+| Workspace checks | fmt and Clippy with `-D warnings` pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+16 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+4 passed, 0 failed
+
+./scripts/cargo build --release --workspace --locked
+exit 0; cold local build: 49.45 s (not a benchmark)
+```
+
+Ten sequential spike samples are recorded in
+`benches/raw/m0.2-native-spike.csv`. Medians were 0.758 ms for object
+generation, 35.718 ms for link and 163.507 ms for process execution. These are
+test-harness measurements, not release compiler claims. The methodology,
+hardware, flags and cold/warm CLI startup samples are in `benches/README.md`.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
+- ADR 0002 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
 - The conformance crate currently provides CLI contract tests. It becomes the
   fixture runner in M0.3.
 - No source file is parsed, checked, compiled or executed.
-- M0.2 needs the internal entry-point/runtime-helper ABI decision (G005) before
-  implementation can claim a native call boundary.
+- The native backend spike is not connected to the public CLI; M1.4 owns MIR
+  and general scalar lowering.
+- M0.2 timings use an unoptimized test harness and do not measure a release
+  compiler.
 
 ## Next ticket
 
-M0.2: Cranelift native/link spike on macOS arm64, including a real executable,
-a runtime call, deterministic symbols, missing-linker behavior and measured
-raw timings.
+M0.3: bounded VFS, byte spans, CRLF/UTF-8 mapping, deterministic diagnostics,
+JSON schema rendering and the fixture runner.

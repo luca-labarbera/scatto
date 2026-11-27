@@ -50,8 +50,9 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | Ticket | Status | Evidence |
 |---|---|---|
 | M0.1 | VERIFIED | Commit `089b2e6`; commands and outcomes in `STATUS.md`. |
-| M0.2 | NEXT | Internal ABI clarification required before implementation. |
-| M0.3-M7.4 | PLANNED | Not started. |
+| M0.2 | VERIFIED | Commit `2904cb1`; native proof, raw timings and sizes in `STATUS.md` and `benches/`. |
+| M0.3 | NEXT | Source and diagnostic contracts. |
+| M0.4-M7.4 | PLANNED | Not started. |
 
 ## First coding sprint (agent checklist)
 
