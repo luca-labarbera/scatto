@@ -89,10 +89,47 @@ pub enum Constructor {
         declaration: NominalTypeId,
         variant: u32,
     },
+    NumericError(NumericErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
     ResultErr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NumericErrorVariant {
+    Overflow,
+    DivisionByZero,
+    OutOfRange,
+    NotIntegral,
+}
+
+impl NumericErrorVariant {
+    pub const ALL: [Self; 4] = [
+        Self::Overflow,
+        Self::DivisionByZero,
+        Self::OutOfRange,
+        Self::NotIntegral,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Overflow => 0,
+            Self::DivisionByZero => 1,
+            Self::OutOfRange => 2,
+            Self::NotIntegral => 3,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Overflow" => Some(Self::Overflow),
+            "DivisionByZero" => Some(Self::DivisionByZero),
+            "OutOfRange" => Some(Self::OutOfRange),
+            "NotIntegral" => Some(Self::NotIntegral),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -103,6 +140,7 @@ pub enum Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinModule {
     StdIo,
+    StdNum,
     StdTest,
 }
 
@@ -110,6 +148,7 @@ impl BuiltinModule {
     pub const fn name(self) -> &'static str {
         match self {
             Self::StdIo => "std.io",
+            Self::StdNum => "std.num",
             Self::StdTest => "std.test",
         }
     }
@@ -117,6 +156,7 @@ impl BuiltinModule {
     pub fn from_import_path(path: &ModulePath) -> Option<Self> {
         match path.to_string().as_str() {
             "std.io" => Some(Self::StdIo),
+            "std.num" => Some(Self::StdNum),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -132,6 +172,11 @@ pub enum ModuleTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinFunction {
     ConsolePrintInt,
+    NumericCheckedAdd,
+    NumericCheckedSub,
+    NumericCheckedMul,
+    NumericCheckedDiv,
+    NumericToI32,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -140,6 +185,11 @@ impl BuiltinFunction {
     pub const fn name(self) -> &'static str {
         match self {
             Self::ConsolePrintInt => "print_int",
+            Self::NumericCheckedAdd => "checked_add",
+            Self::NumericCheckedSub => "checked_sub",
+            Self::NumericCheckedMul => "checked_mul",
+            Self::NumericCheckedDiv => "checked_div",
+            Self::NumericToI32 => "to_i32",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -148,6 +198,11 @@ impl BuiltinFunction {
     pub const fn module(self) -> BuiltinModule {
         match self {
             Self::ConsolePrintInt => BuiltinModule::StdIo,
+            Self::NumericCheckedAdd
+            | Self::NumericCheckedSub
+            | Self::NumericCheckedMul
+            | Self::NumericCheckedDiv
+            | Self::NumericToI32 => BuiltinModule::StdNum,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -155,25 +210,48 @@ impl BuiltinFunction {
     pub const fn parameter_types(self) -> &'static [Type] {
         match self {
             Self::ConsolePrintInt => &[Type::Int],
+            Self::NumericCheckedAdd
+            | Self::NumericCheckedSub
+            | Self::NumericCheckedMul
+            | Self::NumericCheckedDiv => &[Type::Int, Type::Int],
+            Self::NumericToI32 => &[Type::Int],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
     }
 
     pub const fn return_type(self) -> Type {
-        Type::Unit
+        match self {
+            Self::NumericCheckedAdd
+            | Self::NumericCheckedSub
+            | Self::NumericCheckedMul
+            | Self::NumericCheckedDiv => Type::IntNumericResult,
+            Self::NumericToI32 => Type::I32NumericResult,
+            Self::ConsolePrintInt | Self::TestAssertEqInt | Self::TestAssertBool => Type::Unit,
+        }
     }
 
     pub const fn effects(self) -> &'static [Effect] {
         match self {
             Self::ConsolePrintInt => &[Effect::Console],
-            Self::TestAssertEqInt | Self::TestAssertBool => &[],
+            Self::NumericCheckedAdd
+            | Self::NumericCheckedSub
+            | Self::NumericCheckedMul
+            | Self::NumericCheckedDiv
+            | Self::NumericToI32
+            | Self::TestAssertEqInt
+            | Self::TestAssertBool => &[],
         }
     }
 
     pub fn from_member(module: BuiltinModule, name: &str) -> Option<Self> {
         match (module, name) {
             (BuiltinModule::StdIo, "print_int") => Some(Self::ConsolePrintInt),
+            (BuiltinModule::StdNum, "checked_add") => Some(Self::NumericCheckedAdd),
+            (BuiltinModule::StdNum, "checked_sub") => Some(Self::NumericCheckedSub),
+            (BuiltinModule::StdNum, "checked_mul") => Some(Self::NumericCheckedMul),
+            (BuiltinModule::StdNum, "checked_div") => Some(Self::NumericCheckedDiv),
+            (BuiltinModule::StdNum, "to_i32") => Some(Self::NumericToI32),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,

@@ -17,8 +17,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layouts, LocalId, Program, Terminator,
-    TrapCode, Type, TypeKind, UnaryOp, ValueId,
+    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layouts, LocalId, NumericErrorVariant,
+    NumericOp, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
 use super::{CodegenError, SUPPORTED_TRIPLE};
@@ -696,6 +696,14 @@ impl FunctionEmitter<'_, '_> {
                 };
                 self.define(*result, MachineValue::Scalar(value), result_ty)
             }
+            Inst::CheckedNumeric {
+                result,
+                operator,
+                arguments,
+            } => {
+                let (address, ty) = self.checked_numeric(*operator, arguments)?;
+                self.define(*result, MachineValue::Aggregate(address), ty)
+            }
             Inst::Aggregate {
                 result,
                 ty,
@@ -1312,6 +1320,183 @@ impl FunctionEmitter<'_, '_> {
         }
     }
 
+    fn checked_numeric(
+        &mut self,
+        operator: NumericOp,
+        arguments: &[ValueId],
+    ) -> Result<(cranelift_codegen::ir::Value, Type), CodegenError> {
+        match operator {
+            NumericOp::CheckedAdd | NumericOp::CheckedSub | NumericOp::CheckedMul => {
+                let [left, right] = arguments else {
+                    return Err(CodegenError::Internal(
+                        "checked binary operation has the wrong argument count".to_owned(),
+                    ));
+                };
+                let left = self.scalar(*left)?;
+                let right = self.scalar(*right)?;
+                let (value, error) = match operator {
+                    NumericOp::CheckedAdd => self.builder.ins().sadd_overflow(left, right),
+                    NumericOp::CheckedSub => self.builder.ins().ssub_overflow(left, right),
+                    NumericOp::CheckedMul => self.builder.ins().smul_overflow(left, right),
+                    _ => unreachable!("checked binary operation"),
+                };
+                let result_ty = Type::IntNumericResult;
+                let layout = self.layouts.layout(result_ty).ok_or_else(|| {
+                    CodegenError::Internal("checked numeric result has no layout".to_owned())
+                })?;
+                let slot = create_stack_slot(self.builder, layout);
+                let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let error_tag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, i64::from(NumericErrorVariant::Overflow.index()));
+                let payload = self.builder.ins().select(error, error_tag, value);
+                let error_result_tag = self.builder.ins().iconst(types::I32, 0);
+                let ok_result_tag = self.builder.ins().iconst(types::I32, 1);
+                let tag = self
+                    .builder
+                    .ins()
+                    .select(error, error_result_tag, ok_result_tag);
+                let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
+                    CodegenError::Internal("checked numeric payload offset is missing".to_owned())
+                })?;
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), tag, base, 0);
+                self.builder.ins().store(
+                    MemFlagsData::trusted(),
+                    payload,
+                    base,
+                    i32::try_from(payload_offset).map_err(|_| {
+                        CodegenError::Internal(
+                            "checked numeric payload offset exceeds i32".to_owned(),
+                        )
+                    })?,
+                );
+                Ok((base, result_ty))
+            }
+            NumericOp::CheckedDiv => {
+                let [left, right] = arguments else {
+                    return Err(CodegenError::Internal(
+                        "checked division has the wrong argument count".to_owned(),
+                    ));
+                };
+                let left = self.scalar(*left)?;
+                let right = self.scalar(*right)?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let one = self.builder.ins().iconst(types::I64, 1);
+                let negative_one = self.builder.ins().iconst(types::I64, -1);
+                let minimum = self.builder.ins().iconst(types::I64, i64::MIN);
+                let is_zero = self.builder.ins().icmp(IntCC::Equal, right, zero);
+                let is_negative_one = self.builder.ins().icmp(IntCC::Equal, right, negative_one);
+                let is_minimum = self.builder.ins().icmp(IntCC::Equal, left, minimum);
+                let overflow = self.builder.ins().band(is_negative_one, is_minimum);
+                let error = self.builder.ins().bor(is_zero, overflow);
+                let safe_right = self.builder.ins().select(is_zero, one, right);
+                let safe_left = self.builder.ins().select(overflow, zero, left);
+                let value = self.builder.ins().sdiv(safe_left, safe_right);
+                let overflow_tag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, i64::from(NumericErrorVariant::Overflow.index()));
+                let division_by_zero_tag = self.builder.ins().iconst(
+                    types::I64,
+                    i64::from(NumericErrorVariant::DivisionByZero.index()),
+                );
+                let error_tag =
+                    self.builder
+                        .ins()
+                        .select(is_zero, division_by_zero_tag, overflow_tag);
+                let payload = self.builder.ins().select(error, error_tag, value);
+                let result_ty = Type::IntNumericResult;
+                let layout = self.layouts.layout(result_ty).ok_or_else(|| {
+                    CodegenError::Internal("checked numeric result has no layout".to_owned())
+                })?;
+                let slot = create_stack_slot(self.builder, layout);
+                let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let error_result_tag = self.builder.ins().iconst(types::I32, 0);
+                let ok_result_tag = self.builder.ins().iconst(types::I32, 1);
+                let tag = self
+                    .builder
+                    .ins()
+                    .select(error, error_result_tag, ok_result_tag);
+                let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
+                    CodegenError::Internal("checked numeric payload offset is missing".to_owned())
+                })?;
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), tag, base, 0);
+                self.builder.ins().store(
+                    MemFlagsData::trusted(),
+                    payload,
+                    base,
+                    i32::try_from(payload_offset).map_err(|_| {
+                        CodegenError::Internal(
+                            "checked numeric payload offset exceeds i32".to_owned(),
+                        )
+                    })?,
+                );
+                Ok((base, result_ty))
+            }
+            NumericOp::ToI32 => {
+                let [value] = arguments else {
+                    return Err(CodegenError::Internal(
+                        "to_i32 has the wrong argument count".to_owned(),
+                    ));
+                };
+                let value = self.scalar(*value)?;
+                let minimum = self.builder.ins().iconst(types::I64, i64::from(i32::MIN));
+                let maximum = self.builder.ins().iconst(types::I64, i64::from(i32::MAX));
+                let below = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, value, minimum);
+                let above = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, value, maximum);
+                let error = self.builder.ins().bor(below, above);
+                let narrowed = self.builder.ins().ireduce(types::I32, value);
+                let error_tag = self.builder.ins().iconst(
+                    types::I32,
+                    i64::from(NumericErrorVariant::OutOfRange.index()),
+                );
+                let payload = self.builder.ins().select(error, error_tag, narrowed);
+                let error_result_tag = self.builder.ins().iconst(types::I32, 0);
+                let ok_result_tag = self.builder.ins().iconst(types::I32, 1);
+                let tag = self
+                    .builder
+                    .ins()
+                    .select(error, error_result_tag, ok_result_tag);
+                let result_ty = Type::I32NumericResult;
+                let layout = self.layouts.layout(result_ty).ok_or_else(|| {
+                    CodegenError::Internal("checked conversion result has no layout".to_owned())
+                })?;
+                let slot = create_stack_slot(self.builder, layout);
+                let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
+                    CodegenError::Internal(
+                        "checked conversion payload offset is missing".to_owned(),
+                    )
+                })?;
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), tag, base, 0);
+                self.builder.ins().store(
+                    MemFlagsData::trusted(),
+                    payload,
+                    base,
+                    i32::try_from(payload_offset).map_err(|_| {
+                        CodegenError::Internal(
+                            "checked conversion payload offset exceeds i32".to_owned(),
+                        )
+                    })?,
+                );
+                Ok((base, result_ty))
+            }
+        }
+    }
+
     fn integer_compare(
         &mut self,
         operator: BinaryOp,
@@ -1650,6 +1835,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         TypeKind::Tuple(_)
         | TypeKind::Option(_)
         | TypeKind::Result(_, _)
+        | TypeKind::NumericError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -1661,6 +1847,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         TypeKind::Tuple(_)
             | TypeKind::Option(_)
             | TypeKind::Result(_, _)
+            | TypeKind::NumericError
             | TypeKind::Nominal { .. }
     )
 }

@@ -50,6 +50,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D044 | OPEN | M2.3 interface/layout/generic-body hashes, executable cache key, integrity recovery, per-key locking and the deliberate exclusion of partial checking; ADR 0012 is provisional until owner review |
 | D045 | OPEN | M2.4 Salsa query granularity, revision-bound snapshots, overlay policy and initial LSP surface; ADR 0013 is provisional until owner review |
 | D046 | OPEN | M2.5 benchmark harness ownership, timing instrumentation and additive-extension sequencing; ADR 0014 is provisional until owner review |
+| D047 | OPEN | M2.5 fixed prelude numeric result types, recoverable checked-arithmetic lowering and `NumericError` mapping; ADR 0015 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

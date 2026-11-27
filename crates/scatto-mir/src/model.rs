@@ -129,6 +129,15 @@ pub enum BinaryOp {
     NotEqual,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericOp {
+    CheckedAdd,
+    CheckedSub,
+    CheckedMul,
+    CheckedDiv,
+    ToI32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inst {
     Const {
@@ -153,6 +162,11 @@ pub enum Inst {
         operator: BinaryOp,
         left: ValueId,
         right: ValueId,
+    },
+    CheckedNumeric {
+        result: ValueId,
+        operator: NumericOp,
+        arguments: Vec<ValueId>,
     },
     Aggregate {
         result: ValueId,

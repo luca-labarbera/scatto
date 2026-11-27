@@ -24,6 +24,9 @@ impl Type {
     pub const U64: Self = Self(10);
     pub const F32: Self = Self(11);
     pub const F64: Self = Self(12);
+    pub const NumericError: Self = Self(13);
+    pub const IntNumericResult: Self = Self(14);
+    pub const I32NumericResult: Self = Self(15);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -91,6 +94,7 @@ pub enum TypeKind {
     Float {
         bits: u16,
     },
+    NumericError,
     Tuple(Vec<Type>),
     Option(Type),
     Result(Type, Type),
@@ -196,6 +200,15 @@ impl Default for TypeTable {
             ),
             (Type::F32, TypeKind::Float { bits: 32 }),
             (Type::F64, TypeKind::Float { bits: 64 }),
+            (Type::NumericError, TypeKind::NumericError),
+            (
+                Type::IntNumericResult,
+                TypeKind::Result(Type::Int, Type::NumericError),
+            ),
+            (
+                Type::I32NumericResult,
+                TypeKind::Result(Type::I32, Type::NumericError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -246,7 +259,8 @@ impl TypeTable {
             | TypeKind::Unit
             | TypeKind::Bool
             | TypeKind::Integer { .. }
-            | TypeKind::Float { .. } => false,
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError => false,
         }
     }
 
@@ -283,7 +297,8 @@ impl TypeTable {
             | TypeKind::Unit
             | TypeKind::Bool
             | TypeKind::Integer { .. }
-            | TypeKind::Float { .. } => ty,
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError => ty,
         }
     }
 
@@ -335,6 +350,7 @@ impl TypeTable {
                 format!("{}{bits}", if *signed { 'I' } else { 'U' })
             }
             TypeKind::Float { bits } => format!("F{bits}"),
+            TypeKind::NumericError => "NumericError".to_owned(),
             TypeKind::Tuple(elements) => {
                 let elements = elements
                     .iter()

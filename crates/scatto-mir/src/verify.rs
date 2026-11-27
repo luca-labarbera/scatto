@@ -6,8 +6,8 @@ use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind};
 
 use crate::layout::Layouts;
 use crate::model::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId, Program, Terminator, UnaryOp,
-    ValueId,
+    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId, NumericOp, Program,
+    Terminator, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -427,6 +427,40 @@ fn verify_instruction(
             let result_ty = binary_result_type(
                 program, layouts, function, block, *operator, left_ty, right_ty,
             )?;
+            define_value(function, block, *result, result_ty, values, seen_values)
+        }
+        Inst::CheckedNumeric {
+            result,
+            operator,
+            arguments,
+        } => {
+            let (expected_arguments, result_ty) = match operator {
+                NumericOp::CheckedAdd
+                | NumericOp::CheckedSub
+                | NumericOp::CheckedMul
+                | NumericOp::CheckedDiv => (2, Type::IntNumericResult),
+                NumericOp::ToI32 => (1, Type::I32NumericResult),
+            };
+            if arguments.len() != expected_arguments {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!(
+                        "checked numeric operation expects {expected_arguments} argument(s), found {}",
+                        arguments.len()
+                    ),
+                ));
+            }
+            for argument in arguments {
+                let actual = value_type(function, block, *argument, values)?;
+                if actual != Type::Int {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("checked numeric argument must be Int, found {actual:?}"),
+                    ));
+                }
+            }
             define_value(function, block, *result, result_ty, values, seen_values)
         }
         Inst::Aggregate {
@@ -863,6 +897,14 @@ fn aggregate_field_types(
                 "Result construction requires tag 0 (Err) or tag 1 (Ok)",
             )),
         },
+        TypeKind::NumericError => match variant {
+            Some(tag) if (tag as usize) < 4 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "NumericError construction requires tag 0..=3",
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -974,6 +1016,14 @@ fn tag_payload_types(
                 format!("Result tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::NumericError => match tag {
+            0..=3 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("NumericError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1039,7 +1089,11 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         return false;
     }
     match program.types.kind(ty) {
-        TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => true,
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError => true,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

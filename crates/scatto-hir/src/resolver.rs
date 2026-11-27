@@ -11,7 +11,8 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, HirBlock, HirExpr, HirExprKind,
     HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, LocalBinding, LocalId,
-    LocalKind, ModuleId, ModuleTarget, Parameter, Type, UnaryOp, ValueRef, Visibility,
+    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, Type, UnaryOp, ValueRef,
+    Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -797,6 +798,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
         let current = self.current_lookup();
         if parts.segments.len() == 2 {
             let first = &parts.segments[0].text;
+            if first == "NumericError"
+                && let Some(variant) = NumericErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::NumericError(variant));
+            }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)
             {

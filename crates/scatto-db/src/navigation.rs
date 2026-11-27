@@ -547,6 +547,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::OptionNone => "```scatto\nNone\n```".to_owned(),
         Constructor::ResultOk => "```scatto\nOk(T)\n```".to_owned(),
         Constructor::ResultErr => "```scatto\nErr(E)\n```".to_owned(),
+        Constructor::NumericError(variant) => {
+            format!("```scatto\nNumericError.{variant:?}\n```")
+        }
     }
 }
 

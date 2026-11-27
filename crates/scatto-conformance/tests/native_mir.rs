@@ -427,6 +427,102 @@ fn main() -> Int {
             stderr: "",
         },
         NativeCase {
+            name: "m2-numeric-checked-success",
+            source: "\
+import std.num
+
+fn main() -> Int {
+    return match num.checked_add(20, 22) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-numeric-overflow-results",
+            source: "\
+import std.num
+
+fn score(value: Result<Int, NumericError>) -> Int {
+    return match value {
+        Ok(result) => result,
+        Err(NumericError.Overflow) => 1,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int {
+    let add = score(num.checked_add(9223372036854775807, 1))
+    let sub = score(num.checked_sub(-9223372036854775808, 1))
+    let mul = score(num.checked_mul(9223372036854775807, 2))
+    if add == 1 && sub == 1 && mul == 1 {
+        return 1
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 1,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-numeric-division-results",
+            source: "\
+import std.num
+
+fn score(value: Result<Int, NumericError>) -> Int {
+    return match value {
+        Ok(result) => result,
+        Err(NumericError.DivisionByZero) => 1,
+        Err(NumericError.Overflow) => 2,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int {
+    let zero = score(num.checked_div(1, 0))
+    let overflow = score(num.checked_div(-9223372036854775808, -1))
+    if zero == 1 && overflow == 2 {
+        return 42
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
+            name: "m2-numeric-to-i32-results",
+            source: "\
+import std.num
+
+fn score(value: Result<I32, NumericError>) -> Int {
+    return match value {
+        Ok(result) => 42,
+        Err(NumericError.OutOfRange) => 1,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int {
+    let success = score(num.to_i32(42))
+    let high = score(num.to_i32(2147483648))
+    let low = score(num.to_i32(-2147483649))
+    if success == 42 && high == 1 && low == 1 {
+        return 42
+    } else {
+        return 0
+    }
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
             name: "m2-fixed-width-boundaries",
             source: "\
 fn main() -> Int {

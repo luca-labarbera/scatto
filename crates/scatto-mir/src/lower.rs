@@ -13,7 +13,7 @@ use scatto_types::{
 
 use crate::model::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    Program, Signature, Terminator, TrapCode, UnaryOp, ValueId,
+    NumericOp, Program, Signature, Terminator, TrapCode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -568,6 +568,46 @@ impl<'a> FunctionLowerer<'a> {
                             argument: *argument,
                         })
                     }
+                    CallTarget::Builtin(
+                        function @ (BuiltinFunction::NumericCheckedAdd
+                        | BuiltinFunction::NumericCheckedSub
+                        | BuiltinFunction::NumericCheckedMul
+                        | BuiltinFunction::NumericCheckedDiv),
+                    ) => {
+                        let [left, right] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "checked numeric operation requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let operator = match function {
+                            BuiltinFunction::NumericCheckedAdd => NumericOp::CheckedAdd,
+                            BuiltinFunction::NumericCheckedSub => NumericOp::CheckedSub,
+                            BuiltinFunction::NumericCheckedMul => NumericOp::CheckedMul,
+                            BuiltinFunction::NumericCheckedDiv => NumericOp::CheckedDiv,
+                            _ => unreachable!("matched checked numeric builtin"),
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::CheckedNumeric {
+                            result,
+                            operator,
+                            arguments: vec![*left, *right],
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::NumericToI32) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "numeric to_i32 requires one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::CheckedNumeric {
+                            result,
+                            operator: NumericOp::ToI32,
+                            arguments: vec![*value],
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TestAssertEqInt) => {
                         let [expected, actual] = values.as_slice() else {
                             return Err(self.invalid(
@@ -977,6 +1017,10 @@ impl<'a> FunctionLowerer<'a> {
                 1 => Ok(vec![ok]),
                 _ => Err(self.invalid("invalid Result tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::NumericError => match tag {
+                0..=3 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid NumericError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1159,6 +1203,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::LoadLocal { result, .. }
             | Inst::Unary { result, .. }
             | Inst::Binary { result, .. }
+            | Inst::CheckedNumeric { result, .. }
             | Inst::Aggregate { result, .. }
             | Inst::Extract { result, .. }
             | Inst::ExtractVariant { result, .. }
@@ -1230,6 +1275,7 @@ fn pattern_is_irrefutable(pattern: &CheckedPattern) -> bool {
 fn constructor_tag(constructor: Constructor) -> u32 {
     match constructor {
         Constructor::Nominal { variant, .. } => variant,
+        Constructor::NumericError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

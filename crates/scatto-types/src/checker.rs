@@ -465,6 +465,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::Bool
         | TypeKind::Integer { .. }
         | TypeKind::Float { .. }
+        | TypeKind::NumericError
         | TypeKind::Parameter(_) => 1,
     }
 }
@@ -565,7 +566,8 @@ impl CallInference {
             | TypeKind::Unit
             | TypeKind::Bool
             | TypeKind::Integer { .. }
-            | TypeKind::Float { .. } => false,
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError => false,
         }
     }
 }
@@ -583,7 +585,11 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
             .iter()
             .all(|argument| type_is_concrete(types, *argument)),
         TypeKind::Parameter(_) | TypeKind::Error => false,
-        TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => true,
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError => true,
     }
 }
 
@@ -1532,6 +1538,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(result))
             }
+            Constructor::NumericError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "NumericError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::NumericError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::NumericError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2255,6 +2286,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     .map(|payload| self.nominal_argument_type(nominal, payload))
                     .collect()
             }
+            Constructor::NumericError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::NumericError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2401,6 +2440,29 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 Ok(true)
             }
+            TypeKind::NumericError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::NumericError(scatto_hir::NumericErrorVariant::Overflow),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::NumericError(scatto_hir::NumericErrorVariant::DivisionByZero),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::NumericError(scatto_hir::NumericErrorVariant::OutOfRange),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::NumericError(scatto_hir::NumericErrorVariant::NotIntegral),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
             TypeKind::Tuple(elements) => {
                 let mut expanded = Vec::new();
                 for row in rows {
@@ -3153,9 +3215,11 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
         let kind = self.types.kind(ty).clone();
         match kind {
-            TypeKind::Unit | TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::Float { .. } => {
-                true
-            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()

@@ -358,6 +358,64 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn std_num_resolves_all_documented_builtin_signatures() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.num
+
+fn main() -> Result<Int, NumericError> {
+    let added = num.checked_add(20, 22)
+    let subtracted = num.checked_sub(42, 0)
+    let multiplied = num.checked_mul(21, 2)
+    let divided = num.checked_div(42, 1)
+    let converted = num.to_i32(42)
+    return added
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::NumericCheckedAdd),
+            CallTarget::Builtin(BuiltinFunction::NumericCheckedSub),
+            CallTarget::Builtin(BuiltinFunction::NumericCheckedMul),
+            CallTarget::Builtin(BuiltinFunction::NumericCheckedDiv),
+            CallTarget::Builtin(BuiltinFunction::NumericToI32),
+        ]
+    );
+    assert_eq!(
+        BuiltinFunction::NumericCheckedAdd.parameter_types(),
+        &[Type::Int, Type::Int]
+    );
+    assert_eq!(
+        BuiltinFunction::NumericCheckedAdd.return_type(),
+        Type::IntNumericResult
+    );
+    assert_eq!(
+        BuiltinFunction::NumericToI32.parameter_types(),
+        &[Type::Int]
+    );
+    assert_eq!(
+        BuiltinFunction::NumericToI32.return_type(),
+        Type::I32NumericResult
+    );
+    assert_eq!(
+        analysis
+            .types
+            .name(BuiltinFunction::NumericCheckedAdd.return_type()),
+        "Result<I64, NumericError>"
+    );
+}
+
+#[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
         ("src/main.scatto", "fn main() -> Unit {\n}\n"),

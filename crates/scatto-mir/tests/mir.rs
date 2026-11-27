@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
+    NumericOp, Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
 };
 use scatto_types::check;
 
@@ -34,6 +34,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::LoadLocal { result, .. }
                 | Inst::Unary { result, .. }
                 | Inst::Binary { result, .. }
+                | Inst::CheckedNumeric { result, .. }
                 | Inst::Aggregate { result, .. }
                 | Inst::Extract { result, .. }
                 | Inst::ExtractVariant { result, .. }
@@ -273,6 +274,39 @@ fn main() -> Unit effects [Console] {
                 .any(|instruction| matches!(instruction, Inst::ConsolePrintInt { .. }))
         })
     }));
+}
+
+#[test]
+fn numeric_builtins_lower_to_checked_mir_operations() {
+    let program = lower_source(
+        "\
+import std.num
+
+fn main() -> Int {
+    let added = num.checked_add(20, 22)
+    let converted = num.to_i32(42)
+    return match added {
+        Ok(value) => match converted {
+            Ok(_) => value,
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    }
+}
+",
+    );
+    let main = function(&program, "main");
+    let operations: Vec<_> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            Inst::CheckedNumeric { operator, .. } => Some(*operator),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(operations, [NumericOp::CheckedAdd, NumericOp::ToI32]);
 }
 
 #[test]

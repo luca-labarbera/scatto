@@ -595,6 +595,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Float"
             | "F32"
             | "F64"
+            | "NumericError"
             | "Option"
             | "Result"
     )
@@ -975,6 +976,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "Float" => Some(Type::Float),
         "F32" => Some(Type::F32),
         "F64" => Some(Type::F64),
+        "NumericError" => Some(Type::NumericError),
         _ => None,
     }
 }

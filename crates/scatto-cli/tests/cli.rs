@@ -299,6 +299,66 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn checked_numeric_program_builds_runs_and_prints_through_the_cli() {
+    let project = TempProject::new("checked-numeric");
+    project.source(
+        "\
+import std.io
+import std.num
+
+fn score(value: Result<Int, NumericError>) -> Int {
+    return match value {
+        Ok(result) => result,
+        Err(NumericError.Overflow) => 1,
+        Err(NumericError.DivisionByZero) => 1,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let overflow = score(num.checked_add(9223372036854775807, 1))
+    let division = score(num.checked_div(1, 0))
+    let converted = match num.to_i32(42) {
+        Ok(_) => 40,
+        Err(_) => 0,
+    }
+    io.print_int(overflow + division + converted)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn generic_program_builds_runs_and_prints_through_the_cli() {
     let project = TempProject::new("generics");
     project.source(

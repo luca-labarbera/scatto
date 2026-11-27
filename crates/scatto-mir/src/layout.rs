@@ -174,6 +174,7 @@ impl Layouts {
         match self.types.kind(ty) {
             TypeKind::Option(payload) => Some(vec![Vec::new(), vec![*payload]]),
             TypeKind::Result(ok, error) => Some(vec![vec![*error], vec![*ok]]),
+            TypeKind::NumericError => Some(vec![Vec::new(); 4]),
             TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -257,6 +258,7 @@ impl Layouts {
                 let size = usize::from(bits) / 8;
                 Layout::new(size, size)
             }
+            TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::Tuple(elements) => {
                 let fields = elements
                     .iter()

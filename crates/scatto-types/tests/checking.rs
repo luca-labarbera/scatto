@@ -632,6 +632,83 @@ fn cross_module_signatures_are_checked_from_resolved_hir() {
 }
 
 #[test]
+fn checked_numeric_helpers_and_result_propagation_type_check() {
+    let source = "\
+import std.num
+
+fn compute() -> Result<Int, NumericError> {
+    let value = num.checked_add(20, 22)?
+    let narrowed = num.to_i32(value)?
+    if narrowed == 42 {
+        return Ok(value)
+    }
+    return Err(NumericError.OutOfRange)
+}
+
+fn main() -> Int {
+    return match compute() {
+        Ok(value) => value,
+        Err(NumericError.Overflow) => 1,
+        Err(_) => 2,
+    }
+}
+";
+    let (_, program) = checked(source);
+    let compute = program
+        .module_by_source_path("src/main.scatto")
+        .expect("main module")
+        .function("compute")
+        .expect("compute function");
+
+    assert_eq!(compute.signature.return_type, Type::IntNumericResult);
+    assert!(
+        compute
+            .locals
+            .iter()
+            .any(|local| local.name == "narrowed" && local.ty == Type::I32)
+    );
+}
+
+#[test]
+fn checked_numeric_rejects_non_int_arguments() {
+    let source = "\
+import std.num
+
+fn main() -> Int {
+    let _result = num.checked_add(1, true)
+    return 0
+}
+";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "true")]
+    );
+}
+
+#[test]
+fn numeric_error_match_requires_every_variant() {
+    let source = "\
+fn score(error: NumericError) -> Int {
+    return match error {
+        NumericError.Overflow => 1,
+        NumericError.DivisionByZero => 2,
+        NumericError.OutOfRange => 3,
+    }
+}
+";
+    let result = check(&analyze_one(source));
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E2010)
+    );
+}
+
+#[test]
 fn checker_diagnostic_limit_is_bounded() {
     let mut source = String::from("fn main() -> Int {\n");
     for index in 0..1_005 {
