@@ -1141,6 +1141,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "clap",
+ "jsonschema",
  "scatto-abi",
  "scatto-build",
  "scatto-diagnostics",

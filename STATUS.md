@@ -2,11 +2,11 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1, the managed
+Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1/X0.2, the managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics and restricted environment lookup are implemented.
-ADR 0014-ADR 0025 remain provisional pending owner review.
+ADR 0014-ADR 0026 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1521,10 +1521,65 @@ exit 0
 exit 0
 ```
 
+## X0.2 CLI command discovery
+
+Status: verified against provisional ADR 0026.
+
+- Implementation slice: `scatto cli search QUERY [--json] [--limit N]`.
+- Registry: the same built Clap tree used to parse the executable; visible
+  command summaries, usage and all non-hidden arguments are inspected directly.
+- Static catalog: task keywords, English/Italian aliases and worst-case
+  side-effect classes only; it does not duplicate names, flags or value names.
+- Completeness: a unit test enumerates every visible leaf command and fails when
+  the catalog omits one.
+- Output: schema version 1 at
+  `schemas/extensions/cli-search.schema.json`, validated against real JSON.
+- Bounds: 4096 UTF-8 query bytes, limit 1-50 with default 10, stable
+  deterministic order and `no_match` with exit 0.
+- Safety: no model, network, project execution, shell interpretation or index
+  write; human output does not echo the query.
+- Limits: X0.2 covers CLI commands only; docs/API/recipe/symbol scopes and the
+  broader search flags remain gated by X2.1.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Live registry | JSON lists `cli.run` with actual `--restricted`, `--allow CAPABILITY` and `--help` metadata | pass |
+| Registry completeness | Every visible leaf in the built Clap tree has catalog metadata | pass |
+| Schema | Real search JSON validates against the checked-in schema v1 | pass |
+| Deterministic output | Two equal queries produce byte-identical JSON | pass |
+| English ranking | `run only affected tests` ranks `cli.test` first | pass |
+| Italian aliases | `diagnostica la toolchain` ranks `cli.doctor` first | pass |
+| No match | Unknown terms return `no_match`, an empty result list and exit 0 | pass |
+| Limits | `--limit` accepts 1-50; zero, 51 and non-numeric values exit 2 | pass |
+| Query bounds | 4096 bytes accepted; 4097 bytes exit 2 without stdout | pass |
+| Usage errors | Missing query and unknown flags exit 2 | pass |
+| Read-only behavior | Search performs no command execution, network or index write | pass |
+| Workspace | fmt, Clippy with `-D warnings` and all-target tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-cli --lib discovery --locked
+3 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli cli_search --locked
+3 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
+```
+
 ## Next ticket
 
 M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` is complete;
 `std.env.args` waits on G020.
-X0.2 remains available as a smaller extension slice. M3.4 resource and
-permission tests, container/managed-runtime tests, release CLI tests and the
-B0/B1 harness must remain green.
+M3.4 resource and permission tests, container/managed-runtime tests, release
+CLI tests and the B0/B1 harness must remain green.

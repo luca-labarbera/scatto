@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto CLI command search v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "cli"
+    },
+    "compiler": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "const": "running_executable"
+    },
+    "query": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "no_match"
+      ]
+    },
+    "results": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^cli\\."
+          },
+          "command": {
+            "type": "string",
+            "pattern": "^scatto(?: |$)"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "usage": {
+            "type": "string",
+            "pattern": "^scatto(?: |$)"
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "flag",
+                    "positional"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "long": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "short": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "multiple": {
+                  "type": "boolean"
+                },
+                "min_values": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max_values": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "allow_hyphen_values": {
+                  "type": "boolean"
+                },
+                "help": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "long",
+                "short",
+                "value_name",
+                "required",
+                "multiple",
+                "min_values",
+                "max_values",
+                "allow_hyphen_values",
+                "help"
+              ]
+            }
+          },
+          "side_effects": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "read_only",
+                "writes_project",
+                "writes_artifacts",
+                "executes",
+                "long_running"
+              ]
+            }
+          },
+          "availability": {
+            "enum": [
+              "available",
+              "planned",
+              "unsupported"
+            ]
+          },
+          "score": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "command",
+          "summary",
+          "usage",
+          "arguments",
+          "side_effects",
+          "availability",
+          "score"
+        ]
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "scope",
+    "compiler",
+    "source",
+    "query",
+    "status",
+    "results",
+    "truncated",
+    "warnings"
+  ]
+}

@@ -23,3 +23,6 @@ scatto-diagnostics.workspace = true
 scatto-effects.workspace = true
 scatto-lsp.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true

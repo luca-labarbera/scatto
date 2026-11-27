@@ -218,7 +218,9 @@ fn plain_version_and_help_succeed() {
     let help_text = String::from_utf8(help.stdout).unwrap();
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
-    for command in ["check", "build", "run", "fmt", "test", "new", "doctor"] {
+    for command in [
+        "check", "build", "run", "fmt", "test", "new", "doctor", "cli",
+    ] {
         assert!(help_text.contains(command), "help omits {command}");
     }
 }
@@ -231,6 +233,8 @@ fn invalid_commands_exit_two() {
         vec!["--version", "--unexpected"],
         vec!["--version", "check"],
         vec!["doctor", "--unexpected"],
+        vec!["cli"],
+        vec!["cli", "search"],
     ] {
         let output = scatto(&args);
         assert_eq!(
@@ -1388,6 +1392,120 @@ fn doctor_outside_a_project_reports_manifest_not_run() {
         .find(|check| check["id"] == "project.manifest")
         .unwrap();
     assert_eq!(manifest["status"], "not_run");
+}
+
+#[test]
+fn cli_search_json_uses_the_live_registry_and_schema() {
+    let output = scatto(&["cli", "search", "grant filesystem access", "--json"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_cli_search_schema(&report);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["scope"], "cli");
+    assert_eq!(report["source"], "running_executable");
+    assert_eq!(report["status"], "ok");
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results[0]["id"], "cli.run");
+    assert_eq!(results[0]["usage"], "scatto run [OPTIONS] [ARGS]...");
+    let arguments = results[0]["arguments"].as_array().unwrap();
+    let allow = arguments
+        .iter()
+        .find(|argument| argument["long"] == "--allow")
+        .unwrap();
+    assert_eq!(allow["value_name"], "CAPABILITY");
+    assert_eq!(allow["multiple"], true);
+    assert!(
+        arguments
+            .iter()
+            .any(|argument| argument["long"] == "--restricted")
+    );
+
+    let version = scatto(&["cli", "search", "show compiler version", "--json"]);
+    assert_eq!(version.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&version.stdout).unwrap();
+    assert_eq!(report["results"][0]["id"], "cli.root");
+    let arguments = report["results"][0]["arguments"].as_array().unwrap();
+    assert!(
+        arguments
+            .iter()
+            .any(|argument| argument["long"] == "--version")
+    );
+    assert!(
+        arguments
+            .iter()
+            .any(|argument| argument["long"] == "--json")
+    );
+
+    let repeated = scatto(&["cli", "search", "grant filesystem access", "--json"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(output.stdout, repeated.stdout);
+}
+
+#[test]
+fn cli_search_ranks_commands_deterministically_and_reports_no_match() {
+    let tests = scatto(&["cli", "search", "run only affected tests", "--json"]);
+    assert_eq!(tests.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&tests.stdout).unwrap();
+    assert_eq!(report["results"][0]["id"], "cli.test");
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|result| result["id"] == "cli.run")
+    );
+
+    let diagnostics = scatto(&["cli", "search", "diagnostica la toolchain", "--json"]);
+    assert_eq!(diagnostics.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&diagnostics.stdout).unwrap();
+    assert_eq!(report["results"][0]["id"], "cli.doctor");
+
+    let no_match = scatto(&["cli", "search", "quantum teleport", "--json"]);
+    assert_eq!(no_match.status.code(), Some(0));
+    assert!(no_match.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&no_match.stdout).unwrap();
+    assert_eq!(report["status"], "no_match");
+    assert_eq!(report["results"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn cli_search_limit_and_query_validation_are_bounded() {
+    let limited = scatto(&["cli", "search", "run", "--json", "--limit", "1"]);
+    assert_eq!(limited.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(report["results"].as_array().unwrap().len(), 1);
+    assert_eq!(report["truncated"], true);
+
+    for limit in ["0", "51", "invalid"] {
+        let invalid = scatto(&["cli", "search", "run", "--limit", limit]);
+        assert_eq!(invalid.status.code(), Some(2), "limit {limit}");
+        assert!(invalid.stdout.is_empty());
+        assert!(!invalid.stderr.is_empty());
+    }
+
+    let oversized = "x".repeat(4097);
+    let invalid = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["cli", "search", &oversized])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("maximum is 4096"));
+}
+
+fn validate_cli_search_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/cli-search.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    validator.validate(value).unwrap();
 }
 
 #[test]

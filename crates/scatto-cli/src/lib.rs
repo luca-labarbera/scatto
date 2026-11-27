@@ -1,3 +1,4 @@
+mod discovery;
 mod doctor;
 mod metadata;
 
@@ -32,6 +33,8 @@ const ARG_RESTRICTED: &str = "restricted";
 const ARG_ALLOW: &str = "allow";
 const ARG_PROGRAM_ARGS: &str = "args";
 const ARG_VERBOSE: &str = "verbose";
+const ARG_QUERY: &str = "query";
+const ARG_LIMIT: &str = "limit";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -40,6 +43,8 @@ const COMMAND_FMT: &str = "fmt";
 const COMMAND_TEST: &str = "test";
 const COMMAND_LSP: &str = "lsp";
 const COMMAND_DOCTOR: &str = "doctor";
+const COMMAND_CLI: &str = "cli";
+const COMMAND_SEARCH: &str = "search";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -132,6 +137,38 @@ pub fn command() -> Command {
                         .help("Include detailed evidence in human output"),
                 ),
         )
+        .subcommand(
+            Command::new(COMMAND_CLI)
+                .about("Discover commands provided by the running executable")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    Command::new(COMMAND_SEARCH)
+                        .about("Search actual commands and flags without executing a task")
+                        .arg(
+                            Arg::new(ARG_QUERY)
+                                .value_name("QUERY")
+                                .required(true)
+                                .allow_hyphen_values(true)
+                                .value_parser(discovery::parse_query)
+                                .help("Task or command terms (at most 4096 UTF-8 bytes)"),
+                        )
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long("json")
+                                .action(ArgAction::SetTrue)
+                                .help("Write the schema-v1 command search report to stdout"),
+                        )
+                        .arg(
+                            Arg::new(ARG_LIMIT)
+                                .long("limit")
+                                .value_name("N")
+                                .default_value("10")
+                                .value_parser(discovery::parse_limit)
+                                .help("Return between 1 and 50 ranked commands"),
+                        ),
+                ),
+        )
         .subcommand(Command::new(COMMAND_LSP).about("Run the Scatto language server on stdio"))
         .subcommand(
             Command::new(COMMAND_NEW)
@@ -193,6 +230,19 @@ where
             matches.get_flag(ARG_VERBOSE),
             stdout,
         ),
+        Some((COMMAND_CLI, matches)) => match matches.subcommand() {
+            Some((COMMAND_SEARCH, matches)) => discovery::run(
+                matches.get_one::<String>(ARG_QUERY).map(String::as_str),
+                matches.get_flag(ARG_JSON),
+                matches.get_one::<u8>(ARG_LIMIT).copied().unwrap_or(10),
+                stdout,
+                stderr,
+            ),
+            _ => {
+                command().write_help(stderr)?;
+                Ok(EXIT_USAGE)
+            }
+        },
         Some((COMMAND_LSP, _)) => run_lsp(stderr),
         Some((COMMAND_NEW, matches)) => run_new(
             matches.get_one::<String>(ARG_NAME).map(String::as_str),

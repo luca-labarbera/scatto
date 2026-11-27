@@ -9,9 +9,9 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-28 after the first M3.5 slices and X0.1. M0.1-M0.3, M1.1-M1.6,
-M2.1-M2.5, M3.1-M3.4 and X0.1 are verified; M3.5 is in progress. The workspace now
-has a reproducible Rust build, isolated
+Updated 2026-11-28 after the first M3.5 slices, X0.1 and X0.2. M0.1-M0.3,
+M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1 and X0.2 are verified; M3.5 is in
+progress. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
@@ -22,8 +22,9 @@ snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
 preflight, affine file handles, canonical bounded file reads, atomic writes,
-clock intrinsics, restricted `std.env.get` and the read-only doctor extension.
-`std.path` is explicitly blocked on G019. It remains an early compiler: HIR and
+clock intrinsics, restricted `std.env.get`, the read-only doctor extension and
+local CLI command discovery. `std.path` is explicitly blocked on G019. It
+remains an early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or argument API.
 
@@ -82,6 +83,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
 | G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There is no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Blocked pending an owner-approved capability representation; do not invent a reserved variable or hidden permit. |
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
+| G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -490,6 +492,21 @@ Warnings alone exit 0, local errors exit 1 and invalid flags exit 2. JSON checks
 use stable IDs and deterministic order. Tests cover a missing linker, an absent
 cache root, an invalid cache root, a healthy project, repeated deterministic
 JSON, verbose output and execution outside a project.
+
+### X0.2 CLI command discovery
+
+ADR 0026 defines `scatto cli search QUERY [--json] [--limit N]` and schema
+version 1 in `schemas/extensions/cli-search.schema.json`. The registry is
+derived from the live Clap tree after build, including command summaries,
+rendered usage, generated help and every non-hidden argument with long/short
+names, value names, arity, repetition and hyphen-value policy. The static
+catalog holds only keywords, English/Italian aliases and side-effect classes.
+
+The completeness test enumerates every visible leaf command and fails when a
+command is not catalogued. CLI tests validate the JSON schema, exact `run`
+flags, deterministic output, English/Italian ranking, `no_match`, query and
+limit bounds and usage exits. Search never executes a result, contacts the
+network or writes an index.
 
 ## Change control
 

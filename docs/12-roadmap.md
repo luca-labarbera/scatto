@@ -81,7 +81,7 @@ full acceptance criteria and safety boundaries live in
 | B0 | M2.4 | VERIFIED | Real W0-W3 support audit and raw performance baseline. |
 | B1 | B0 | VERIFIED | Cold/warm cache, phase, RSS, disk, startup and comparison evidence. |
 | X0.1 | M2.5-M3 | VERIFIED | Read-only doctor extension from actual local state; five implemented checks, explicit unsupported SDK status and missing-cache/linker fixtures. |
-| X0.2 | M2.5-M3 | PLANNED | CLI command registry schema and local command search. |
+| X0.2 | M2.5-M3 | VERIFIED | Live Clap command/flag registry in schema v1 with deterministic local `scatto cli search`. |
 | X1.1 | M3.6 | PLANNED | Offline audit of lock, hashes and permissions. |
 | X1.2 | M3.6+ | PLANNED | Deterministic public documentation generator. |
 | X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |

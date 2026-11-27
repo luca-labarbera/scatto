@@ -1,0 +1,788 @@
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+
+use clap::{ArgAction, Command};
+use serde_json::{Value, json};
+
+use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, command as cli_command};
+
+const SCHEMA_VERSION: u32 = 1;
+const MAX_QUERY_BYTES: usize = 4_096;
+pub(crate) const MAX_LIMIT: u8 = 50;
+
+#[derive(Debug)]
+struct CatalogEntry {
+    path: &'static [&'static str],
+    keywords: &'static [&'static str],
+    aliases: &'static [&'static str],
+    side_effects: &'static [&'static str],
+}
+
+const CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        path: &[],
+        keywords: &[
+            "version",
+            "identity",
+            "compiler",
+            "abi",
+            "std",
+            "edition",
+            "target",
+            "versione",
+            "identita",
+            "bersaglio",
+        ],
+        aliases: &[
+            "show compiler version",
+            "show version information",
+            "mostra la versione",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["check"],
+        keywords: &[
+            "check",
+            "typecheck",
+            "verify",
+            "validate",
+            "diagnostics",
+            "errors",
+            "source",
+            "project",
+            "controlla",
+            "verifica",
+            "diagnostica",
+            "errori",
+            "progetto",
+            "validare",
+        ],
+        aliases: &[
+            "check the current project",
+            "type check source",
+            "report diagnostics",
+            "controlla il progetto",
+            "verifica il codice",
+            "mostra gli errori",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["build"],
+        keywords: &[
+            "build",
+            "compile",
+            "compiler",
+            "binary",
+            "native",
+            "release",
+            "optimized",
+            "dist",
+            "artifacts",
+            "compila",
+            "costruisci",
+            "binario",
+            "nativo",
+            "rilascio",
+            "artefatti",
+        ],
+        aliases: &[
+            "build the project",
+            "compile a native binary",
+            "create release binary",
+            "compila il progetto",
+            "crea un eseguibile",
+        ],
+        side_effects: &["writes_artifacts"],
+    },
+    CatalogEntry {
+        path: &["run"],
+        keywords: &[
+            "run",
+            "execute",
+            "launch",
+            "program",
+            "args",
+            "arguments",
+            "permissions",
+            "capabilities",
+            "restricted",
+            "allow",
+            "filesystem",
+            "network",
+            "env",
+            "process",
+            "esegui",
+            "avvia",
+            "programma",
+            "argomenti",
+            "permessi",
+            "capacita",
+            "limitato",
+            "consenti",
+        ],
+        aliases: &[
+            "run the program",
+            "execute with permissions",
+            "grant filesystem access",
+            "grant network access",
+            "pass arguments to program",
+            "esegui il programma",
+            "avvia con permessi",
+            "concedi accesso ai file",
+        ],
+        side_effects: &["writes_artifacts", "executes"],
+    },
+    CatalogEntry {
+        path: &["fmt"],
+        keywords: &[
+            "format",
+            "formatter",
+            "style",
+            "whitespace",
+            "source",
+            "formatta",
+            "formattazione",
+            "stile",
+            "codice",
+        ],
+        aliases: &[
+            "format source files",
+            "check formatting",
+            "format the code",
+            "formatta il codice",
+            "controlla la formattazione",
+        ],
+        side_effects: &["writes_project"],
+    },
+    CatalogEntry {
+        path: &["test"],
+        keywords: &[
+            "test",
+            "tests",
+            "unit",
+            "integration",
+            "verify behavior",
+            "affected tests",
+            "test suite",
+            "verifica comportamento",
+        ],
+        aliases: &[
+            "run only affected tests",
+            "run tests",
+            "execute test suite",
+            "esegui i test",
+            "lancia i test",
+        ],
+        side_effects: &["writes_artifacts", "executes"],
+    },
+    CatalogEntry {
+        path: &["doctor"],
+        keywords: &[
+            "doctor",
+            "diagnose",
+            "diagnostics",
+            "health",
+            "toolchain",
+            "runtime",
+            "linker",
+            "sdk",
+            "cache",
+            "manifest",
+            "environment",
+            "checkup",
+            "diagnostica",
+            "salute",
+            "strumenti",
+            "collegatore",
+            "manifest",
+        ],
+        aliases: &[
+            "inspect local toolchain health",
+            "diagnose linker and cache",
+            "check compiler setup",
+            "diagnostica la toolchain",
+            "controlla linker e cache",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["lsp"],
+        keywords: &[
+            "lsp",
+            "language server",
+            "editor",
+            "stdio",
+            "completion",
+            "diagnostics",
+            "hover",
+            "server linguaggio",
+            "editore",
+            "completamento",
+        ],
+        aliases: &[
+            "start the language server",
+            "integrate with an editor",
+            "avvia il language server",
+            "integra l'editor",
+        ],
+        side_effects: &["long_running"],
+    },
+    CatalogEntry {
+        path: &["new"],
+        keywords: &[
+            "new",
+            "create",
+            "init",
+            "initialize",
+            "project",
+            "scaffold",
+            "template",
+            "nuovo",
+            "crea",
+            "inizializza",
+            "progetto",
+            "modello",
+        ],
+        aliases: &[
+            "create a new project",
+            "initialize a project",
+            "nuovo progetto",
+            "crea un progetto",
+        ],
+        side_effects: &["writes_project"],
+    },
+    CatalogEntry {
+        path: &["cli", "search"],
+        keywords: &[
+            "search",
+            "find",
+            "discover",
+            "commands",
+            "flags",
+            "options",
+            "help",
+            "capabilities",
+            "cerca",
+            "trova",
+            "scopri",
+            "comandi",
+            "opzioni",
+            "aiuto",
+        ],
+        aliases: &[
+            "search cli commands",
+            "find a command",
+            "discover command flags",
+            "cerca comandi",
+            "trova un comando",
+            "scopri le opzioni",
+        ],
+        side_effects: &["read_only"],
+    },
+];
+
+#[derive(Debug)]
+struct ArgumentInfo {
+    kind: &'static str,
+    name: String,
+    long: Option<String>,
+    short: Option<String>,
+    value_name: Option<String>,
+    required: bool,
+    multiple: bool,
+    min_values: usize,
+    max_values: Option<usize>,
+    allow_hyphen_values: bool,
+    help: String,
+}
+
+#[derive(Debug)]
+struct CommandInfo {
+    id: String,
+    command: String,
+    summary: String,
+    usage: String,
+    arguments: Vec<ArgumentInfo>,
+    side_effects: &'static [&'static str],
+    availability: &'static str,
+}
+
+#[derive(Debug)]
+struct SearchEntry {
+    info: CommandInfo,
+    keywords: &'static [&'static str],
+    aliases: &'static [&'static str],
+}
+
+#[derive(Debug)]
+struct SearchHit {
+    entry_index: usize,
+    score: u32,
+}
+
+#[derive(Debug)]
+struct SearchReport {
+    query: String,
+    results: Vec<(usize, u32)>,
+    truncated: bool,
+}
+
+impl SearchReport {
+    fn to_json(&self, entries: &[SearchEntry]) -> Value {
+        let status = if self.results.is_empty() {
+            "no_match"
+        } else {
+            "ok"
+        };
+        let results = self
+            .results
+            .iter()
+            .map(|(entry_index, score)| {
+                let entry = &entries[*entry_index];
+                let info = &entry.info;
+                json!({
+                    "id": info.id,
+                    "command": info.command,
+                    "summary": info.summary,
+                    "usage": info.usage,
+                    "arguments": info.arguments.iter().map(argument_json).collect::<Vec<_>>(),
+                    "side_effects": info.side_effects,
+                    "availability": info.availability,
+                    "score": score,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "schema_version": SCHEMA_VERSION,
+            "scope": "cli",
+            "compiler": VersionInfo::current().compiler,
+            "source": "running_executable",
+            "query": self.query,
+            "status": status,
+            "results": results,
+            "truncated": self.truncated,
+            "warnings": [],
+        })
+    }
+
+    fn write_human(&self, entries: &[SearchEntry], output: &mut impl Write) -> io::Result<()> {
+        writeln!(
+            output,
+            "cli search: {} result(s){}",
+            self.results.len(),
+            if self.truncated { " (truncated)" } else { "" }
+        )?;
+        for (entry_index, _) in &self.results {
+            let info = &entries[*entry_index].info;
+            writeln!(output, "{}", info.command)?;
+            writeln!(output, "  {}", info.summary)?;
+            writeln!(output, "  usage: {}", info.usage)?;
+            writeln!(output, "  side effects: {}", info.side_effects.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+fn argument_json(argument: &ArgumentInfo) -> Value {
+    json!({
+        "kind": argument.kind,
+        "name": argument.name,
+        "long": argument.long,
+        "short": argument.short,
+        "value_name": argument.value_name,
+        "required": argument.required,
+        "multiple": argument.multiple,
+        "min_values": argument.min_values,
+        "max_values": argument.max_values,
+        "allow_hyphen_values": argument.allow_hyphen_values,
+        "help": argument.help,
+    })
+}
+
+pub(crate) fn parse_query(value: &str) -> Result<String, String> {
+    if value.len() > MAX_QUERY_BYTES {
+        return Err(format!(
+            "query is {} bytes; the maximum is {MAX_QUERY_BYTES}",
+            value.len()
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+pub(crate) fn parse_limit(value: &str) -> Result<u8, String> {
+    let limit = value
+        .parse::<u8>()
+        .map_err(|_| "limit must be an integer".to_owned())?;
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(format!("limit must be between 1 and {MAX_LIMIT}"));
+    }
+    Ok(limit)
+}
+
+pub(crate) fn run(
+    query: Option<&str>,
+    json_output: bool,
+    limit: u8,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(query) = query else {
+        writeln!(stderr, "scatto: command search requires a query")?;
+        return Ok(EXIT_USAGE);
+    };
+    let entries = match build_entries() {
+        Ok(entries) => entries,
+        Err(error) => {
+            writeln!(stderr, "scatto: command registry error: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let report = search(&entries, query, usize::from(limit));
+    if json_output {
+        writeln!(stdout, "{}", report.to_json(&entries))?;
+    } else {
+        report.write_human(&entries, stdout)?;
+    }
+    Ok(0)
+}
+
+fn build_entries() -> Result<Vec<SearchEntry>, String> {
+    let mut root = cli_command();
+    root.build();
+    CATALOG
+        .iter()
+        .map(|metadata| {
+            let command = find_command(&root, metadata.path).ok_or_else(|| {
+                format!("catalog path `{}` is missing", path_label(metadata.path))
+            })?;
+            let summary = command
+                .get_about()
+                .map(ToString::to_string)
+                .filter(|summary| !summary.is_empty())
+                .ok_or_else(|| format!("`{}` has no summary", path_label(metadata.path)))?;
+            let invocation = invocation_path(metadata.path);
+            Ok(SearchEntry {
+                info: CommandInfo {
+                    id: if metadata.path.is_empty() {
+                        "cli.root".to_owned()
+                    } else {
+                        format!("cli.{}", metadata.path.join("."))
+                    },
+                    command: invocation.clone(),
+                    summary,
+                    usage: usage_for(command, metadata.path),
+                    arguments: arguments_for(command),
+                    side_effects: metadata.side_effects,
+                    availability: "available",
+                },
+                keywords: metadata.keywords,
+                aliases: metadata.aliases,
+            })
+        })
+        .collect()
+}
+
+fn find_command<'a>(root: &'a Command, path: &[&str]) -> Option<&'a Command> {
+    let mut command = root;
+    for segment in path {
+        command = command
+            .get_subcommands()
+            .find(|subcommand| subcommand.get_name() == *segment)?;
+    }
+    Some(command)
+}
+
+fn arguments_for(command: &Command) -> Vec<ArgumentInfo> {
+    command
+        .get_arguments()
+        .filter(|argument| !argument.is_hide_set())
+        .map(|argument| {
+            let positional = argument.is_positional();
+            let takes_values = argument.get_action().takes_values();
+            let range = argument.get_num_args();
+            let min_values = if takes_values {
+                range.map_or(1, |range| range.min_values())
+            } else {
+                0
+            };
+            let max_values = if takes_values {
+                range
+                    .map(|range| range.max_values())
+                    .filter(|maximum| *maximum < usize::MAX)
+            } else {
+                Some(0)
+            };
+            let multiple = matches!(argument.get_action(), ArgAction::Append)
+                || (takes_values && max_values.is_none());
+            ArgumentInfo {
+                kind: if positional { "positional" } else { "flag" },
+                name: argument.get_id().as_str().to_owned(),
+                long: argument.get_long().map(|name| format!("--{name}")),
+                short: argument.get_short().map(|short| format!("-{short}")),
+                value_name: argument
+                    .get_value_names()
+                    .and_then(|names| names.first())
+                    .map(ToString::to_string)
+                    .or_else(|| positional.then(|| argument.get_id().as_str().to_owned())),
+                required: argument.is_required_set(),
+                multiple,
+                min_values,
+                max_values,
+                allow_hyphen_values: argument.is_allow_hyphen_values_set(),
+                help: argument
+                    .get_help()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+fn usage_for(command: &Command, path: &[&str]) -> String {
+    let mut command = command.clone();
+    let rendered = command.render_usage().to_string();
+    let usage = rendered
+        .strip_prefix("Usage: ")
+        .unwrap_or(rendered.as_str())
+        .trim();
+    let invocation = invocation_path(path);
+    if usage.starts_with("scatto") {
+        usage.to_owned()
+    } else if let Some(rest) = usage.strip_prefix(command.get_name()) {
+        format!("{invocation}{rest}")
+    } else {
+        format!("{invocation} {usage}")
+    }
+}
+
+fn invocation_path(path: &[&str]) -> String {
+    if path.is_empty() {
+        "scatto".to_owned()
+    } else {
+        format!("scatto {}", path.join(" "))
+    }
+}
+
+fn path_label(path: &[&str]) -> String {
+    if path.is_empty() {
+        "scatto".to_owned()
+    } else {
+        path.join(" ")
+    }
+}
+
+fn search(entries: &[SearchEntry], query: &str, limit: usize) -> SearchReport {
+    let normalized = normalize(query);
+    let terms = terms(&normalized);
+    let mut hits = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let score = score(entry, &normalized, &terms);
+            (score > 0).then_some(SearchHit {
+                entry_index: index,
+                score,
+            })
+        })
+        .collect::<Vec<_>>();
+    hits.sort_by(|left, right| {
+        right.score.cmp(&left.score).then_with(|| {
+            entries[left.entry_index]
+                .info
+                .id
+                .cmp(&entries[right.entry_index].info.id)
+        })
+    });
+    let truncated = hits.len() > limit;
+    hits.truncate(limit);
+    SearchReport {
+        query: query.to_owned(),
+        results: hits
+            .into_iter()
+            .map(|hit| (hit.entry_index, hit.score))
+            .collect(),
+        truncated,
+    }
+}
+
+fn score(entry: &SearchEntry, query: &str, terms: &BTreeSet<String>) -> u32 {
+    if query.is_empty() {
+        return 0;
+    }
+    let info = &entry.info;
+    let normalized_command = normalize(&info.command);
+    let command_terms = terms_for(&normalized_command);
+    let mut score = 0_u32;
+    if query == normalized_command {
+        score += 160;
+    } else if query == info.command.split_whitespace().last().unwrap_or_default() {
+        score += 70;
+    }
+    for alias in entry.aliases {
+        score = score.saturating_add(phrase_score(query, alias));
+    }
+    let alias_terms = entry
+        .aliases
+        .iter()
+        .flat_map(|alias| terms_for(alias))
+        .collect::<BTreeSet<_>>();
+    let keyword_terms = entry
+        .keywords
+        .iter()
+        .flat_map(|keyword| terms_for(keyword))
+        .collect::<BTreeSet<_>>();
+    let summary_terms = terms_for(&info.summary);
+    let argument_terms = info
+        .arguments
+        .iter()
+        .flat_map(|argument| {
+            [
+                argument.name.as_str(),
+                argument.long.as_deref().unwrap_or_default(),
+                argument.value_name.as_deref().unwrap_or_default(),
+                argument.help.as_str(),
+            ]
+        })
+        .flat_map(terms_for)
+        .collect::<BTreeSet<_>>();
+    for term in terms {
+        if command_terms.contains(term) {
+            score = score.saturating_add(14);
+        }
+        if alias_terms.contains(term) {
+            score = score.saturating_add(8);
+        }
+        if keyword_terms.contains(term) {
+            score = score.saturating_add(6);
+        }
+        if summary_terms.contains(term) {
+            score = score.saturating_add(3);
+        }
+        if argument_terms.contains(term) {
+            score = score.saturating_add(2);
+        }
+    }
+    score
+}
+
+fn phrase_score(query: &str, phrase: &str) -> u32 {
+    let phrase = normalize(phrase);
+    if phrase.is_empty() {
+        return 0;
+    }
+    if query == phrase {
+        110
+    } else if query.len() >= 3 && phrase.contains(query) {
+        35
+    } else if phrase.split_whitespace().count() >= 2 && query.contains(&phrase) {
+        55
+    } else {
+        0
+    }
+}
+
+fn normalize(value: &str) -> String {
+    let mut normalized = String::with_capacity(value.len());
+    let mut separator = false;
+    for character in value.chars().flat_map(char::to_lowercase) {
+        if character.is_alphanumeric() || character == '_' || character == '-' {
+            if separator && !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    normalized
+}
+
+fn terms(value: &str) -> BTreeSet<String> {
+    terms_for(&normalize(value))
+}
+
+fn terms_for(normalized: &str) -> BTreeSet<String> {
+    normalized
+        .split_whitespace()
+        .filter(|term| !term.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn catalog_covers_every_visible_leaf_command() {
+        let mut root = cli_command();
+        root.build();
+        let mut actual = BTreeSet::new();
+        collect_leaf_paths(&root, &mut Vec::new(), &mut actual);
+        let catalog = CATALOG
+            .iter()
+            .filter(|entry| !entry.path.is_empty())
+            .map(|entry| entry.path.join(" "))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(catalog, actual);
+    }
+
+    fn collect_leaf_paths(
+        command: &Command,
+        path: &mut Vec<String>,
+        output: &mut BTreeSet<String>,
+    ) {
+        for subcommand in command.get_subcommands() {
+            if subcommand.get_name() == "help" {
+                continue;
+            }
+            path.push(subcommand.get_name().to_owned());
+            if subcommand.has_subcommands() {
+                collect_leaf_paths(subcommand, path, output);
+            } else {
+                output.insert(path.join(" "));
+            }
+            path.pop();
+        }
+    }
+
+    #[test]
+    fn query_limits_are_strict() {
+        assert!(parse_limit("1").is_ok());
+        assert!(parse_limit("50").is_ok());
+        assert!(parse_limit("0").is_err());
+        assert!(parse_limit("51").is_err());
+        assert!(parse_limit("not-a-number").is_err());
+        assert!(parse_query(&"x".repeat(MAX_QUERY_BYTES)).is_ok());
+        assert!(parse_query(&"x".repeat(MAX_QUERY_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn registry_exposes_actual_nested_flags() {
+        let entries = build_entries().unwrap();
+        let run = entries
+            .iter()
+            .find(|entry| entry.info.id == "cli.run")
+            .unwrap();
+        let allow = run
+            .info
+            .arguments
+            .iter()
+            .find(|argument| argument.long.as_deref() == Some("--allow"))
+            .unwrap();
+        assert_eq!(allow.value_name.as_deref(), Some("CAPABILITY"));
+        assert!(allow.multiple);
+        assert!(!allow.required);
+        assert!(
+            run.info
+                .arguments
+                .iter()
+                .any(|argument| argument.long.as_deref() == Some("--restricted"))
+        );
+    }
+}

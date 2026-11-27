@@ -71,6 +71,17 @@ manifest without compiling source. JSON output is deterministic; warnings
 alone exit 0 and local errors exit 1. The SDK check is explicitly
 `unsupported` because no SDK/sysroot probe contract exists yet.
 
+X0.2 adds deterministic `scatto cli search QUERY [--json] [--limit N]`.
+ADR 0026 builds the registry from the same Clap command tree used for parsing:
+visible command summaries, usage and every non-hidden argument are read from the
+running executable instead of a duplicated flag table. The static catalog
+supplies only task keywords, English/Italian aliases and a worst-case side
+effect class for each command. Query size is capped at 4096 UTF-8 bytes, limit
+at 1-50 with a default of 10, and empty matches return `no_match` with exit 0.
+Search is local and read-only, never executes the returned command and accepts
+only the flags implemented by this slice. The versioned output is validated
+against `schemas/extensions/cli-search.schema.json`.
+
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.
