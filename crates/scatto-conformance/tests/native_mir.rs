@@ -608,6 +608,22 @@ fn main() -> Int {
             exit_code: 42,
             stderr: "",
         },
+        NativeCase {
+            name: "m2-literal-bool-and-tuple-patterns",
+            source: "\
+fn score(flag: Bool, code: I32) -> Int {
+    return match (flag, code) {
+        (true, 7) => 42,
+        (_, _) => 0,
+    }
+}
+fn main() -> Int {
+    return score(true, 7)
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
     ];
 
     for (index, case) in cases.iter().enumerate() {
