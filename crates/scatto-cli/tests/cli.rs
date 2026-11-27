@@ -176,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.7.0");
+    assert_eq!(object["abi"], "0.8.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1091,6 +1091,46 @@ fn native_atomic_write_replaces_a_file_under_write_roots() {
         std::fs::read(project.root.join("data/output.txt")).unwrap(),
         b"atomic"
     );
+}
+
+#[test]
+fn native_time_builtins_are_monotonic_and_epoch_based() {
+    let project = TempProject::new("time");
+    project.source(
+        "import std.io\n\
+         import std.time\n\
+         \n\
+         fn monotonic_order() -> Int effects [Clock] {\n\
+             let first = time.monotonic_ms()\n\
+             let second = time.monotonic_ms()\n\
+             if second >= first {\n\
+                 return 1\n\
+             }\n\
+             return 0\n\
+         }\n\
+         \n\
+         fn wall_clock_valid() -> Int effects [Clock] {\n\
+             if time.unix_ms() > 0 {\n\
+                 return 1\n\
+             }\n\
+             return 0\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, Clock] {\n\
+             io.print_int(monotonic_order())\n\
+             io.print_int(wall_clock_valid())\n\
+         }\n",
+    );
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"1\n1\n");
+    assert!(run.stderr.is_empty());
 }
 
 #[test]

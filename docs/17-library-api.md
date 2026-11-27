@@ -65,6 +65,11 @@ canonical-check/open sequence still has a TOCTOU window. For
 below one such root and a final symlink is rejected. Atomic replacement does not
 promise crash durability.
 
+ADR 0023 implements `std.time.monotonic_ms()` and `std.time.unix_ms()` with the
+documented `Clock` effect. The monotonic origin is process-local and opaque;
+Unix milliseconds are signed. Clock access has no manifest capability, and
+deterministic clock injection remains testkit work.
+
 ## std I/O and data
 
 ```text

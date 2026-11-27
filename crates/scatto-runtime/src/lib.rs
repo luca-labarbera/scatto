@@ -11,7 +11,8 @@ use std::ptr;
 use std::slice;
 use std::str;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
 // stable symbol and code contract end to end.
@@ -53,6 +54,32 @@ fn print_i64(value: i64) -> io::Result<()> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
     output.write_all(format_i64_line(value).as_bytes())
+}
+
+static MONOTONIC_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+/// Returns milliseconds elapsed since runtime initialization.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_time_monotonic_ms() -> i64 {
+    let elapsed = MONOTONIC_ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis();
+    i64::try_from(elapsed)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: monotonic clock exceeds Int range\n"))
+}
+
+/// Returns milliseconds since the Unix epoch, including pre-epoch values.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_time_unix_ms() -> i64 {
+    let now = SystemTime::now();
+    let milliseconds = match now.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_millis(),
+        Err(error) => error.duration().as_millis(),
+    };
+    let value = i64::try_from(milliseconds)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: wall clock exceeds Int range\n"));
+    if now < UNIX_EPOCH { -value } else { value }
 }
 
 /// Writes one decimal integer and a newline using the bootstrap runtime ABI.
@@ -2756,6 +2783,16 @@ mod tests {
         assert_eq!(format_i64_line(-42), "-42\n");
         assert_eq!(format_i64_line(i64::MIN), "-9223372036854775808\n");
         assert_eq!(format_i64_line(i64::MAX), "9223372036854775807\n");
+    }
+
+    #[test]
+    fn clock_helpers_are_monotonic_and_epoch_based() {
+        let first = scatto_rt_time_monotonic_ms();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let second = scatto_rt_time_monotonic_ms();
+        assert!(first >= 0);
+        assert!(second >= first);
+        assert!(scatto_rt_time_unix_ms() > 0);
     }
 
     #[test]

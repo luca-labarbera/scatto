@@ -21,8 +21,9 @@ handling, isolated native tests, a safe project generator, a Salsa semantic
 snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
-preflight, affine file handles, canonical bounded file reads and atomic writes.
-It remains an early compiler: HIR and
+preflight, affine file handles, canonical bounded file reads, atomic writes and
+clock intrinsics. `std.path` is explicitly blocked on G019. It remains an early
+compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or environment/argument API.
 
@@ -78,6 +79,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G016 | Generic syntax, inference domains, instance identity, budget placement, layout substitution and diagnostic-chain form for M2.2 are unspecified. | M2.2 | Resolved provisionally by ADR 0011 and the M2.2 type/MIR/CLI tests. |
 | G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains open after M2.4. |
 | G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
+| G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -451,11 +453,16 @@ permissions and renames atomically. The operation uses the normal 8-byte
 `Result<Unit, FsError>` layout. Atomic replacement is not a durability or
 concurrent-writer serialization guarantee.
 
+ADR 0023 adds `std.time.monotonic_ms` and `unix_ms` under runtime ABI `0.8.0`.
+Monotonic time uses an opaque process-local origin; Unix time is signed
+milliseconds. `Clock` has no manifest capability. Deterministic clock injection
+remains testkit work.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
-M3.5 remains open: `std.path`, env, time, random, JSON and the CLI/testkit
-subset. The milestone stays IN PROGRESS until those acceptance items and their
-tests exist.
+M3.5 remains open: `std.path` (blocked by G019), env, random, JSON and the
+CLI/testkit subset. The milestone stays IN PROGRESS until those acceptance
+items and their tests exist.
 
 ## Change control
 

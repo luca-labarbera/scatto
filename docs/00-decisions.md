@@ -58,6 +58,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D052 | OPEN | M3.5 internal runner-to-runtime filesystem-read root handoff, canonical file/directory roots and fail-closed path checks without a public environment API; ADR 0020 is provisional until owner review |
 | D053 | OPEN | M3.5 bounded whole-file `std.fs.read` adapter, shared canonical read-root policy and runtime ABI `0.6.0`; ADR 0021 is provisional until owner review |
 | D054 | OPEN | M3.5 atomic `std.fs.write_atomic` with directory-only write roots, same-directory temp/rename and runtime ABI `0.7.0`; ADR 0022 is provisional until owner review |
+| D055 | OPEN | M3.5 process-local opaque monotonic clock, signed Unix milliseconds, `Clock` without a manifest capability and runtime ABI `0.8.0`; ADR 0023 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

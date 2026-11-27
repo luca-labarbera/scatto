@@ -59,6 +59,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::FsReadChunk { result, .. }
                 | Inst::ResourceClose { result, .. }
                 | Inst::FsWriteAtomic { result, .. }
+                | Inst::TimeMonotonicMs { result }
+                | Inst::TimeUnixMs { result }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}

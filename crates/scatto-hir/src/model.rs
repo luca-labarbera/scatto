@@ -235,6 +235,7 @@ pub enum BuiltinModule {
     StdArray,
     StdMap,
     StdFs,
+    StdTime,
     StdTest,
 }
 
@@ -247,6 +248,7 @@ impl BuiltinModule {
             Self::StdArray => "std.array",
             Self::StdMap => "std.map",
             Self::StdFs => "std.fs",
+            Self::StdTime => "std.time",
             Self::StdTest => "std.test",
         }
     }
@@ -259,6 +261,7 @@ impl BuiltinModule {
             "std.array" => Some(Self::StdArray),
             "std.map" => Some(Self::StdMap),
             "std.fs" => Some(Self::StdFs),
+            "std.time" => Some(Self::StdTime),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -280,6 +283,8 @@ pub enum BuiltinFunction {
     NumericCheckedMul,
     NumericCheckedDiv,
     NumericToI32,
+    TimeMonotonicMs,
+    TimeUnixMs,
     TextCharCount,
     TextFromUtf8,
     TextToUtf8,
@@ -311,6 +316,8 @@ impl BuiltinFunction {
             Self::NumericCheckedMul => "checked_mul",
             Self::NumericCheckedDiv => "checked_div",
             Self::NumericToI32 => "to_i32",
+            Self::TimeMonotonicMs => "monotonic_ms",
+            Self::TimeUnixMs => "unix_ms",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextToUtf8 => "to_utf8",
@@ -340,6 +347,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv
             | Self::NumericToI32 => BuiltinModule::StdNum,
+            Self::TimeMonotonicMs | Self::TimeUnixMs => BuiltinModule::StdTime,
             Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
                 BuiltinModule::StdText
             }
@@ -367,6 +375,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv => &[Type::Int, Type::Int],
             Self::NumericToI32 => &[Type::Int],
+            Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextToUtf8 => &[Type::String],
@@ -396,6 +405,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv => Type::IntNumericResult,
             Self::NumericToI32 => Type::I32NumericResult,
+            Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
@@ -442,6 +452,7 @@ impl BuiltinFunction {
             | Self::MapInsert
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
+            Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -470,6 +481,8 @@ impl BuiltinFunction {
             (BuiltinModule::StdNum, "checked_mul") => Some(Self::NumericCheckedMul),
             (BuiltinModule::StdNum, "checked_div") => Some(Self::NumericCheckedDiv),
             (BuiltinModule::StdNum, "to_i32") => Some(Self::NumericToI32),
+            (BuiltinModule::StdTime, "monotonic_ms") => Some(Self::TimeMonotonicMs),
+            (BuiltinModule::StdTime, "unix_ms") => Some(Self::TimeUnixMs),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),

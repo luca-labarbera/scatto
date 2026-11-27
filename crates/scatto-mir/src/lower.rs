@@ -851,6 +851,14 @@ impl<'a> FunctionLowerer<'a> {
                             data: *data,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::TimeMonotonicMs) => {
+                        let result = self.new_value();
+                        self.emit_value(Inst::TimeMonotonicMs { result })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TimeUnixMs) => {
+                        let result = self.new_value();
+                        self.emit_value(Inst::TimeUnixMs { result })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -1561,6 +1569,8 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::FsReadChunk { result, .. }
             | Inst::ResourceClose { result, .. }
             | Inst::FsWriteAtomic { result, .. }
+            | Inst::TimeMonotonicMs { result }
+            | Inst::TimeUnixMs { result }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {

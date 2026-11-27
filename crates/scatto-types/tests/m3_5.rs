@@ -170,3 +170,38 @@ fn unit_result_payload_wildcards_are_exhaustive() {
     );
     assert!(result.program.is_some(), "missing checked program");
 }
+
+#[test]
+fn time_builtins_return_int_with_the_clock_effect() {
+    let result = check_one(
+        "import std.time\n\
+         \n\
+         fn elapsed() -> Int effects [Clock] {\n\
+             return time.monotonic_ms() + time.unix_ms() - time.unix_ms()\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn time_builtins_require_the_clock_effect() {
+    assert_eq!(
+        error_codes(
+            "import std.time\n\
+             \n\
+             fn main() -> Int {\n\
+                 return time.unix_ms()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+}

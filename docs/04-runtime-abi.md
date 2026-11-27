@@ -160,6 +160,14 @@ serialize concurrent writers.
 pointer-bearing 16-byte filesystem result slot. The `u32` result tag is at
 offset 0 and an `FsError` tag is at offset 4.
 
+M3.5 clock intrinsics (ADR 0023): runtime ABI `0.8.0` adds
+`scatto_rt_time_monotonic_ms() -> i64` and `scatto_rt_time_unix_ms() -> i64`.
+Monotonic time starts at a process-local opaque `Instant` origin on the first
+call and never decreases. Unix time is signed milliseconds from the epoch,
+including pre-epoch values. Value overflow is a deterministic runtime failure,
+not wrapping. These symbols expose no manifest capability; callers still
+declare `Clock`.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

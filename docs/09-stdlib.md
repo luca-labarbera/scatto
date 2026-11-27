@@ -45,8 +45,10 @@ constrains both `open` and `read` under `scatto run` through provisional ADR
 0020; direct execution without that policy denies reads. ADR 0022 adds
 `std.fs.write_atomic` with directory roots, same-directory temp/rename and
 explicit `FileWrite` permission. `std.path` and all other filesystem signatures
-remain staged for M3.5. Other modules and signatures in this document remain
-staged contracts.
+remain staged for M3.5 because their exact API is not yet specified. ADR 0023
+adds `std.time.monotonic_ms` and `std.time.unix_ms` with the opaque monotonic
+origin and signed Unix milliseconds described in 17. Other modules and
+signatures in this document remain staged contracts.
 
 ## JSON design
 

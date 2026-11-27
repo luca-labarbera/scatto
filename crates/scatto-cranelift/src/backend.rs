@@ -166,6 +166,8 @@ struct RuntimeIds {
     fs_read_chunk: FuncId,
     fs_close_read: FuncId,
     fs_write_atomic: FuncId,
+    time_monotonic_ms: FuncId,
+    time_unix_ms: FuncId,
 }
 
 struct RuntimeRefs {
@@ -196,6 +198,8 @@ struct RuntimeRefs {
     fs_read_chunk: FuncRef,
     fs_close_read: FuncRef,
     fs_write_atomic: FuncRef,
+    time_monotonic_ms: FuncRef,
+    time_unix_ms: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1070,6 +1074,7 @@ fn instruction_result_type(
         Inst::FsReadChunk { result, .. } => (*result, Type::BytesFsResult),
         Inst::ResourceClose { result, .. } => (*result, Type::Unit),
         Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
+        Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
     };
     Ok(Some(result))
 }
@@ -1518,6 +1523,9 @@ fn define_mir_function(
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
             fs_close_read: module.declare_func_in_func(runtime_ids.fs_close_read, builder.func),
             fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
+            time_monotonic_ms: module
+                .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
+            time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2263,6 +2271,19 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.fs_write_atomic, &[path, data, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), Type::UnitFsResult)
+            }
+            Inst::TimeMonotonicMs { result } => {
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.time_monotonic_ms, &[]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
+            }
+            Inst::TimeUnixMs { result } => {
+                let call = self.builder.ins().call(self.runtime_refs.time_unix_ms, &[]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
             }
             Inst::TestAssertEqInt {
                 result,
@@ -3637,6 +3658,20 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64, types::I64, types::I64],
             None,
+        )?,
+        time_monotonic_ms: import(
+            module,
+            scatto_abi::RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
+            call_conv,
+            &[],
+            Some(types::I64),
+        )?,
+        time_unix_ms: import(
+            module,
+            scatto_abi::RUNTIME_TIME_UNIX_MS_SYMBOL,
+            call_conv,
+            &[],
+            Some(types::I64),
         )?,
     })
 }

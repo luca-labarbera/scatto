@@ -58,8 +58,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
 2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
-   progress on canonical read/write roots, bounded `std.fs.read` and atomic
-   `std.fs.write_atomic`. Continue the remaining M3.5 adapters; the small
+   progress on canonical read/write roots, bounded `std.fs.read`, atomic
+   `std.fs.write_atomic` and clock intrinsics. Continue the remaining M3.5
+   adapters; `std.path` is blocked on missing signatures, and the small
    X0.1/X0.2 extension slices remain available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
@@ -119,7 +120,8 @@ and closes more handles than the runtime table capacity under
 file/directory roots installed by the runner; missing policy, traversal and
 symlink escape fail closed. It also provides bounded whole-file
 `std.fs.read` and atomic `std.fs.write_atomic` under separate canonical read
-and write roots. ADR 0016-ADR 0022 remain provisional.
+and write roots, plus opaque monotonic and signed Unix clock intrinsics.
+ADR 0016-ADR 0023 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked

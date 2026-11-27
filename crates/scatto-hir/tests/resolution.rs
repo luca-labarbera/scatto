@@ -485,6 +485,38 @@ fn main(data: Bytes) -> Result<Unit, FsError> effects [FileWrite] {
 }
 
 #[test]
+fn std_time_resolves_to_the_documented_builtin_signatures() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.time
+
+fn main() -> Unit effects [Clock] {
+    let _monotonic = time.monotonic_ms()
+    let _wall = time.unix_ms()
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::TimeMonotonicMs),
+            CallTarget::Builtin(BuiltinFunction::TimeUnixMs),
+        ]
+    );
+    assert_eq!(BuiltinFunction::TimeMonotonicMs.parameter_types(), &[]);
+    assert_eq!(BuiltinFunction::TimeUnixMs.return_type(), Type::Int);
+    assert_eq!(BuiltinFunction::TimeMonotonicMs.effects(), &[Effect::Clock]);
+}
+
+#[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
         ("src/main.scatto", "fn main() -> Unit {\n}\n"),

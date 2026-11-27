@@ -284,6 +284,12 @@ pub enum Inst {
         path: ValueId,
         data: ValueId,
     },
+    TimeMonotonicMs {
+        result: ValueId,
+    },
+    TimeUnixMs {
+        result: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,
