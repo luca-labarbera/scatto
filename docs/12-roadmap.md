@@ -54,8 +54,9 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M0.3 | VERIFIED | Commit `b706fe2`; VFS, CRLF mapping, schema-validated diagnostics and isolated harness. |
 | M1.1 | VERIFIED | Commit `71e87ea`; Rowan CST, lexer, Pratt parser, E0003 matrix, golden parser fixtures and recovery evidence in `STATUS.md`. |
 | M1.2 | VERIFIED | Commit `dfcc0a5`; HIR, declaration collection, imports, scopes, cycle/private diagnostics and semantic fixtures in `STATUS.md`. |
-| M1.3 | NEXT | Primitive type checker, CFG and local/import usage checks. |
-| M1.4-M7.4 | PLANNED | Not started. |
+| M1.3 | VERIFIED | Commit `1e7fc87`; checked scalar AST, CFG reachability, mutation/usage and Console effect checks in `STATUS.md`. |
+| M1.4 | NEXT | Verified typed MIR and Cranelift scalar lowering. |
+| M1.5-M7.4 | PLANNED | Not started. |
 
 ## First coding sprint (agent checklist)
 

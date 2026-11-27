@@ -16,6 +16,12 @@ fixture has a `.scatto` source and `.diagnostics` lines in
 updates goldens automatically. Later stages add stage/stdout/exit fields
 without changing the parser fixture meaning.
 
+M1.2 adds resolved-HIR snapshots under `fixtures/hir/`. M1.3 adds
+`fixtures/type/pass/*/expected.checked` AST/type snapshots and
+`fixtures/type/fail/*/expected.diagnostics` exact code/span snapshots. The same
+no-auto-update rule applies; a golden change is reviewed with its semantic
+source change.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

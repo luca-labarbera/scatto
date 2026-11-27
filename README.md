@@ -53,7 +53,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M1.2 is verified and M1.3 is next. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M1.3 is verified and M1.4 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -62,11 +62,13 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 The workspace implements the M0.1 CLI contract, the isolated M0.2 native
 backend spike, the M0.3 source/diagnostic foundations, the M1.1 lexer and
 lossless Rowan CST, and the M1.2 parser-to-HIR path with declaration
-collection, lexical scopes, imports and visibility checks. It is not yet a
-complete compiler: primitive type/CFG checking is M1.3, and semantic analysis
-is not yet wired to the public CLI. The native spike proves Mach-O object
-generation, a Rust runtime call, system linker integration and execution, but
-it is not wired to the public CLI either.
+collection, lexical scopes, imports and visibility checks, followed by the M1.3
+checked scalar AST with exact typing, CFG reachability, mutation/usage and
+Console effect checks. It is not yet a complete compiler: verified MIR and
+native lowering are M1.4, and semantic analysis is not yet wired to the public
+CLI. The native spike proves Mach-O object generation, a Rust runtime call,
+system linker integration and execution, but it is not wired to the public CLI
+either.
 
 ```sh
 ./scripts/cargo build --locked

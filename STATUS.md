@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.2 verified. M1.3 is the next dependency.
+Current phase: M1.3 verified. M1.4 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -270,6 +270,65 @@ exit 0
 Name resolution is a library boundary. The public CLI still exposes only the
 M0.1 identity/help contract and does not analyze source files.
 
+## M1.3 Primitive types and CFG
+
+Status: verified against provisional ADR 0006.
+
+- Implementation commit: `1e7fc87` (`feat: implement M1.3 primitive type and
+  CFG checking`).
+- Checked AST: the new `scatto-types` crate consumes clean HIR and exposes typed
+  expressions/statements only when frontend and semantic checks both pass.
+- Exact scalar rules: `Int`, `Bool`, `Unit`, checked decimal literals including
+  min-int, arithmetic/comparison/equality/logical/unary operators and exact
+  call arity/argument/return/assignment types.
+- Flow checks: return coverage, unreachable statements, constant-condition
+  branches, `while true`/`while false`, nested `break`/`continue`, and explicit
+  E2016 outside loops.
+- Usage checks: unused parameters/locals/imports with `_name` exemptions,
+  read-versus-write tracking and independent alias usage.
+- Effects: actual Console effects are collected from executable calls;
+  short-circuit branches and constant-false regions are excluded, declared
+  upper bounds are enforced and recursion uses declared effects.
+- Conformance fixtures: typed expression/local/signature snapshots plus exact
+  E2003/E3001 spans.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Primitive typing | Exact Int/Bool/Unit expression, call, assignment and return checks | pass |
+| Numeric literals | Decimal underscores, signed-64 range and min-int handling | pass |
+| CFG | Return coverage, terminator reachability, constant branches and loop edges | pass |
+| Initialization | HIR lexical visibility; no read before declaration reaches checking | pass |
+| Mutation | Immutable/parameter assignment and exact assigned type | pass |
+| Usage | Unused locals, parameters and imports; `_` exemptions; write-only detection | pass |
+| Effects | Missing Console, propagation through declared signatures and short-circuit reachability | pass |
+| Limits | Checker diagnostics bounded at 1,000 plus E0004 | pass |
+| Conformance | Two type pass fixtures and two fail fixtures match checked-in snapshots | pass |
+| Workspace | fmt, Clippy, 137 tests and release build pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+137 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+16 passed, 0 failed
+
+./scripts/cargo build --release --workspace --locked
+exit 0; warm build 1.18 s (not a benchmark)
+```
+
+The checked AST is a library boundary. The public CLI still exposes only the
+M0.1 identity/help contract and cannot run `check`, `build` or `run`.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -277,12 +336,11 @@ M0.1 identity/help contract and does not analyze source files.
 - ADR 0003 is provisional and requires owner review before the 0.1 release.
 - ADR 0004 is provisional and requires owner review before the 0.1 release.
 - ADR 0005 is provisional and requires owner review before the 0.1 release.
+- ADR 0006 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- HIR is not yet type-checked, CFG-validated, lowered to MIR, formatted or
-  connected to code generation.
-- HIR `None` types and invalid nodes mark unresolved signatures and staged
-  expressions; M1.3 must not lower them to MIR.
+- The checked AST is not yet lowered to verified MIR, formatted or connected to
+  code generation.
 - The parser is not exposed through the public CLI.
 - The native backend spike is not connected to the public CLI; M1.4 owns MIR
   and general scalar lowering.
@@ -295,7 +353,7 @@ M0.1 identity/help contract and does not analyze source files.
 
 ## Next ticket
 
-M1.3: implement the primitive type checker and control-flow checks for
-`Int`, `Bool` and `Unit`, including operators, calls, returns, definite
-initialization, mutability, constant-condition diagnostics and unused
-local/import errors.
+M1.4: define a verified typed MIR with explicit basic-block terminators,
+checked scalar arithmetic, branches, loops, calls and deterministic lowering
+from the checked AST; then connect it to Cranelift without bypassing the MIR
+verifier.
