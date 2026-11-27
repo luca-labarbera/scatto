@@ -9,14 +9,14 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M1.6. M0.1-M0.3 and M1.1-M1.6 are verified; M2.1 is
-the next dependency. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.1. M0.1-M0.3, M1.1-M1.6 and M2.1 are verified;
+M2.2 is the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
-resolved HIR, a fully typed scalar checked AST, verified scalar MIR, a public
-native `check`/`build`/`run` path, a conservative canonical formatter, bounded
-manifest handling, isolated native tests and a safe project generator. It
-remains an early compiler: there is no package system, lockfile, cache, managed
-runtime or environment/argument API.
+resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
+aggregates, a public native `check`/`build`/`run` path, a conservative canonical
+formatter, bounded manifest handling, isolated native tests and a safe project
+generator. It remains an early compiler: there is no generic engine, package
+system, lockfile, cache, managed runtime or environment/argument API.
 
 The implementation order is:
 
@@ -223,11 +223,13 @@ only after supported targets have continuous conformance evidence.
 
 ### M2.1 Fixed-width values and aggregates
 
-Implementation is governed by provisional ADR 0010. The ticket enables
+Implementation is governed by provisional ADR 0010 and is verified as of
+2026-11-27. The ticket enables
 fixed-width integer/float primitives, tuples, nominal structs/enums,
 `Option`/`Result`, exhaustive `match` and exact postfix `?`. Aggregate values
 stay on the native stack; GC, managed references and resource cleanup remain
-M3. M2.2 generic declarations/calls remain unavailable.
+M3. M2.2 generic declarations/calls remain unavailable. Evidence is recorded in
+`STATUS.md`; the next ticket is M2.2.
 
 ## Change control
 

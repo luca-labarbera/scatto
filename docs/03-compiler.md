@@ -70,6 +70,13 @@ sandbox.
    arguments spill earlier values through typed temporaries before reloading
    them in the join block.
 5. MIR: typed control-flow graph with basic blocks; parameters and temporaries; explicit terminators `Goto`, `Branch`, `SwitchTag`, `Return`, `Trap`; instructions `Const`, `Move`, `Call`, `ConsolePrintInt`, checked arithmetic, `MakeRecord`, `MakeVariant`, `GetField`, root operations, allocation, resource cleanup. Convert locals to SSA via block parameters or explicit stack locals then promote. Lower `?` to tag switch and error edge; `match` to tag/literal branches. Preserve evaluation order. No runtime generic reflection in M2. Verifier checks SSA dominance, operand type, terminator presence, valid tag, layout, root liveness, cleanup obligations; reject invalid MIR even in release.
+
+   M2.1 implements fixed-width scalars and stack aggregates under ADR 0010.
+   The current instructions are `Const`, `LoadLocal`, `StoreLocal`, scalar
+   `Unary`/`Binary`, `Aggregate`, `Extract`, `ExtractVariant`, `Call`,
+   `ConsolePrintInt` and test assertions. `SwitchTag` handles variants and `?`;
+   aggregate values are block-local pointers to frame storage. Root operations,
+   heap allocation and resource cleanup remain staged for M3.
 6. Cranelift lowering: target ISA, calling convention, object module, local/imported/exported symbols and data, checked arithmetic trap branches, stack alignment, relocations, function/data definitions; deterministic emission order. M1 only scalar functions then structured values; no dynamic JIT of user code. Runtime helper names/version from `scatto-abi`; never invent imports per backend. Cranelift is a code generator, not a linker/GC/runtime. Debug info and source trap mapping incrementally introduced. Initially no whole-program optimization, aggressive inlining, or LTO. Optional LLVM backend remains experiment after equivalence test suite and measured need; bytecode optional after native semantics stable.
 
    M1.4 implements this boundary in `scatto-cranelift` (ADR 0007). Every

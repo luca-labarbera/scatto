@@ -1,6 +1,7 @@
 # M2 feature gates
 
-Status: provisional implementation matrix for M2.1, governed by ADR 0010.
+Status: M2.1 implementation verified 2026-11-27; the matrix remains provisional
+under ADR 0010 pending owner review.
 
 | Construct | M2.1 lexes/parses | M2.1 availability | Later gate |
 |---|---:|---:|---|

@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.6 verified. M2.1 is the next dependency.
+Current phase: M2.1 verified. M2.2 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -535,6 +535,73 @@ was exactly `test tests.smoke::test_smoke ... ok\n1 tests passed\n`; program
 stdout was exactly `42\n` with exit 0. The release compiler is 5,011,280 bytes
 and the sidecar runtime archive is 7,165,632 bytes on this host.
 
+## M2.1 Fixed-width values and aggregates
+
+Status: verified. ADR 0010 remains provisional pending owner review.
+
+- Implementation commit: `d37c1f7` (`feat: implement M2.1 fixed-width
+  aggregates and match`).
+- ABI: `0.2.0`; internal aggregate calls use borrowed parameter pointers and a
+  hidden caller-provided result pointer. Native aggregate exports remain
+  rejected.
+- Surface: `Unit`, `Bool`, `I8`-`I64`, `U8`-`U64`, `F32`, `F64`, canonical
+  `Int`/`Float` aliases, tuples, nominal structs/enums, `Option<T>`,
+  `Result<T,E>`, record and tuple field reads, exhaustive `match`, and exact
+  postfix `?`.
+- Layout: declaration-order fields with ABI alignment, a `u32` enum tag,
+  maximum variant alignment and largest variant payload. Multi-field enum
+  payloads are laid out as complete field sequences, not as independent maximum
+  fields.
+- Bounds: 256 tuple elements/struct fields/variants/variant payloads, 1 MiB
+  aggregate size, 128 aggregate/pattern depth and a bounded 4,096-step
+  exhaustiveness matrix. Limit failures report `E0004`; recursive nominal
+  layout reports `E2007`.
+- Literals and arithmetic: expected-type integer specialization, signed
+  minimum literals, finite `F32`/`F64` literals, no implicit numeric
+  conversion, checked fixed-width arithmetic and scalar ABI arguments/returns.
+- MIR: explicit aggregate construction, field extraction, tag switch,
+  structural equality and `?` tag branching. A final irrefutable match arm no
+  longer leaves an unreachable trap block.
+- Runtime: `scatto_rt_copy_bytes` copies complete aggregate layouts and has a
+  documented non-overlap safety contract plus a byte-preservation test.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Fixed-width values | Type, MIR, CLI and native cases cover every integer width, both floats, aliases and range failures | pass |
+| Nominal identity | Identical layouts with different declarations report `E2001` | pass |
+| Aggregates | Tuple/struct/enum construction, field reads, cross-function passing and complete value copies execute natively | pass |
+| Layout | Unit/primitive sizes, padding, enum tags, multi-field variant payloads, Option/Result and tuple offsets match ADR 0010 | pass |
+| Match | Missing/duplicate finite constructors report `E2010`/`E2011`; budget overflow reports `E0004`; nested wildcard matches verify | pass |
+| `?` | Success and error edges execute natively with the exact nominal error type; mismatches report `E2017` | pass |
+| Arithmetic | Signed/unsigned overflow, underflow, division by zero, minimum divided by `-1` and IEEE float behavior are exercised | pass |
+| Conformance | Pass aggregate snapshot and fail `?` snapshot are checked in under `fixtures/type/` | pass |
+| CLI | A struct program checks, builds, runs and prints `42` through the public CLI | pass |
+| Workspace | fmt, Clippy `-D warnings`, 238 tests, native tests and release checks pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+238 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked
+1 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli aggregate_program_builds_runs_and_prints_through_the_cli --locked
+1 passed, 0 failed
+```
+
+The release compiler reports ABI `0.2.0` and is 5,556,960 bytes on this host.
+This is functional evidence, not a compiler-speed benchmark.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -546,6 +613,8 @@ and the sidecar runtime archive is 7,165,632 bytes on this host.
 - ADR 0007 is provisional and requires owner review before the 0.1 release.
 - ADR 0008 is provisional and requires owner review before the 0.1 release.
 - ADR 0009 is provisional and requires owner review before the 0.1 release.
+- ADR 0010 is provisional and requires owner review before the M2 release is
+  called stable.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
 - The public project subset is current-directory-only and has no package
@@ -566,10 +635,13 @@ and the sidecar runtime archive is 7,165,632 bytes on this host.
 - A production `run` child terminated by a signal has no numeric exit code and
   is currently reported as internal failure 70; signal propagation is not
   specified. A test child with no numeric exit code is a test failure.
+- M2.1 has no user generics, managed references, heap aggregates, native
+  aggregate exports or aggregate-capable Console formatter. Those remain
+  gated by later roadmap tickets.
 
 ## Next ticket
 
-M2.1: fixed-width primitives, tuples, nominal structs/enums,
-`Option`/`Result` and exhaustive `match`, starting with a scoped ADR and
-positive/negative conformance fixtures. M1 conformance and native tests remain
-green.
+M2.2: bounded generic functions/types and instantiation limits. Start with a
+scoped ADR covering inference, explicit type arguments, monomorphization keys,
+recursive-instantiation detection and cache-facing interface hashes. M2.1
+conformance and native tests must remain green.

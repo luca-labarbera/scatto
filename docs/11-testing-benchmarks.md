@@ -50,6 +50,15 @@ signatures, sequential continuation after failure, bounded output capture,
 timeouts, artifact cleanup and infrastructure exit 70. The generated project is
 checked, formatter-clean, tested and run end to end without future syntax.
 
+M2.1 adds fixed-width type/MIR tests, multi-field enum layout tests, aggregate
+conformance fixtures and an expanded native matrix. The matrix covers every
+integer width, both floats, cross-function scalar ABI values, struct copies,
+multi-field enum payload extraction, Option/Result matches, both `?` edges,
+checked overflow/underflow, division traps, IEEE NaN comparison, structural
+equality and a final wildcard arm. A regression test asserts that a total
+wildcard match does not leave an unreachable MIR trap block. The release native
+matrix and a public CLI aggregate build/run/print test also pass.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

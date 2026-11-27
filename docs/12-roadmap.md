@@ -58,8 +58,9 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M1.4 | VERIFIED | Commit `0f61f05`; verified scalar MIR, malformed-MIR matrix, checked arithmetic helpers, deterministic Cranelift objects, C-ABI harness and exact trap exit behavior in `STATUS.md`. |
 | M1.5 | VERIFIED | Commit `aa1a861`; Console lowering, `main` process entry, public check/build/run, runtime sidecar, release path, project lock and stale-artifact safety in `STATUS.md`. |
 | M1.6 | VERIFIED | Commit `bc7896d`; bounded manifest, canonical formatter, `tests.*` mapping, isolated per-test native runner, assertions, safe project generation and end-to-end smoke in `STATUS.md`. |
-| M2.1 | IN PROGRESS | ADR 0010 and the M2.1 feature matrix are defined; implementation and verification are in progress. |
-| M2.2-M7.4 | PLANNED | Not started. |
+| M2.1 | VERIFIED | Commit `d37c1f7`; fixed-width values, aggregates, exhaustive match, exact propagation, bounded layouts, conformance and native evidence in `STATUS.md`. |
+| M2.2 | NEXT | Bounded generic functions/types and instantiation limits; ADR required before implementation. |
+| M2.3-M7.4 | PLANNED | Not started. |
 
 ## First coding sprint (agent checklist)
 

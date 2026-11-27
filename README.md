@@ -46,6 +46,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/18-rewrite-recipes.md` | Mapping rules, behavior traps, golden migration fixtures |
 | `docs/19-implementation-plan.md` | Milestone execution plan, readiness gaps and verification gates |
 | `docs/20-m1-feature-gates.md` | Provisional parse/E0003 matrix for the M1 frontend |
+| `docs/21-m2-feature-gates.md` | Provisional M2.1 availability matrix |
 | `brand/` | Lightning, outlined logos, identity rules and typography |
 | `schemas/` | Draft versioned diagnostic and migration JSON Schemas |
 | `examples/` | Illustrative source fixtures, not yet executable |
@@ -53,7 +54,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M1.6 is verified and M2.1 is next. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M2.1 is verified and M2.2 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -72,7 +73,11 @@ process entry, public `check`/`build`/`run`, release selection, runtime sidecar
 discovery, project locking and stale-artifact protection. M1.6 completes the
 formatter, bounded manifest, isolated test runner and `scatto new`. The first
 complete developer loop now creates, checks, formats, tests and runs a native
-scalar project.
+scalar project. M2.1 adds fixed-width integers and floats, tuples, nominal
+structs/enums, `Option`/`Result`, exhaustive `match`, exact postfix `?`, stack
+aggregate layout and cross-function value copies. The public CLI builds and runs
+these aggregate programs; managed references, generics and user-defined
+resource types remain gated.
 
 ```sh
 ./scripts/cargo build --locked
@@ -98,9 +103,9 @@ places `libscatto_runtime.a` beside the compiler and supports:
 /absolute/path/to/scatto/target/debug/scatto run
 ```
 
-M1 projects use the current directory as the project root. Ancestor manifest
+Current projects use the current directory as the project root. Ancestor manifest
 discovery, package resolution, lockfiles, `--offline`/`--locked`, run arguments
-and M2 aggregate types are not yet implemented.
+and M2.2 generics are not yet implemented.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set
