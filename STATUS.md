@@ -606,8 +606,7 @@ This is functional evidence, not a compiler-speed benchmark.
 
 Status: verified. ADR 0011 remains provisional pending owner review.
 
-- Implementation commit: recorded by the `feat: implement M2.2 bounded
-  generics` commit after this evidence update.
+- Implementation commit: `970fc28` (`feat: implement M2.2 bounded generics`).
 - Surface: first-order type parameters on functions, structs and enums;
   complete explicit type-argument lists in type and call positions; local
   inference from expected types, argument types and constructor fields.
