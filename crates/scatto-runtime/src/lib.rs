@@ -1,8 +1,9 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::process;
 use std::ptr;
@@ -17,6 +18,19 @@ const TRAP_INTEGER_OVERFLOW: u32 = 1;
 const TRAP_DIVIDE_BY_ZERO: u32 = 2;
 const TRAP_MIN_DIV_NEG_ONE: u32 = 3;
 const TEST_FAILURE_EXIT_CODE: i32 = 1;
+
+const FS_RESULT_TAG_OFFSET: usize = 0;
+const FS_RESULT_PAYLOAD_OFFSET: usize = 8;
+const FS_RESULT_ERROR_TAG_OFFSET: usize = FS_RESULT_PAYLOAD_OFFSET;
+const FS_RESULT_OK: u32 = 1;
+const FS_RESULT_ERR: u32 = 0;
+const FS_MAX_HANDLES: usize = 4_096;
+
+const FS_ERROR_NOT_FOUND: u32 = 0;
+const FS_ERROR_DENIED: u32 = 1;
+const FS_ERROR_LIMIT: u32 = 2;
+const FS_ERROR_INVALID_PATH: u32 = 3;
+const FS_ERROR_IO: u32 = 4;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -167,6 +181,106 @@ pub unsafe extern "C" fn scatto_rt_copy_bytes(
     unsafe {
         std::ptr::copy_nonoverlapping(source, destination, length);
     }
+}
+
+/// Opens a read-only file and writes `Result<ReadFile, FsError>` to `output`.
+///
+/// # Safety
+///
+/// `path` must reference a live managed `String`. `output` must be writable
+/// for the 16-byte `Result` layout described by `scatto-abi`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    if path.is_null() {
+        write_fs_result_tag(output, FS_RESULT_ERR);
+        write_fs_error(output, FS_ERROR_INVALID_PATH);
+        return;
+    }
+    let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
+    let path_text = match str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, FS_ERROR_INVALID_PATH);
+            return;
+        }
+    };
+    match File::open(path_text) {
+        Ok(file) => match with_read_files(|table| table.insert(file)) {
+            Ok(handle) => {
+                write_fs_result_tag(output, FS_RESULT_OK);
+                unsafe {
+                    ptr::write_unaligned(output.add(FS_RESULT_PAYLOAD_OFFSET) as *mut i64, handle);
+                }
+            }
+            Err(error) => {
+                write_fs_result_tag(output, FS_RESULT_ERR);
+                write_fs_error(output, error);
+            }
+        },
+        Err(error) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, fs_error_from_io(&error));
+        }
+    }
+}
+
+/// Reads at most `max_bytes` from a read-only file into a managed `Bytes`.
+///
+/// # Safety
+///
+/// `output` must be writable for the 16-byte `Result` layout described by
+/// `scatto-abi`. `file` must be a live handle or a safely invalid handle; no
+/// pointer is dereferenced from it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_fs_read_chunk(file: i64, max_bytes: i64, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    let limit = match usize::try_from(max_bytes) {
+        Ok(limit) if limit <= GC_MAX_ALLOCATION => limit,
+        _ => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, FS_ERROR_LIMIT);
+            return;
+        }
+    };
+    let bytes = with_read_files(|table| {
+        let Some(file) = table.file_mut(file) else {
+            return Err(FS_ERROR_IO);
+        };
+        let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
+        let mut limited = std::io::Read::take(&mut *file, limit as u64);
+        limited
+            .read_to_end(&mut buffer)
+            .map_err(|error| fs_error_from_io(&error))?;
+        Ok(buffer)
+    });
+    match bytes {
+        Ok(bytes) => {
+            let payload = alloc_text(OBJECT_KIND_BYTES, &bytes) as *mut u8;
+            write_fs_result_tag(output, FS_RESULT_OK);
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(FS_RESULT_PAYLOAD_OFFSET) as *mut usize,
+                    payload as usize,
+                );
+            }
+        }
+        Err(error) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, error);
+        }
+    }
+}
+
+/// Closes a read-only resource with generation-safe, best-effort semantics.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_fs_close_read(file: i64) {
+    with_read_files(|table| table.close(file));
 }
 
 const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
@@ -322,6 +436,129 @@ fn with_heap<T>(operation: impl FnOnce(&mut HeapState) -> T) -> T {
     let mut guard: MutexGuard<'static, Option<HeapState>> =
         HEAP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     operation(guard.get_or_insert_with(HeapState::new))
+}
+
+struct ReadFileSlot {
+    generation: u32,
+    file: Option<File>,
+}
+
+struct ReadFileTable {
+    slots: Vec<ReadFileSlot>,
+    live: usize,
+}
+
+impl ReadFileTable {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            live: 0,
+        }
+    }
+
+    fn insert(&mut self, file: File) -> Result<i64, u32> {
+        if self.live >= FS_MAX_HANDLES {
+            return Err(FS_ERROR_LIMIT);
+        }
+        let (index, generation) = if let Some((index, slot)) = self
+            .slots
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.file.is_none())
+        {
+            if slot.generation == 0 {
+                slot.generation = 1;
+            }
+            slot.file = Some(file);
+            (index, slot.generation)
+        } else if self.slots.len() < FS_MAX_HANDLES {
+            self.slots.push(ReadFileSlot {
+                generation: 1,
+                file: Some(file),
+            });
+            (self.slots.len() - 1, 1)
+        } else {
+            return Err(FS_ERROR_LIMIT);
+        };
+        self.live += 1;
+        Ok(encode_read_file_handle(index, generation))
+    }
+
+    fn file_mut(&mut self, handle: i64) -> Option<&mut File> {
+        let (index, generation) = decode_read_file_handle(handle)?;
+        let slot = self.slots.get_mut(index)?;
+        (slot.generation == generation)
+            .then_some(slot.file.as_mut())
+            .flatten()
+    }
+
+    fn close(&mut self, handle: i64) {
+        let Some((index, generation)) = decode_read_file_handle(handle) else {
+            return;
+        };
+        let Some(slot) = self.slots.get_mut(index) else {
+            return;
+        };
+        if slot.generation != generation || slot.file.is_none() {
+            return;
+        }
+        slot.file.take();
+        slot.generation = slot.generation.wrapping_add(1).max(1);
+        self.live = self.live.saturating_sub(1);
+    }
+}
+
+static READ_FILES: Mutex<Option<ReadFileTable>> = Mutex::new(None);
+
+fn with_read_files<T>(operation: impl FnOnce(&mut ReadFileTable) -> T) -> T {
+    let mut guard: MutexGuard<'static, Option<ReadFileTable>> = READ_FILES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    operation(guard.get_or_insert_with(ReadFileTable::new))
+}
+
+fn encode_read_file_handle(index: usize, generation: u32) -> i64 {
+    ((u64::from(generation) << 32) | u64::try_from(index + 1).unwrap_or(u64::MAX)) as i64
+}
+
+fn decode_read_file_handle(handle: i64) -> Option<(usize, u32)> {
+    let raw = u64::try_from(handle).ok()?;
+    let index = u32::try_from(raw & u64::from(u32::MAX)).ok()?;
+    let generation = u32::try_from(raw >> 32).ok()?;
+    if index == 0 || generation == 0 {
+        return None;
+    }
+    Some(((index - 1) as usize, generation))
+}
+
+fn fs_error_from_io(error: &io::Error) -> u32 {
+    match error.kind() {
+        io::ErrorKind::NotFound => FS_ERROR_NOT_FOUND,
+        io::ErrorKind::PermissionDenied => FS_ERROR_DENIED,
+        io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData => FS_ERROR_INVALID_PATH,
+        _ => FS_ERROR_IO,
+    }
+}
+
+fn write_fs_result_tag(output: *mut u8, tag: u32) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    unsafe {
+        ptr::write_unaligned(output.add(FS_RESULT_TAG_OFFSET) as *mut u32, tag.to_le());
+    }
+}
+
+fn write_fs_error(output: *mut u8, error: u32) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    unsafe {
+        ptr::write_unaligned(
+            output.add(FS_RESULT_ERROR_TAG_OFFSET) as *mut u32,
+            error.to_le(),
+        );
+    }
 }
 
 fn runtime_failure(message: &str) -> ! {
@@ -1903,8 +2140,22 @@ fn test_root_depth() -> usize {
 }
 
 #[cfg(test)]
+fn test_live_read_files() -> usize {
+    with_read_files(|table| table.live)
+}
+
+#[cfg(test)]
+fn test_reset_read_files() {
+    with_read_files(|table| {
+        table.slots.clear();
+        table.live = 0;
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -2325,6 +2576,149 @@ mod tests {
             unsafe { ptr::read_unaligned(result.as_ptr().add(1) as *const u32) },
             0
         );
+    }
+
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(label: &str, contents: &[u8]) -> Self {
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock after the Unix epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "scatto-runtime-{label}-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::write(&path, contents).expect("temporary fixture");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn managed_string(bytes: &[u8]) -> *const u8 {
+        unsafe { scatto_rt_string_new(bytes.as_ptr(), bytes.len()) }
+    }
+
+    fn fs_result_tag(result: &[u64; 2]) -> u32 {
+        unsafe { ptr::read_unaligned(result.as_ptr() as *const u32) }
+    }
+
+    fn fs_result_error(result: &[u64; 2]) -> u32 {
+        unsafe {
+            ptr::read_unaligned(
+                (result.as_ptr() as *const u8).add(FS_RESULT_ERROR_TAG_OFFSET) as *const u32,
+            )
+        }
+    }
+
+    fn fs_result_payload(result: &[u64; 2]) -> u64 {
+        result[1]
+    }
+
+    fn open_result(path: *const u8) -> [u64; 2] {
+        let mut result = [0_u64; 2];
+        unsafe { scatto_rt_fs_open(path, result.as_mut_ptr() as *mut u8) };
+        result
+    }
+
+    fn read_chunk_result(file: i64, max_bytes: i64) -> [u64; 2] {
+        let mut result = [0_u64; 2];
+        unsafe {
+            scatto_rt_fs_read_chunk(file, max_bytes, result.as_mut_ptr() as *mut u8);
+        }
+        result
+    }
+
+    #[test]
+    fn filesystem_adapter_reads_to_eof_and_rejects_stale_handles() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        test_reset_read_files();
+        let file = TempFile::new("read", b"abcdef");
+        let path = file.0.to_string_lossy().into_owned();
+        let path = managed_string(path.as_bytes());
+
+        let opened = open_result(path);
+        assert_eq!(fs_result_tag(&opened), FS_RESULT_OK);
+        let handle = fs_result_payload(&opened) as i64;
+        assert_ne!(handle, 0);
+        assert_eq!(test_live_read_files(), 1);
+
+        let first = read_chunk_result(handle, 4);
+        assert_eq!(fs_result_tag(&first), FS_RESULT_OK);
+        assert_eq!(object_bytes(fs_result_payload(&first) as usize), b"abcd");
+        let second = read_chunk_result(handle, 4);
+        assert_eq!(fs_result_tag(&second), FS_RESULT_OK);
+        assert_eq!(object_bytes(fs_result_payload(&second) as usize), b"ef");
+        let eof = read_chunk_result(handle, 4);
+        assert_eq!(fs_result_tag(&eof), FS_RESULT_OK);
+        assert!(object_bytes(fs_result_payload(&eof) as usize).is_empty());
+
+        scatto_rt_fs_close_read(handle);
+        assert_eq!(test_live_read_files(), 0);
+        scatto_rt_fs_close_read(handle);
+
+        let reopened = open_result(path);
+        assert_eq!(fs_result_tag(&reopened), FS_RESULT_OK);
+        let replacement = fs_result_payload(&reopened) as i64;
+        assert_ne!(replacement, handle);
+        let stale = read_chunk_result(handle, 1);
+        assert_eq!(fs_result_tag(&stale), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&stale), FS_ERROR_IO);
+        assert_eq!(
+            object_bytes(fs_result_payload(&read_chunk_result(replacement, 1)) as usize),
+            b"a"
+        );
+
+        scatto_rt_fs_close_read(replacement);
+        test_reset_read_files();
+    }
+
+    #[test]
+    fn filesystem_adapter_maps_path_and_limit_errors() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        test_reset_read_files();
+
+        let missing = std::env::temp_dir().join(format!(
+            "scatto-runtime-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let missing = missing.to_string_lossy().into_owned();
+        let missing = managed_string(missing.as_bytes());
+        let not_found = open_result(missing);
+        assert_eq!(fs_result_tag(&not_found), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&not_found), FS_ERROR_NOT_FOUND);
+
+        let invalid = managed_string(b"invalid\0path");
+        let invalid = open_result(invalid);
+        assert_eq!(fs_result_tag(&invalid), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&invalid), FS_ERROR_INVALID_PATH);
+
+        let file = TempFile::new("limit", b"x");
+        let path = file.0.to_string_lossy().into_owned();
+        let opened = open_result(managed_string(path.as_bytes()));
+        assert_eq!(fs_result_tag(&opened), FS_RESULT_OK);
+        let handle = fs_result_payload(&opened) as i64;
+
+        let negative = read_chunk_result(handle, -1);
+        assert_eq!(fs_result_tag(&negative), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&negative), FS_ERROR_LIMIT);
+        let oversized = read_chunk_result(handle, GC_MAX_ALLOCATION as i64 + 1);
+        assert_eq!(fs_result_tag(&oversized), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&oversized), FS_ERROR_LIMIT);
+
+        scatto_rt_fs_close_read(handle);
+        assert_eq!(test_live_read_files(), 0);
+        test_reset_read_files();
     }
 
     #[test]

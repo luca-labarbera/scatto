@@ -587,8 +587,8 @@ impl Parser<'_, '_> {
             SyntaxKind::WHILE => self.parse_while(),
             SyntaxKind::BREAK => self.parse_break(),
             SyntaxKind::CONTINUE => self.parse_continue(),
-            SyntaxKind::USING
-            | SyntaxKind::FOR
+            SyntaxKind::USING => self.parse_using(),
+            SyntaxKind::FOR
             | SyntaxKind::ASYNC
             | SyntaxKind::SPAWN
             | SyntaxKind::EXTERN
@@ -608,6 +608,25 @@ impl Parser<'_, '_> {
             SyntaxKind::IDENT if self.assignment_ahead() => self.parse_assignment(),
             _ => self.parse_expression_statement(),
         }
+    }
+
+    fn parse_using(&mut self) {
+        self.start(SyntaxKind::USING_STMT);
+        self.bump();
+        if self.at(SyntaxKind::IDENT) {
+            self.parse_name();
+        } else {
+            self.error_current(
+                DiagnosticCode::E0002,
+                "expected a binding name after `using`",
+            );
+            self.consume_until_statement_end();
+            self.finish();
+            return;
+        }
+        self.expect(SyntaxKind::EQ, "expected `=` in using binding");
+        self.parse_expression();
+        self.finish();
     }
 
     fn parse_let(&mut self) {
@@ -1873,7 +1892,7 @@ fn binding_power(kind: SyntaxKind) -> Option<(u8, Associativity)> {
 }
 
 fn is_staged_type(path: &str) -> bool {
-    matches!(path, "Task" | "ReadFile")
+    matches!(path, "Task")
 }
 
 fn to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {

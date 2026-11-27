@@ -273,6 +273,8 @@ impl Layouts {
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TextError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::IndexError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::FsError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::Resource(_) => Layout::new(8, 8),
             TypeKind::Tuple(elements) => {
                 let fields = elements
                     .iter()

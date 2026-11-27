@@ -108,7 +108,9 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
 
 fn collect_stmt_calls(statement: &HirStmt, calls: &mut Vec<CallTarget>) {
     match statement {
-        HirStmt::Let { value, .. } | HirStmt::Assign { value, .. } => {
+        HirStmt::Using { value, .. }
+        | HirStmt::Let { value, .. }
+        | HirStmt::Assign { value, .. } => {
             collect_expr_calls(value, calls);
         }
         HirStmt::Return { value, .. } => {
@@ -196,6 +198,7 @@ fn dump_function(analysis: &Analysis, output: &mut String, function: &HirFunctio
         let kind = match local.kind {
             scatto_hir::LocalKind::Parameter => "parameter",
             scatto_hir::LocalKind::Let => "let",
+            scatto_hir::LocalKind::Using => "using",
         };
         let mutable = if local.mutable { " mut" } else { "" };
         writeln!(

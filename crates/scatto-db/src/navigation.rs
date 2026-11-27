@@ -126,6 +126,28 @@ fn collect_block(
 ) {
     for statement in &block.statements {
         match statement {
+            HirStmt::Using {
+                local: Some(local),
+                value,
+                ..
+            } => {
+                if let Some((span, markdown)) = local_info(
+                    analysis,
+                    checked_function(checked, function.id),
+                    function,
+                    *local,
+                ) {
+                    candidates.push(Candidate {
+                        start: span.start_byte(),
+                        end: span.end_byte(),
+                        markdown,
+                        definition: Some(definition_of(module, &span)),
+                    });
+                }
+                collect_expr(
+                    analysis, checked, module, source, function, value, candidates,
+                );
+            }
             HirStmt::Let {
                 local: Some(local), ..
             } => {
@@ -147,6 +169,13 @@ fn collect_block(
                         analysis, checked, module, source, function, value, candidates,
                     );
                 }
+            }
+            HirStmt::Using {
+                local: None, value, ..
+            } => {
+                collect_expr(
+                    analysis, checked, module, source, function, value, candidates,
+                );
             }
             HirStmt::Let { value, .. } | HirStmt::Expr { expr: value, .. } => {
                 collect_expr(
@@ -213,6 +242,7 @@ fn statement_span(statement: &HirStmt) -> scatto_hir::Span {
     match statement {
         HirStmt::If { span, .. }
         | HirStmt::While { span, .. }
+        | HirStmt::Using { span, .. }
         | HirStmt::Let { span, .. }
         | HirStmt::Assign { span, .. }
         | HirStmt::Return { span, .. }
@@ -559,6 +589,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         }
         Constructor::IndexError(variant) => {
             format!("```scatto\nIndexError.{variant:?}\n```")
+        }
+        Constructor::FsError(variant) => {
+            format!("```scatto\nFsError.{variant:?}\n```")
         }
     }
 }

@@ -234,6 +234,25 @@ fn dump_block(
     for statement in &block.statements {
         let prefix = " ".repeat(indent);
         match statement {
+            CheckedStmt::Using {
+                local,
+                name,
+                ty,
+                value,
+                ..
+            } => {
+                let binding = match local {
+                    Some(local) => format!("local {}", local_name(function, *local)),
+                    None => format!("ignored {}", name.as_deref().unwrap_or("_")),
+                };
+                writeln!(
+                    output,
+                    "{prefix}using {binding} : {} = {}",
+                    type_name(program, *ty),
+                    dump_expr(program, function, value)
+                )
+                .unwrap();
+            }
             CheckedStmt::Let {
                 local,
                 name,
@@ -328,7 +347,8 @@ fn dump_block(
 
 fn statement_span(statement: &CheckedStmt) -> scatto_hir::Span {
     match statement {
-        CheckedStmt::Let { span, .. }
+        CheckedStmt::Using { span, .. }
+        | CheckedStmt::Let { span, .. }
         | CheckedStmt::Assign { span, .. }
         | CheckedStmt::Return { span, .. }
         | CheckedStmt::If { span, .. }
@@ -382,6 +402,7 @@ fn dump_program(program: &CheckedProgram) -> String {
                     match local.kind {
                         scatto_hir::LocalKind::Parameter => "parameter",
                         scatto_hir::LocalKind::Let => "let",
+                        scatto_hir::LocalKind::Using => "using",
                     },
                     if local.mutable { " mut" } else { "" },
                     if local.used { " used" } else { "" }

@@ -176,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.4.0");
+    assert_eq!(object["abi"], "0.5.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -819,6 +819,123 @@ fn restricted_run_requires_manifest_request_and_operator_grant() {
     );
     assert_eq!(granted.stdout, b"7\n");
     assert!(granted.stderr.is_empty());
+}
+
+#[test]
+fn native_file_resources_use_repeatable_scoped_cleanup() {
+    let project = TempProject::new("file-resources");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./input.txt\"]\n",
+    );
+    project.write("input.txt", "data");
+    project.source(
+        "import std.io\n\
+         import std.fs\n\
+         \n\
+         fn finish(file: ReadFile, code: Int) -> Int effects [FileRead] {\n\
+             fs.close_read(file)\n\
+             return code\n\
+         }\n\
+         \n\
+         fn read_ok() -> Int effects [FileRead] {\n\
+             return match fs.open(\"input.txt\") {\n\
+                 Ok(file) => match fs.read_chunk(file, 4) {\n\
+                     Ok(_) => finish(file, 42),\n\
+                     Err(_) => finish(file, 1),\n\
+                 },\n\
+                 Err(_) => 7,\n\
+             }\n\
+         }\n\
+         \n\
+         fn read_with_using() -> Result<Int, FsError> effects [FileRead] {\n\
+             using file = fs.open(\"input.txt\")?\n\
+             let _chunk = fs.read_chunk(file, 4)?\n\
+             return Ok(42)\n\
+         }\n\
+         \n\
+         fn using_status() -> Int effects [FileRead] {\n\
+             return match read_with_using() {\n\
+                 Ok(value) => value,\n\
+                 Err(_) => 90,\n\
+             }\n\
+         }\n\
+         \n\
+         fn limit_failure() -> Result<Int, FsError> effects [FileRead] {\n\
+             using file = fs.open(\"input.txt\")?\n\
+             let _chunk = fs.read_chunk(file, -1)?\n\
+             return Ok(1)\n\
+         }\n\
+         \n\
+         fn limit_status() -> Int effects [FileRead] {\n\
+             return match limit_failure() {\n\
+                 Ok(_) => 91,\n\
+                 Err(_) => 0,\n\
+             }\n\
+         }\n\
+         \n\
+         fn stress_cleanup(limit: Int) -> Int effects [FileRead] {\n\
+             let mut index = 0\n\
+             while index < limit {\n\
+                 let _status = limit_status()\n\
+                 index = index + 1\n\
+             }\n\
+             return read_ok()\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, FileRead] {\n\
+             io.print_int(read_ok() + using_status() + stress_cleanup(4100))\n\
+         }\n",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let ungranted = project.command(&["run"]);
+    assert_eq!(ungranted.status.code(), Some(1));
+    assert!(ungranted.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&ungranted.stderr);
+    assert!(stderr.contains("E3002"), "{stderr}");
+    assert!(
+        stderr.contains("operator did not grant `filesystem_read`"),
+        "{stderr}"
+    );
+
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+    );
+    let unrequested = project.command(&["run", "--allow", "filesystem_read"]);
+    assert_eq!(unrequested.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&unrequested.stderr);
+    assert!(stderr.contains("E3002"), "{stderr}");
+    assert!(
+        stderr.contains("manifest does not request `filesystem_read`"),
+        "{stderr}"
+    );
+
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./input.txt\"]\n",
+    );
+    let run = project.command_with_env(
+        &["run", "--allow", "filesystem_read"],
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"126\n");
+    assert!(run.stderr.is_empty());
 }
 
 #[test]

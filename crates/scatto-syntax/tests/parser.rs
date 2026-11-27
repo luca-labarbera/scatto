@@ -168,11 +168,6 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "??calculate",
             "typed hole",
         ),
-        (
-            "fn main() -> Unit { using file = open() }",
-            "using file = open()",
-            "using statement",
-        ),
         ("async fn main() -> Unit {}", "async", "async function"),
         (
             "fn main() -> Unit { let x = await load() }",
@@ -203,6 +198,27 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             parsed.diagnostics
         );
     }
+}
+
+#[test]
+fn using_bindings_parse_without_staged_syntax_errors() {
+    let source =
+        "fn main() -> Unit effects [FileRead] {\n    using file = fs.open(\"data.txt\")?\n}\n";
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    assert_eq!(
+        parsed
+            .syntax
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::USING_STMT)
+            .count(),
+        1
+    );
 }
 
 #[test]

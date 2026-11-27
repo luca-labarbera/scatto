@@ -14,7 +14,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D008 | LOCKED | Bounded generic instantiation and explicit generic arguments when inference insufficient |
 | D009 | LOCKED | Module DAG, explicit imports, serialized public interfaces, cache content addressing |
 | D010 | LOCKED | Precise nonmoving tracing GC, initially stop-the-world on one managed thread, explicit roots |
-| D011 | PLANNED | Affine resources with `using` and consuming close; no full borrow checker |
+| D011 | OPEN | Affine resources with `using` and consuming close; the M3.4 `ReadFile` subset is implemented under provisional ADR 0019, no full borrow checker |
 | D012 | LOCKED | Finite explicit effect sets, permissions separate from type checking |
 | D013 | PLANNED | Cooperative structured async; isolate-style worker parallelism later |
 | D014 | LOCKED | One semantic engine for build/check/LSP/agent, stable diagnostic codes and machine formats |
@@ -54,6 +54,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D048 | OPEN | M3.1 non-moving managed heap, precise shadow roots, relative descriptor blobs, String/Bytes representation and text ABI; ADR 0016 is provisional until owner review |
 | D049 | OPEN | M3.2 persistent Array/Map representation, runtime ABI `0.4.0`, fixed `IndexError`, closed built-in Hash keys, deterministic Map insertion order and variable-length GC descriptors; ADR 0017 is provisional until owner review |
 | D050 | OPEN | M3.3 closed effect vocabulary, canonical propagation, manifest permission request schema, operator grant tokens, class-level preflight and cleared child environment; ADR 0018 is provisional until owner review |
+| D051 | OPEN | M3.4 opaque 64-bit `ReadFile` handles with generation-safe close, lexical `using` cleanup, affine path dataflow and the three-function `std.fs` subset; ADR 0019 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

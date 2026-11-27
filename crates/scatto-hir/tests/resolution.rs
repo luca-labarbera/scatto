@@ -75,7 +75,9 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
 
 fn collect_stmt_calls(statement: &HirStmt, calls: &mut Vec<CallTarget>) {
     match statement {
-        HirStmt::Let { value, .. } | HirStmt::Assign { value, .. } => {
+        HirStmt::Using { value, .. }
+        | HirStmt::Let { value, .. }
+        | HirStmt::Assign { value, .. } => {
             collect_expr_calls(value, calls);
         }
         HirStmt::Return { value, .. } => {

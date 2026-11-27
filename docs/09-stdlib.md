@@ -34,8 +34,13 @@ fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
 available yet. `std.num` uses fixed prelude types `Result<Int, NumericError>`
 and `Result<I32, NumericError>`; recoverable numeric failures do not trap. See
-ADR 0015. Other modules and signatures in this document remain staged
-contracts.
+ADR 0015. M3.4 implements exactly `std.fs.open`, `std.fs.read_chunk` and
+`std.fs.close_read` with the affine `ReadFile` handle, fixed `FsError` variants
+and generation-safe runtime table under ADR 0019. `read_chunk` borrows;
+`close_read` consumes; `using` auto-closes scoped handles in reverse order.
+The 64 MiB managed-allocation limit bounds a single read. Path canonicalization,
+atomic write and all other `std.fs`/`std.path` signatures remain staged for
+M3.5. Other modules and signatures in this document remain staged contracts.
 
 ## JSON design
 

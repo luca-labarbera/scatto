@@ -96,6 +96,38 @@ as does a public Map iteration API; insertion order is retained for the future
 iteration contract. Managed task frames, native retained handles and concurrent
 collection remain later work.
 
+M3.4 concretization (ADR 0019): runtime ABI `0.5.0` adds the three filesystem
+symbols `scatto_rt_fs_open(path_result, output)`,
+`scatto_rt_fs_read_chunk(file, max_bytes, output)` and
+`scatto_rt_fs_close_read(file)`. A `ReadFile` is an opaque 64-bit handle; zero
+is never valid, the low 32 bits identify a table slot and the high 32 bits carry
+a nonzero generation. Closing or reading a stale, invalid or already-closed
+handle is safe: close is a no-op and read returns `FsError.IO`. The runtime
+owns `std::fs::File` values behind a mutex; generated code never receives a Rust
+type or an OS descriptor.
+
+Both fallible adapter calls receive caller-provided 16-byte result storage. The
+result tag is at offset 0 (`Err = 0`, `Ok = 1`), the aligned payload is at
+offset 8, and an `Err` writes the nested `FsError` tag at offset 8. `ReadFile`
+uses the payload as an `i64`; `Bytes` uses the payload as a managed object
+address. The fixed `FsError` tags are `NotFound = 0`, `Denied = 1`, `Limit = 2`,
+`InvalidPath = 3`, `IO = 4`.
+
+`open` accepts a managed `String` path. `read_chunk` rejects negative limits and
+requests above the 64 MiB managed-allocation limit with `Limit` before
+allocating; EOF returns an empty managed `Bytes`, never a fabricated error
+value. The adapter allocates a bounded native read buffer and then copies into
+the managed object. Close is best-effort and infallible at the language
+boundary. A trap or process termination still cannot guarantee cleanup.
+
+MIR has an explicit `ResourceClose` instruction. The lowerer records lexical
+`using` scopes and emits reverse-order closes before normal block exit, every
+`return`, every `break`/`continue` leaving the binding scope, and the error edge
+of `?`. Only `using` bindings are closed implicitly; ordinary resources require
+an explicit consuming operation. The M3.4 adapter is not an OS sandbox and does
+not yet enforce manifest path allowlists, canonical roots or
+descriptor-relative TOCTOU resistance. Those remain M3.5/X4.1 work.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

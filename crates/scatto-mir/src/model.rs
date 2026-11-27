@@ -56,6 +56,7 @@ impl LocalId {
 pub enum LocalKind {
     Parameter,
     Let,
+    Using,
     Temporary,
 }
 
@@ -259,6 +260,19 @@ pub enum Inst {
         map: ValueId,
         key: ValueId,
         value: ValueId,
+    },
+    FsOpen {
+        result: ValueId,
+        path: ValueId,
+    },
+    FsReadChunk {
+        result: ValueId,
+        file: ValueId,
+        max_bytes: ValueId,
+    },
+    ResourceClose {
+        result: ValueId,
+        resource: ValueId,
     },
     TestAssertEqInt {
         result: ValueId,

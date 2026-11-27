@@ -92,6 +92,7 @@ pub enum Constructor {
     NumericError(NumericErrorVariant),
     TextError(TextErrorVariant),
     IndexError(IndexErrorVariant),
+    FsError(FsErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -184,6 +185,46 @@ impl IndexErrorVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FsErrorVariant {
+    NotFound,
+    Denied,
+    Limit,
+    InvalidPath,
+    Io,
+}
+
+impl FsErrorVariant {
+    pub const ALL: [Self; 5] = [
+        Self::NotFound,
+        Self::Denied,
+        Self::Limit,
+        Self::InvalidPath,
+        Self::Io,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::NotFound => 0,
+            Self::Denied => 1,
+            Self::Limit => 2,
+            Self::InvalidPath => 3,
+            Self::Io => 4,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "NotFound" => Some(Self::NotFound),
+            "Denied" => Some(Self::Denied),
+            "Limit" => Some(Self::Limit),
+            "InvalidPath" => Some(Self::InvalidPath),
+            "IO" => Some(Self::Io),
+            _ => None,
+        }
+    }
+}
+
 pub use scatto_effects::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -193,6 +234,7 @@ pub enum BuiltinModule {
     StdText,
     StdArray,
     StdMap,
+    StdFs,
     StdTest,
 }
 
@@ -204,6 +246,7 @@ impl BuiltinModule {
             Self::StdText => "std.text",
             Self::StdArray => "std.array",
             Self::StdMap => "std.map",
+            Self::StdFs => "std.fs",
             Self::StdTest => "std.test",
         }
     }
@@ -215,6 +258,7 @@ impl BuiltinModule {
             "std.text" => Some(Self::StdText),
             "std.array" => Some(Self::StdArray),
             "std.map" => Some(Self::StdMap),
+            "std.fs" => Some(Self::StdFs),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -248,6 +292,9 @@ pub enum BuiltinFunction {
     MapEmpty,
     MapGet,
     MapInsert,
+    FsOpen,
+    FsReadChunk,
+    FsCloseRead,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -272,6 +319,9 @@ impl BuiltinFunction {
             Self::ArrayPush => "push",
             Self::ArraySet => "set",
             Self::MapInsert => "insert",
+            Self::FsOpen => "open",
+            Self::FsReadChunk => "read_chunk",
+            Self::FsCloseRead => "close_read",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -295,6 +345,7 @@ impl BuiltinFunction {
             | Self::ArrayPush
             | Self::ArraySet => BuiltinModule::StdArray,
             Self::MapEmpty | Self::MapGet | Self::MapInsert => BuiltinModule::StdMap,
+            Self::FsOpen | Self::FsReadChunk | Self::FsCloseRead => BuiltinModule::StdFs,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -320,6 +371,9 @@ impl BuiltinFunction {
             | Self::MapEmpty
             | Self::MapGet
             | Self::MapInsert => &[],
+            Self::FsOpen => &[Type::String],
+            Self::FsReadChunk => &[Type::ReadFile, Type::Int],
+            Self::FsCloseRead => &[Type::ReadFile],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -343,6 +397,9 @@ impl BuiltinFunction {
             | Self::MapEmpty
             | Self::MapGet
             | Self::MapInsert => Type::Error,
+            Self::FsOpen => Type::ReadFileResult,
+            Self::FsReadChunk => Type::BytesFsResult,
+            Self::FsCloseRead => Type::Unit,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -373,6 +430,19 @@ impl BuiltinFunction {
             | Self::MapInsert
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
+            Self::FsOpen | Self::FsReadChunk | Self::FsCloseRead => &[Effect::FileRead],
+        }
+    }
+
+    /// Ownership mode for one parameter at the trusted builtin boundary.
+    ///
+    /// User-defined functions consume resource parameters; only these checked
+    /// std signatures may borrow a resource for the duration of a call.
+    pub const fn parameter_modes(self) -> &'static [ParameterMode] {
+        match self {
+            Self::FsReadChunk => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::FsCloseRead => &[ParameterMode::Consume],
+            _ => &[],
         }
     }
 
@@ -397,6 +467,9 @@ impl BuiltinFunction {
             (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
             (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
+            (BuiltinModule::StdFs, "open") => Some(Self::FsOpen),
+            (BuiltinModule::StdFs, "read_chunk") => Some(Self::FsReadChunk),
+            (BuiltinModule::StdFs, "close_read") => Some(Self::FsCloseRead),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,
@@ -416,6 +489,13 @@ impl BuiltinFunction {
                 | Self::MapInsert
         )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterMode {
+    Value,
+    Borrow,
+    Consume,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -460,6 +540,7 @@ pub enum BinaryOp {
 pub enum LocalKind {
     Parameter,
     Let,
+    Using,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,6 +670,12 @@ pub enum ElseBranch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HirStmt {
+    Using {
+        local: Option<LocalId>,
+        name: Option<String>,
+        value: HirExpr,
+        span: Span,
+    },
     Let {
         local: Option<LocalId>,
         name: Option<String>,

@@ -43,6 +43,17 @@ is not implemented before the trusted M3.5 adapters. M3.3 is a capability gate,
 not an OS sandbox; X4.1 and later providers remain required for isolation
 claims.
 
+M3.4 enables the first `FileRead` adapter subset: `std.fs.open`,
+`std.fs.read_chunk` and `std.fs.close_read`. These functions require
+`FileRead` in the caller contract and both the manifest `filesystem_read`
+request and explicit operator grant at restricted run time. `read_chunk`
+borrows an affine handle for one call; `open` produces the affine
+`Result<ReadFile, FsError>` and `close_read` consumes a non-`using` handle.
+`using` cleanup releases scoped handles on normal exit, early return, loop exit
+and `?` error propagation. The adapter does not yet enforce resource-level path
+allowlists or canonical roots; M3.4 is a capability preflight, not filesystem
+isolation. Path policy and the remaining filesystem effects remain M3.5/X4.1.
+
 ## Async and tasks (M4)
 
 Cooperative single managed thread reactor; async function invocation creates a lazy affine `Task<T>` (body begins on await/scheduled scope), creation alone does not execute body but caller declares callee effects conservatively. `await` allowed only in async fn; consumes task, returns its T; cancellation is `TaskError.Cancelled` at scope boundary; ordinary result/error unchanged. M4 first substage sequential async, then scoped parallel tasks. Lower async to state machine: frame with state, locals live across await, GC descriptors; poll returns Pending/Ready; waker schedules frame exactly once; task state New/Running/Waiting/Complete/Cancelled, terminal once. No user-defined unsafe Future polling. Runtime reactor may use Tokio internally as trusted native implementation (evaluate binary footprint and scheduling semantics); not expose Rust executor API. Blocking adapter offloads bounded native work with copies, never GC references. Timer uses monotonic clock. No detached tasks, implicit thread spawning, fire-and-forget, shared mutable captures, unbounded task creation by default. Scope owns children, joins before exit, on first error cancellation request siblings, wait for their cleanup, deterministic first error in completion order documented; cancellation cooperative at await/explicit checkpoints, not instantaneous. Deadline and timeout distinct from wall clock. All I/O operations have cancellation/timeout behavior. Resource may cross await only if adapter declares safe suspended state; initial M4 forbids `using` live across await except specifically reviewed async handles. User cannot ignore Task; checker E5002. Structured scope API details in 17; defer closures until grammar ADR, initial combinators accept tasks rather than callback syntax.

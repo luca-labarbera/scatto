@@ -91,12 +91,14 @@ struct FunctionLowerer<'a> {
     current: Option<BlockId>,
     next_value: u32,
     loops: Vec<LoopTargets>,
+    using_scopes: Vec<Vec<LocalId>>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct LoopTargets {
     break_to: BlockId,
     continue_to: BlockId,
+    using_depth: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +138,7 @@ impl<'a> FunctionLowerer<'a> {
                 kind: match local.kind {
                     scatto_hir::LocalKind::Parameter => LocalKind::Parameter,
                     scatto_hir::LocalKind::Let => LocalKind::Let,
+                    scatto_hir::LocalKind::Using => LocalKind::Using,
                 },
             })
             .collect();
@@ -158,6 +161,7 @@ impl<'a> FunctionLowerer<'a> {
             current: None,
             next_value: 0,
             loops: Vec::new(),
+            using_scopes: Vec::new(),
         }
     }
 
@@ -229,8 +233,10 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     fn lower_block(&mut self, block: &CheckedBlock) -> Result<bool, LowerError> {
+        self.using_scopes.push(Vec::new());
         for statement in &block.statements {
             if self.current.is_none() {
+                self.using_scopes.pop();
                 return Err(self.invalid(
                     "checked AST contains a statement after a terminator",
                     Some(block.span.clone()),
@@ -238,11 +244,32 @@ impl<'a> FunctionLowerer<'a> {
             }
             self.lower_statement(statement)?;
         }
+        if self.current.is_some() {
+            self.emit_cleanup_from_scope(self.using_scopes.len().saturating_sub(1))?;
+        }
+        self.using_scopes.pop();
         Ok(self.current.is_some())
     }
 
     fn lower_statement(&mut self, statement: &CheckedStmt) -> Result<(), LowerError> {
         match statement {
+            CheckedStmt::Using {
+                local: Some(local),
+                value,
+                ..
+            } => {
+                let value = self.lower_expression(value)?;
+                let local = LocalId::new(local.as_u32());
+                self.emit(Inst::StoreLocal { local, value })?;
+                let Some(scope) = self.using_scopes.last_mut() else {
+                    return Err(self.invalid("using binding has no lexical scope", None));
+                };
+                scope.push(local);
+                Ok(())
+            }
+            CheckedStmt::Using { local: None, .. } => {
+                Err(self.invalid("using binding has no checked local", None))
+            }
             CheckedStmt::Let { local, value, .. } => {
                 let value = self.lower_expression(value)?;
                 if let Some(local) = local {
@@ -265,6 +292,7 @@ impl<'a> FunctionLowerer<'a> {
                     .as_ref()
                     .map(|value| self.lower_expression(value))
                     .transpose()?;
+                self.emit_cleanup_from(0)?;
                 let current = self.current_or_error(span)?;
                 self.terminate_in(current, Terminator::Return(value))
             }
@@ -284,26 +312,28 @@ impl<'a> FunctionLowerer<'a> {
                 let target = self
                     .loops
                     .last()
-                    .map(|targets| targets.break_to)
+                    .map(|targets| (targets.break_to, targets.using_depth))
                     .ok_or_else(|| {
                         self.invalid("break reached lowering outside a loop", Some(span.clone()))
                     })?;
+                self.emit_cleanup_from(target.1)?;
                 let current = self.current_or_error(span)?;
-                self.terminate_in(current, Terminator::Goto(target))
+                self.terminate_in(current, Terminator::Goto(target.0))
             }
             CheckedStmt::Continue { span } => {
                 let target = self
                     .loops
                     .last()
-                    .map(|targets| targets.continue_to)
+                    .map(|targets| (targets.continue_to, targets.using_depth))
                     .ok_or_else(|| {
                         self.invalid(
                             "continue reached lowering outside a loop",
                             Some(span.clone()),
                         )
                     })?;
+                self.emit_cleanup_from(target.1)?;
                 let current = self.current_or_error(span)?;
-                self.terminate_in(current, Terminator::Goto(target))
+                self.terminate_in(current, Terminator::Goto(target.0))
             }
             CheckedStmt::Expr { expr, .. } => {
                 self.lower_expression(expr)?;
@@ -400,9 +430,11 @@ impl<'a> FunctionLowerer<'a> {
         )?;
 
         self.switch_to(body_id);
+        let using_depth = self.active_using_len();
         self.loops.push(LoopTargets {
             break_to: exit,
             continue_to: header,
+            using_depth,
         });
         let body_falls = self.lower_block(body)?;
         self.loops.pop();
@@ -751,6 +783,46 @@ impl<'a> FunctionLowerer<'a> {
                             value: *value,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::FsOpen) => {
+                        let [path] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "fs.open requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::FsOpen {
+                            result,
+                            path: *path,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::FsReadChunk) => {
+                        let [file, max_bytes] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "fs.read_chunk requires file and max_bytes arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::FsReadChunk {
+                            result,
+                            file: *file,
+                            max_bytes: *max_bytes,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::FsCloseRead) => {
+                        let [resource] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "fs.close_read requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ResourceClose {
+                            result,
+                            resource: *resource,
+                        })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -900,6 +972,7 @@ impl<'a> FunctionLowerer<'a> {
             tag: 0,
             index: 0,
         })?;
+        self.emit_cleanup_from(0)?;
         let returned = self.new_value();
         self.emit_value(Inst::Aggregate {
             result: returned,
@@ -1212,6 +1285,10 @@ impl<'a> FunctionLowerer<'a> {
                 0 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid IndexError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::FsError => match tag {
+                0..=4 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid FsError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1333,6 +1410,43 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
+    fn active_using_len(&self) -> usize {
+        self.using_scopes.iter().map(Vec::len).sum()
+    }
+
+    fn emit_cleanup_from(&mut self, depth: usize) -> Result<(), LowerError> {
+        let active = self
+            .using_scopes
+            .iter()
+            .flat_map(|scope| scope.iter().copied())
+            .collect::<Vec<_>>();
+        for local in active.into_iter().skip(depth).rev() {
+            self.emit_resource_close(local)?;
+        }
+        Ok(())
+    }
+
+    fn emit_cleanup_from_scope(&mut self, scope: usize) -> Result<(), LowerError> {
+        let Some(locals) = self.using_scopes.get(scope).cloned() else {
+            return Ok(());
+        };
+        for local in locals.into_iter().rev() {
+            self.emit_resource_close(local)?;
+        }
+        Ok(())
+    }
+
+    fn emit_resource_close(&mut self, local: LocalId) -> Result<(), LowerError> {
+        let resource = self.new_value();
+        self.emit_value(Inst::LoadLocal {
+            result: resource,
+            local,
+        })?;
+        let result = self.new_value();
+        self.emit_value(Inst::ResourceClose { result, resource })?;
+        Ok(())
+    }
+
     fn allocate_temporary(&mut self, ty: Type) -> LocalId {
         let id = LocalId::new(self.locals.len() as u32);
         self.locals.push(Local {
@@ -1414,6 +1528,9 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::MapEmpty { result, .. }
             | Inst::MapGet { result, .. }
             | Inst::MapInsert { result, .. }
+            | Inst::FsOpen { result, .. }
+            | Inst::FsReadChunk { result, .. }
+            | Inst::ResourceClose { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -1483,6 +1600,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::NumericError(variant) => variant.index(),
         Constructor::TextError(variant) => variant.index(),
         Constructor::IndexError(variant) => variant.index(),
+        Constructor::FsError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

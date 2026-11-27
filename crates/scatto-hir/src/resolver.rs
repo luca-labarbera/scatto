@@ -9,10 +9,10 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, HirBlock, HirExpr, HirExprKind,
-    HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, IndexErrorVariant,
-    LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter,
-    TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, FsErrorVariant, HirBlock,
+    HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt,
+    IndexErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
+    NumericErrorVariant, Parameter, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -181,6 +181,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
         let mut statements = Vec::new();
         for statement in node.children() {
             let resolved = match statement.kind() {
+                SyntaxKind::USING_STMT => self.resolve_using(&statement),
                 SyntaxKind::LET_STMT => self.resolve_let(&statement),
                 SyntaxKind::ASSIGN_STMT => self.resolve_assignment(&statement),
                 SyntaxKind::RETURN_STMT => self.resolve_return(&statement),
@@ -208,6 +209,24 @@ impl<'a, 'd> Resolver<'a, 'd> {
         }
     }
 
+    fn resolve_using(&mut self, node: &SyntaxNode) -> Option<HirStmt> {
+        let name = direct_child(node, SyntaxKind::NAME).and_then(|name_node| {
+            direct_token(&name_node, SyntaxKind::IDENT)
+                .map(|token| (token.text().to_owned(), span_for_token(self.path, &token)))
+        });
+        let value_node = direct_expression_child(node)?;
+        let value = self.resolve_expression(&value_node);
+        let local = name
+            .as_ref()
+            .and_then(|(name, span)| self.declare_local(name, false, None, span, LocalKind::Using));
+        Some(HirStmt::Using {
+            local,
+            name: name.map(|(name, _)| name),
+            value,
+            span: span_for_node(self.path, node),
+        })
+    }
+
     fn resolve_let(&mut self, node: &SyntaxNode) -> Option<HirStmt> {
         let mutable = direct_token(node, SyntaxKind::MUT).is_some();
         let name = direct_child(node, SyntaxKind::NAME).and_then(|name_node| {
@@ -227,9 +246,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
         });
         let value_node = direct_expression_child(node)?;
         let value = self.resolve_expression(&value_node);
-        let local = name
-            .as_ref()
-            .and_then(|(name, span)| self.declare_local(name, mutable, annotation, span));
+        let local = name.as_ref().and_then(|(name, span)| {
+            self.declare_local(name, mutable, annotation, span, LocalKind::Let)
+        });
         Some(HirStmt::Let {
             local,
             name: name.map(|(name, _)| name),
@@ -644,7 +663,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
         {
             let name = parts.segments[0].text.clone();
             let name_span = parts.segments[0].span.clone();
-            let local = self.declare_local(&name, false, None, &name_span);
+            let local = self.declare_local(&name, false, None, &name_span, LocalKind::Let);
             return HirPattern {
                 kind: HirPatternKind::Binding {
                     local,
@@ -824,6 +843,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = IndexErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::IndexError(variant));
+            }
+            if first == "FsError"
+                && let Some(variant) = FsErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::FsError(variant));
             }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)
@@ -1049,6 +1073,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
         mutable: bool,
         ty: Option<Type>,
         span: &Span,
+        kind: LocalKind,
     ) -> Option<LocalId> {
         if let Some(existing) = self.lookup_local(name) {
             self.diagnostics.push(Diagnostic {
@@ -1073,7 +1098,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
             name: name.to_owned(),
             mutable,
             ty,
-            kind: LocalKind::Let,
+            kind,
             span: span.clone(),
         });
         self.scopes

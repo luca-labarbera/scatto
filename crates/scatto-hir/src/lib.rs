@@ -10,12 +10,14 @@ mod types;
 pub use analysis::{analyze, analyze_with_options};
 pub use model::{
     Analysis, AnalysisOptions, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Constructor,
-    Effect, ElseBranch, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirField,
-    HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule, HirPattern, HirPatternKind,
-    HirStmt, HirTypeDecl, HirVariant, IndexErrorVariant, LocalBinding, LocalId, LocalKind,
-    ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter, TextErrorVariant,
-    TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
+    Effect, ElseBranch, FsErrorVariant, FunctionId, FunctionSignature, HirBlock, HirExpr,
+    HirExprKind, HirField, HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule,
+    HirPattern, HirPatternKind, HirStmt, HirTypeDecl, HirVariant, IndexErrorVariant, LocalBinding,
+    LocalId, LocalKind, ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter,
+    ParameterMode, TextErrorVariant, TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
-pub use types::{NominalTypeId, Type, TypeKind, TypeParamId, TypeParamOwner, TypeTable};
+pub use types::{
+    NominalTypeId, ResourceKind, Type, TypeKind, TypeParamId, TypeParamOwner, TypeTable,
+};

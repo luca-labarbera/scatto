@@ -32,6 +32,10 @@ impl Type {
     pub const TextError: Self = Self(18);
     pub const StringTextResult: Self = Self(19);
     pub const IndexError: Self = Self(20);
+    pub const ReadFile: Self = Self(21);
+    pub const FsError: Self = Self(22);
+    pub const ReadFileResult: Self = Self(23);
+    pub const BytesFsResult: Self = Self(24);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -104,6 +108,8 @@ pub enum TypeKind {
     Bytes,
     TextError,
     IndexError,
+    Resource(ResourceKind),
+    FsError,
     Array(Type),
     Map(Type, Type),
     Tuple(Vec<Type>),
@@ -114,6 +120,11 @@ pub enum TypeKind {
         declaration: NominalTypeId,
         arguments: Vec<Type>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ResourceKind {
+    ReadFile,
 }
 
 impl TypeKind {
@@ -228,6 +239,16 @@ impl Default for TypeTable {
                 TypeKind::Result(Type::String, Type::TextError),
             ),
             (Type::IndexError, TypeKind::IndexError),
+            (Type::ReadFile, TypeKind::Resource(ResourceKind::ReadFile)),
+            (Type::FsError, TypeKind::FsError),
+            (
+                Type::ReadFileResult,
+                TypeKind::Result(Type::ReadFile, Type::FsError),
+            ),
+            (
+                Type::BytesFsResult,
+                TypeKind::Result(Type::Bytes, Type::FsError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -276,6 +297,56 @@ impl TypeTable {
         self.interned.get(&TypeKind::Result(ok, error)).copied()
     }
 
+    /// Returns true when a value of this type owns an affine native resource.
+    ///
+    /// M3.4 permits a direct resource and `Result<direct-resource, error>`.
+    /// Other aggregate placement is rejected by the frontend.
+    pub fn contains_resource(&self, ty: Type) -> bool {
+        match self.kind(ty) {
+            TypeKind::Resource(_) => true,
+            TypeKind::Result(ok, error) => {
+                self.contains_resource(*ok) || self.contains_resource(*error)
+            }
+            TypeKind::Array(element) => self.contains_resource(*element),
+            TypeKind::Map(key, value) => {
+                self.contains_resource(*key) || self.contains_resource(*value)
+            }
+            TypeKind::Tuple(elements) => elements
+                .iter()
+                .any(|element| self.contains_resource(*element)),
+            TypeKind::Option(payload) => self.contains_resource(*payload),
+            TypeKind::Nominal { arguments, .. } => arguments
+                .iter()
+                .any(|argument| self.contains_resource(*argument)),
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError
+            | TypeKind::IndexError
+            | TypeKind::FsError
+            | TypeKind::Parameter(_) => false,
+        }
+    }
+
+    pub fn is_direct_resource(&self, ty: Type) -> bool {
+        matches!(self.kind(ty), TypeKind::Resource(_))
+    }
+
+    /// The only permitted resource composite is `Result<Resource, non-resource>`.
+    pub fn is_resource_result(&self, ty: Type) -> bool {
+        match self.kind(ty) {
+            TypeKind::Result(ok, error) => {
+                self.is_direct_resource(*ok) && !self.contains_resource(*error)
+            }
+            _ => false,
+        }
+    }
+
     pub fn parameter(&mut self, id: TypeParamId, name: String) -> Type {
         self.parameter_names.insert(id, name);
         self.intern(TypeKind::Parameter(id))
@@ -311,7 +382,9 @@ impl TypeTable {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
-            | TypeKind::IndexError => false,
+            | TypeKind::IndexError
+            | TypeKind::FsError
+            | TypeKind::Resource(_) => false,
         }
     }
 
@@ -363,6 +436,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::IndexError => ty,
+            TypeKind::FsError | TypeKind::Resource(_) => ty,
         }
     }
 
@@ -419,6 +493,8 @@ impl TypeTable {
             TypeKind::Bytes => "Bytes".to_owned(),
             TypeKind::TextError => "TextError".to_owned(),
             TypeKind::IndexError => "IndexError".to_owned(),
+            TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
+            TypeKind::FsError => "FsError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Map(key, value) => {
                 format!("Map<{}, {}>", self.name(*key), self.name(*value))

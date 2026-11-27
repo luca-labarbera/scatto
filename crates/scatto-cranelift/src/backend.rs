@@ -161,6 +161,9 @@ struct RuntimeIds {
     map_empty: FuncId,
     map_get: FuncId,
     map_insert: FuncId,
+    fs_open: FuncId,
+    fs_read_chunk: FuncId,
+    fs_close_read: FuncId,
 }
 
 struct RuntimeRefs {
@@ -186,6 +189,9 @@ struct RuntimeRefs {
     map_empty: FuncRef,
     map_get: FuncRef,
     map_insert: FuncRef,
+    fs_open: FuncRef,
+    fs_read_chunk: FuncRef,
+    fs_close_read: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -617,6 +623,8 @@ fn collect_container_types(
         | TypeKind::Bytes
         | TypeKind::TextError
         | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
     }
     Ok(())
@@ -1053,6 +1061,9 @@ fn instruction_result_type(
             })?;
             (*result, ty)
         }
+        Inst::FsOpen { result, .. } => (*result, Type::ReadFileResult),
+        Inst::FsReadChunk { result, .. } => (*result, Type::BytesFsResult),
+        Inst::ResourceClose { result, .. } => (*result, Type::Unit),
     };
     Ok(Some(result))
 }
@@ -1091,6 +1102,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::NumericError
         | TypeKind::TextError
         | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
     }
 }
@@ -1175,7 +1188,9 @@ fn root_descriptor_node(
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
-        | TypeKind::IndexError => Ok(RootDescriptorNode::Scalar {
+        | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
         }),
@@ -1292,7 +1307,9 @@ fn layout_descriptor_node(
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
-        | TypeKind::IndexError => Ok(RootDescriptorNode::Scalar {
+        | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
         }),
@@ -1490,6 +1507,9 @@ fn define_mir_function(
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
+            fs_open: module.declare_func_in_func(runtime_ids.fs_open, builder.func),
+            fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
+            fs_close_read: module.declare_func_in_func(runtime_ids.fs_close_read, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2173,6 +2193,42 @@ impl FunctionEmitter<'_, '_> {
                 );
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), map_ty)
+            }
+            Inst::FsOpen { result, path } => {
+                let path = self.scalar(*path)?;
+                let slot = self.text_result_slot(Type::ReadFileResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.fs_open, &[path, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::ReadFileResult,
+                )
+            }
+            Inst::FsReadChunk {
+                result,
+                file,
+                max_bytes,
+            } => {
+                let file = self.scalar(*file)?;
+                let max_bytes = self.scalar(*max_bytes)?;
+                let slot = self.text_result_slot(Type::BytesFsResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.fs_read_chunk, &[file, max_bytes, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), Type::BytesFsResult)
+            }
+            Inst::ResourceClose { result, resource } => {
+                let resource = self.scalar(*resource)?;
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.fs_close_read, &[resource]);
+                self.define(*result, MachineValue::Unit, Type::Unit)
             }
             Inst::TestAssertEqInt {
                 result,
@@ -3513,6 +3569,27 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I32, types::I64, types::I64],
             Some(types::I64),
         )?,
+        fs_open: import(
+            module,
+            scatto_abi::RUNTIME_FS_OPEN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        fs_read_chunk: import(
+            module,
+            scatto_abi::RUNTIME_FS_READ_CHUNK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        fs_close_read: import(
+            module,
+            scatto_abi::RUNTIME_FS_CLOSE_READ_SYMBOL,
+            call_conv,
+            &[types::I64],
+            None,
+        )?,
     })
 }
 
@@ -3579,15 +3656,18 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
             64 => Some(types::F64),
             _ => None,
         },
-        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
-            Some(types::I64)
-        }
+        TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::Array(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::Resource(_) => Some(types::I64),
         TypeKind::Tuple(_)
         | TypeKind::Option(_)
         | TypeKind::Result(_, _)
         | TypeKind::NumericError
         | TypeKind::TextError
         | TypeKind::IndexError
+        | TypeKind::FsError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -3602,6 +3682,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::NumericError
             | TypeKind::TextError
             | TypeKind::IndexError
+            | TypeKind::FsError
             | TypeKind::Nominal { .. }
     )
 }

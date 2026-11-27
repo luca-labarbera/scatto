@@ -336,6 +336,7 @@ define_syntax_kinds!(
     TYPE_PARAM_LIST,
     TYPE_PARAM,
     BLOCK,
+    USING_STMT,
     LET_STMT,
     ASSIGN_STMT,
     RETURN_STMT,

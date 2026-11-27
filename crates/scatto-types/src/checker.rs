@@ -4,8 +4,8 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity
 use scatto_hir::{
     Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
     FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type,
-    TypeKind, TypeParamId, TypeTable, UnaryOp, ValueRef, Visibility,
+    HirPatternKind, HirStmt, HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId,
+    ParameterMode, Type, TypeKind, TypeParamId, TypeTable, UnaryOp, ValueRef, Visibility,
 };
 
 use crate::model::{
@@ -476,6 +476,8 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::Bytes
         | TypeKind::TextError
         | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
 }
@@ -595,7 +597,9 @@ impl CallInference {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
-            | TypeKind::IndexError => false,
+            | TypeKind::IndexError
+            | TypeKind::FsError
+            | TypeKind::Resource(_) => false,
         }
     }
 }
@@ -625,7 +629,9 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
-        | TypeKind::IndexError => true,
+        | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::Resource(_) => true,
     }
 }
 
@@ -730,6 +736,29 @@ struct LocalState {
     kind: LocalKind,
     span: Span,
     used: bool,
+    ownership: Ownership,
+    consumed_reported: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ownership {
+    NotResource,
+    Uninitialized,
+    Live,
+    Consumed,
+}
+
+#[derive(Clone, Default)]
+struct ScopeFrame {
+    ordinary_resources: Vec<LocalId>,
+    using_resources: Vec<LocalId>,
+    loop_boundary: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OwnershipSnapshotEntry {
+    ownership: Ownership,
+    consumed_reported: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -775,6 +804,7 @@ struct FunctionChecker<'a, 'd, 'i> {
     declared_effects: BTreeSet<Effect>,
     actual_effects: BTreeSet<Effect>,
     loop_depth: usize,
+    scopes: Vec<ScopeFrame>,
 }
 
 impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
@@ -787,6 +817,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         spec: CheckSpec,
     ) -> Self {
         let mut locals = vec![None; function.locals.len()];
+        let mut scopes = vec![ScopeFrame::default()];
         for binding in &function.locals {
             let index = binding.id.as_u32() as usize;
             if index >= locals.len() || locals[index].is_some() {
@@ -800,16 +831,32 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 ));
                 continue;
             }
+            let ty = binding
+                .ty
+                .map(|ty| Ty::from_public(types.substitute(ty, &spec.substitutions)));
+            let ownership = match ty.and_then(Ty::public) {
+                Some(ty) if types.contains_resource(ty) => {
+                    if binding.kind == LocalKind::Parameter {
+                        Ownership::Live
+                    } else {
+                        Ownership::Uninitialized
+                    }
+                }
+                _ => Ownership::NotResource,
+            };
+            if binding.kind == LocalKind::Parameter && ownership == Ownership::Live {
+                scopes[0].ordinary_resources.push(binding.id);
+            }
             locals[index] = Some(LocalState {
                 id: binding.id,
                 name: binding.name.clone(),
-                ty: binding
-                    .ty
-                    .map(|ty| Ty::from_public(types.substitute(ty, &spec.substitutions))),
+                ty,
                 mutable: binding.mutable,
                 kind: binding.kind,
                 span: binding.span.clone(),
                 used: false,
+                ownership,
+                consumed_reported: false,
             });
         }
         let declared_effects = function.signature.effects.iter().copied().collect();
@@ -834,11 +881,19 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             declared_effects,
             actual_effects: BTreeSet::new(),
             loop_depth: 0,
+            scopes,
         }
     }
 
     fn check(mut self) -> FunctionDraft {
         let body = self.check_block(&self.function.body, true);
+        if body.flow.falls_through {
+            self.require_discharged_from(
+                0,
+                &self.function.name_span,
+                "before the function returns",
+            );
+        }
         if self.report_unused_effects {
             for effect in self.declared_effects.difference(&self.actual_effects) {
                 self.diagnostics.push(Diagnostic::new(
@@ -907,6 +962,19 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
     }
 
     fn check_block(&mut self, block: &HirBlock, reachable: bool) -> BlockDraftResult {
+        self.check_block_scoped(block, reachable, false)
+    }
+
+    fn check_block_scoped(
+        &mut self,
+        block: &HirBlock,
+        reachable: bool,
+        loop_boundary: bool,
+    ) -> BlockDraftResult {
+        self.scopes.push(ScopeFrame {
+            loop_boundary,
+            ..ScopeFrame::default()
+        });
         let mut statements = Vec::with_capacity(block.statements.len());
         let mut can_continue = reachable;
         let mut breaks = false;
@@ -928,13 +996,20 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             }
             statements.push(flow.statement);
         }
+        let falls_through = reachable && can_continue;
+        let scope = self.scopes.len().saturating_sub(1);
+        if falls_through {
+            self.require_scope_discharged(scope, &block.span);
+        }
+        self.close_scope(scope);
+        self.scopes.pop();
         BlockDraftResult {
             block: BlockDraft {
                 statements,
                 span: block.span.clone(),
             },
             flow: Flow {
-                falls_through: reachable && can_continue,
+                falls_through,
                 breaks,
             },
         }
@@ -942,6 +1017,66 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
 
     fn check_statement(&mut self, statement: &HirStmt, reachable: bool) -> StatementResult {
         match statement {
+            HirStmt::Using {
+                local,
+                name,
+                value,
+                span,
+            } => {
+                let value = self.check_expression(value, reachable);
+                let ty = value.ty;
+                let direct_resource = ty
+                    .public()
+                    .is_some_and(|ty| self.types.is_direct_resource(ty));
+                if let Some(ty) = ty.public()
+                    && !direct_resource
+                {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        format!(
+                            "`using` requires a direct affine resource, found `{}`",
+                            self.types.name(ty)
+                        ),
+                        Some(value.span.clone()),
+                    ));
+                }
+                self.move_expression(&value, reachable);
+                match (*local, direct_resource) {
+                    (Some(local), true) => {
+                        if let Some(state) = self.local_mut(local) {
+                            state.ty = Some(ty);
+                            state.mutable = false;
+                            state.ownership = Ownership::Live;
+                            state.consumed_reported = false;
+                        }
+                        self.register_scope_resource(local, true);
+                    }
+                    (Some(local), false) => {
+                        if let Some(state) = self.local_mut(local) {
+                            state.ty = Some(ty);
+                            state.mutable = false;
+                        }
+                    }
+                    (None, _) => {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E4003,
+                            "`using` must bind the acquired resource to a name",
+                            Some(span.clone()),
+                        ));
+                    }
+                }
+                let statement = StmtDraft::Using {
+                    local: *local,
+                    name: name.clone(),
+                    ty,
+                    value,
+                    span: span.clone(),
+                };
+                StatementResult {
+                    statement,
+                    flow: Flow::FALLS_THROUGH,
+                }
+            }
             HirStmt::Let {
                 local,
                 name,
@@ -956,11 +1091,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     self.expect_type(value.ty, annotation, &value.span, "`let` initializer");
                 }
                 let ty = annotated.unwrap_or(value.ty);
+                let resource = ty
+                    .public()
+                    .is_some_and(|ty| self.types.contains_resource(ty));
+                self.move_expression(&value, reachable);
                 if let Some(local) = local
                     && let Some(state) = self.local_mut(*local)
                 {
                     state.ty = Some(ty);
                     state.mutable = *mutable;
+                    state.ownership = if resource {
+                        Ownership::Live
+                    } else {
+                        Ownership::NotResource
+                    };
+                    state.consumed_reported = false;
+                    if resource {
+                        self.register_scope_resource(*local, false);
+                    }
+                }
+                if local.is_none() && resource {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "resource-bearing values cannot be discarded with `_`",
+                        Some(value.span.clone()),
+                    ));
                 }
                 let statement = StmtDraft::Let {
                     local: *local,
@@ -1018,6 +1173,39 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 };
                 let value = self.check_expression_expected(value, reachable, Some(ty));
                 self.expect_type(value.ty, ty, &value.span, "assignment value");
+                let resource = ty
+                    .public()
+                    .is_some_and(|ty| self.types.contains_resource(ty));
+                self.move_expression(&value, reachable);
+                if let Some(local) = local {
+                    let name = self
+                        .local(local)
+                        .map(|state| state.name.clone())
+                        .unwrap_or_else(|| format!("<local {}>", local.as_u32()));
+                    let previous = self.local(local).map(|state| state.ownership);
+                    if resource && previous == Some(Ownership::Live) {
+                        let mut diagnostic = Diagnostic::error(
+                            DiagnosticCode::E4002,
+                            format!("assignment would overwrite the live affine resource `{name}`"),
+                            Some(target_span.clone()),
+                        );
+                        if let Some(state) = self.local(local) {
+                            diagnostic.related.push(RelatedDiagnostic {
+                                span: state.span.clone(),
+                                message: "resource is still live here".to_owned(),
+                            });
+                        }
+                        self.diagnostics.push(diagnostic);
+                    }
+                    if let Some(state) = self.local_mut(local) {
+                        state.ownership = if resource {
+                            Ownership::Live
+                        } else {
+                            Ownership::NotResource
+                        };
+                        state.consumed_reported = false;
+                    }
+                }
                 let statement = StmtDraft::Assign {
                     target: local,
                     target_span: target_span.clone(),
@@ -1050,6 +1238,12 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     }
                     None => {}
                 }
+                if let Some(value) = &checked {
+                    self.move_expression(value, reachable);
+                }
+                if reachable {
+                    self.require_discharged_from(0, span, "before return");
+                }
                 StatementResult {
                     statement: StmtDraft::Return {
                         value: checked,
@@ -1076,6 +1270,13 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         "`break` is only valid inside a loop",
                         Some(span.clone()),
                     ));
+                } else if reachable {
+                    let boundary = self
+                        .scopes
+                        .iter()
+                        .rposition(|scope| scope.loop_boundary)
+                        .unwrap_or(0);
+                    self.require_discharged_from(boundary, span, "before `break`");
                 }
                 StatementResult {
                     statement: StmtDraft::Break { span: span.clone() },
@@ -1092,6 +1293,13 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         "`continue` is only valid inside a loop",
                         Some(span.clone()),
                     ));
+                } else if reachable {
+                    let boundary = self
+                        .scopes
+                        .iter()
+                        .rposition(|scope| scope.loop_boundary)
+                        .unwrap_or(0);
+                    self.require_discharged_from(boundary, span, "before `continue`");
                 }
                 StatementResult {
                     statement: StmtDraft::Continue { span: span.clone() },
@@ -1147,7 +1355,10 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 Some(then_block.span.clone()),
             ));
         }
+        let base_ownership = self.ownership_snapshot();
         let then_result = self.check_block(then_block, then_reachable);
+        let then_ownership = self.ownership_snapshot();
+        self.restore_ownership(&base_ownership);
         let else_result = else_branch.map(|branch| {
             let branch_reachable = reachable && constant != Some(true);
             match branch {
@@ -1175,10 +1386,36 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
             }
         });
+        let else_ownership = self.ownership_snapshot();
         let (else_branch, else_flow) = match else_result {
             Some((branch, flow)) => (Some(branch), flow),
             None => (None, Flow::FALLS_THROUGH),
         };
+        self.restore_ownership(&base_ownership);
+        if reachable {
+            let mut continuing = Vec::new();
+            match constant {
+                Some(true) => {
+                    if then_result.flow.falls_through {
+                        continuing.push(then_ownership);
+                    }
+                }
+                Some(false) => {
+                    if else_flow.falls_through {
+                        continuing.push(else_ownership);
+                    }
+                }
+                None => {
+                    if then_result.flow.falls_through {
+                        continuing.push(then_ownership);
+                    }
+                    if else_flow.falls_through {
+                        continuing.push(else_ownership);
+                    }
+                }
+            }
+            self.merge_ownership(&base_ownership, &continuing, span, "conditional branch");
+        }
         let selected_flow = match constant {
             Some(true) => then_result.flow,
             Some(false) => else_flow,
@@ -1209,8 +1446,18 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         reachable: bool,
     ) -> StatementResult {
         let constant = constant_bool(condition);
+        let condition_base = self.ownership_snapshot();
         let condition = self.check_expression_expected(condition, reachable, Some(Ty::Bool));
         self.expect_condition(condition.ty, &condition.span, "`while`");
+        if reachable {
+            self.reject_loop_ownership_changes(
+                &condition_base,
+                span,
+                "a loop condition cannot change resource ownership",
+            );
+        } else {
+            self.restore_ownership(&condition_base);
+        }
         if reachable && constant == Some(false) {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2015,
@@ -1219,8 +1466,18 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             ));
         }
         self.loop_depth += 1;
-        let body_result = self.check_block(body, reachable && constant != Some(false));
+        let body_base = self.ownership_snapshot();
+        let body_result = self.check_block_scoped(body, reachable && constant != Some(false), true);
         self.loop_depth -= 1;
+        if reachable {
+            self.reject_loop_ownership_changes(
+                &body_base,
+                span,
+                "a loop body cannot change resource ownership across iterations",
+            );
+        } else {
+            self.restore_ownership(&body_base);
+        }
         let falls_through = if !reachable {
             false
         } else if constant == Some(true) {
@@ -1667,6 +1924,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::IndexError))
             }
+            Constructor::FsError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "FsError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::FsError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::FsError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -1810,6 +2092,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         .is_some_and(|ty| type_is_concrete(self.types, ty))
                 {
                     self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
+                if constructor == Constructor::ResultOk {
+                    self.move_expression(&argument_types[0], reachable);
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(result))
             }
@@ -2193,6 +2478,12 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         {
             self.expect_type(Ty::Known(ok), Ty::Known(expected), span, "`?` value");
         }
+        if reachable {
+            if self.types.contains_resource(operand_type) {
+                self.move_expression(&operand, reachable);
+            }
+            self.require_discharged_from(0, span, "on the `?` error path");
+        }
         ExprKindDraft::Try {
             operand: Box::new(operand),
             ty: Ty::Known(ok),
@@ -2209,9 +2500,21 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
     ) -> ExprKindDraft {
         let scrutinee = self.check_expression(scrutinee, reachable);
         let scrutinee_type = scrutinee.ty;
+        if reachable
+            && scrutinee_type
+                .public()
+                .is_some_and(|ty| self.types.contains_resource(ty))
+        {
+            self.move_expression(&scrutinee, reachable);
+        }
+        let base_ownership = self.ownership_snapshot();
         let mut checked_arms = Vec::with_capacity(arms.len());
         let mut result_type = expected;
+        let mut arm_ownership = Vec::with_capacity(arms.len());
         for arm in arms {
+            self.restore_ownership(&base_ownership);
+            self.scopes.push(ScopeFrame::default());
+            let scope = self.scopes.len() - 1;
             let pattern = self.check_pattern(&arm.pattern, scrutinee_type, 0);
             let value = self.check_expression_expected(&arm.value, reachable, result_type);
             if result_type.is_none() {
@@ -2224,11 +2527,33 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     "match arm",
                 );
             }
+            if value
+                .ty
+                .public()
+                .is_some_and(|ty| self.types.contains_resource(ty))
+            {
+                self.move_expression(&value, reachable);
+            }
+            if reachable {
+                self.require_scope_discharged(scope, &arm.span);
+            }
+            arm_ownership.push(self.ownership_snapshot());
+            self.close_scope(scope);
+            self.scopes.pop();
             checked_arms.push(ArmDraft {
                 pattern,
                 value,
                 span: arm.span.clone(),
             });
+        }
+        self.restore_ownership(&base_ownership);
+        if reachable {
+            self.merge_ownership(
+                &base_ownership,
+                &arm_ownership,
+                span,
+                "match arm resource ownership",
+            );
         }
         self.check_match_coverage(scrutinee_type, &checked_arms, span);
         ExprKindDraft::Match {
@@ -2253,7 +2578,16 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
         let expected_type = expected.public();
         let kind = match &pattern.kind {
-            HirPatternKind::Wildcard => PatternKindDraft::Wildcard,
+            HirPatternKind::Wildcard => {
+                if expected_type.is_some_and(|ty| self.types.contains_resource(ty)) {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "a resource-bearing payload cannot be discarded by a wildcard pattern",
+                        Some(span.clone()),
+                    ));
+                }
+                PatternKindDraft::Wildcard
+            }
             HirPatternKind::Binding { local, .. } => {
                 let Some(local) = local else {
                     return PatternDraft {
@@ -2261,9 +2595,17 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         span,
                     };
                 };
+                let resource = expected_type.is_some_and(|ty| self.types.contains_resource(ty));
                 if let Some(state) = self.local_mut(*local) {
                     state.ty = Some(expected);
                     state.used = true;
+                    if resource {
+                        state.ownership = Ownership::Live;
+                        state.consumed_reported = false;
+                    }
+                }
+                if resource {
+                    self.register_scope_resource(*local, false);
                 }
                 PatternKindDraft::Binding(*local)
             }
@@ -2414,6 +2756,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::FsError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::FsError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2538,7 +2888,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Bytes
             | TypeKind::Array(_)
             | TypeKind::Map(_, _)
-            | TypeKind::Parameter(_) => {
+            | TypeKind::Parameter(_)
+            | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
                     Ok(false)
@@ -2614,6 +2965,33 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     Constructor::IndexError(scatto_hir::IndexErrorVariant::OutOfBounds),
                     Vec::new(),
                 )],
+                rest,
+                budget,
+            ),
+            TypeKind::FsError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::FsError(scatto_hir::FsErrorVariant::NotFound),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::FsError(scatto_hir::FsErrorVariant::Denied),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::FsError(scatto_hir::FsErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::FsError(scatto_hir::FsErrorVariant::InvalidPath),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::FsError(scatto_hir::FsErrorVariant::Io),
+                        Vec::new(),
+                    ),
+                ],
                 rest,
                 budget,
             ),
@@ -2771,11 +3149,23 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                             Some(span.clone()),
                         ));
                     }
+                    let ownership_modes = signature
+                        .parameter_types
+                        .iter()
+                        .map(|ty| {
+                            if self.types.contains_resource(*ty) {
+                                ParameterMode::Consume
+                            } else {
+                                ParameterMode::Value
+                            }
+                        })
+                        .collect::<Vec<_>>();
                     self.check_concrete_call(
                         CallTarget::Function(*function),
                         &signature.parameter_types,
                         signature.return_type,
                         &signature.effects,
+                        &ownership_modes,
                         Some(&signature.name_span),
                         arguments,
                         reachable,
@@ -2816,6 +3206,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     function.parameter_types(),
                     function.return_type(),
                     function.effects(),
+                    function.parameter_modes(),
                     None,
                     arguments,
                     reachable,
@@ -2832,6 +3223,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         parameter_types: &[Type],
         return_type: Type,
         effects: &[Effect],
+        ownership_modes: &[ParameterMode],
         callee_span: Option<&Span>,
         arguments: &[HirExpr],
         reachable: bool,
@@ -2868,6 +3260,20 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             .zip(parameter_types.iter().copied().map(Ty::from_public))
         {
             self.expect_type(argument.ty, expected, &argument.span, "call argument");
+        }
+        if reachable {
+            for (index, argument) in checked_arguments.iter().enumerate() {
+                let Some(expected) = parameter_types.get(index).copied() else {
+                    continue;
+                };
+                if !self.types.contains_resource(expected) {
+                    continue;
+                }
+                if ownership_modes.get(index).copied() == Some(ParameterMode::Borrow) {
+                    continue;
+                }
+                self.move_expression(argument, reachable);
+            }
         }
 
         self.check_call_effects(effects, callee_span, reachable, span);
@@ -3326,6 +3732,16 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 "call argument",
             );
         }
+        if reachable {
+            for (argument, expected) in checked_arguments
+                .iter()
+                .zip(parameter_types.iter().copied())
+            {
+                if self.types.contains_resource(expected) {
+                    self.move_expression(argument, reachable);
+                }
+            }
+        }
 
         let mut call_target = CallTarget::Function(function);
         if self.request_instances {
@@ -3484,7 +3900,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         right: &HirExpr,
         expected: Option<Ty>,
         reachable: bool,
-        _span: &Span,
+        span: &Span,
     ) -> ExprKindDraft {
         if matches!(operator, BinaryOp::And | BinaryOp::Or) {
             let left_constant = constant_bool(left);
@@ -3495,7 +3911,21 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     BinaryOp::Or => left_constant != Some(true),
                     _ => true,
                 };
+            let conditional_base = left_constant.is_none().then(|| self.ownership_snapshot());
             let right = self.check_expression_expected(right, right_reachable, Some(Ty::Bool));
+            if let Some(base) = conditional_base {
+                if reachable {
+                    let right_ownership = self.ownership_snapshot();
+                    self.merge_ownership(
+                        &base,
+                        &[base.clone(), right_ownership],
+                        span,
+                        "short-circuit operand",
+                    );
+                } else {
+                    self.restore_ownership(&base);
+                }
+            }
             return self.check_binary(operator, left, right);
         }
 
@@ -3701,7 +4131,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
-            | TypeKind::IndexError => true,
+            | TypeKind::IndexError
+            | TypeKind::FsError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()
@@ -3711,7 +4142,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 self.is_equality_capable(ok, depth + 1)
                     && self.is_equality_capable(error, depth + 1)
             }
-            TypeKind::Array(_) | TypeKind::Map(_, _) => false,
+            TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
             TypeKind::Parameter(_) => false,
             TypeKind::Nominal {
                 declaration,
@@ -3755,14 +4186,26 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
     }
 
     fn use_local(&mut self, id: LocalId, span: &Span) -> Ty {
+        let mut consumed = None;
         let ty = {
             let Some(local) = self.local_mut(id) else {
                 self.internal_error("resolved local is absent from the local table", span);
                 return Ty::Error;
             };
             local.used = true;
+            if local.ownership == Ownership::Consumed && !local.consumed_reported {
+                local.consumed_reported = true;
+                consumed = Some(local.name.clone());
+            }
             local.ty
         };
+        if let Some(name) = consumed {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E4001,
+                format!("affine resource `{name}` is used after it was consumed"),
+                Some(span.clone()),
+            ));
+        }
         if let Some(ty) = ty {
             ty
         } else {
@@ -3772,6 +4215,261 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 Some(span.clone()),
             ));
             Ty::Error
+        }
+    }
+
+    fn register_scope_resource(&mut self, local: LocalId, using: bool) {
+        let Some(scope) = self.scopes.last_mut() else {
+            return;
+        };
+        let resources = if using {
+            &mut scope.using_resources
+        } else {
+            &mut scope.ordinary_resources
+        };
+        if !resources.contains(&local) {
+            resources.push(local);
+        }
+    }
+
+    fn ownership_snapshot(&self) -> Vec<Option<OwnershipSnapshotEntry>> {
+        self.locals
+            .iter()
+            .map(|local| {
+                local.as_ref().map(|local| OwnershipSnapshotEntry {
+                    ownership: local.ownership,
+                    consumed_reported: local.consumed_reported,
+                })
+            })
+            .collect()
+    }
+
+    fn restore_ownership(&mut self, snapshot: &[Option<OwnershipSnapshotEntry>]) {
+        for (local, entry) in self.locals.iter_mut().zip(snapshot) {
+            let (Some(local), Some(entry)) = (local, entry) else {
+                continue;
+            };
+            local.ownership = entry.ownership;
+            local.consumed_reported = entry.consumed_reported;
+        }
+    }
+
+    fn merge_ownership(
+        &mut self,
+        base: &[Option<OwnershipSnapshotEntry>],
+        continuing: &[Vec<Option<OwnershipSnapshotEntry>>],
+        span: &Span,
+        context: &str,
+    ) {
+        let mut merged = base.to_vec();
+        for (index, base_entry) in base.iter().copied().enumerate() {
+            let Some(base_entry) = base_entry else {
+                continue;
+            };
+            if !matches!(base_entry.ownership, Ownership::Live | Ownership::Consumed) {
+                continue;
+            }
+            let mut state = None;
+            let mut mismatch = false;
+            for branch in continuing {
+                let Some(branch) = branch.get(index).copied().flatten() else {
+                    mismatch = true;
+                    break;
+                };
+                match state {
+                    Some(current) if current != branch.ownership => {
+                        mismatch = true;
+                        break;
+                    }
+                    Some(_) => {}
+                    None => state = Some(branch.ownership),
+                }
+            }
+            if mismatch {
+                let Some(local_id) = self
+                    .locals
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|local| local.id)
+                else {
+                    continue;
+                };
+                let Some(local) = self.local(local_id) else {
+                    continue;
+                };
+                let name = local.name.clone();
+                let local_span = local.span.clone();
+                let mut diagnostic = Diagnostic::error(
+                    DiagnosticCode::E4002,
+                    format!(
+                        "affine resource `{name}` is not discharged consistently across {context}"
+                    ),
+                    Some(span.clone()),
+                );
+                diagnostic.related.push(RelatedDiagnostic {
+                    span: local_span,
+                    message: "resource declared here".to_owned(),
+                });
+                self.diagnostics.push(diagnostic);
+            } else if let (Some(state), Some(entry)) = (state, merged[index].as_mut()) {
+                entry.ownership = state;
+            }
+        }
+        self.restore_ownership(&merged);
+    }
+
+    fn reject_loop_ownership_changes(
+        &mut self,
+        base: &[Option<OwnershipSnapshotEntry>],
+        span: &Span,
+        message: &str,
+    ) {
+        let current = self.ownership_snapshot();
+        for (index, base_entry) in base.iter().copied().enumerate() {
+            let Some(base_entry) = base_entry else {
+                continue;
+            };
+            if !matches!(base_entry.ownership, Ownership::Live | Ownership::Consumed) {
+                continue;
+            }
+            let current_entry = current.get(index).copied().flatten();
+            if current_entry.is_some_and(|entry| entry.ownership != base_entry.ownership) {
+                let Some(local_id) = self
+                    .locals
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|local| local.id)
+                else {
+                    continue;
+                };
+                let Some(local) = self.local(local_id) else {
+                    continue;
+                };
+                let name = local.name.clone();
+                let local_span = local.span.clone();
+                let mut diagnostic = Diagnostic::error(
+                    DiagnosticCode::E4002,
+                    format!("{message}: `{name}`"),
+                    Some(span.clone()),
+                );
+                diagnostic.related.push(RelatedDiagnostic {
+                    span: local_span,
+                    message: "resource declared here".to_owned(),
+                });
+                self.diagnostics.push(diagnostic);
+            }
+        }
+        self.restore_ownership(base);
+    }
+
+    fn require_scope_discharged(&mut self, scope: usize, span: &Span) {
+        let resources = self
+            .scopes
+            .get(scope)
+            .map(|scope| scope.ordinary_resources.clone())
+            .unwrap_or_default();
+        for local in resources {
+            self.require_local_discharged(local, span, "before leaving its lexical scope");
+        }
+    }
+
+    fn require_discharged_from(&mut self, from: usize, span: &Span, reason: &str) {
+        let resources = self
+            .scopes
+            .iter()
+            .skip(from)
+            .flat_map(|scope| scope.ordinary_resources.iter().copied())
+            .collect::<BTreeSet<_>>();
+        for local in resources {
+            self.require_local_discharged(local, span, reason);
+        }
+    }
+
+    fn require_local_discharged(&mut self, local: LocalId, span: &Span, reason: &str) {
+        let Some(state) = self.local(local) else {
+            return;
+        };
+        if state.ownership != Ownership::Live {
+            return;
+        }
+        let name = state.name.clone();
+        let local_span = state.span.clone();
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticCode::E4002,
+            format!("affine resource `{name}` is not discharged {reason}"),
+            Some(span.clone()),
+        );
+        diagnostic.related.push(RelatedDiagnostic {
+            span: local_span,
+            message: "resource declared here".to_owned(),
+        });
+        self.diagnostics.push(diagnostic);
+    }
+
+    fn close_scope(&mut self, scope: usize) {
+        let Some(frame) = self.scopes.get(scope).cloned() else {
+            return;
+        };
+        for local in frame
+            .ordinary_resources
+            .into_iter()
+            .chain(frame.using_resources)
+        {
+            if let Some(state) = self.local_mut(local) {
+                state.ownership = Ownership::Consumed;
+            }
+        }
+    }
+
+    fn move_expression(&mut self, expression: &ExprDraft, reachable: bool) {
+        if !reachable
+            || !expression
+                .ty
+                .public()
+                .is_some_and(|ty| self.types.contains_resource(ty))
+        {
+            return;
+        }
+        match &expression.kind {
+            ExprKindDraft::Local(local, _) => {
+                self.move_local(*local, &expression.span);
+            }
+            ExprKindDraft::Group(inner) => self.move_expression(inner, reachable),
+            _ => {}
+        }
+    }
+
+    fn move_local(&mut self, id: LocalId, span: &Span) {
+        let Some(local) = self.local_mut(id) else {
+            self.internal_error("resolved local is absent from the local table", span);
+            return;
+        };
+        if local.ownership == Ownership::NotResource {
+            return;
+        }
+        let name = local.name.clone();
+        if local.kind == LocalKind::Using {
+            if !local.consumed_reported {
+                local.consumed_reported = true;
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E4003,
+                    format!("`using` resource `{name}` cannot be moved out of its scope"),
+                    Some(span.clone()),
+                ));
+            }
+            return;
+        }
+        match local.ownership {
+            Ownership::Live => local.ownership = Ownership::Consumed,
+            Ownership::Consumed if !local.consumed_reported => {
+                local.consumed_reported = true;
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E4001,
+                    format!("affine resource `{name}` is used after it was consumed"),
+                    Some(span.clone()),
+                ));
+            }
+            Ownership::NotResource | Ownership::Uninitialized | Ownership::Consumed => {}
         }
     }
 
@@ -3937,7 +4635,8 @@ fn effect_name(effect: Effect) -> &'static str {
 
 fn statement_span(statement: &HirStmt) -> &Span {
     match statement {
-        HirStmt::Let { span, .. }
+        HirStmt::Using { span, .. }
+        | HirStmt::Let { span, .. }
         | HirStmt::Assign { span, .. }
         | HirStmt::Return { span, .. }
         | HirStmt::If { span, .. }
@@ -4051,6 +4750,13 @@ enum PatternKindDraft {
 }
 
 enum StmtDraft {
+    Using {
+        local: Option<LocalId>,
+        name: Option<String>,
+        ty: Ty,
+        value: ExprDraft,
+        span: Span,
+    },
     Let {
         local: Option<LocalId>,
         name: Option<String>,
@@ -4358,6 +5064,24 @@ impl PatternDraft {
 impl StmtDraft {
     fn into_public(self) -> Result<CheckedStmt, Span> {
         match self {
+            StmtDraft::Using {
+                local,
+                name,
+                ty,
+                value,
+                span,
+            } => {
+                let Some(ty) = ty.public() else {
+                    return Err(span);
+                };
+                Ok(CheckedStmt::Using {
+                    local,
+                    name,
+                    ty,
+                    value: value.into_public()?,
+                    span,
+                })
+            }
             StmtDraft::Let {
                 local,
                 name,

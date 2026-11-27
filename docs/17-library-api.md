@@ -45,6 +45,15 @@ order is preserved internally, but no public iteration signature is enabled in
 this milestone. All remaining signatures in this document remain design
 contracts.
 
+M3.4 implements the three `std.fs` resource functions shown below as compiler
+builtins with a generation-safe opaque `ReadFile` handle under provisional ADR
+0019. `read_chunk` is a trusted borrowed operation, `close_read` consumes, and
+`using` supplies best-effort reverse-order cleanup. Negative or oversized read
+limits return `FsError.Limit` before allocation; EOF is `Ok` with empty `Bytes`.
+`std.fs.read`, `std.fs.write_atomic`, `std.path` and all other filesystem
+signatures remain M3.5 contracts. The M3.4 adapter does not yet enforce
+manifest path values or canonical roots.
+
 ## std I/O and data
 
 ```text

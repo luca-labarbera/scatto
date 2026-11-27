@@ -613,6 +613,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Bytes"
             | "TextError"
             | "IndexError"
+            | "ReadFile"
+            | "FsError"
             | "Array"
             | "Map"
             | "Option"
@@ -697,6 +699,15 @@ pub(crate) fn resolve_module_types(
                         diagnostics,
                     )
                 });
+                if let Some(ty) = field.ty
+                    && types.contains_resource(ty)
+                {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "affine resources cannot be stored in ordinary struct fields",
+                        Some(field.span.clone()),
+                    ));
+                }
                 resolved_fields.push(field);
             }
             module.types[declaration_index].fields = resolved_fields;
@@ -715,6 +726,13 @@ pub(crate) fn resolve_module_types(
                         &type_parameters,
                         diagnostics,
                     ) {
+                        if types.contains_resource(ty) {
+                            diagnostics.push(Diagnostic::error(
+                                DiagnosticCode::E4003,
+                                "affine resources cannot be stored in enum payloads",
+                                Some(variant.span.clone()),
+                            ));
+                        }
                         payload.push(ty);
                     }
                 }
@@ -859,6 +877,17 @@ fn resolve_type_ref_at(
             ));
             return None;
         }
+        if elements
+            .iter()
+            .any(|element| types.contains_resource(*element))
+        {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E4003,
+                "affine resources cannot be stored in tuples",
+                Some(span),
+            ));
+            return None;
+        }
         return Some(types.tuple(elements));
     }
 
@@ -931,10 +960,49 @@ fn resolve_type_ref_at(
             resolved.push(argument);
         }
         Some(match name.as_str() {
-            "Option" => types.option(resolved[0]),
-            "Result" => types.result(resolved[0], resolved[1]),
-            "Array" => types.array(resolved[0]),
+            "Option" => {
+                if types.contains_resource(resolved[0]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "affine resources cannot be stored in Option",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
+                types.option(resolved[0])
+            }
+            "Result" => {
+                let result = types.result(resolved[0], resolved[1]);
+                if types.contains_resource(result) && !types.is_resource_result(result) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "the only supported resource Result is `Result<ReadFile, FsError>`",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
+                result
+            }
+            "Array" => {
+                if types.contains_resource(resolved[0]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "affine resources cannot be stored in Array",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
+                types.array(resolved[0])
+            }
             "Map" => {
+                if types.contains_resource(resolved[0]) || types.contains_resource(resolved[1]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E4003,
+                        "affine resources cannot be stored in Map",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
                 if !types.is_hash_capable(resolved[0]) {
                     diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E2021,
@@ -984,6 +1052,17 @@ fn resolve_type_ref_at(
                 depth + 1,
             )?);
         }
+        if resolved
+            .iter()
+            .any(|argument| types.contains_resource(*argument))
+        {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E4003,
+                "affine resources cannot be used as generic type arguments",
+                Some(span.clone()),
+            ));
+            return None;
+        }
         Some(types.nominal(info.id, resolved))
     };
 
@@ -1016,6 +1095,8 @@ fn builtin_type(name: &str) -> Option<Type> {
         "Bytes" => Some(Type::Bytes),
         "TextError" => Some(Type::TextError),
         "IndexError" => Some(Type::IndexError),
+        "ReadFile" => Some(Type::ReadFile),
+        "FsError" => Some(Type::FsError),
         _ => None,
     }
 }

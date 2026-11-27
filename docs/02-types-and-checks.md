@@ -19,6 +19,42 @@ observed reachable union produces a non-blocking `E3001` warning.
 Effect checks are not permission checks. Manifest requests, operator grants and
 restricted-execution preflight are defined in `05` and `06`.
 
+## Affine resources (M3.4)
+
+M3.4 implements a deliberately bounded affine subset under ADR 0019. The only
+direct resource type is `ReadFile`; the only permitted resource-bearing
+composite is `Result<ReadFile, FsError>` at local or function boundaries.
+Resources cannot be fields, enum payloads, tuple members, Option payloads,
+array/map elements, comparison operands, hash keys or generic type arguments.
+
+The checker tracks `Uninitialized`, `Available` and `Consumed` ownership for
+each resource-bearing local. A bound resource becomes Available; moving it to a
+new binding, returning it, matching it, propagating it with `?`, or passing it
+to a consuming parameter marks it Consumed. A subsequent read or move is
+E4001. Ordinary resource locals and parameters must reach a consuming
+operation, return or move on every path; `using` bindings are discharged by
+their implicit close. A live ordinary resource at return, `break`, `continue`,
+the error edge of `?` or lexical exit is E4002.
+
+Branch joins require identical availability for every resource visible on both
+paths. A resource-bearing match consumes its scrutinee; each arm has an
+independent ownership state and every resource payload binding must be
+discharged within that arm. Wildcard or `_` discard of a resource payload is
+E4003. Exact round trips through `Ok(resource)` and exhaustive
+`Ok(binding)`/`Err` matches are supported.
+
+`using name = expression` requires a direct `ReadFile`; `using _` is rejected.
+A `using` binding is borrowed by `std.fs.read_chunk`, cannot be moved,
+returned, stored, matched by value or explicitly consumed (`E4003`), and closes
+at the end of its lexical scope. Loop bodies and loop conditions may not change
+the ownership state of resources declared outside the loop, because execution
+count is not proven statically.
+
+Calls to user-defined functions consume every resource-bearing argument. Only
+trusted built-in metadata may declare a borrowed resource parameter; M3.4
+exposes exactly one, `std.fs.read_chunk`. There is no user-written borrow
+syntax and no full borrow checker.
+
 ## Generic strategy
 
 M2.2 implements first-order generics on functions, structs and enums. No

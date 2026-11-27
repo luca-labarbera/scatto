@@ -205,6 +205,13 @@ pub enum ElseBranch {
 #[derive(Debug, Clone)]
 /// Checked statement forms available in M1.
 pub enum CheckedStmt {
+    Using {
+        local: Option<LocalId>,
+        name: Option<String>,
+        ty: Type,
+        value: CheckedExpr,
+        span: Span,
+    },
     Let {
         local: Option<LocalId>,
         name: Option<String>,

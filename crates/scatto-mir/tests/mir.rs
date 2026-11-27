@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
@@ -54,6 +54,9 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::MapEmpty { result, .. }
                 | Inst::MapGet { result, .. }
                 | Inst::MapInsert { result, .. }
+                | Inst::FsOpen { result, .. }
+                | Inst::FsReadChunk { result, .. }
+                | Inst::ResourceClose { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
@@ -61,6 +64,27 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
         }
     }
     ids
+}
+
+fn closed_locals(function: &Function) -> Vec<LocalId> {
+    let mut loads = BTreeMap::new();
+    let mut closed = Vec::new();
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                Inst::LoadLocal { result, local } => {
+                    loads.insert(*result, *local);
+                }
+                Inst::ResourceClose { resource, .. } => {
+                    if let Some(local) = loads.get(resource) {
+                        closed.push(*local);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    closed
 }
 
 fn has_contiguous_function_values(function: &Function) -> bool {
@@ -643,4 +667,96 @@ fn choose(flag: Bool) -> Int {
 
     assert_eq!(ids.len(), choose.blocks.len());
     verify(&program).expect("verified branch program");
+}
+
+#[test]
+fn using_bindings_close_in_reverse_order_on_return() {
+    let program = lower_source(
+        "\
+import std.fs
+
+fn close_both() -> Result<Unit, FsError> effects [FileRead] {
+    using _first = fs.open(\"first.txt\")?
+    using _second = fs.open(\"second.txt\")?
+    return Ok(())
+}
+",
+    );
+    let function = function(&program, "close_both");
+    let names = |local: LocalId| {
+        function
+            .locals
+            .get(local.as_u32() as usize)
+            .and_then(|local| local.name.clone())
+            .expect("named local")
+    };
+
+    let closes = closed_locals(function);
+    assert!(closes.len() >= 2);
+    assert_eq!(
+        closes
+            .into_iter()
+            .rev()
+            .take(2)
+            .rev()
+            .map(names)
+            .collect::<Vec<_>>(),
+        ["_second", "_first"]
+    );
+}
+
+#[test]
+fn early_loop_exits_emit_using_cleanup() {
+    let program = lower_source(
+        "\
+import std.fs
+
+fn loop_cleanup(flag: Bool) -> Result<Unit, FsError> effects [FileRead] {
+    while flag {
+        using _item = fs.open(\"item.txt\")?
+        if flag {
+            continue
+        } else {
+            break
+        }
+    }
+    return Ok(())
+}
+",
+    );
+    let function = function(&program, "loop_cleanup");
+    let item = function
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("_item"))
+        .expect("using local");
+    let closes = closed_locals(function);
+
+    assert_eq!(closes.iter().filter(|local| **local == item.id).count(), 2);
+}
+
+#[test]
+fn question_mark_error_edge_and_return_both_close_using_binding() {
+    let program = lower_source(
+        "\
+import std.fs
+
+fn propagate() -> Result<Unit, FsError> effects [FileRead] {
+    using file = fs.open(\"input.txt\")?
+    let chunk = fs.read_chunk(file, 4)?
+    let _copy = chunk
+    return Ok(())
+}
+",
+    );
+    let function = function(&program, "propagate");
+    let file = function
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("file"))
+        .expect("using local");
+    let closes = closed_locals(function);
+
+    assert!(closes.iter().filter(|local| **local == file.id).count() >= 2);
+    verify(&program).expect("verified cleanup paths");
 }

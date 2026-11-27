@@ -869,6 +869,62 @@ fn verify_instruction(
             }
             define_value(function, block, *result, map_type, values, seen_values)
         }
+        Inst::FsOpen { result, path } => {
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.open path must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::ReadFileResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::FsReadChunk {
+            result,
+            file,
+            max_bytes,
+        } => {
+            if value_type(function, block, *file, values)? != Type::ReadFile {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.read_chunk file must be ReadFile",
+                ));
+            }
+            if value_type(function, block, *max_bytes, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.read_chunk max_bytes must be Int",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BytesFsResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::ResourceClose { result, resource } => {
+            let resource_type = value_type(function, block, *resource, values)?;
+            if !program.types.is_direct_resource(resource_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("resource close requires a resource, found {resource_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
         Inst::TestAssertEqInt {
             result,
             expected,
@@ -1337,6 +1393,14 @@ fn tag_payload_types(
                 format!("IndexError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::FsError => match tag {
+            0..=4 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("FsError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1410,8 +1474,9 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
-        | TypeKind::IndexError => true,
-        TypeKind::Array(_) | TypeKind::Map(_, _) => false,
+        | TypeKind::IndexError
+        | TypeKind::FsError => true,
+        TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

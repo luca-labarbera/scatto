@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.4.0";
+pub const ABI_VERSION: &str = "0.5.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -32,6 +32,9 @@ pub const RUNTIME_ARRAY_SET_SYMBOL: &str = "scatto_rt_array_set";
 pub const RUNTIME_MAP_EMPTY_SYMBOL: &str = "scatto_rt_map_empty";
 pub const RUNTIME_MAP_GET_SYMBOL: &str = "scatto_rt_map_get";
 pub const RUNTIME_MAP_INSERT_SYMBOL: &str = "scatto_rt_map_insert";
+pub const RUNTIME_FS_OPEN_SYMBOL: &str = "scatto_rt_fs_open";
+pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
+pub const RUNTIME_FS_CLOSE_READ_SYMBOL: &str = "scatto_rt_fs_close_read";
 pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
 pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
 pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
@@ -63,6 +66,14 @@ pub const ROOT_KIND_MAP: u16 = 6;
 pub const ARRAY_HEADER_SIZE: usize = 16;
 pub const MAP_HEADER_SIZE: usize = 48;
 pub const MAP_ENTRY_HEADER_SIZE: usize = 24;
+
+/// Result layout shared by `Result<ReadFile, FsError>` and
+/// `Result<Bytes, FsError>`.
+pub const FS_RESULT_SIZE: usize = 16;
+pub const FS_RESULT_TAG_OFFSET: usize = 0;
+pub const FS_RESULT_PAYLOAD_OFFSET: usize = 8;
+/// `FsError` is a tag-only enum stored at the Result payload offset.
+pub const FS_ERROR_TAG_OFFSET: usize = FS_RESULT_PAYLOAD_OFFSET;
 
 pub const KEY_KIND_BOOL: u32 = 1;
 pub const KEY_KIND_I8: u32 = 2;
@@ -143,6 +154,9 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
+    RUNTIME_FS_OPEN_SYMBOL,
+    RUNTIME_FS_READ_CHUNK_SYMBOL,
+    RUNTIME_FS_CLOSE_READ_SYMBOL,
     RUNTIME_GC_COLLECT_SYMBOL,
     RUNTIME_GC_STRESS_SYMBOL,
     RUNTIME_GC_LIVE_BYTES_SYMBOL,
