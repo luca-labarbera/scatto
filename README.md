@@ -58,9 +58,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
 2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
-   progress on canonical read roots and bounded `std.fs.read`. Continue the
-   remaining M3.5 adapters; the small X0.1/X0.2 extension slices remain
-   available separately.
+   progress on canonical read/write roots, bounded `std.fs.read` and atomic
+   `std.fs.write_atomic`. Continue the remaining M3.5 adapters; the small
+   X0.1/X0.2 extension slices remain available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.

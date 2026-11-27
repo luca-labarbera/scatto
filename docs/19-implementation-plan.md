@@ -442,7 +442,8 @@ reads at most the requested prefix into managed `Bytes`, and creates no
 resource handle. HIR/type/MIR, runtime and native CLI tests cover the success,
 limit and denial cases.
 
-ADR 0022 adds `std.fs.write_atomic(path, data)` under runtime ABI `0.7.0`. The
+ADR 0022 (commit `e8cfd73`) adds `std.fs.write_atomic(path, data)` under
+runtime ABI `0.7.0`. The
 runner supplies separate canonical directory roots for `filesystem_write`; the
 runtime resolves the destination parent below one root, rejects a final
 symlink, writes a same-directory temporary file, preserves existing file
