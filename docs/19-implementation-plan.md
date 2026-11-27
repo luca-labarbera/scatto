@@ -307,8 +307,9 @@ do not claim equivalence between Scatto and the Rust/Go comparison workloads.
 
 ### M3.1 Managed heap, precise roots and initial text
 
-Implementation is governed by provisional ADR 0016 and is verified as of
-2026-11-27. The ticket adds a non-moving stop-the-world mark/sweep heap,
+Implementation commit: `ded3f04`. Implementation is governed by provisional
+ADR 0016 and is verified as of 2026-11-27. The ticket adds a non-moving
+stop-the-world mark/sweep heap,
 payload-to-header validation, deterministic allocation and threshold behavior,
 precise compiler-generated root frames, relative root descriptor blobs for
 pointer/struct/enum layouts and runtime diagnostics for malformed descriptors,

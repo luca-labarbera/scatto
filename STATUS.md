@@ -2,8 +2,9 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.5 verified. B0/B1 and checked numeric helpers are complete.
-ADR 0014 and ADR 0015 remain provisional pending owner review.
+Current phase: M3.1 verified. M0-M2.5, B0/B1 and the initial managed text
+runtime are complete. ADR 0014, ADR 0015 and ADR 0016 remain provisional
+pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -860,6 +861,98 @@ and checking remain whole-package; edit cases are not partial-invalidation
 claims. RSS excludes linker child peaks. Cache cap/eviction and a 100k native
 build remain unmeasured.
 
+## M3.1 managed heap and initial text
+
+Status: verified. ADR 0016 remains provisional pending owner review.
+
+- Implementation commit: `ded3f04` (`feat: implement M3.1 managed text and GC
+  roots`).
+- Runtime ABI: `0.3.0`. The compiler bundle emits ABI `0.3.0`, runtime
+  `0.3.0` and the same `aarch64-apple-darwin` target.
+- Heap: one non-moving, stop-the-world mark/sweep heap with a payload-to-header
+  map, allocation list, iterative mark worklist and deterministic fatal errors.
+  Object layout includes descriptor-controlled header/payload alignment; sweep
+  deallocates with the recorded descriptor alignment.
+- Roots: compiler-generated fixed shadow frames of `(address, descriptor)`
+  entries. Relative descriptor blobs cover pointer, struct/tuple and tagged
+  enum/Option/Result layouts, bounded to 128 levels. Managed parameters,
+  locals, temporaries and nested aggregate fields remain rooted until function
+  exit.
+- Text: immutable managed `String` and `Bytes` values with length and bytes,
+  UTF-8 validation at creation, content equality and no implied NUL. The public
+  subset is `std.io.print`, `std.text.char_count`, `std.text.slice_bytes`,
+  `std.text.from_utf8` and `std.text.to_utf8`.
+- Errors: `TextError.InvalidUtf8`, `InvalidBoundary` and `OutOfRange` in stable
+  order. Negative, reversed and past-end slices return `OutOfRange`; an
+  interior index that is not a UTF-8 boundary returns `InvalidBoundary`.
+- GC policy: initial threshold 4 MiB, collection at the threshold, next
+  threshold `max(4 MiB, live_bytes * 2)` and collection before every allocation
+  under `SCATTO_GC_STRESS=1`.
+- Conformance: HIR and checked-AST fixtures cover String construction, all four
+  `std.text` builtins, `std.io.print`, fixed result identities and an E2001
+  String/Bytes mismatch. Runtime/CLI tests cover stress allocations, locals,
+  nested aggregates, recursion, early returns, cycles and malformed inputs.
+- Known scope limit: M3.1 has no source constructor for arbitrary invalid
+  Bytes. Runtime and ABI tests exercise malformed UTF-8 and `InvalidUtf8`; a
+  Scatto source program can currently observe `InvalidUtf8` only after a later
+  Bytes API supplies invalid input.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Precise roots | Runtime pointer/struct/enum descriptor tests; root push/pop balance, underflow exit 70 and stress allocation tests | pass |
+| Nested/aggregate roots | CLI programs keep String fields through struct/enum construction, matching and recursion under per-allocation GC | pass |
+| Cycles and reclamation | Descriptor-guided cycles are marked, then reclaimed after roots are popped; zero live bytes asserted | pass |
+| Threshold/stress | Live set grows the next threshold; reset returns to 4 MiB; stress mode collects before each allocation | pass |
+| Object validation | Malformed root/object descriptors, non-object pointers, null roots, invalid UTF-8 and over-limit allocations fail deterministically with exit 70 | pass |
+| Text semantics | Valid/invalid UTF-8, scalar counts, boundary/range slices, equality, empty values and round trip are covered by runtime and native tests | pass |
+| Public product path | Release CLI builds and runs text programs under normal and GC-stress execution; release CLI suite passes 23 tests | pass |
+| Regression discipline | Parser gate fixture and HIR syntax-stop test updated for M3.1 String support; stale assumptions removed rather than bypassed | pass |
+| Workspace health | fmt, Clippy `-D warnings`, 315 executed tests plus 6 ignored helper children, release CLI and release native MIR all pass | pass |
+| Performance smoke | Clean-revision B0/B1 quick profile: 20/20 cases `ok`; raw and generated reports retained | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+321 tests listed; 315 passed, 6 ignored helper children, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli --locked --offline
+23 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked --offline
+1 passed, 0 failed
+
+./scripts/cargo run -q -p scatto-bench --offline -- run --profile quick \
+  --scatto target/release/scatto --output benches/raw/m3.1-quick.json
+20 cases, all status ok
+
+./scripts/cargo run -q -p scatto-bench --offline -- report \
+  --input benches/raw/m3.1-quick.json --format markdown \
+  --output benches/raw/m3.1-quick.md
+exit 0
+
+target/release/scatto --version --json
+{"abi":"0.3.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+The clean-revision quick profile is a regression smoke, not a replacement for
+the full M2.5 baseline. Five samples were used except W1-100k (one sample).
+Medians: startup 6.731 ms; W0 cold build 72.163 ms; W0 warm-cache build
+24.975 ms; 10k check 30.215 ms; 10k cold build 114.924 ms; 100k check
+207.213 ms; W2 leaf edit 80.271 ms; W2 interface edit 79.571 ms; generic run
+94.299 ms. Raw JSON and generated Markdown are versioned under
+`benches/raw/m3.1-quick.*`. Release artifacts are 8,149,296 bytes for the
+compiler and 7,165,632 bytes for the runtime archive; these are measurements,
+not target claims.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -883,6 +976,9 @@ build remain unmeasured.
   regression gates or extension commands are called stable.
 - ADR 0015 is provisional and requires owner review before the numeric helpers
   or fixed `NumericError` representation are called stable.
+- ADR 0016 is provisional and requires owner review before the managed heap,
+  root descriptor ABI, String/Bytes representation or text ABI are called
+  stable.
 - The `std` value in version metadata remains a contract identifier. Only
   `std.io.print_int`, the testing-only `std.test` assertions and the five
   `std.num` helpers are implemented.
@@ -919,12 +1015,19 @@ build remain unmeasured.
   pull diagnostics or preemption of an already-running check.
 - The semantic database and LSP overlays are session-local; there is no
   persistent query cache.
-- M2.2 has no managed references, heap aggregates, native aggregate exports or
-  aggregate-capable Console formatter. Those remain gated by later roadmap
-  tickets.
+- M3.1 manages only String and Bytes objects. Arrays, maps, managed containers,
+  native retained handles, tasks and concurrent collection remain gated.
+- M3.1 keeps roots live until function exit; liveness-based early clearing is a
+  later optimization and is not claimed.
+- M3.1 has no source-level invalid-Bytes constructor. `TextError.InvalidUtf8`
+  is implemented and tested at the runtime ABI boundary but cannot yet be
+  produced by a Scatto source program.
+- The heap is single-threaded by contract. The runtime mutex prevents concurrent
+  Rust calls from corrupting state, but shared managed objects and thread-safe
+  collection are not provided.
 
 ## Next ticket
 
-M3.1: GC shadow-stack roots, object descriptors and Strings/Bytes. X0.1 and
-X0.2 are available smaller extension slices after M2.5. M2.3 interface/cache,
-M2.4 semantic/LSP, M2.5 numeric/native and benchmark tests must remain green.
+M3.2: immutable `Array`/`Map` and the remaining text/collection surface.
+X0.1 and X0.2 remain available as smaller extension slices. M3.1 managed
+heap/text tests, release CLI tests and the B0/B1 harness must remain green.

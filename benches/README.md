@@ -142,3 +142,27 @@ The complete raw report is
 Peak RSS is the wrapped compiler process peak; linker child peaks are not
 summed. All filesystem writes for the harness stay under the SSD workspace
 except the platform temporary-file directory when the compiler itself needs it.
+
+## M3.1 post-milestone quick smoke
+
+Recorded 2026-11-27 from clean revision
+`ded3f04cd1f554f6a6e03bb37c9ea1e50148f321`, after the managed heap and text
+runtime landed. This is a regression smoke, not a replacement for the full
+M2.5 baseline: the quick profile uses five samples except W1-100k (one).
+All 20 cases reported `ok`.
+
+| Case | Median wall | p95 | Notes |
+|---|---:|---:|---|
+| Startup | 6.731 ms | 11.995 ms | five samples |
+| W0 cold build | 72.163 ms | 75.362 ms | cache cleared |
+| W0 warm cache build | 24.975 ms | 25.558 ms | cache hit |
+| W1 10k check | 30.215 ms | 31.139 ms | five samples |
+| W1 10k cold build | 114.924 ms | 118.148 ms | linker included |
+| W1 100k check | 207.213 ms | 207.213 ms | one sample; no p95 claim |
+| W2 leaf edit | 80.271 ms | 86.275 ms | whole-package check |
+| W2 interface edit | 79.571 ms | 85.916 ms | whole-package check |
+| W3 generic run | 94.299 ms | 175.076 ms | build/cache plus execution |
+
+Raw and generated evidence are `raw/m3.1-quick.json` and
+`raw/m3.1-quick.md`. Release artifacts measured after the run are 8,149,296
+bytes for the compiler and 7,165,632 bytes for the runtime archive.
