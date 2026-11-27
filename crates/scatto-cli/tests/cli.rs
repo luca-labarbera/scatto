@@ -176,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.3.0");
+    assert_eq!(object["abi"], "0.4.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -380,6 +380,101 @@ fn main() -> Unit effects [Console] {
         "héllo\n5\nh\nboundary\nhéllo\n1\n".as_bytes()
     );
     assert!(stressed.stderr.is_empty());
+}
+
+#[test]
+fn immutable_containers_build_run_and_survive_gc_stress() {
+    let project = TempProject::new("containers");
+    project.source(
+        "\
+import std.io
+import std.array as array
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let empty = array.empty<Int>()
+    let one = array.push(empty, 41)
+    let two = array.push(one, 42)
+
+    let second = match array.get(two, 1) {
+        Some(value) => value,
+        None => 0,
+    }
+    let replaced = match array.set(two, 1, 7) {
+        Ok(value) => value,
+        Err(IndexError.OutOfBounds) => two,
+    }
+    let original_second = match array.get(two, 1) {
+        Some(value) => value,
+        None => 0,
+    }
+    let replaced_second = match array.get(replaced, 1) {
+        Some(value) => value,
+        None => 0,
+    }
+    let missing = match array.get(replaced, -1) {
+        Some(_) => 0,
+        None => 1,
+    }
+    let rejected_set = match array.set(replaced, 9, 1) {
+        Ok(_) => 0,
+        Err(IndexError.OutOfBounds) => 1,
+    }
+
+    io.print_int(array.len(empty))
+    io.print_int(array.len(two))
+    io.print_int(second)
+    io.print_int(original_second)
+    io.print_int(replaced_second)
+    io.print_int(missing)
+    io.print_int(rejected_set)
+
+    let names = array.push(array.empty<String>(), \"héllo\")
+    let _ = match array.get(names, 0) {
+        Some(value) => io.print(value),
+        None => io.print_int(0),
+    }
+
+    let mut labels = map.empty<String, String>()
+    labels = map.insert(labels, \"greeting\", \"héllo-🙂\")
+    let _ = match map.get(labels, \"greeting\") {
+        Some(value) => io.print(value),
+        None => io.print_int(0),
+    }
+
+    let mut numbers = map.empty<String, Int>()
+    numbers = map.insert(numbers, \"one\", 1)
+    numbers = map.insert(numbers, \"two\", 2)
+    let _ = match map.get(numbers, \"two\") {
+        Some(value) => io.print_int(value),
+        None => io.print_int(0),
+    }
+}
+",
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stderr.is_empty());
+
+    let expected = "0\n2\n42\n42\n7\n1\n1\nhéllo\nhéllo-🙂\n2\n";
+    for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
+        let run = project.command_with_env(&["run"], environment);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, expected.as_bytes());
+        assert!(run.stderr.is_empty());
+    }
 }
 
 #[test]

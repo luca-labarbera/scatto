@@ -599,6 +599,9 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "String"
             | "Bytes"
             | "TextError"
+            | "IndexError"
+            | "Array"
+            | "Map"
             | "Option"
             | "Result"
     )
@@ -886,8 +889,12 @@ fn resolve_type_ref_at(
         return Some(*ty);
     }
 
-    let base = if name == "Option" || name == "Result" {
-        let expected = if name == "Option" { 1 } else { 2 };
+    let base = if matches!(name.as_str(), "Option" | "Result" | "Array" | "Map") {
+        let expected = match name.as_str() {
+            "Option" | "Array" => 1,
+            "Result" | "Map" => 2,
+            _ => unreachable!("matched built-in generic type"),
+        };
         if type_arguments.len() != expected {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2006,
@@ -910,10 +917,22 @@ fn resolve_type_ref_at(
             )?;
             resolved.push(argument);
         }
-        Some(if name == "Option" {
-            types.option(resolved[0])
-        } else {
-            types.result(resolved[0], resolved[1])
+        Some(match name.as_str() {
+            "Option" => types.option(resolved[0]),
+            "Result" => types.result(resolved[0], resolved[1]),
+            "Array" => types.array(resolved[0]),
+            "Map" => {
+                if !types.is_hash_capable(resolved[0]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2021,
+                        "Map keys must be Bool, an integer, String or Bytes until structural hashing is enabled",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
+                types.map(resolved[0], resolved[1])
+            }
+            _ => unreachable!("matched built-in generic type"),
         })
     } else if let Some(base) = builtin_type(&name) {
         if !type_arguments.is_empty() {
@@ -983,6 +1002,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "String" => Some(Type::String),
         "Bytes" => Some(Type::Bytes),
         "TextError" => Some(Type::TextError),
+        "IndexError" => Some(Type::IndexError),
         _ => None,
     }
 }

@@ -1,0 +1,29 @@
+module src/main.scatto => main
+  import std.array as array -> std.array
+  import std.map as map -> std.map
+  fn private keep(value: Option<I64>, fallback: I64) -> I64 effects []
+    local value: Option<I64> parameter
+    local fallback: I64 parameter
+    local item: ? let
+  fn private main() -> Unit effects []
+    local empty: ? let
+    local one: ? let
+    local second: ? let
+    local changed: ? let
+    local value: ? let
+    local unchanged: ? let
+    local empty_map: ? let
+    local filled: ? let
+    local maybe: ? let
+    local second_value: ? let
+    call builtin std.array.empty
+    call builtin std.array.push
+    call builtin std.array.get
+    call builtin std.array.set
+    call function main.keep
+    call builtin std.array.get
+    call builtin std.map.empty
+    call builtin std.map.insert
+    call builtin std.map.get
+    call function main.keep
+    call function main.keep

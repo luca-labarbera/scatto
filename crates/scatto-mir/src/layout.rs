@@ -121,6 +121,7 @@ impl Layouts {
             Type::Bytes,
             Type::TextError,
             Type::StringTextResult,
+            Type::IndexError,
         ]);
         for declaration in layouts.declarations.values() {
             if !declaration.type_parameters.is_empty() {
@@ -182,6 +183,7 @@ impl Layouts {
             TypeKind::Result(ok, error) => Some(vec![vec![*error], vec![*ok]]),
             TypeKind::NumericError => Some(vec![Vec::new(); 4]),
             TypeKind::TextError => Some(vec![Vec::new(); 3]),
+            TypeKind::IndexError => Some(vec![Vec::new(); 1]),
             TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -265,9 +267,12 @@ impl Layouts {
                 let size = usize::from(bits) / 8;
                 Layout::new(size, size)
             }
-            TypeKind::String | TypeKind::Bytes => Layout::new(8, 8),
+            TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
+                Layout::new(8, 8)
+            }
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TextError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::IndexError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::Tuple(elements) => {
                 let fields = elements
                     .iter()

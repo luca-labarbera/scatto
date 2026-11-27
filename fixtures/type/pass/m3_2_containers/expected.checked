@@ -1,0 +1,27 @@
+module src/main.scatto => main
+  fn keep(value: Option<I64>, fallback: I64) -> I64 declared [] actual []
+    local value: Option<I64> parameter used
+    local fallback: I64 parameter used
+    local item: I64 let used
+    return match Local(value):Option<I64> [constructor OptionSome(binding(2)) => Local(item):I64, constructor OptionNone() => Local(fallback):I64]:I64
+  fn main() -> Unit declared [] actual []
+    local empty: Array<I64> let used
+    local one: Array<I64> let used
+    local second: Option<I64> let used
+    local changed: Result<Array<I64>, IndexError> let used
+    local value: Array<I64> let used
+    local unchanged: I64 let used
+    local empty_map: Map<String, I64> let used
+    local filled: Map<String, I64> let used
+    local maybe: Option<I64> let used
+    local second_value: I64 let used
+    let local empty : Array<I64> = call builtin std.array.empty():Array<I64>
+    let local one : Array<I64> = call builtin std.array.push(Local(empty):Array<I64>, Int(1):I64):Array<I64>
+    let local second : Option<I64> = call builtin std.array.get(Local(one):Array<I64>, Int(0):I64):Option<I64>
+    let local changed : Result<Array<I64>, IndexError> = call builtin std.array.set(Local(one):Array<I64>, Int(0):I64, Int(2):I64):Result<Array<I64>, IndexError>
+    let local unchanged : I64 = match Local(changed):Result<Array<I64>, IndexError> [constructor ResultOk(binding(4)) => call function main.keep(call builtin std.array.get(Local(value):Array<I64>, Int(0):I64):Option<I64>, Int(0):I64):I64, constructor ResultErr(constructor IndexError(OutOfBounds)()) => Int(0):I64]:I64
+    let local empty_map : Map<String, I64> = call builtin std.map.empty():Map<String, I64>
+    let local filled : Map<String, I64> = call builtin std.map.insert(Local(empty_map):Map<String, I64>, String("one"):String, Local(unchanged):I64):Map<String, I64>
+    let local maybe : Option<I64> = call builtin std.map.get(Local(filled):Map<String, I64>, String("one"):String):Option<I64>
+    let local second_value : I64 = call function main.keep(Local(second):Option<I64>, Int(0):I64):I64
+    let ignored _ : I64 = call function main.keep(Local(maybe):Option<I64>, Local(second_value):I64):I64

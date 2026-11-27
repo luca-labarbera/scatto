@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.3.0";
+pub const ABI_VERSION: &str = "0.4.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -24,6 +24,14 @@ pub const RUNTIME_TEXT_FROM_UTF8_SYMBOL: &str = "scatto_rt_text_from_utf8";
 pub const RUNTIME_TEXT_TO_UTF8_SYMBOL: &str = "scatto_rt_text_to_utf8";
 pub const RUNTIME_TEXT_SLICE_SYMBOL: &str = "scatto_rt_text_slice";
 pub const RUNTIME_CONSOLE_PRINT_STRING_SYMBOL: &str = "scatto_rt_console_print_string";
+pub const RUNTIME_ARRAY_EMPTY_SYMBOL: &str = "scatto_rt_array_empty";
+pub const RUNTIME_ARRAY_LEN_SYMBOL: &str = "scatto_rt_array_len";
+pub const RUNTIME_ARRAY_GET_SYMBOL: &str = "scatto_rt_array_get";
+pub const RUNTIME_ARRAY_PUSH_SYMBOL: &str = "scatto_rt_array_push";
+pub const RUNTIME_ARRAY_SET_SYMBOL: &str = "scatto_rt_array_set";
+pub const RUNTIME_MAP_EMPTY_SYMBOL: &str = "scatto_rt_map_empty";
+pub const RUNTIME_MAP_GET_SYMBOL: &str = "scatto_rt_map_get";
+pub const RUNTIME_MAP_INSERT_SYMBOL: &str = "scatto_rt_map_insert";
 pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
 pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
 pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
@@ -42,9 +50,31 @@ pub const ROOT_KIND_ENUM: u16 = 3;
 
 pub const OBJECT_DESCRIPTOR_MAGIC: u32 = 0x5343_4f42;
 pub const OBJECT_DESCRIPTOR_VERSION: u16 = 1;
-pub const OBJECT_DESCRIPTOR_SIZE: usize = 16;
+pub const OBJECT_DESCRIPTOR_SIZE: usize = 32;
 pub const OBJECT_KIND_STRING: u16 = 1;
 pub const OBJECT_KIND_BYTES: u16 = 2;
+pub const OBJECT_KIND_ARRAY: u16 = 3;
+pub const OBJECT_KIND_MAP: u16 = 4;
+
+pub const ROOT_KIND_SCALAR: u16 = 4;
+pub const ROOT_KIND_ARRAY: u16 = 5;
+pub const ROOT_KIND_MAP: u16 = 6;
+
+pub const ARRAY_HEADER_SIZE: usize = 16;
+pub const MAP_HEADER_SIZE: usize = 48;
+pub const MAP_ENTRY_HEADER_SIZE: usize = 24;
+
+pub const KEY_KIND_BOOL: u32 = 1;
+pub const KEY_KIND_I8: u32 = 2;
+pub const KEY_KIND_I16: u32 = 3;
+pub const KEY_KIND_I32: u32 = 4;
+pub const KEY_KIND_I64: u32 = 5;
+pub const KEY_KIND_U8: u32 = 6;
+pub const KEY_KIND_U16: u32 = 7;
+pub const KEY_KIND_U32: u32 = 8;
+pub const KEY_KIND_U64: u32 = 9;
+pub const KEY_KIND_STRING: u32 = 10;
+pub const KEY_KIND_BYTES: u32 = 11;
 
 pub const GC_DEFAULT_THRESHOLD: usize = 4 * 1024 * 1024;
 pub const GC_MAX_ALLOCATION: usize = 64 * 1024 * 1024;
@@ -105,6 +135,14 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TEXT_TO_UTF8_SYMBOL,
     RUNTIME_TEXT_SLICE_SYMBOL,
     RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,
+    RUNTIME_ARRAY_EMPTY_SYMBOL,
+    RUNTIME_ARRAY_LEN_SYMBOL,
+    RUNTIME_ARRAY_GET_SYMBOL,
+    RUNTIME_ARRAY_PUSH_SYMBOL,
+    RUNTIME_ARRAY_SET_SYMBOL,
+    RUNTIME_MAP_EMPTY_SYMBOL,
+    RUNTIME_MAP_GET_SYMBOL,
+    RUNTIME_MAP_INSERT_SYMBOL,
     RUNTIME_GC_COLLECT_SYMBOL,
     RUNTIME_GC_STRESS_SYMBOL,
     RUNTIME_GC_LIVE_BYTES_SYMBOL,

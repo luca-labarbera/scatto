@@ -642,6 +642,115 @@ impl<'a> FunctionLowerer<'a> {
                             end: *end,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::ArrayEmpty) => {
+                        let scatto_hir::TypeKind::Array(element) = self.types.kind(expression.ty)
+                        else {
+                            return Err(self.invalid(
+                                "array.empty has a non-array result type",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let element = *element;
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayEmpty { result, element })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ArrayLen) => {
+                        let [array] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.len requires one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayLen {
+                            result,
+                            array: *array,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ArrayGet) => {
+                        let [array, index] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.get requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayGet {
+                            result,
+                            array: *array,
+                            index: *index,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ArrayPush) => {
+                        let [array, value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.push requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayPush {
+                            result,
+                            array: *array,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ArraySet) => {
+                        let [array, index, value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.set requires three checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArraySet {
+                            result,
+                            array: *array,
+                            index: *index,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::MapEmpty) => {
+                        let scatto_hir::TypeKind::Map(key, value) = self.types.kind(expression.ty)
+                        else {
+                            return Err(self.invalid(
+                                "map.empty has a non-map result type",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let (key, value) = (*key, *value);
+                        let result = self.new_value();
+                        self.emit_value(Inst::MapEmpty { result, key, value })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::MapGet) => {
+                        let [map, key] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "map.get requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::MapGet {
+                            result,
+                            map: *map,
+                            key: *key,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::MapInsert) => {
+                        let [map, key, value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "map.insert requires three checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::MapInsert {
+                            result,
+                            map: *map,
+                            key: *key,
+                            value: *value,
+                        })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -1099,6 +1208,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=2 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid TextError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::IndexError => match tag {
+                0 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid IndexError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1293,6 +1406,14 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TextFromUtf8 { result, .. }
             | Inst::TextToUtf8 { result, .. }
             | Inst::TextSlice { result, .. }
+            | Inst::ArrayEmpty { result, .. }
+            | Inst::ArrayLen { result, .. }
+            | Inst::ArrayGet { result, .. }
+            | Inst::ArrayPush { result, .. }
+            | Inst::ArraySet { result, .. }
+            | Inst::MapEmpty { result, .. }
+            | Inst::MapGet { result, .. }
+            | Inst::MapInsert { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -1361,6 +1482,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::Nominal { variant, .. } => variant,
         Constructor::NumericError(variant) => variant.index(),
         Constructor::TextError(variant) => variant.index(),
+        Constructor::IndexError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

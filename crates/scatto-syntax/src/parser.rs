@@ -1871,7 +1871,7 @@ fn binding_power(kind: SyntaxKind) -> Option<(u8, Associativity)> {
 }
 
 fn is_staged_type(path: &str) -> bool {
-    matches!(path, "Array" | "Map" | "Task" | "ReadFile")
+    matches!(path, "Task" | "ReadFile")
 }
 
 fn to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {

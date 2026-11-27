@@ -184,7 +184,7 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "for item in items {}",
             "for statement",
         ),
-        ("fn main(value: Map) -> Unit {}", "Map", "staged type"),
+        ("fn main(value: Task) -> Unit {}", "Task", "staged type"),
         (
             "fn main() -> Unit effects [Network] {}",
             "Network",
@@ -363,7 +363,7 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
         unknown.diagnostics
     );
 
-    let staged = parse("fn main(value: Map) -> Unit { return }");
+    let staged = parse("fn main(value: Task) -> Unit { return }");
     assert!(
         staged
             .diagnostics
@@ -371,6 +371,15 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
             .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
         "expected staged-type E0003, got {:?}",
         staged.diagnostics
+    );
+
+    let containers = parse(
+        "fn collect(values: Array<Int>) -> Result<Map<String, Array<Int>>, IndexError> {\n    return Err(IndexError.OutOfBounds)\n}\n",
+    );
+    assert!(
+        containers.diagnostics.is_empty(),
+        "container types must be enabled in M3.2: {:?}",
+        containers.diagnostics
     );
 
     let string = parse("fn main() -> Unit { let value = \"text\" }");

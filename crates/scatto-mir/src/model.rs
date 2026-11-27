@@ -220,6 +220,46 @@ pub enum Inst {
         start: ValueId,
         end: ValueId,
     },
+    ArrayEmpty {
+        result: ValueId,
+        element: Type,
+    },
+    ArrayLen {
+        result: ValueId,
+        array: ValueId,
+    },
+    ArrayGet {
+        result: ValueId,
+        array: ValueId,
+        index: ValueId,
+    },
+    ArrayPush {
+        result: ValueId,
+        array: ValueId,
+        value: ValueId,
+    },
+    ArraySet {
+        result: ValueId,
+        array: ValueId,
+        index: ValueId,
+        value: ValueId,
+    },
+    MapEmpty {
+        result: ValueId,
+        key: Type,
+        value: Type,
+    },
+    MapGet {
+        result: ValueId,
+        map: ValueId,
+        key: ValueId,
+    },
+    MapInsert {
+        result: ValueId,
+        map: ValueId,
+        key: ValueId,
+        value: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,

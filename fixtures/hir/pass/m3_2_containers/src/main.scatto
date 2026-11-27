@@ -1,0 +1,25 @@
+import std.array as array
+import std.map as map
+
+fn keep(value: Option<Int>, fallback: Int) -> Int {
+    return match value {
+        Some(item) => item,
+        None => fallback,
+    }
+}
+
+fn main() -> Unit {
+    let empty = array.empty<Int>()
+    let one = array.push(empty, 1)
+    let second = array.get(one, 0)
+    let changed = array.set(one, 0, 2)
+    let unchanged = match changed {
+        Ok(value) => keep(array.get(value, 0), 0),
+        Err(IndexError.OutOfBounds) => 0,
+    }
+    let empty_map = map.empty<String, Int>()
+    let filled = map.insert(empty_map, "one", unchanged)
+    let maybe = map.get(filled, "one")
+    let second_value = keep(second, 0)
+    let _ = keep(maybe, second_value)
+}

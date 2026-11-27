@@ -176,9 +176,10 @@ fn type_layout(
             let size = (bits as usize) / 8;
             (size, size)
         }
-        TypeKind::String | TypeKind::Bytes => (8, 8),
+        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => (8, 8),
         TypeKind::NumericError => tagged_layout(0, 1)?,
         TypeKind::TextError => tagged_layout(0, 1)?,
+        TypeKind::IndexError => tagged_layout(0, 1)?,
         TypeKind::Tuple(elements) => {
             let mut layouts = Vec::with_capacity(elements.len());
             for element in elements {

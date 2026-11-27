@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 use scatto_hir::{
-    Analysis, BinaryOp, CallTarget, Constructor, Effect, FunctionId, FunctionSignature, HirBlock,
-    HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern, HirPatternKind, HirStmt,
-    HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type, TypeKind, TypeParamId,
-    TypeTable, UnaryOp, ValueRef, Visibility,
+    Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
+    FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
+    HirPatternKind, HirStmt, HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId, Type,
+    TypeKind, TypeParamId, TypeTable, UnaryOp, ValueRef, Visibility,
 };
 
 use crate::model::{
@@ -459,6 +459,10 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         TypeKind::Result(ok, error) => 1usize
             .saturating_add(type_weight(types, *ok, depth + 1))
             .saturating_add(type_weight(types, *error, depth + 1)),
+        TypeKind::Array(element) => 1usize.saturating_add(type_weight(types, *element, depth + 1)),
+        TypeKind::Map(key, value) => 1usize
+            .saturating_add(type_weight(types, *key, depth + 1))
+            .saturating_add(type_weight(types, *value, depth + 1)),
         TypeKind::Nominal { arguments, .. } => nested(arguments),
         TypeKind::Error
         | TypeKind::Unit
@@ -469,6 +473,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
+        | TypeKind::IndexError
         | TypeKind::Parameter(_) => 1,
     }
 }
@@ -528,6 +533,16 @@ impl CallInference {
                 self.unify(*pattern_ok, *actual_ok, types);
                 self.unify(*pattern_error, *actual_error, types);
             }
+            (TypeKind::Array(pattern), TypeKind::Array(actual)) => {
+                self.unify(*pattern, *actual, types);
+            }
+            (
+                TypeKind::Map(pattern_key, pattern_value),
+                TypeKind::Map(actual_key, actual_value),
+            ) => {
+                self.unify(*pattern_key, *actual_key, types);
+                self.unify(*pattern_value, *actual_value, types);
+            }
             (
                 TypeKind::Nominal {
                     declaration: pattern_declaration,
@@ -562,6 +577,10 @@ impl CallInference {
             TypeKind::Result(ok, error) => {
                 self.unresolved(types, *ok) || self.unresolved(types, *error)
             }
+            TypeKind::Array(element) => self.unresolved(types, *element),
+            TypeKind::Map(key, value) => {
+                self.unresolved(types, *key) || self.unresolved(types, *value)
+            }
             TypeKind::Nominal { arguments, .. } => arguments
                 .iter()
                 .any(|argument| self.unresolved(types, *argument)),
@@ -573,7 +592,8 @@ impl CallInference {
             | TypeKind::NumericError
             | TypeKind::String
             | TypeKind::Bytes
-            | TypeKind::TextError => false,
+            | TypeKind::TextError
+            | TypeKind::IndexError => false,
         }
     }
 }
@@ -587,6 +607,10 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         TypeKind::Result(ok, error) => {
             type_is_concrete(types, *ok) && type_is_concrete(types, *error)
         }
+        TypeKind::Array(element) => type_is_concrete(types, *element),
+        TypeKind::Map(key, value) => {
+            type_is_concrete(types, *key) && type_is_concrete(types, *value)
+        }
         TypeKind::Nominal { arguments, .. } => arguments
             .iter()
             .all(|argument| type_is_concrete(types, *argument)),
@@ -598,7 +622,8 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::NumericError
         | TypeKind::String
         | TypeKind::Bytes
-        | TypeKind::TextError => true,
+        | TypeKind::TextError
+        | TypeKind::IndexError => true,
     }
 }
 
@@ -1598,6 +1623,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::TextError))
             }
+            Constructor::IndexError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "IndexError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::IndexError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::IndexError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2337,6 +2387,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::IndexError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::IndexError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2459,6 +2517,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Float { .. }
             | TypeKind::String
             | TypeKind::Bytes
+            | TypeKind::Array(_)
+            | TypeKind::Map(_, _)
             | TypeKind::Parameter(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
@@ -2526,6 +2586,15 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         Vec::new(),
                     ),
                 ],
+                rest,
+                budget,
+            ),
+            TypeKind::IndexError => self.constructor_rows_exhaustive(
+                rows,
+                &[(
+                    Constructor::IndexError(scatto_hir::IndexErrorVariant::OutOfBounds),
+                    Vec::new(),
+                )],
                 rest,
                 budget,
             ),
@@ -2706,6 +2775,16 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
             }
             CallTarget::Builtin(function) => {
+                if function.is_generic_container() {
+                    return self.check_container_builtin(
+                        *function,
+                        type_arguments,
+                        arguments,
+                        expected,
+                        reachable,
+                        span,
+                    );
+                }
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E2006,
@@ -2777,6 +2856,319 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             target,
             arguments: checked_arguments,
             return_type: Ty::Known(return_type),
+        }
+    }
+
+    fn container_type_arguments(
+        &mut self,
+        function: BuiltinFunction,
+        type_arguments: &[Type],
+        arity: usize,
+        span: &Span,
+    ) -> Option<Vec<Type>> {
+        if type_arguments.is_empty() {
+            return Some(Vec::new());
+        }
+        if type_arguments.len() != arity {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "built-in `{}` expects {arity} type argument(s), found {}",
+                    function.name(),
+                    type_arguments.len()
+                ),
+                Some(span.clone()),
+            ));
+            return None;
+        }
+        Some(type_arguments.to_vec())
+    }
+
+    fn check_container_arity(&mut self, expected: usize, actual: usize, span: &Span) {
+        if expected == actual {
+            return;
+        }
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticCode::E2006,
+            format!("call expects {expected} argument(s), found {actual}"),
+            Some(span.clone()),
+        );
+        diagnostic.expected = Some(expected.to_string());
+        diagnostic.actual = Some(actual.to_string());
+        self.diagnostics.push(diagnostic);
+    }
+
+    fn check_hash_key(&mut self, key: Type, span: &Span) {
+        if !self.types.is_hash_capable(key) {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2021,
+                format!(
+                    "Map key type `{}` does not implement the built-in Hash capability",
+                    self.types.name(key)
+                ),
+                Some(span.clone()),
+            ));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_container_builtin(
+        &mut self,
+        function: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        expected: Option<Ty>,
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let expected_type = expected.and_then(Ty::public);
+        match function {
+            BuiltinFunction::ArrayEmpty => {
+                let Some(explicit_types) =
+                    self.container_type_arguments(function, type_arguments, 1, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let element = explicit_types.first().copied().or_else(|| {
+                    expected_type.and_then(|ty| match self.types.kind(ty) {
+                        TypeKind::Array(element) => Some(*element),
+                        _ => None,
+                    })
+                });
+                let Some(element) = element else {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "array element type is ambiguous; add `Array<T>` or explicit type arguments",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                };
+                if !type_is_concrete(self.types, element) {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "array element type is not concrete",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                self.check_container_arity(0, arguments.len(), span);
+                let result = self.types.array(element);
+                ExprKindDraft::Call {
+                    target: CallTarget::Builtin(function),
+                    arguments: Vec::new(),
+                    return_type: Ty::Known(result),
+                }
+            }
+            BuiltinFunction::ArrayLen
+            | BuiltinFunction::ArrayGet
+            | BuiltinFunction::ArrayPush
+            | BuiltinFunction::ArraySet => {
+                let arity = match function {
+                    BuiltinFunction::ArrayLen => 1,
+                    BuiltinFunction::ArrayGet | BuiltinFunction::ArrayPush => 2,
+                    BuiltinFunction::ArraySet => 3,
+                    _ => unreachable!("matched array builtin"),
+                };
+                let Some(explicit_types) =
+                    self.container_type_arguments(function, type_arguments, 1, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let explicit_element = explicit_types.first().copied();
+                let first_expected =
+                    explicit_element.map(|element| Ty::Known(self.types.array(element)));
+                let first = arguments.first().map(|argument| {
+                    self.check_expression_expected(argument, reachable, first_expected)
+                });
+                let element = first
+                    .as_ref()
+                    .and_then(|argument| argument.ty.public())
+                    .and_then(|ty| match self.types.kind(ty) {
+                        TypeKind::Array(element) => Some(*element),
+                        _ => None,
+                    })
+                    .or(explicit_element);
+                let Some(element) = element else {
+                    if let Some(first) = first
+                        && first.ty != Ty::Error
+                        && let Some(actual) = first.ty.public()
+                    {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            format!(
+                                "array operation requires `Array<T>`, found `{}`",
+                                self.types.name(actual)
+                            ),
+                            Some(first.span),
+                        ));
+                    }
+                    return ExprKindDraft::Invalid;
+                };
+                if !type_is_concrete(self.types, element) {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "array element type is not concrete",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                self.check_container_arity(arity, arguments.len(), span);
+                let mut checked = Vec::with_capacity(arguments.len());
+                if let Some(first) = first {
+                    let array_type = self.types.array(element);
+                    self.expect_type(
+                        first.ty,
+                        Ty::Known(array_type),
+                        &first.span,
+                        "array argument",
+                    );
+                    checked.push(first);
+                }
+                for (index, argument) in arguments.iter().enumerate().skip(1) {
+                    let expected = match function {
+                        BuiltinFunction::ArrayGet if index == 1 => Some(Ty::Known(Type::Int)),
+                        BuiltinFunction::ArrayPush if index == 1 => Some(Ty::Known(element)),
+                        BuiltinFunction::ArraySet if index == 1 => Some(Ty::Known(Type::Int)),
+                        BuiltinFunction::ArraySet if index == 2 => Some(Ty::Known(element)),
+                        _ => None,
+                    };
+                    checked.push(self.check_expression_expected(argument, reachable, expected));
+                }
+                let array_type = self.types.array(element);
+                let return_type = match function {
+                    BuiltinFunction::ArrayLen => Type::Int,
+                    BuiltinFunction::ArrayGet => self.types.option(element),
+                    BuiltinFunction::ArrayPush => array_type,
+                    BuiltinFunction::ArraySet => self.types.result(array_type, Type::IndexError),
+                    _ => unreachable!("matched array builtin"),
+                };
+                ExprKindDraft::Call {
+                    target: CallTarget::Builtin(function),
+                    arguments: checked,
+                    return_type: Ty::Known(return_type),
+                }
+            }
+            BuiltinFunction::MapEmpty => {
+                let Some(explicit_types) =
+                    self.container_type_arguments(function, type_arguments, 2, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let expected_parts = expected_type.and_then(|ty| match self.types.kind(ty) {
+                    TypeKind::Map(key, value) => Some((*key, *value)),
+                    _ => None,
+                });
+                let (key, value) = if let Some(key) = explicit_types.first().copied() {
+                    (key, explicit_types[1])
+                } else if let Some(parts) = expected_parts {
+                    parts
+                } else {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "map key and value types are ambiguous; add `Map<K, V>` or explicit type arguments",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                };
+                self.check_hash_key(key, span);
+                if !type_is_concrete(self.types, key) || !type_is_concrete(self.types, value) {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "map key or value type is not concrete",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                self.check_container_arity(0, arguments.len(), span);
+                let result = self.types.map(key, value);
+                ExprKindDraft::Call {
+                    target: CallTarget::Builtin(function),
+                    arguments: Vec::new(),
+                    return_type: Ty::Known(result),
+                }
+            }
+            BuiltinFunction::MapGet | BuiltinFunction::MapInsert => {
+                let arity = if function == BuiltinFunction::MapGet {
+                    2
+                } else {
+                    3
+                };
+                let Some(explicit_types) =
+                    self.container_type_arguments(function, type_arguments, 2, span)
+                else {
+                    return ExprKindDraft::Invalid;
+                };
+                let explicit_map = explicit_types.first().map(|key| (*key, explicit_types[1]));
+                let first_expected =
+                    explicit_map.map(|(key, value)| Ty::Known(self.types.map(key, value)));
+                let first = arguments.first().map(|argument| {
+                    self.check_expression_expected(argument, reachable, first_expected)
+                });
+                let inferred_map = first
+                    .as_ref()
+                    .and_then(|argument| argument.ty.public())
+                    .and_then(|ty| match self.types.kind(ty) {
+                        TypeKind::Map(key, value) => Some((*key, *value)),
+                        _ => None,
+                    });
+                let Some((key, value)) = explicit_map.or(inferred_map) else {
+                    if let Some(first) = first
+                        && first.ty != Ty::Error
+                        && let Some(actual) = first.ty.public()
+                    {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            format!(
+                                "map operation requires `Map<K, V>`, found `{}`",
+                                self.types.name(actual)
+                            ),
+                            Some(first.span),
+                        ));
+                    }
+                    return ExprKindDraft::Invalid;
+                };
+                self.check_hash_key(key, span);
+                if !type_is_concrete(self.types, key) || !type_is_concrete(self.types, value) {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2002,
+                        "map key or value type is not concrete",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                self.check_container_arity(arity, arguments.len(), span);
+                let mut checked = Vec::with_capacity(arguments.len());
+                if let Some(first) = first {
+                    let map_type = self.types.map(key, value);
+                    self.expect_type(first.ty, Ty::Known(map_type), &first.span, "map argument");
+                    checked.push(first);
+                }
+                for (index, argument) in arguments.iter().enumerate().skip(1) {
+                    let expected = match (function, index) {
+                        (BuiltinFunction::MapGet, 1) | (BuiltinFunction::MapInsert, 1) => {
+                            Some(Ty::Known(key))
+                        }
+                        (BuiltinFunction::MapInsert, 2) => Some(Ty::Known(value)),
+                        _ => None,
+                    };
+                    checked.push(self.check_expression_expected(argument, reachable, expected));
+                }
+                let map_type = self.types.map(key, value);
+                let return_type = if function == BuiltinFunction::MapGet {
+                    self.types.option(value)
+                } else {
+                    map_type
+                };
+                ExprKindDraft::Call {
+                    target: CallTarget::Builtin(function),
+                    arguments: checked,
+                    return_type: Ty::Known(return_type),
+                }
+            }
+            _ => {
+                self.internal_error("non-container built-in reached container checker", span);
+                ExprKindDraft::Invalid
+            }
         }
     }
 
@@ -3289,7 +3681,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::NumericError
             | TypeKind::String
             | TypeKind::Bytes
-            | TypeKind::TextError => true,
+            | TypeKind::TextError
+            | TypeKind::IndexError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()
@@ -3299,6 +3692,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 self.is_equality_capable(ok, depth + 1)
                     && self.is_equality_capable(error, depth + 1)
             }
+            TypeKind::Array(_) | TypeKind::Map(_, _) => false,
             TypeKind::Parameter(_) => false,
             TypeKind::Nominal {
                 declaration,

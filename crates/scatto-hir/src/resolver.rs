@@ -10,9 +10,9 @@ use crate::lower::{
 };
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, HirBlock, HirExpr, HirExprKind,
-    HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, LocalBinding, LocalId,
-    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, TextErrorVariant, Type,
-    UnaryOp, ValueRef, Visibility,
+    HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, IndexErrorVariant,
+    LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter,
+    TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -819,6 +819,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = TextErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::TextError(variant));
+            }
+            if first == "IndexError"
+                && let Some(variant) = IndexErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::IndexError(variant));
             }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)

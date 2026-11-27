@@ -1,5 +1,7 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::process;
@@ -183,6 +185,29 @@ const OBJECT_DESCRIPTOR_MAGIC: u32 = 0x5343_4f42;
 const OBJECT_DESCRIPTOR_VERSION: u16 = 1;
 const OBJECT_KIND_STRING: u16 = 1;
 const OBJECT_KIND_BYTES: u16 = 2;
+const OBJECT_KIND_ARRAY: u16 = 3;
+const OBJECT_KIND_MAP: u16 = 4;
+
+const ROOT_KIND_SCALAR: u16 = 4;
+const ROOT_KIND_ARRAY: u16 = 5;
+const ROOT_KIND_MAP: u16 = 6;
+
+const ARRAY_HEADER_SIZE: usize = 16;
+const MAP_HEADER_SIZE: usize = 48;
+const MAP_ENTRY_HEADER_SIZE: usize = 24;
+const MAP_INDEX_EMPTY: u32 = u32::MAX;
+
+const KEY_KIND_BOOL: u32 = 1;
+const KEY_KIND_I8: u32 = 2;
+const KEY_KIND_I16: u32 = 3;
+const KEY_KIND_I32: u32 = 4;
+const KEY_KIND_I64: u32 = 5;
+const KEY_KIND_U8: u32 = 6;
+const KEY_KIND_U16: u32 = 7;
+const KEY_KIND_U32: u32 = 8;
+const KEY_KIND_U64: u32 = 9;
+const KEY_KIND_STRING: u32 = 10;
+const KEY_KIND_BYTES: u32 = 11;
 
 const GC_DEFAULT_THRESHOLD: usize = 4 * 1024 * 1024;
 const GC_MAX_ALLOCATION: usize = 64 * 1024 * 1024;
@@ -232,6 +257,24 @@ struct ObjectHeader {
     mark: u32,
     kind: u16,
     reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ArrayHeader {
+    length: usize,
+    reserved: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MapHeader {
+    length: usize,
+    table_capacity: usize,
+    table_offset: usize,
+    seed: u64,
+    entry_stride: usize,
+    entries_offset: usize,
 }
 
 #[repr(C)]
@@ -296,7 +339,10 @@ fn validate_object_descriptor(descriptor: usize) -> &'static ObjectDescriptor {
     {
         runtime_failure("scatto runtime: invalid object descriptor\n");
     }
-    if !matches!(descriptor.kind, OBJECT_KIND_STRING | OBJECT_KIND_BYTES) {
+    if !matches!(
+        descriptor.kind,
+        OBJECT_KIND_STRING | OBJECT_KIND_BYTES | OBJECT_KIND_ARRAY | OBJECT_KIND_MAP
+    ) {
         runtime_failure("scatto runtime: invalid object kind\n");
     }
     if !descriptor.align.is_power_of_two()
@@ -306,6 +352,18 @@ fn validate_object_descriptor(descriptor: usize) -> &'static ObjectDescriptor {
         || descriptor.payload_align > descriptor.align
     {
         runtime_failure("scatto runtime: invalid object alignment\n");
+    }
+    if matches!(descriptor.kind, OBJECT_KIND_ARRAY | OBJECT_KIND_MAP) {
+        if descriptor.root_blob == 0
+            || !descriptor
+                .root_blob
+                .is_multiple_of(std::mem::align_of::<u64>())
+        {
+            runtime_failure("scatto runtime: invalid container root descriptor\n");
+        }
+        if descriptor.root_offset != 0 {
+            runtime_failure("scatto runtime: invalid container root offset\n");
+        }
     }
     descriptor
 }
@@ -375,6 +433,97 @@ fn object_bytes(payload: usize) -> &'static [u8] {
         runtime_failure("scatto runtime: text operation on a non-text object\n");
     }
     unsafe { slice::from_raw_parts(data_start as *const u8, length) }
+}
+
+fn validate_root_descriptor_header(blob: usize, expected_kind: u16) -> (usize, usize, usize) {
+    let blob_size = read_descriptor_u32(blob, 36) as usize;
+    if !(ROOT_HEADER_SIZE..=ROOT_DESCRIPTOR_MAX_SIZE).contains(&blob_size) {
+        runtime_failure("scatto runtime: invalid container descriptor size\n");
+    }
+    if read_descriptor_u32(blob, 0) != ROOT_DESCRIPTOR_MAGIC
+        || read_descriptor_u16(blob, 4) != ROOT_DESCRIPTOR_VERSION
+        || read_descriptor_u16(blob, 6) != expected_kind
+    {
+        runtime_failure("scatto runtime: invalid container descriptor\n");
+    }
+    let size = read_descriptor_u32(blob, 8) as usize;
+    let align = read_descriptor_u32(blob, 12) as usize;
+    let child_offset = read_descriptor_u32(blob, 24) as usize;
+    if align == 0 || !align.is_power_of_two() {
+        runtime_failure("scatto runtime: invalid container element alignment\n");
+    }
+    if child_offset < ROOT_HEADER_SIZE
+        || child_offset > blob_size
+        || ROOT_HEADER_SIZE > blob_size - child_offset
+    {
+        runtime_failure("scatto runtime: invalid nested container descriptor\n");
+    }
+    (size, align, child_offset)
+}
+
+fn container_child(blob: usize, child_offset: usize) -> (usize, usize) {
+    let child = blob
+        .checked_add(child_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: container child overflow\n"));
+    if read_descriptor_u32(child, 0) != ROOT_DESCRIPTOR_MAGIC
+        || read_descriptor_u16(child, 4) != ROOT_DESCRIPTOR_VERSION
+    {
+        runtime_failure("scatto runtime: invalid container child descriptor\n");
+    }
+    let size = read_descriptor_u32(child, 8) as usize;
+    let align = read_descriptor_u32(child, 12) as usize;
+    if align == 0 || !align.is_power_of_two() {
+        runtime_failure("scatto runtime: invalid container child alignment\n");
+    }
+    (size, align)
+}
+
+fn array_layout(descriptor: &ObjectDescriptor) -> (usize, usize, usize, usize) {
+    if descriptor.kind != OBJECT_KIND_ARRAY {
+        runtime_failure("scatto runtime: array descriptor kind mismatch\n");
+    }
+    let blob = descriptor.root_blob;
+    let (_, _, child_offset) = validate_root_descriptor_header(blob, ROOT_KIND_ARRAY);
+    let (element_size, element_align) = container_child(blob, child_offset);
+    let data_offset = align_up(ARRAY_HEADER_SIZE, element_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array data offset overflow\n"));
+    let stride = align_up(element_size, element_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array stride overflow\n"));
+    (data_offset, element_size, element_align, stride)
+}
+
+fn map_layout(descriptor: &ObjectDescriptor) -> (usize, usize, usize, u32) {
+    if descriptor.kind != OBJECT_KIND_MAP {
+        runtime_failure("scatto runtime: map descriptor kind mismatch\n");
+    }
+    let blob = descriptor.root_blob;
+    let (_, _, child_offset) = validate_root_descriptor_header(blob, ROOT_KIND_MAP);
+    let key_kind = read_descriptor_u32(blob, 16);
+    if !matches!(
+        key_kind,
+        KEY_KIND_BOOL
+            | KEY_KIND_I8
+            | KEY_KIND_I16
+            | KEY_KIND_I32
+            | KEY_KIND_I64
+            | KEY_KIND_U8
+            | KEY_KIND_U16
+            | KEY_KIND_U32
+            | KEY_KIND_U64
+            | KEY_KIND_STRING
+            | KEY_KIND_BYTES
+    ) {
+        runtime_failure("scatto runtime: invalid map key kind\n");
+    }
+    let (value_size, value_align) = container_child(blob, child_offset);
+    let value_offset = align_up(MAP_ENTRY_HEADER_SIZE, value_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map value offset overflow\n"));
+    let entry_align = value_align.max(8);
+    let entry_stride = align_up(value_offset.saturating_add(value_size), entry_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entry stride overflow\n"));
+    let entries_offset = align_up(MAP_HEADER_SIZE, entry_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entries offset overflow\n"));
+    (entries_offset, value_offset, entry_stride, key_kind)
 }
 
 fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
@@ -483,19 +632,116 @@ fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist:
     let payload = header_address
         .checked_add(payload_offset)
         .unwrap_or_else(|| runtime_failure("scatto runtime: object address overflow\n"));
-    if descriptor.root_blob != 0 {
-        let payload_size = header
-            .total_size
-            .checked_sub(payload_offset)
-            .unwrap_or_else(|| runtime_failure("scatto runtime: invalid object payload size\n"));
-        if descriptor.root_offset as usize >= ROOT_DESCRIPTOR_MAX_SIZE {
-            runtime_failure("scatto runtime: invalid object root offset\n");
+    let payload_size = header
+        .total_size
+        .checked_sub(payload_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: invalid object payload size\n"));
+    match descriptor.kind {
+        OBJECT_KIND_STRING | OBJECT_KIND_BYTES => {
+            if descriptor.root_blob != 0 {
+                scan_root(
+                    payload,
+                    descriptor.root_blob,
+                    descriptor.root_offset as usize,
+                    0,
+                    objects,
+                    worklist,
+                );
+            }
         }
+        OBJECT_KIND_ARRAY => {
+            scan_array_object(payload, payload_size, descriptor, objects, worklist)
+        }
+        OBJECT_KIND_MAP => scan_map_object(payload, payload_size, descriptor, objects, worklist),
+        _ => runtime_failure("scatto runtime: unknown object kind during collection\n"),
+    }
+}
+
+fn scan_array_object(
+    payload: usize,
+    payload_size: usize,
+    descriptor: &ObjectDescriptor,
+    objects: &HashMap<usize, usize>,
+    worklist: &mut Vec<usize>,
+) {
+    let (data_offset, element_size, _, stride) = array_layout(descriptor);
+    if payload_size < data_offset {
+        runtime_failure("scatto runtime: truncated array object\n");
+    }
+    let length = unsafe { ptr::read_unaligned(payload as *const usize) };
+    let element_bytes = length
+        .checked_mul(stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array element bytes overflow\n"));
+    let end = data_offset
+        .checked_add(element_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array object size overflow\n"));
+    if end > payload_size {
+        runtime_failure("scatto runtime: array length exceeds object size\n");
+    }
+    let child_offset = read_descriptor_u32(descriptor.root_blob, 24) as usize;
+    for index in 0..length {
+        let address = payload
+            .checked_add(data_offset)
+            .and_then(|base| base.checked_add(index.checked_mul(stride)?))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element address overflow\n"));
         scan_descriptor(
-            payload,
-            payload_size,
+            address,
+            element_size,
             descriptor.root_blob,
-            descriptor.root_offset as usize,
+            child_offset,
+            0,
+            objects,
+            worklist,
+        );
+    }
+}
+
+fn scan_map_object(
+    payload: usize,
+    payload_size: usize,
+    descriptor: &ObjectDescriptor,
+    objects: &HashMap<usize, usize>,
+    worklist: &mut Vec<usize>,
+) {
+    if payload_size < MAP_HEADER_SIZE {
+        runtime_failure("scatto runtime: truncated map object\n");
+    }
+    let header = map_geometry(payload, payload_size, descriptor);
+    let (_, value_offset, _, key_kind) = map_layout(descriptor);
+    let child_offset = read_descriptor_u32(descriptor.root_blob, 24) as usize;
+    let (value_size, _) = container_child(descriptor.root_blob, child_offset);
+    let entries_end = header
+        .length
+        .checked_mul(header.entry_stride)
+        .and_then(|bytes| bytes.checked_add(header.entries_offset))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entries overflow\n"));
+    if entries_end > payload_size {
+        runtime_failure("scatto runtime: map length exceeds object size\n");
+    }
+    for index in 0..header.length {
+        let entry =
+            header
+                .entries_offset
+                .checked_add(index.checked_mul(header.entry_stride).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: map entry stride overflow\n")
+                }))
+                .and_then(|offset| payload.checked_add(offset))
+                .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
+        if matches!(key_kind, KEY_KIND_STRING | KEY_KIND_BYTES) {
+            mark_pointer(
+                unsafe { ptr::read_unaligned(entry as *const usize) },
+                objects,
+                worklist,
+            );
+        }
+        let value = entry
+            .checked_add(value_offset)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map value address overflow\n"));
+        scan_descriptor(
+            value,
+            value_size,
+            descriptor.root_blob,
+            child_offset,
             0,
             objects,
             worklist,
@@ -632,6 +878,14 @@ fn scan_descriptor(
                 objects,
                 worklist,
             );
+        }
+        ROOT_KIND_SCALAR => {
+            if field_count != 0 || variant_count != 0 {
+                runtime_failure("scatto runtime: scalar descriptor has field tables\n");
+            }
+            if size > storage_size {
+                runtime_failure("scatto runtime: scalar descriptor exceeds storage\n");
+            }
         }
         _ => runtime_failure("scatto runtime: unknown root descriptor kind\n"),
     }
@@ -1009,6 +1263,620 @@ pub unsafe extern "C" fn scatto_rt_console_print_string(value: *const u8) {
     }
 }
 
+fn normalize_key_word(kind: u32, word: usize) -> usize {
+    match kind {
+        KEY_KIND_BOOL => word & 1,
+        KEY_KIND_I8 | KEY_KIND_U8 => word & 0xff,
+        KEY_KIND_I16 | KEY_KIND_U16 => word & 0xffff,
+        KEY_KIND_I32 | KEY_KIND_U32 => word & 0xffff_ffff,
+        KEY_KIND_I64 | KEY_KIND_U64 => word,
+        KEY_KIND_STRING | KEY_KIND_BYTES => word,
+        _ => runtime_failure("scatto runtime: invalid map key kind\n"),
+    }
+}
+
+fn mix64(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+fn hash_bytes(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325 ^ seed;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    mix64(hash)
+}
+
+fn hash_key(kind: u32, word: usize, seed: u64) -> u64 {
+    match kind {
+        KEY_KIND_STRING => hash_bytes(seed, validate_text_object(word, OBJECT_KIND_STRING)),
+        KEY_KIND_BYTES => hash_bytes(seed, validate_text_object(word, OBJECT_KIND_BYTES)),
+        _ => mix64((normalize_key_word(kind, word) as u64) ^ seed),
+    }
+}
+
+fn key_equal(kind: u32, left: usize, right: usize) -> bool {
+    match kind {
+        KEY_KIND_STRING => {
+            validate_text_object(left, OBJECT_KIND_STRING)
+                == validate_text_object(right, OBJECT_KIND_STRING)
+        }
+        KEY_KIND_BYTES => {
+            validate_text_object(left, OBJECT_KIND_BYTES)
+                == validate_text_object(right, OBJECT_KIND_BYTES)
+        }
+        _ => normalize_key_word(kind, left) == normalize_key_word(kind, right),
+    }
+}
+
+fn random_map_seed() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
+fn table_capacity_for(length: usize) -> usize {
+    let needed = length
+        .checked_mul(2)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table capacity overflow\n"))
+        .max(4);
+    let mut capacity = 4usize;
+    while capacity < needed {
+        capacity = capacity
+            .checked_mul(2)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map table capacity overflow\n"));
+    }
+    if capacity > u32::MAX as usize {
+        runtime_failure("scatto runtime: map table capacity exceeds u32\n");
+    }
+    capacity
+}
+
+fn map_geometry(payload: usize, payload_size: usize, descriptor: &ObjectDescriptor) -> MapHeader {
+    if payload_size < MAP_HEADER_SIZE {
+        runtime_failure("scatto runtime: truncated map object\n");
+    }
+    let header = unsafe { ptr::read_unaligned(payload as *const MapHeader) };
+    let (entries_offset, _, stride, _) = map_layout(descriptor);
+    if header.entries_offset != entries_offset || header.entry_stride != stride {
+        runtime_failure("scatto runtime: map layout does not match its descriptor\n");
+    }
+    header
+}
+
+fn map_entry_offset(header: &MapHeader, index: usize) -> usize {
+    header
+        .entries_offset
+        .checked_add(
+            index
+                .checked_mul(header.entry_stride)
+                .unwrap_or_else(|| runtime_failure("scatto runtime: map entry overflow\n")),
+        )
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entry offset overflow\n"))
+}
+
+fn array_header(
+    payload: usize,
+    descriptor: &ObjectDescriptor,
+) -> (ArrayHeader, usize, usize, usize) {
+    let (data_offset, element_size, _, stride) = array_layout(descriptor);
+    if payload == 0 {
+        runtime_failure("scatto runtime: null array pointer\n");
+    }
+    let header = unsafe { ptr::read_unaligned(payload as *const ArrayHeader) };
+    let bytes = header
+        .length
+        .checked_mul(stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array element bytes overflow\n"));
+    let end = data_offset
+        .checked_add(bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array size overflow\n"));
+    let available = object_payload_size(payload);
+    if end > available {
+        runtime_failure("scatto runtime: array header exceeds object size\n");
+    }
+    (header, data_offset, element_size, stride)
+}
+
+fn allocate_array(descriptor: &ObjectDescriptor, length: usize) -> usize {
+    let (data_offset, _, _, stride) = array_layout(descriptor);
+    let bytes = length
+        .checked_mul(stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array allocation size overflow\n"));
+    let payload_size = data_offset
+        .checked_add(bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array allocation size overflow\n"));
+    let payload = alloc_raw(descriptor as *const ObjectDescriptor as usize, payload_size);
+    unsafe {
+        ptr::write_unaligned(
+            payload as *mut ArrayHeader,
+            ArrayHeader {
+                length,
+                reserved: 0,
+            },
+        );
+    }
+    payload
+}
+
+fn copy_array_data(
+    destination: usize,
+    source: usize,
+    length: usize,
+    data_offset: usize,
+    stride: usize,
+) {
+    if length == 0 || stride == 0 {
+        return;
+    }
+    let bytes = length
+        .checked_mul(stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array copy size overflow\n"));
+    let source = source
+        .checked_add(data_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array copy source overflow\n"));
+    let destination = destination
+        .checked_add(data_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array copy destination overflow\n"));
+    unsafe {
+        ptr::copy_nonoverlapping(source as *const u8, destination as *mut u8, bytes);
+    }
+}
+
+#[unsafe(no_mangle)]
+/// Allocates an empty managed array using a compiler-provided descriptor.
+///
+/// # Safety
+///
+/// `descriptor` must point to a valid Array object descriptor for the lifetime
+/// of the allocation.
+pub unsafe extern "C" fn scatto_rt_array_empty(descriptor: *const ObjectDescriptor) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null array descriptor\n");
+    }
+    allocate_array(unsafe { &*descriptor }, 0) as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Returns the immutable length of a managed array.
+///
+/// # Safety
+///
+/// `value` must be a live managed array pointer.
+pub unsafe extern "C" fn scatto_rt_array_len(value: *const u8) -> i64 {
+    let payload = value as usize;
+    let descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+    let (header, _, _, _) = array_header(payload, descriptor);
+    i64::try_from(header.length)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: array length exceeds i64\n"))
+}
+
+#[unsafe(no_mangle)]
+/// Returns a pointer to an element, or null when the index is out of bounds.
+///
+/// # Safety
+///
+/// `value` must be a live managed array pointer.
+pub unsafe extern "C" fn scatto_rt_array_get(value: *const u8, index: i64) -> *mut u8 {
+    let payload = value as usize;
+    let descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+    let (header, data_offset, _, stride) = array_header(payload, descriptor);
+    let Ok(index) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    if index >= header.length {
+        return ptr::null_mut();
+    }
+    payload
+        .checked_add(data_offset)
+        .and_then(|base| base.checked_add(index.checked_mul(stride)?))
+        .map_or(ptr::null_mut(), |address| address as *mut u8)
+}
+
+#[unsafe(no_mangle)]
+/// Returns a new array with one value appended.
+///
+/// # Safety
+///
+/// `value` must be a live managed array, `descriptor` must match its object
+/// descriptor, and `element` must point to a readable element value.
+pub unsafe extern "C" fn scatto_rt_array_push(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+    element: *const u8,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null array descriptor\n");
+    }
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let header = object_header(source).1;
+    if header.descriptor != descriptor as *const ObjectDescriptor as usize {
+        runtime_failure("scatto runtime: array descriptor mismatch\n");
+    }
+    let (old_header, data_offset, element_size, stride) = array_header(source, descriptor);
+    let new_length = old_header
+        .length
+        .checked_add(1)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array length overflow\n"));
+    let destination = allocate_array(descriptor, new_length);
+    copy_array_data(destination, source, old_header.length, data_offset, stride);
+    if element_size != 0 && element.is_null() {
+        runtime_failure("scatto runtime: null array element\n");
+    }
+    let element_offset =
+        data_offset
+            .checked_add(old_header.length.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array element offset overflow\n")
+            }))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
+    if element_size != 0 {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                element,
+                destination.checked_add(element_offset).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: array element address overflow\n")
+                }) as *mut u8,
+                element_size,
+            );
+        }
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Returns a new array with one element replaced, or null when the index is
+/// out of bounds.
+///
+/// # Safety
+///
+/// `value` must be a live managed array, `descriptor` must match its object
+/// descriptor, and `element` must point to a readable element value.
+pub unsafe extern "C" fn scatto_rt_array_set(
+    value: *const u8,
+    index: i64,
+    descriptor: *const ObjectDescriptor,
+    element: *const u8,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null array descriptor\n");
+    }
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let header = object_header(source).1;
+    if header.descriptor != descriptor as *const ObjectDescriptor as usize {
+        runtime_failure("scatto runtime: array descriptor mismatch\n");
+    }
+    let (old_header, data_offset, element_size, stride) = array_header(source, descriptor);
+    let Ok(index) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    if index >= old_header.length {
+        return ptr::null_mut();
+    }
+    let destination = allocate_array(descriptor, old_header.length);
+    copy_array_data(destination, source, old_header.length, data_offset, stride);
+    if element_size != 0 && element.is_null() {
+        runtime_failure("scatto runtime: null array element\n");
+    }
+    let element_offset =
+        data_offset
+            .checked_add(index.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array element offset overflow\n")
+            }))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
+    if element_size != 0 {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                element,
+                destination.checked_add(element_offset).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: array element address overflow\n")
+                }) as *mut u8,
+                element_size,
+            );
+        }
+    }
+    destination as *mut u8
+}
+
+fn allocate_map(descriptor: &ObjectDescriptor, length: usize) -> usize {
+    let (entries_offset, _, stride, _) = map_layout(descriptor);
+    let capacity = table_capacity_for(length);
+    let entries_end = length
+        .checked_mul(stride)
+        .and_then(|bytes| bytes.checked_add(entries_offset))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entries size overflow\n"));
+    let table_offset = align_up(entries_end, 4)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table offset overflow\n"));
+    let table_bytes = capacity
+        .checked_mul(std::mem::size_of::<u32>())
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table size overflow\n"));
+    let payload_size = table_offset
+        .checked_add(table_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map allocation size overflow\n"));
+    let payload = alloc_raw(descriptor as *const ObjectDescriptor as usize, payload_size);
+    let header = MapHeader {
+        length,
+        table_capacity: capacity,
+        table_offset,
+        seed: random_map_seed(),
+        entry_stride: stride,
+        entries_offset,
+    };
+    let table = payload
+        .checked_add(table_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table address overflow\n"));
+    unsafe {
+        ptr::write_unaligned(payload as *mut MapHeader, header);
+        for index in 0..capacity {
+            ptr::write_unaligned(
+                (table + index * std::mem::size_of::<u32>()) as *mut u32,
+                MAP_INDEX_EMPTY,
+            );
+        }
+    }
+    payload
+}
+
+fn map_table_bounds(payload: usize, payload_size: usize, header: &MapHeader) -> (usize, usize) {
+    if header.table_capacity == 0
+        || !header.table_capacity.is_power_of_two()
+        || header.table_capacity > u32::MAX as usize
+        || header.table_offset < MAP_HEADER_SIZE
+    {
+        runtime_failure("scatto runtime: invalid map table header\n");
+    }
+    let table_bytes = header
+        .table_capacity
+        .checked_mul(std::mem::size_of::<u32>())
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table size overflow\n"));
+    let table_end = header
+        .table_offset
+        .checked_add(table_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table bounds overflow\n"));
+    if table_end > payload_size {
+        runtime_failure("scatto runtime: map table exceeds object\n");
+    }
+    let start = payload
+        .checked_add(header.table_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table address overflow\n"));
+    (start, table_end)
+}
+
+fn map_find_slot(
+    payload: usize,
+    header: &MapHeader,
+    hash: u64,
+    key_kind: u32,
+    key_word: usize,
+) -> Option<usize> {
+    let payload_size = object_payload_size(payload);
+    let (table, _) = map_table_bounds(payload, payload_size, header);
+    let mask = header.table_capacity - 1;
+    let mut slot = (hash as usize) & mask;
+    for _ in 0..header.table_capacity {
+        let entry_index = unsafe {
+            ptr::read_unaligned((table + slot * std::mem::size_of::<u32>()) as *const u32)
+        };
+        if entry_index == MAP_INDEX_EMPTY {
+            return None;
+        }
+        let index = entry_index as usize;
+        if index >= header.length {
+            runtime_failure("scatto runtime: map table index exceeds map length\n");
+        }
+        let entry = payload
+            .checked_add(map_entry_offset(header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
+        let stored_key = unsafe { ptr::read_unaligned(entry as *const usize) };
+        if key_equal(key_kind, stored_key, key_word) {
+            return Some(index);
+        }
+        slot = (slot + 1) & mask;
+    }
+    runtime_failure("scatto runtime: map table has no empty slot\n")
+}
+
+fn map_rebuild_table(payload: usize, descriptor: &ObjectDescriptor, header: MapHeader) {
+    let payload_size = object_payload_size(payload);
+    let (_, _, stride, key_kind) = map_layout(descriptor);
+    if header.entry_stride != stride {
+        runtime_failure("scatto runtime: map entry stride mismatch\n");
+    }
+    let (table, _) = map_table_bounds(payload, payload_size, &header);
+    for index in 0..header.table_capacity {
+        unsafe {
+            ptr::write_unaligned(
+                (table + index * std::mem::size_of::<u32>()) as *mut u32,
+                MAP_INDEX_EMPTY,
+            );
+        }
+    }
+    let mask = header.table_capacity - 1;
+    for index in 0..header.length {
+        if index >= u32::MAX as usize {
+            runtime_failure("scatto runtime: map index exceeds u32\n");
+        }
+        let entry = payload
+            .checked_add(map_entry_offset(&header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
+        let key_word = unsafe { ptr::read_unaligned(entry as *const usize) };
+        let hash = hash_key(key_kind, key_word, header.seed);
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let current = unsafe {
+                ptr::read_unaligned((table + slot * std::mem::size_of::<u32>()) as *const u32)
+            };
+            if current == MAP_INDEX_EMPTY {
+                unsafe {
+                    ptr::write_unaligned(
+                        (table + slot * std::mem::size_of::<u32>()) as *mut u32,
+                        index as u32,
+                    );
+                }
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+/// Allocates an empty managed map using a compiler-provided descriptor.
+///
+/// # Safety
+///
+/// `descriptor` must point to a valid Map object descriptor for the lifetime
+/// of the allocation.
+pub unsafe extern "C" fn scatto_rt_map_empty(descriptor: *const ObjectDescriptor) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null map descriptor\n");
+    }
+    allocate_map(unsafe { &*descriptor }, 0) as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Looks up a Map key and returns a pointer to its value, or null when absent.
+///
+/// # Safety
+///
+/// `value` must be a live managed map and `key_word` must be valid for the
+/// descriptor's key kind.
+pub unsafe extern "C" fn scatto_rt_map_get(
+    value: *const u8,
+    key_kind: u32,
+    key_word: usize,
+) -> *mut u8 {
+    let payload = value as usize;
+    let descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+    let header = map_geometry(payload, object_payload_size(payload), descriptor);
+    let (_, value_offset, _, descriptor_kind) = map_layout(descriptor);
+    if key_kind != descriptor_kind {
+        runtime_failure("scatto runtime: map key kind mismatch\n");
+    }
+    let hash = hash_key(key_kind, key_word, header.seed);
+    let Some(index) = map_find_slot(payload, &header, hash, key_kind, key_word) else {
+        return ptr::null_mut();
+    };
+    let entry = payload
+        .checked_add(map_entry_offset(&header, index))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
+    entry
+        .checked_add(value_offset)
+        .map_or(ptr::null_mut(), |address| address as *mut u8)
+}
+
+#[unsafe(no_mangle)]
+/// Returns a new Map with one key inserted or one value replaced.
+///
+/// # Safety
+///
+/// `value` must be a live managed map, `descriptor` must match its descriptor,
+/// `key_word` must be valid for the descriptor's key kind, and `element` must
+/// point to a readable map value.
+pub unsafe extern "C" fn scatto_rt_map_insert(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+    key_kind: u32,
+    key_word: usize,
+    element: *const u8,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null map descriptor\n");
+    }
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let source_header = object_header(source).1;
+    if source_header.descriptor != descriptor as *const ObjectDescriptor as usize {
+        runtime_failure("scatto runtime: map descriptor mismatch\n");
+    }
+    let payload_size = object_payload_size(source);
+    let old_header = map_geometry(source, payload_size, descriptor);
+    let (_, value_offset, _, descriptor_kind) = map_layout(descriptor);
+    if key_kind != descriptor_kind {
+        runtime_failure("scatto runtime: map key kind mismatch\n");
+    }
+    let (value_size, _) = container_child(
+        descriptor.root_blob,
+        read_descriptor_u32(descriptor.root_blob, 24) as usize,
+    );
+    if value_size != 0 && element.is_null() {
+        runtime_failure("scatto runtime: null map value\n");
+    }
+    let normalized_key = normalize_key_word(key_kind, key_word);
+    let mut position = None;
+    for index in 0..old_header.length {
+        let entry = source
+            .checked_add(map_entry_offset(&old_header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: old map entry overflow\n"));
+        let stored_key = unsafe { ptr::read_unaligned(entry as *const usize) };
+        if key_equal(key_kind, stored_key, normalized_key) {
+            position = Some(index);
+            break;
+        }
+    }
+    let new_length = old_header
+        .length
+        .checked_add(usize::from(position.is_none()))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map length overflow\n"));
+    let destination = allocate_map(descriptor, new_length);
+    let new_header = map_geometry(destination, object_payload_size(destination), descriptor);
+    for index in 0..old_header.length {
+        let old_entry = source
+            .checked_add(map_entry_offset(&old_header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: old map entry overflow\n"));
+        let new_entry = destination
+            .checked_add(map_entry_offset(&new_header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: new map entry overflow\n"));
+        let old_key = unsafe { ptr::read_unaligned(old_entry as *const usize) };
+        unsafe {
+            ptr::write_unaligned(new_entry as *mut usize, old_key);
+        }
+        let value_source = if position == Some(index) {
+            element
+        } else {
+            old_entry
+                .checked_add(value_offset)
+                .unwrap_or_else(|| runtime_failure("scatto runtime: old map value overflow\n"))
+                as *const u8
+        };
+        if value_size != 0 {
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    value_source,
+                    new_entry.checked_add(value_offset).unwrap_or_else(|| {
+                        runtime_failure("scatto runtime: new map value overflow\n")
+                    }) as *mut u8,
+                    value_size,
+                );
+            }
+        }
+    }
+    if position.is_none() {
+        let index = old_header.length;
+        let new_entry = destination
+            .checked_add(map_entry_offset(&new_header, index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: new map entry overflow\n"));
+        unsafe {
+            ptr::write_unaligned(new_entry as *mut usize, normalized_key);
+            if value_size != 0 {
+                ptr::copy_nonoverlapping(
+                    element,
+                    new_entry.checked_add(value_offset).unwrap_or_else(|| {
+                        runtime_failure("scatto runtime: new map value overflow\n")
+                    }) as *mut u8,
+                    value_size,
+                );
+            }
+        }
+    }
+    map_rebuild_table(destination, descriptor, new_header);
+    destination as *mut u8
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_gc_collect() {
     with_heap(collect_locked);
@@ -1131,6 +1999,136 @@ mod tests {
             variant_count: 0,
             variants_offset: 0,
             blob_size: 112,
+            reserved: [0; 8],
+        },
+    };
+
+    #[repr(C, align(8))]
+    struct ContainerBlob {
+        wrapper: TestRootDescriptor,
+        child: TestRootDescriptor,
+    }
+
+    const INT_ARRAY_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_ARRAY,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_SCALAR,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
+    const STRING_ARRAY_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_ARRAY,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_POINTER,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
+    const INT_MAP_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_MAP,
+            size: 8,
+            align: 8,
+            tag_offset: KEY_KIND_I64,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_SCALAR,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
+    const STRING_MAP_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_MAP,
+            size: 8,
+            align: 8,
+            tag_offset: KEY_KIND_STRING,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_SCALAR,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
             reserved: [0; 8],
         },
     };
@@ -1559,5 +2557,328 @@ mod tests {
             trap_message(u32::MAX),
             "scatto trap: internal runtime failure\n"
         );
+    }
+
+    fn container_descriptor(kind: u16, blob: &ContainerBlob) -> TestObjectDescriptor {
+        TestObjectDescriptor {
+            magic: OBJECT_DESCRIPTOR_MAGIC,
+            version: OBJECT_DESCRIPTOR_VERSION,
+            kind,
+            align: 8,
+            payload_align: 8,
+            root_blob: blob as *const ContainerBlob as usize,
+            root_offset: 0,
+            reserved: 0,
+        }
+    }
+
+    #[test]
+    fn array_push_get_set_and_bounds_are_persistent() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+
+        let empty = unsafe {
+            scatto_rt_array_empty(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            )
+        };
+        root = empty as usize;
+        let mut one = 1_i64;
+        let mut pushed = unsafe {
+            scatto_rt_array_push(
+                root as *const u8,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                (&mut one as *mut i64).cast(),
+            )
+        };
+        root = pushed as usize;
+        let mut two = 2_i64;
+        pushed = unsafe {
+            scatto_rt_array_push(
+                root as *const u8,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                (&mut two as *mut i64).cast(),
+            )
+        };
+        assert_eq!(unsafe { scatto_rt_array_len(pushed) }, 2);
+        assert_eq!(unsafe { scatto_rt_array_len(empty) }, 0);
+        let first = unsafe { scatto_rt_array_get(pushed, 0) };
+        assert!(!first.is_null());
+        assert_eq!(unsafe { ptr::read_unaligned(first as *const i64) }, 1);
+        let mut nine = 9_i64;
+        let replaced = unsafe {
+            scatto_rt_array_set(
+                pushed,
+                1,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                (&mut nine as *mut i64).cast(),
+            )
+        };
+        assert!(!replaced.is_null());
+        assert_eq!(
+            unsafe { ptr::read_unaligned(scatto_rt_array_get(pushed, 1) as *const i64) },
+            2
+        );
+        assert_eq!(
+            unsafe { ptr::read_unaligned(scatto_rt_array_get(replaced, 1) as *const i64) },
+            9
+        );
+        assert!(unsafe { scatto_rt_array_get(pushed, -1) }.is_null());
+        assert!(unsafe { scatto_rt_array_get(pushed, 2) }.is_null());
+        assert!(
+            unsafe {
+                scatto_rt_array_set(
+                    pushed,
+                    2,
+                    &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                    (&mut nine as *mut i64).cast(),
+                )
+            }
+            .is_null()
+        );
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes root updates through the raw RootEntry"
+    )]
+    fn array_descriptors_mark_managed_elements_under_stress() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let mut array_root = 0usize;
+        let mut text_root = 0usize;
+        let mut entries = [
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+            RootEntry {
+                address: &mut text_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+        ];
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        text_root = unsafe { scatto_rt_string_new(b"kept".as_ptr(), 4) } as usize;
+        let empty = unsafe {
+            scatto_rt_array_empty(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            )
+        };
+        array_root = empty as usize;
+        scatto_rt_gc_stress(1);
+        let pushed = unsafe {
+            scatto_rt_array_push(
+                array_root as *const u8,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                &text_root as *const usize as *const u8,
+            )
+        };
+        array_root = pushed as usize;
+        text_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+        let element = unsafe { scatto_rt_array_get(pushed, 0) };
+        assert!(!element.is_null());
+        let text = unsafe { ptr::read_unaligned(element as *const usize) };
+        assert_eq!(unsafe { scatto_rt_text_char_count(text as *const u8) }, 4);
+        scatto_rt_gc_stress(0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes root updates through the raw RootEntry"
+    )]
+    fn map_insert_replaces_values_and_preserves_order() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        let mut map = unsafe {
+            scatto_rt_map_empty(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            )
+        };
+        root = map as usize;
+        for (key, value) in [(1_i64, 10_i64), (2, 20), (3, 30)] {
+            let mut value = value;
+            map = unsafe {
+                scatto_rt_map_insert(
+                    map,
+                    &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                    KEY_KIND_I64,
+                    key as usize,
+                    (&mut value as *mut i64).cast(),
+                )
+            };
+            root = map as usize;
+        }
+        let mut replacement = 200_i64;
+        map = unsafe {
+            scatto_rt_map_insert(
+                map,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                KEY_KIND_I64,
+                2,
+                (&mut replacement as *mut i64).cast(),
+            )
+        };
+        root = map as usize;
+        let payload = map as usize;
+        let object_descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+        let header = map_geometry(payload, object_payload_size(payload), object_descriptor);
+        assert_eq!(header.length, 3);
+        let keys = (0..header.length)
+            .map(|index| unsafe {
+                ptr::read_unaligned((payload + map_entry_offset(&header, index)) as *const usize)
+                    as i64
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keys, vec![1, 2, 3]);
+        let value = unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 2) };
+        assert_eq!(unsafe { ptr::read_unaligned(value as *const i64) }, 200);
+        assert!(unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 99) }.is_null());
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes root updates through the raw RootEntry"
+    )]
+    fn map_hash_collisions_resolve_by_key_equality() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        // SAFETY: TestObjectDescriptor is the test owner of the same repr(C)
+        // field layout used by ObjectDescriptor, and stays live for the test.
+        let object_descriptor =
+            unsafe { &*(&descriptor as *const TestObjectDescriptor as *const ObjectDescriptor) };
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+
+        let map = allocate_map(object_descriptor, 2);
+        root = map;
+        let mut header = map_geometry(map, object_payload_size(map), object_descriptor);
+        header.seed = 0;
+        unsafe {
+            ptr::write_unaligned(map as *mut MapHeader, header);
+        }
+
+        let mask = header.table_capacity - 1;
+        let mut buckets = HashMap::new();
+        let mut colliding = None;
+        for key in 0..1024usize {
+            let slot = (hash_key(KEY_KIND_I64, key, header.seed) as usize) & mask;
+            if let Some(previous) = buckets.insert(slot, key) {
+                colliding = Some((previous, key));
+                break;
+            }
+        }
+        let (first_key, second_key) = colliding.expect("two integer keys share a map bucket");
+        let value_offset = map_layout(object_descriptor).1;
+        for (index, (key, value)) in [(first_key, 10_i64), (second_key, 20_i64)]
+            .into_iter()
+            .enumerate()
+        {
+            let entry = map + map_entry_offset(&header, index);
+            unsafe {
+                ptr::write_unaligned(entry as *mut usize, key);
+                ptr::write_unaligned((entry + value_offset) as *mut i64, value);
+            }
+        }
+        map_rebuild_table(map, object_descriptor, header);
+
+        let first = unsafe { scatto_rt_map_get(map as *const u8, KEY_KIND_I64, first_key) };
+        let second = unsafe { scatto_rt_map_get(map as *const u8, KEY_KIND_I64, second_key) };
+        assert_eq!(unsafe { ptr::read_unaligned(first as *const i64) }, 10);
+        assert_eq!(unsafe { ptr::read_unaligned(second as *const i64) }, 20);
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes root updates through the raw RootEntry"
+    )]
+    fn map_keys_and_values_are_marked_under_stress() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
+        let mut map_root = 0usize;
+        let mut key_root = 0usize;
+        let mut entries = [
+            RootEntry {
+                address: &mut map_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+            RootEntry {
+                address: &mut key_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+        ];
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        key_root = unsafe { scatto_rt_string_new(b"key".as_ptr(), 3) } as usize;
+        let empty = unsafe {
+            scatto_rt_map_empty(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            )
+        };
+        map_root = empty as usize;
+        scatto_rt_gc_stress(1);
+        let mut value = 7_i64;
+        let map = unsafe {
+            scatto_rt_map_insert(
+                map_root as *const u8,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                KEY_KIND_STRING,
+                key_root,
+                (&mut value as *mut i64).cast(),
+            )
+        };
+        map_root = map as usize;
+        key_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+        let payload = map as usize;
+        let object_descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+        let header = map_geometry(payload, object_payload_size(payload), object_descriptor);
+        let stored_key = unsafe {
+            ptr::read_unaligned((payload + map_entry_offset(&header, 0)) as *const usize)
+        };
+        assert_eq!(
+            unsafe { scatto_rt_text_char_count(stored_key as *const u8) },
+            3
+        );
+        let stored = unsafe { scatto_rt_map_get(map, KEY_KIND_STRING, stored_key) };
+        assert_eq!(unsafe { ptr::read_unaligned(stored as *const i64) }, 7);
+        scatto_rt_gc_stress(0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 }

@@ -557,7 +557,7 @@ fn main() -> Int {
 #[test]
 fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
     let analysis =
-        analyze_sources(&[("src/main.scatto", "fn main(value: Map) -> Unit { return }")]);
+        analyze_sources(&[("src/main.scatto", "fn main(value: Task) -> Unit { return }")]);
 
     assert!(
         analysis

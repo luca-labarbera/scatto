@@ -153,6 +153,14 @@ struct RuntimeIds {
     text_from_utf8: FuncId,
     text_to_utf8: FuncId,
     text_slice: FuncId,
+    array_empty: FuncId,
+    array_len: FuncId,
+    array_get: FuncId,
+    array_push: FuncId,
+    array_set: FuncId,
+    map_empty: FuncId,
+    map_get: FuncId,
+    map_insert: FuncId,
 }
 
 struct RuntimeRefs {
@@ -170,6 +178,14 @@ struct RuntimeRefs {
     text_from_utf8: FuncRef,
     text_to_utf8: FuncRef,
     text_slice: FuncRef,
+    array_empty: FuncRef,
+    array_len: FuncRef,
+    array_get: FuncRef,
+    array_push: FuncRef,
+    array_set: FuncRef,
+    map_empty: FuncRef,
+    map_get: FuncRef,
+    map_insert: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -241,6 +257,7 @@ pub fn emit_program_object_with_profile(
     let runtime_ids = declare_runtime_imports(&mut module, call_conv)?;
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
+    let managed_descriptors = declare_managed_descriptors(&mut module, program, &layouts)?;
     let export_target = if let Some(export) = export {
         let target = program
             .functions
@@ -270,6 +287,7 @@ pub fn emit_program_object_with_profile(
         runtime_ids: &runtime_ids,
         string_data: &string_data,
         root_descriptors: &root_descriptors,
+        managed_descriptors: &managed_descriptors,
         declared: &declared,
         program,
         layouts: &layouts,
@@ -342,6 +360,10 @@ struct RootDescriptors {
     ids: BTreeMap<Type, DataId>,
 }
 
+struct ManagedDescriptors {
+    ids: BTreeMap<Type, DataId>,
+}
+
 struct FunctionRoots {
     count: usize,
     frame: Option<StackSlot>,
@@ -353,6 +375,10 @@ struct FunctionRoots {
 
 #[derive(Clone)]
 enum RootDescriptorNode {
+    Scalar {
+        size: usize,
+        align: usize,
+    },
     Pointer {
         size: usize,
         align: usize,
@@ -427,6 +453,218 @@ fn declare_root_descriptors(
         ids.insert(ty, data_id);
     }
     Ok(RootDescriptors { ids })
+}
+
+fn declare_managed_descriptors(
+    module: &mut ObjectModule,
+    program: &Program,
+    layouts: &Layouts,
+) -> Result<ManagedDescriptors, CodegenError> {
+    let mut all_types = std::collections::BTreeSet::new();
+    for function in &program.functions {
+        collect_container_types(
+            program,
+            layouts,
+            function.signature.return_type,
+            &mut all_types,
+            0,
+        )?;
+        for parameter in &function.signature.parameters {
+            collect_container_types(program, layouts, *parameter, &mut all_types, 0)?;
+        }
+        for local in &function.locals {
+            collect_container_types(program, layouts, local.ty, &mut all_types, 0)?;
+        }
+    }
+
+    let mut ids = BTreeMap::new();
+    for (index, ty) in all_types
+        .into_iter()
+        .filter(|ty| {
+            matches!(
+                program.types.kind(*ty),
+                TypeKind::Array(_) | TypeKind::Map(_, _)
+            )
+        })
+        .enumerate()
+    {
+        let (kind, child, key_kind) = match program.types.kind(ty) {
+            TypeKind::Array(element) => (scatto_abi::OBJECT_KIND_ARRAY, *element, None),
+            TypeKind::Map(key, value) => (
+                scatto_abi::OBJECT_KIND_MAP,
+                *value,
+                Some(map_key_kind(program, *key)?),
+            ),
+            _ => {
+                return Err(CodegenError::Internal(
+                    "container descriptor requested for a non-container type".to_owned(),
+                ));
+            }
+        };
+        let layout = layouts.layout(child).ok_or_else(|| {
+            CodegenError::Internal("container child has no native layout".to_owned())
+        })?;
+        let child_node = layout_descriptor_node(program, layouts, child, 0)?;
+        let mut blob = vec![0u8; scatto_abi::ROOT_HEADER_SIZE];
+        write_u32(&mut blob, 0, scatto_abi::ROOT_DESCRIPTOR_MAGIC)?;
+        write_u16(&mut blob, 4, scatto_abi::ROOT_DESCRIPTOR_VERSION)?;
+        let wrapper_kind = if kind == scatto_abi::OBJECT_KIND_ARRAY {
+            scatto_abi::ROOT_KIND_ARRAY
+        } else {
+            scatto_abi::ROOT_KIND_MAP
+        };
+        write_u16(&mut blob, 6, wrapper_kind)?;
+        write_u32(&mut blob, 8, as_u32(layout.size())?)?;
+        write_u32(&mut blob, 12, as_u32(layout.align())?)?;
+        if let Some(key_kind) = key_kind {
+            write_u32(&mut blob, 16, key_kind)?;
+        }
+        write_u32(&mut blob, 20, 1)?;
+        let child_offset = blob.len();
+        write_u32(&mut blob, 24, as_u32(child_offset)?)?;
+        let mut headers = vec![0usize];
+        append_descriptor(&mut blob, &child_node, &mut headers)?;
+        let blob_size = as_u32(blob.len())?;
+        for header in headers {
+            write_u32(&mut blob, header + 36, blob_size)?;
+        }
+
+        let wrapper_name = format!("scatto_container_root_{index}");
+        let wrapper_id = module
+            .declare_data(&wrapper_name, Linkage::Local, false, false)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        let mut wrapper = DataDescription::new();
+        wrapper.define(blob.into_boxed_slice());
+        wrapper.set_align(8);
+        module
+            .define_data(wrapper_id, &wrapper)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+
+        let object_name = format!("scatto_container_object_{index}");
+        let object_id = module
+            .declare_data(&object_name, Linkage::Local, false, false)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        let mut object = DataDescription::new();
+        let mut bytes = vec![0u8; scatto_abi::OBJECT_DESCRIPTOR_SIZE];
+        write_u32(&mut bytes, 0, scatto_abi::OBJECT_DESCRIPTOR_MAGIC)?;
+        write_u16(&mut bytes, 4, scatto_abi::OBJECT_DESCRIPTOR_VERSION)?;
+        write_u16(&mut bytes, 6, kind)?;
+        let object_align = layout.align().max(8);
+        write_u32(&mut bytes, 8, as_u32(object_align)?)?;
+        write_u32(&mut bytes, 12, as_u32(object_align)?)?;
+        write_u32(&mut bytes, 24, 0)?;
+        write_u32(&mut bytes, 28, 0)?;
+        object.define(bytes.into_boxed_slice());
+        object.set_align(8);
+        let wrapper_global = module.declare_data_in_data(wrapper_id, &mut object);
+        object.write_data_addr(16, wrapper_global, 0);
+        module
+            .define_data(object_id, &object)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        ids.insert(ty, object_id);
+    }
+    Ok(ManagedDescriptors { ids })
+}
+
+fn collect_container_types(
+    program: &Program,
+    layouts: &Layouts,
+    ty: Type,
+    types: &mut std::collections::BTreeSet<Type>,
+    depth: usize,
+) -> Result<(), CodegenError> {
+    if depth >= 128 || !types.insert(ty) {
+        return Ok(());
+    }
+    match program.types.kind(ty) {
+        TypeKind::Array(element) => {
+            collect_container_types(program, layouts, *element, types, depth + 1)?;
+        }
+        TypeKind::Map(key, value) => {
+            collect_container_types(program, layouts, *key, types, depth + 1)?;
+            collect_container_types(program, layouts, *value, types, depth + 1)?;
+        }
+        TypeKind::Tuple(fields) => {
+            for field in fields {
+                collect_container_types(program, layouts, *field, types, depth + 1)?;
+            }
+        }
+        TypeKind::Option(payload) => {
+            collect_container_types(program, layouts, *payload, types, depth + 1)?;
+        }
+        TypeKind::Result(ok, error) => {
+            collect_container_types(program, layouts, *ok, types, depth + 1)?;
+            collect_container_types(program, layouts, *error, types, depth + 1)?;
+        }
+        TypeKind::Nominal { .. } => {
+            if let Some(fields) = layouts.fields(ty) {
+                for field in fields {
+                    collect_container_types(program, layouts, field, types, depth + 1)?;
+                }
+            } else if let Some(variants) = layouts.variants(ty) {
+                for field in variants.into_iter().flatten() {
+                    collect_container_types(program, layouts, field, types, depth + 1)?;
+                }
+            }
+        }
+        TypeKind::Error
+        | TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::TextError
+        | TypeKind::IndexError
+        | TypeKind::Parameter(_) => {}
+    }
+    Ok(())
+}
+
+fn map_key_kind(program: &Program, key: Type) -> Result<u32, CodegenError> {
+    Ok(match program.types.kind(key) {
+        TypeKind::Bool => scatto_abi::KEY_KIND_BOOL,
+        TypeKind::Integer {
+            bits: 8,
+            signed: true,
+        } => scatto_abi::KEY_KIND_I8,
+        TypeKind::Integer {
+            bits: 16,
+            signed: true,
+        } => scatto_abi::KEY_KIND_I16,
+        TypeKind::Integer {
+            bits: 32,
+            signed: true,
+        } => scatto_abi::KEY_KIND_I32,
+        TypeKind::Integer {
+            bits: 64,
+            signed: true,
+        } => scatto_abi::KEY_KIND_I64,
+        TypeKind::Integer {
+            bits: 8,
+            signed: false,
+        } => scatto_abi::KEY_KIND_U8,
+        TypeKind::Integer {
+            bits: 16,
+            signed: false,
+        } => scatto_abi::KEY_KIND_U16,
+        TypeKind::Integer {
+            bits: 32,
+            signed: false,
+        } => scatto_abi::KEY_KIND_U32,
+        TypeKind::Integer {
+            bits: 64,
+            signed: false,
+        } => scatto_abi::KEY_KIND_U64,
+        TypeKind::String => scatto_abi::KEY_KIND_STRING,
+        TypeKind::Bytes => scatto_abi::KEY_KIND_BYTES,
+        _ => {
+            return Err(CodegenError::Internal(
+                "map key has no supported Hash representation".to_owned(),
+            ));
+        }
+    })
 }
 
 fn prepare_function_roots(
@@ -750,13 +988,78 @@ fn instruction_result_type(
             (*result, Type::StringTextResult)
         }
         Inst::TextToUtf8 { result, .. } => (*result, Type::Bytes),
+        Inst::ArrayEmpty { result, element } => {
+            let ty = program.types.array_type(*element).ok_or_else(|| {
+                CodegenError::Internal("array element type has no array type".to_owned())
+            })?;
+            (*result, ty)
+        }
+        Inst::ArrayLen { result, .. } => (*result, Type::Int),
+        Inst::ArrayGet { result, array, .. } => {
+            let array_ty = values.get(array).copied().ok_or_else(|| {
+                CodegenError::Internal("array.get argument has no inferred type".to_owned())
+            })?;
+            let TypeKind::Array(element) = program.types.kind(array_ty) else {
+                return Err(CodegenError::Internal(
+                    "array.get argument is not an array".to_owned(),
+                ));
+            };
+            let ty = program
+                .types
+                .option_type(*element)
+                .ok_or_else(|| CodegenError::Internal("array.get result has no type".to_owned()))?;
+            (*result, ty)
+        }
+        Inst::ArrayPush { result, array, .. } => {
+            let ty = values.get(array).copied().ok_or_else(|| {
+                CodegenError::Internal("array.push argument has no inferred type".to_owned())
+            })?;
+            (*result, ty)
+        }
+        Inst::ArraySet { result, array, .. } => {
+            let array_ty = values.get(array).copied().ok_or_else(|| {
+                CodegenError::Internal("array.set argument has no inferred type".to_owned())
+            })?;
+            let ty = program
+                .types
+                .result_type(array_ty, Type::IndexError)
+                .ok_or_else(|| CodegenError::Internal("array.set result has no type".to_owned()))?;
+            (*result, ty)
+        }
+        Inst::MapEmpty { result, key, value } => {
+            let ty = program.types.map_type(*key, *value).ok_or_else(|| {
+                CodegenError::Internal("map.empty type is not registered".to_owned())
+            })?;
+            (*result, ty)
+        }
+        Inst::MapGet { result, map, .. } => {
+            let map_ty = values.get(map).copied().ok_or_else(|| {
+                CodegenError::Internal("map.get argument has no inferred type".to_owned())
+            })?;
+            let TypeKind::Map(_, value) = program.types.kind(map_ty) else {
+                return Err(CodegenError::Internal(
+                    "map.get argument is not a map".to_owned(),
+                ));
+            };
+            let ty = program
+                .types
+                .option_type(*value)
+                .ok_or_else(|| CodegenError::Internal("map.get result has no type".to_owned()))?;
+            (*result, ty)
+        }
+        Inst::MapInsert { result, map, .. } => {
+            let ty = values.get(map).copied().ok_or_else(|| {
+                CodegenError::Internal("map.insert argument has no inferred type".to_owned())
+            })?;
+            (*result, ty)
+        }
     };
     Ok(Some(result))
 }
 
 fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bool, CodegenError> {
     match program.types.kind(ty) {
-        TypeKind::String | TypeKind::Bytes => Ok(true),
+        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => Ok(true),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
@@ -787,6 +1090,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::IndexError
         | TypeKind::Parameter(_) => Ok(false),
     }
 }
@@ -809,10 +1113,12 @@ fn root_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::String | TypeKind::Bytes => Ok(RootDescriptorNode::Pointer {
-            size: layout.size(),
-            align: layout.align(),
-        }),
+        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
+            Ok(RootDescriptorNode::Pointer {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
             let fields = layouts.fields(ty).unwrap_or_default();
             let mut descriptor_fields = Vec::new();
@@ -863,8 +1169,23 @@ fn root_descriptor_node(
                 variants: descriptor_variants,
             })
         }
-        _ => Err(CodegenError::Internal(
-            "root descriptor requested for a non-managed type".to_owned(),
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError
+        | TypeKind::TextError
+        | TypeKind::IndexError => Ok(RootDescriptorNode::Scalar {
+            size: layout.size(),
+            align: layout.align(),
+        }),
+        TypeKind::Tuple(_) => Ok(RootDescriptorNode::Struct {
+            size: layout.size(),
+            align: layout.align(),
+            fields: Vec::new(),
+        }),
+        TypeKind::Error | TypeKind::Parameter(_) => Err(CodegenError::Internal(
+            "root descriptor requested for an unresolved type".to_owned(),
         )),
     }
 }
@@ -886,6 +1207,103 @@ fn build_root_descriptor(
     Ok(blob)
 }
 
+fn layout_descriptor_node(
+    program: &Program,
+    layouts: &Layouts,
+    ty: Type,
+    depth: usize,
+) -> Result<RootDescriptorNode, CodegenError> {
+    if depth >= 128 {
+        return Err(CodegenError::Internal(
+            "container descriptor exceeds the 128-level depth limit".to_owned(),
+        ));
+    }
+    let layout = layouts.layout(ty).ok_or_else(|| {
+        CodegenError::Internal(format!(
+            "container type `{}` has no native layout",
+            program.types.name(ty)
+        ))
+    })?;
+    match program.types.kind(ty) {
+        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
+            Ok(RootDescriptorNode::Pointer {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
+        TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
+            let fields = layouts.fields(ty).unwrap_or_default();
+            let mut descriptor_fields = Vec::new();
+            for (index, field) in fields.into_iter().enumerate() {
+                if !contains_managed(program, layouts, field)? {
+                    continue;
+                }
+                let offset = layouts.field_offset(ty, index).ok_or_else(|| {
+                    CodegenError::Internal("container field has no offset".to_owned())
+                })?;
+                descriptor_fields.push((
+                    offset,
+                    layout_descriptor_node(program, layouts, field, depth + 1)?,
+                ));
+            }
+            Ok(RootDescriptorNode::Struct {
+                size: layout.size(),
+                align: layout.align(),
+                fields: descriptor_fields,
+            })
+        }
+        TypeKind::Option(_) | TypeKind::Result(_, _) | TypeKind::Nominal { .. } => {
+            let variants = layouts.variants(ty).ok_or_else(|| {
+                CodegenError::Internal("container enum has no variant layout".to_owned())
+            })?;
+            let mut descriptor_variants = Vec::with_capacity(variants.len());
+            for (tag, fields) in variants.into_iter().enumerate() {
+                let mut descriptor_fields = Vec::new();
+                for (index, field) in fields.into_iter().enumerate() {
+                    if !contains_managed(program, layouts, field)? {
+                        continue;
+                    }
+                    let offset = layouts
+                        .variant_field_offset(ty, tag as u32, index)
+                        .ok_or_else(|| {
+                            CodegenError::Internal(
+                                "container variant field has no offset".to_owned(),
+                            )
+                        })?;
+                    descriptor_fields.push((
+                        offset,
+                        layout_descriptor_node(program, layouts, field, depth + 1)?,
+                    ));
+                }
+                descriptor_variants.push(descriptor_fields);
+            }
+            Ok(RootDescriptorNode::Enum {
+                size: layout.size(),
+                align: layout.align(),
+                variants: descriptor_variants,
+            })
+        }
+        TypeKind::Error | TypeKind::Parameter(_) => Err(CodegenError::Internal(
+            "container descriptor requested for an unresolved type".to_owned(),
+        )),
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError
+        | TypeKind::TextError
+        | TypeKind::IndexError => Ok(RootDescriptorNode::Scalar {
+            size: layout.size(),
+            align: layout.align(),
+        }),
+        TypeKind::Tuple(_) => Ok(RootDescriptorNode::Struct {
+            size: layout.size(),
+            align: layout.align(),
+            fields: Vec::new(),
+        }),
+    }
+}
+
 fn append_descriptor(
     blob: &mut Vec<u8>,
     node: &RootDescriptorNode,
@@ -897,6 +1315,11 @@ fn append_descriptor(
     write_u32(blob, header, scatto_abi::ROOT_DESCRIPTOR_MAGIC)?;
     write_u16(blob, header + 4, scatto_abi::ROOT_DESCRIPTOR_VERSION)?;
     match node {
+        RootDescriptorNode::Scalar { size, align } => {
+            write_u16(blob, header + 6, scatto_abi::ROOT_KIND_SCALAR)?;
+            write_u32(blob, header + 8, as_u32(*size)?)?;
+            write_u32(blob, header + 12, as_u32(*align)?)?;
+        }
         RootDescriptorNode::Pointer { size, align } => {
             write_u16(blob, header + 6, scatto_abi::ROOT_KIND_POINTER)?;
             write_u32(blob, header + 8, as_u32(*size)?)?;
@@ -992,6 +1415,7 @@ struct MirFunctionInputs<'a> {
     runtime_ids: &'a RuntimeIds,
     string_data: &'a StringData,
     root_descriptors: &'a RootDescriptors,
+    managed_descriptors: &'a ManagedDescriptors,
     declared: &'a [DeclaredFunction],
     program: &'a Program,
     layouts: &'a Layouts,
@@ -1007,6 +1431,7 @@ fn define_mir_function(
         runtime_ids,
         string_data,
         root_descriptors,
+        managed_descriptors,
         declared,
         program,
         layouts,
@@ -1057,12 +1482,25 @@ fn define_mir_function(
             text_from_utf8: module.declare_func_in_func(runtime_ids.text_from_utf8, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
+            array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
+            array_len: module.declare_func_in_func(runtime_ids.array_len, builder.func),
+            array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
+            array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
+            array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
+            map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
+            map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
+            map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
         };
         let string_globals = string_data
             .ids
             .iter()
             .filter(|((owner, _), _)| *owner == function.id)
             .map(|((_, value), data)| (*value, module.declare_data_in_func(*data, builder.func)))
+            .collect::<BTreeMap<_, _>>();
+        let managed_globals = managed_descriptors
+            .ids
+            .iter()
+            .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
         let arguments = builder.block_params(prologue).to_vec();
         initialize_root_frame(&mut builder, &roots)?;
@@ -1148,6 +1586,7 @@ fn define_mir_function(
             function_refs: &function_refs,
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
+            managed_globals: &managed_globals,
             roots: &roots,
             return_slot,
             values: BTreeMap::new(),
@@ -1215,6 +1654,7 @@ struct FunctionEmitter<'a, 'b> {
     function_refs: &'a [FuncRef],
     runtime_refs: &'a RuntimeRefs,
     string_globals: &'a BTreeMap<ValueId, GlobalValue>,
+    managed_globals: &'a BTreeMap<Type, GlobalValue>,
     roots: &'a FunctionRoots,
     return_slot: Option<StackSlot>,
     values: BTreeMap<ValueId, MachineValue>,
@@ -1586,6 +2026,153 @@ impl FunctionEmitter<'_, '_> {
                     MachineValue::Aggregate(value),
                     Type::StringTextResult,
                 )
+            }
+            Inst::ArrayEmpty { result, element } => {
+                let array_ty = self.program.types.array_type(*element).ok_or_else(|| {
+                    CodegenError::Internal("array.empty type is not registered".to_owned())
+                })?;
+                let descriptor = self.container_descriptor(array_ty)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_empty, &[descriptor]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), array_ty)
+            }
+            Inst::ArrayLen { result, array } => {
+                let array = self.scalar(*array)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_len, &[array]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
+            }
+            Inst::ArrayGet {
+                result,
+                array,
+                index,
+            } => {
+                let array_ty = self.value_type(*array)?;
+                let TypeKind::Array(element) = self.program.types.kind(array_ty) else {
+                    return Err(CodegenError::Internal(
+                        "array.get argument is not an array".to_owned(),
+                    ));
+                };
+                let option_ty = self.program.types.option_type(*element).ok_or_else(|| {
+                    CodegenError::Internal("array.get result type is not registered".to_owned())
+                })?;
+                let array = self.scalar(*array)?;
+                let index = self.scalar(*index)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_get, &[array, index]);
+                let address = self.call_result(call)?;
+                let value = self.option_from_address(option_ty, address)?;
+                self.define(*result, MachineValue::Aggregate(value), option_ty)
+            }
+            Inst::ArrayPush {
+                result,
+                array,
+                value,
+            } => {
+                let array_ty = self.value_type(*array)?;
+                let descriptor = self.container_descriptor(array_ty)?;
+                let array = self.scalar(*array)?;
+                let element = self.value_address(*value)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_push, &[array, descriptor, element]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), array_ty)
+            }
+            Inst::ArraySet {
+                result,
+                array,
+                index,
+                value,
+            } => {
+                let array_ty = self.value_type(*array)?;
+                let result_ty = self
+                    .program
+                    .types
+                    .result_type(array_ty, Type::IndexError)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("array.set result type is not registered".to_owned())
+                    })?;
+                let descriptor = self.container_descriptor(array_ty)?;
+                let array = self.scalar(*array)?;
+                let index = self.scalar(*index)?;
+                let element = self.value_address(*value)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.array_set,
+                    &[array, index, descriptor, element],
+                );
+                let pointer = self.call_result(call)?;
+                let value = self.array_set_result(result_ty, pointer)?;
+                self.define(*result, MachineValue::Aggregate(value), result_ty)
+            }
+            Inst::MapEmpty { result, key, value } => {
+                let map_ty = self.program.types.map_type(*key, *value).ok_or_else(|| {
+                    CodegenError::Internal("map.empty type is not registered".to_owned())
+                })?;
+                let descriptor = self.container_descriptor(map_ty)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.map_empty, &[descriptor]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), map_ty)
+            }
+            Inst::MapGet { result, map, key } => {
+                let map_ty = self.value_type(*map)?;
+                let TypeKind::Map(key_ty, value_ty) = self.program.types.kind(map_ty) else {
+                    return Err(CodegenError::Internal(
+                        "map.get argument is not a map".to_owned(),
+                    ));
+                };
+                let (key_ty, value_ty) = (*key_ty, *value_ty);
+                let option_ty = self.program.types.option_type(value_ty).ok_or_else(|| {
+                    CodegenError::Internal("map.get result type is not registered".to_owned())
+                })?;
+                let key_kind = map_key_kind(self.program, key_ty)?;
+                let map = self.scalar(*map)?;
+                let key_word = self.scalar_as_i64(*key)?;
+                let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.map_get, &[map, key_kind, key_word]);
+                let address = self.call_result(call)?;
+                let value = self.option_from_address(option_ty, address)?;
+                self.define(*result, MachineValue::Aggregate(value), option_ty)
+            }
+            Inst::MapInsert {
+                result,
+                map,
+                key,
+                value,
+            } => {
+                let map_ty = self.value_type(*map)?;
+                let TypeKind::Map(key_ty, _) = self.program.types.kind(map_ty) else {
+                    return Err(CodegenError::Internal(
+                        "map.insert argument is not a map".to_owned(),
+                    ));
+                };
+                let key_kind = map_key_kind(self.program, *key_ty)?;
+                let descriptor = self.container_descriptor(map_ty)?;
+                let map = self.scalar(*map)?;
+                let key_word = self.scalar_as_i64(*key)?;
+                let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
+                let element = self.value_address(*value)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.map_insert,
+                    &[map, descriptor, key_kind, key_word, element],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), map_ty)
             }
             Inst::TestAssertEqInt {
                 result,
@@ -2459,6 +3046,172 @@ impl FunctionEmitter<'_, '_> {
         Ok(())
     }
 
+    fn container_descriptor(
+        &mut self,
+        ty: Type,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let global = self.managed_globals.get(&ty).copied().ok_or_else(|| {
+            CodegenError::Internal(format!(
+                "container type `{}` has no descriptor",
+                self.program.types.name(ty)
+            ))
+        })?;
+        Ok(self.builder.ins().symbol_value(types::I64, global))
+    }
+
+    fn value_address(
+        &mut self,
+        value: ValueId,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let ty = self.value_type(value)?;
+        if ty == Type::Unit {
+            return Ok(self.builder.ins().iconst(types::I64, 0));
+        }
+        if is_aggregate_type(self.program, ty) {
+            return self.aggregate_address(value);
+        }
+        let machine_type = machine_type(self.program, ty).ok_or_else(|| {
+            CodegenError::Internal("value has no machine type for container storage".to_owned())
+        })?;
+        let layout = self.layouts.layout(ty).ok_or_else(|| {
+            CodegenError::Internal("value has no layout for container storage".to_owned())
+        })?;
+        let slot = create_stack_slot(self.builder, layout);
+        let scalar = self.scalar(value)?;
+        self.builder
+            .ins()
+            .stack_store(machine_type, scalar, slot, 0);
+        Ok(self.builder.ins().stack_addr(types::I64, slot, 0))
+    }
+
+    fn option_from_address(
+        &mut self,
+        option_ty: Type,
+        address: cranelift_codegen::ir::Value,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let payload_ty = match self.program.types.kind(option_ty) {
+            TypeKind::Option(payload) => *payload,
+            _ => {
+                return Err(CodegenError::Internal(
+                    "option result has a non-Option type".to_owned(),
+                ));
+            }
+        };
+        let layout = self
+            .layouts
+            .layout(option_ty)
+            .ok_or_else(|| CodegenError::Internal("option result has no layout".to_owned()))?;
+        let slot = create_stack_slot(self.builder, layout);
+        let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+        let present = self.builder.ins().icmp_imm_u(IntCC::NotEqual, address, 0);
+        let one = self.builder.ins().iconst(types::I32, 1);
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let tag = self.builder.ins().select(present, one, zero);
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), tag, base, 0);
+
+        if payload_ty != Type::Unit {
+            let payload_offset = self.layouts.payload_offset(option_ty).ok_or_else(|| {
+                CodegenError::Internal("option payload has no layout offset".to_owned())
+            })?;
+            let payload = self.builder.create_block();
+            let join = self.builder.create_block();
+            self.builder.ins().brif(present, payload, &[], join, &[]);
+            self.builder.switch_to_block(payload);
+            let destination = self.builder.ins().iadd_imm_u(
+                base,
+                i64::try_from(payload_offset).map_err(|_| {
+                    CodegenError::Internal("option payload offset exceeds i64".to_owned())
+                })?,
+            );
+            if is_aggregate_type(self.program, payload_ty) {
+                let size = usize_to_i64(
+                    self.layouts
+                        .layout(payload_ty)
+                        .ok_or_else(|| {
+                            CodegenError::Internal("option payload has no layout".to_owned())
+                        })?
+                        .size(),
+                )?;
+                let size = self.builder.ins().iconst(types::I64, size);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.copy_bytes, &[destination, address, size]);
+            } else {
+                let machine_type = machine_type(self.program, payload_ty).ok_or_else(|| {
+                    CodegenError::Internal("option payload has no machine type".to_owned())
+                })?;
+                let value =
+                    self.builder
+                        .ins()
+                        .load(machine_type, MemFlagsData::trusted(), address, 0);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, destination, 0);
+            }
+            self.builder.ins().jump(join, &[]);
+            self.builder.switch_to_block(join);
+        }
+        Ok(base)
+    }
+
+    fn array_set_result(
+        &mut self,
+        result_ty: Type,
+        pointer: cranelift_codegen::ir::Value,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let layout = self
+            .layouts
+            .layout(result_ty)
+            .ok_or_else(|| CodegenError::Internal("array.set result has no layout".to_owned()))?;
+        let slot = create_stack_slot(self.builder, layout);
+        let base = self.builder.ins().stack_addr(types::I64, slot, 0);
+        let success = self.builder.ins().icmp_imm_u(IntCC::NotEqual, pointer, 0);
+        let one = self.builder.ins().iconst(types::I32, 1);
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let tag = self.builder.ins().select(success, one, zero);
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), tag, base, 0);
+        let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
+            CodegenError::Internal("array.set result payload has no offset".to_owned())
+        })?;
+        let payload = self.builder.ins().iadd_imm_u(
+            base,
+            i64::try_from(payload_offset).map_err(|_| {
+                CodegenError::Internal("array.set payload offset exceeds i64".to_owned())
+            })?,
+        );
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), pointer, payload, 0);
+        Ok(base)
+    }
+
+    fn scalar_as_i64(
+        &mut self,
+        value: ValueId,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        let ty = self.value_type(value)?;
+        let raw = self.scalar(value)?;
+        let source = machine_type(self.program, ty).ok_or_else(|| {
+            CodegenError::Internal("container key has no machine type".to_owned())
+        })?;
+        if source == types::I64 {
+            return Ok(raw);
+        }
+        let signed = matches!(
+            self.program.types.kind(ty),
+            TypeKind::Integer { signed: true, .. }
+        );
+        Ok(if signed {
+            self.builder.ins().sextend(types::I64, raw)
+        } else {
+            self.builder.ins().uextend(types::I64, raw)
+        })
+    }
+
     fn text_result_slot(&mut self, ty: Type) -> Result<StackSlot, CodegenError> {
         let layout = self.layouts.layout(ty).ok_or_else(|| {
             CodegenError::Internal("text result type has no native layout".to_owned())
@@ -2704,6 +3457,62 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64, types::I64],
             None,
         )?,
+        array_empty: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_EMPTY_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
+        array_len: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
+        array_get: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_push: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_PUSH_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_set: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_SET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        map_empty: import(
+            module,
+            scatto_abi::RUNTIME_MAP_EMPTY_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
+        map_get: import(
+            module,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I32, types::I64],
+            Some(types::I64),
+        )?,
+        map_insert: import(
+            module,
+            scatto_abi::RUNTIME_MAP_INSERT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I32, types::I64, types::I64],
+            Some(types::I64),
+        )?,
     })
 }
 
@@ -2770,12 +3579,15 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
             64 => Some(types::F64),
             _ => None,
         },
-        TypeKind::String | TypeKind::Bytes => Some(types::I64),
+        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
+            Some(types::I64)
+        }
         TypeKind::Tuple(_)
         | TypeKind::Option(_)
         | TypeKind::Result(_, _)
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::IndexError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -2789,6 +3601,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::Result(_, _)
             | TypeKind::NumericError
             | TypeKind::TextError
+            | TypeKind::IndexError
             | TypeKind::Nominal { .. }
     )
 }

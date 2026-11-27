@@ -1,0 +1,6 @@
+import std.array as array
+
+fn main() -> Unit {
+    let xs = array.empty<Int>()
+    let _wrong: Result<Array<Int>, TextError> = array.set(xs, 0, 1)
+}

@@ -31,6 +31,7 @@ impl Type {
     pub const Bytes: Self = Self(17);
     pub const TextError: Self = Self(18);
     pub const StringTextResult: Self = Self(19);
+    pub const IndexError: Self = Self(20);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -102,6 +103,9 @@ pub enum TypeKind {
     String,
     Bytes,
     TextError,
+    IndexError,
+    Array(Type),
+    Map(Type, Type),
     Tuple(Vec<Type>),
     Option(Type),
     Result(Type, Type),
@@ -223,6 +227,7 @@ impl Default for TypeTable {
                 Type::StringTextResult,
                 TypeKind::Result(Type::String, Type::TextError),
             ),
+            (Type::IndexError, TypeKind::IndexError),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -247,6 +252,30 @@ impl TypeTable {
         self.intern(TypeKind::Result(ok, error))
     }
 
+    pub fn array(&mut self, element: Type) -> Type {
+        self.intern(TypeKind::Array(element))
+    }
+
+    pub fn map(&mut self, key: Type, value: Type) -> Type {
+        self.intern(TypeKind::Map(key, value))
+    }
+
+    pub fn array_type(&self, element: Type) -> Option<Type> {
+        self.interned.get(&TypeKind::Array(element)).copied()
+    }
+
+    pub fn map_type(&self, key: Type, value: Type) -> Option<Type> {
+        self.interned.get(&TypeKind::Map(key, value)).copied()
+    }
+
+    pub fn option_type(&self, payload: Type) -> Option<Type> {
+        self.interned.get(&TypeKind::Option(payload)).copied()
+    }
+
+    pub fn result_type(&self, ok: Type, error: Type) -> Option<Type> {
+        self.interned.get(&TypeKind::Result(ok, error)).copied()
+    }
+
     pub fn parameter(&mut self, id: TypeParamId, name: String) -> Type {
         self.parameter_names.insert(id, name);
         self.intern(TypeKind::Parameter(id))
@@ -266,6 +295,10 @@ impl TypeTable {
             TypeKind::Result(ok, error) => {
                 self.contains_parameter(*ok, id) || self.contains_parameter(*error, id)
             }
+            TypeKind::Array(element) => self.contains_parameter(*element, id),
+            TypeKind::Map(key, value) => {
+                self.contains_parameter(*key, id) || self.contains_parameter(*value, id)
+            }
             TypeKind::Nominal { arguments, .. } => arguments
                 .iter()
                 .any(|argument| self.contains_parameter(*argument, id)),
@@ -277,7 +310,8 @@ impl TypeTable {
             | TypeKind::NumericError
             | TypeKind::String
             | TypeKind::Bytes
-            | TypeKind::TextError => false,
+            | TypeKind::TextError
+            | TypeKind::IndexError => false,
         }
     }
 
@@ -300,6 +334,15 @@ impl TypeTable {
                 let error = self.substitute(error, substitutions);
                 self.result(ok, error)
             }
+            TypeKind::Array(element) => {
+                let element = self.substitute(element, substitutions);
+                self.array(element)
+            }
+            TypeKind::Map(key, value) => {
+                let key = self.substitute(key, substitutions);
+                let value = self.substitute(value, substitutions);
+                self.map(key, value)
+            }
             TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -318,7 +361,8 @@ impl TypeTable {
             | TypeKind::NumericError
             | TypeKind::String
             | TypeKind::Bytes
-            | TypeKind::TextError => ty,
+            | TypeKind::TextError
+            | TypeKind::IndexError => ty,
         }
     }
 
@@ -374,6 +418,11 @@ impl TypeTable {
             TypeKind::String => "String".to_owned(),
             TypeKind::Bytes => "Bytes".to_owned(),
             TypeKind::TextError => "TextError".to_owned(),
+            TypeKind::IndexError => "IndexError".to_owned(),
+            TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
+            TypeKind::Map(key, value) => {
+                format!("Map<{}, {}>", self.name(*key), self.name(*value))
+            }
             TypeKind::Tuple(elements) => {
                 let elements = elements
                     .iter()
@@ -428,6 +477,13 @@ impl TypeTable {
         self.kinds.push(kind.clone());
         self.interned.insert(kind, id);
         id
+    }
+
+    pub fn is_hash_capable(&self, ty: Type) -> bool {
+        matches!(
+            self.kind(ty),
+            TypeKind::Bool | TypeKind::Integer { .. } | TypeKind::String | TypeKind::Bytes
+        )
     }
 }
 

@@ -91,6 +91,7 @@ pub enum Constructor {
     },
     NumericError(NumericErrorVariant),
     TextError(TextErrorVariant),
+    IndexError(IndexErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -162,6 +163,28 @@ impl TextErrorVariant {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IndexErrorVariant {
+    OutOfBounds,
+}
+
+impl IndexErrorVariant {
+    pub const ALL: [Self; 1] = [Self::OutOfBounds];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::OutOfBounds => 0,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "OutOfBounds" => Some(Self::OutOfBounds),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Effect {
     Console,
 }
@@ -171,6 +194,8 @@ pub enum BuiltinModule {
     StdIo,
     StdNum,
     StdText,
+    StdArray,
+    StdMap,
     StdTest,
 }
 
@@ -180,6 +205,8 @@ impl BuiltinModule {
             Self::StdIo => "std.io",
             Self::StdNum => "std.num",
             Self::StdText => "std.text",
+            Self::StdArray => "std.array",
+            Self::StdMap => "std.map",
             Self::StdTest => "std.test",
         }
     }
@@ -189,6 +216,8 @@ impl BuiltinModule {
             "std.io" => Some(Self::StdIo),
             "std.num" => Some(Self::StdNum),
             "std.text" => Some(Self::StdText),
+            "std.array" => Some(Self::StdArray),
+            "std.map" => Some(Self::StdMap),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -214,6 +243,14 @@ pub enum BuiltinFunction {
     TextFromUtf8,
     TextToUtf8,
     TextSlice,
+    ArrayEmpty,
+    ArrayLen,
+    ArrayGet,
+    ArrayPush,
+    ArraySet,
+    MapEmpty,
+    MapGet,
+    MapInsert,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -232,6 +269,12 @@ impl BuiltinFunction {
             Self::TextFromUtf8 => "from_utf8",
             Self::TextToUtf8 => "to_utf8",
             Self::TextSlice => "slice_bytes",
+            Self::ArrayEmpty | Self::MapEmpty => "empty",
+            Self::ArrayLen => "len",
+            Self::ArrayGet | Self::MapGet => "get",
+            Self::ArrayPush => "push",
+            Self::ArraySet => "set",
+            Self::MapInsert => "insert",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -249,6 +292,12 @@ impl BuiltinFunction {
             Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
                 BuiltinModule::StdText
             }
+            Self::ArrayEmpty
+            | Self::ArrayLen
+            | Self::ArrayGet
+            | Self::ArrayPush
+            | Self::ArraySet => BuiltinModule::StdArray,
+            Self::MapEmpty | Self::MapGet | Self::MapInsert => BuiltinModule::StdMap,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -266,6 +315,14 @@ impl BuiltinFunction {
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextToUtf8 => &[Type::String],
             Self::TextSlice => &[Type::String, Type::Int, Type::Int],
+            Self::ArrayEmpty
+            | Self::ArrayLen
+            | Self::ArrayGet
+            | Self::ArrayPush
+            | Self::ArraySet
+            | Self::MapEmpty
+            | Self::MapGet
+            | Self::MapInsert => &[],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -281,6 +338,14 @@ impl BuiltinFunction {
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
+            Self::ArrayEmpty
+            | Self::ArrayLen
+            | Self::ArrayGet
+            | Self::ArrayPush
+            | Self::ArraySet
+            | Self::MapEmpty
+            | Self::MapGet
+            | Self::MapInsert => Type::Error,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -301,6 +366,14 @@ impl BuiltinFunction {
             | Self::TextFromUtf8
             | Self::TextToUtf8
             | Self::TextSlice
+            | Self::ArrayEmpty
+            | Self::ArrayLen
+            | Self::ArrayGet
+            | Self::ArrayPush
+            | Self::ArraySet
+            | Self::MapEmpty
+            | Self::MapGet
+            | Self::MapInsert
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
         }
@@ -319,10 +392,32 @@ impl BuiltinFunction {
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),
             (BuiltinModule::StdText, "slice_bytes") => Some(Self::TextSlice),
+            (BuiltinModule::StdArray, "empty") => Some(Self::ArrayEmpty),
+            (BuiltinModule::StdArray, "len") => Some(Self::ArrayLen),
+            (BuiltinModule::StdArray, "get") => Some(Self::ArrayGet),
+            (BuiltinModule::StdArray, "push") => Some(Self::ArrayPush),
+            (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
+            (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
+            (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
+            (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,
         }
+    }
+
+    pub const fn is_generic_container(self) -> bool {
+        matches!(
+            self,
+            Self::ArrayEmpty
+                | Self::ArrayLen
+                | Self::ArrayGet
+                | Self::ArrayPush
+                | Self::ArraySet
+                | Self::MapEmpty
+                | Self::MapGet
+                | Self::MapInsert
+        )
     }
 }
 

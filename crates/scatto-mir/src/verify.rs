@@ -675,6 +675,200 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::ArrayEmpty { result, element } => {
+            let ty = program.types.array_type(*element).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "array element type has no registered array type",
+                )
+            })?;
+            define_value(function, block, *result, ty, values, seen_values)
+        }
+        Inst::ArrayLen { result, array } => {
+            let array_type = value_type(function, block, *array, values)?;
+            if !matches!(program.types.kind(array_type), TypeKind::Array(_)) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("array.len argument must be Array, found {array_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
+        }
+        Inst::ArrayGet {
+            result,
+            array,
+            index,
+        } => {
+            let array_type = value_type(function, block, *array, values)?;
+            let TypeKind::Array(element) = program.types.kind(array_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("array.get argument must be Array, found {array_type:?}"),
+                ));
+            };
+            if value_type(function, block, *index, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.get index must be Int",
+                ));
+            }
+            let result_type = program.types.option_type(*element).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "array.get result type is not registered",
+                )
+            })?;
+            define_value(function, block, *result, result_type, values, seen_values)
+        }
+        Inst::ArrayPush {
+            result,
+            array,
+            value,
+        } => {
+            let array_type = value_type(function, block, *array, values)?;
+            let TypeKind::Array(element) = program.types.kind(array_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("array.push argument must be Array, found {array_type:?}"),
+                ));
+            };
+            if value_type(function, block, *value, values)? != *element {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.push value type does not match the element type",
+                ));
+            }
+            define_value(function, block, *result, array_type, values, seen_values)
+        }
+        Inst::ArraySet {
+            result,
+            array,
+            index,
+            value,
+        } => {
+            let array_type = value_type(function, block, *array, values)?;
+            let TypeKind::Array(element) = program.types.kind(array_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("array.set argument must be Array, found {array_type:?}"),
+                ));
+            };
+            if value_type(function, block, *index, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.set index must be Int",
+                ));
+            }
+            if value_type(function, block, *value, values)? != *element {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.set value type does not match the element type",
+                ));
+            }
+            let result_type = program
+                .types
+                .result_type(array_type, Type::IndexError)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "array.set result type is not registered",
+                    )
+                })?;
+            define_value(function, block, *result, result_type, values, seen_values)
+        }
+        Inst::MapEmpty { result, key, value } => {
+            if !program.types.is_hash_capable(*key) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.empty key type is not Hash-capable",
+                ));
+            }
+            let ty = program.types.map_type(*key, *value).ok_or_else(|| {
+                function_error(function, Some(block), "map.empty type is not registered")
+            })?;
+            define_value(function, block, *result, ty, values, seen_values)
+        }
+        Inst::MapGet { result, map, key } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("map.get argument must be Map, found {map_type:?}"),
+                ));
+            };
+            if value_type(function, block, *key, values)? != *key_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.get key type does not match the map key type",
+                ));
+            }
+            if !program.types.is_hash_capable(*key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.get key type is not Hash-capable",
+                ));
+            }
+            let result_type = program.types.option_type(*map_value_type).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "map.get result type is not registered",
+                )
+            })?;
+            define_value(function, block, *result, result_type, values, seen_values)
+        }
+        Inst::MapInsert {
+            result,
+            map,
+            key,
+            value,
+        } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("map.insert argument must be Map, found {map_type:?}"),
+                ));
+            };
+            if value_type(function, block, *key, values)? != *key_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.insert key type does not match the map key type",
+                ));
+            }
+            if value_type(function, block, *value, values)? != *map_value_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.insert value type does not match the map value type",
+                ));
+            }
+            if !program.types.is_hash_capable(*key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.insert key type is not Hash-capable",
+                ));
+            }
+            define_value(function, block, *result, map_type, values, seen_values)
+        }
         Inst::TestAssertEqInt {
             result,
             expected,
@@ -1000,6 +1194,14 @@ fn aggregate_field_types(
                 "TextError construction requires tag 0..=2",
             )),
         },
+        TypeKind::IndexError => match variant {
+            Some(0) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "IndexError construction requires tag 0",
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1127,6 +1329,14 @@ fn tag_payload_types(
                 format!("TextError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::IndexError => match tag {
+            0 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("IndexError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1199,7 +1409,9 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::NumericError
         | TypeKind::String
         | TypeKind::Bytes
-        | TypeKind::TextError => true,
+        | TypeKind::TextError
+        | TypeKind::IndexError => true,
+        TypeKind::Array(_) | TypeKind::Map(_, _) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

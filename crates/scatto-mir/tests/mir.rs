@@ -46,6 +46,14 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TextFromUtf8 { result, .. }
                 | Inst::TextToUtf8 { result, .. }
                 | Inst::TextSlice { result, .. }
+                | Inst::ArrayEmpty { result, .. }
+                | Inst::ArrayLen { result, .. }
+                | Inst::ArrayGet { result, .. }
+                | Inst::ArrayPush { result, .. }
+                | Inst::ArraySet { result, .. }
+                | Inst::MapEmpty { result, .. }
+                | Inst::MapGet { result, .. }
+                | Inst::MapInsert { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}

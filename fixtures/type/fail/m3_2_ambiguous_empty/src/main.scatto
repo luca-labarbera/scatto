@@ -1,0 +1,7 @@
+import std.array as array
+import std.map as map
+
+fn main() -> Unit {
+    let _array = array.empty()
+    let _map = map.empty()
+}
