@@ -448,6 +448,43 @@ fn main() -> Result<Bytes, FsError> effects [FileRead] {
 }
 
 #[test]
+fn std_fs_write_atomic_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.fs
+
+fn main(data: Bytes) -> Result<Unit, FsError> effects [FileWrite] {
+    return fs.write_atomic(\"out.txt\", data)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::FsWriteAtomic)]
+    );
+    assert_eq!(
+        BuiltinFunction::FsWriteAtomic.parameter_types(),
+        &[Type::String, Type::Bytes]
+    );
+    assert_eq!(
+        BuiltinFunction::FsWriteAtomic.return_type(),
+        Type::UnitFsResult
+    );
+    assert_eq!(
+        BuiltinFunction::FsWriteAtomic.effects(),
+        &[Effect::FileWrite]
+    );
+}
+
+#[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
         ("src/main.scatto", "fn main() -> Unit {\n}\n"),

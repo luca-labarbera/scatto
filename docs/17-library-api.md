@@ -51,15 +51,19 @@ builtins with a generation-safe opaque `ReadFile` handle under provisional ADR
 `using` supplies best-effort reverse-order cleanup. Negative or oversized read
 limits return `FsError.Limit` before allocation; EOF is `Ok` with empty `Bytes`.
 `std.fs.read` is implemented by the M3.5 whole-file adapter under ADR 0021.
-`std.fs.write_atomic`, `std.path` and all other filesystem signatures remain
-M3.5 contracts. The M3.4 adapter alone did not enforce manifest path values or
-canonical roots.
+`std.fs.write_atomic` is implemented by ADR 0022 with directory-only write
+roots and same-directory temp/rename. `std.path` and all other filesystem
+signatures remain M3.5 contracts. The M3.4 adapter alone did not enforce
+manifest path values or canonical roots.
 
 The M3.5 path-policy slice applies canonical `filesystem_read` roots to
 `std.fs.open` and `std.fs.read` during `scatto run` under provisional ADR 0020.
 Directory roots permit descendants, file roots permit one exact file, and
 missing policy or an outside target returns `FsError.Denied`. The
-canonical-check/open sequence still has a TOCTOU window.
+canonical-check/open sequence still has a TOCTOU window. For
+`filesystem_write`, roots are directories; the destination parent must resolve
+below one such root and a final symlink is rejected. Atomic replacement does not
+promise crash durability.
 
 ## std I/O and data
 

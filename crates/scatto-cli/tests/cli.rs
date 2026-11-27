@@ -176,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.6.0");
+    assert_eq!(object["abi"], "0.7.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1035,6 +1035,62 @@ fn native_whole_file_reads_are_bounded_and_enforce_manifest_roots() {
     );
     assert_eq!(run.stdout, b"7\n3\n0\n1\n");
     assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn native_atomic_write_replaces_a_file_under_write_roots() {
+    let project = TempProject::new("atomic-write");
+    std::fs::create_dir_all(project.root.join("data")).unwrap();
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./data\"]\n",
+    );
+    project.source(
+        "import std.io\n\
+         import std.fs\n\
+         import std.text\n\
+         \n\
+         fn write_status() -> Int effects [FileWrite] {\n\
+             return match fs.write_atomic(\"data/output.txt\", text.to_utf8(\"atomic\")) {\n\
+                 Ok(_) => 1,\n\
+                 Err(_) => 0,\n\
+             }\n\
+         }\n\
+         \n\
+         fn read_length() -> Int effects [FileRead] {\n\
+             return match fs.read(\"data/output.txt\", 16) {\n\
+                 Ok(bytes) => match text.from_utf8(bytes) {\n\
+                     Ok(value) => text.char_count(value),\n\
+                     Err(_) => -1,\n\
+                 },\n\
+                 Err(_) => -1,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, FileRead, FileWrite] {\n\
+             io.print_int(write_status() * 10 + read_length())\n\
+         }\n",
+    );
+
+    let run = project.command(&[
+        "run",
+        "--allow",
+        "filesystem_read",
+        "--allow",
+        "filesystem_write",
+    ]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"16\n");
+    assert!(run.stderr.is_empty());
+    assert_eq!(
+        std::fs::read(project.root.join("data/output.txt")).unwrap(),
+        b"atomic"
+    );
 }
 
 #[test]

@@ -21,8 +21,8 @@ handling, isolated native tests, a safe project generator, a Salsa semantic
 snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
-preflight, affine file handles and canonical bounded file reads. It remains an
-early compiler: HIR and
+preflight, affine file handles, canonical bounded file reads and atomic writes.
+It remains an early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or environment/argument API.
 
@@ -415,9 +415,9 @@ the lowered close order. A native CLI fixture opens and closes 4,100 resources
 under GC stress, exercises `?` error cleanup, explicit close and the manifest
 request plus operator-grant permission gate.
 
-M3.4 remains a capability gate, not an OS sandbox. Manifest path values are not
-matched to canonical paths yet; symlink/TOCTOU policy, atomic write/path APIs,
-environment, clock, random and JSON remain M3.5. There is no user-written
+M3.4 alone was a capability gate, not an OS sandbox. M3.5 adds canonical path
+policy and atomic write; descriptor-relative TOCTOU resistance, `std.path`,
+environment, clock, random and JSON remain M3.5/X4.1. There is no user-written
 borrow syntax, no resource generic/container/field placement and no concurrent
 resource table.
 
@@ -442,11 +442,19 @@ reads at most the requested prefix into managed `Bytes`, and creates no
 resource handle. HIR/type/MIR, runtime and native CLI tests cover the success,
 limit and denial cases.
 
+ADR 0022 adds `std.fs.write_atomic(path, data)` under runtime ABI `0.7.0`. The
+runner supplies separate canonical directory roots for `filesystem_write`; the
+runtime resolves the destination parent below one root, rejects a final
+symlink, writes a same-directory temporary file, preserves existing file
+permissions and renames atomically. The operation uses the normal 8-byte
+`Result<Unit, FsError>` layout. Atomic replacement is not a durability or
+concurrent-writer serialization guarantee.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
-M3.5 remains open: atomic write/write roots, `std.path`, env, time, random,
-JSON and the CLI/testkit subset. The milestone stays IN PROGRESS until those
-acceptance items and their tests exist.
+M3.5 remains open: `std.path`, env, time, random, JSON and the CLI/testkit
+subset. The milestone stays IN PROGRESS until those acceptance items and their
+tests exist.
 
 ## Change control
 

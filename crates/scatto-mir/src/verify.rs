@@ -953,6 +953,30 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)
         }
+        Inst::FsWriteAtomic { result, path, data } => {
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.write_atomic path must be String",
+                ));
+            }
+            if value_type(function, block, *data, values)? != Type::Bytes {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.write_atomic data must be Bytes",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::UnitFsResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TestAssertEqInt {
             result,
             expected,

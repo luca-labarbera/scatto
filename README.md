@@ -118,7 +118,8 @@ and closes more handles than the runtime table capacity under
 `SCATTO_GC_STRESS=1`. M3.5 now constrains read opens to canonical manifest
 file/directory roots installed by the runner; missing policy, traversal and
 symlink escape fail closed. It also provides bounded whole-file
-`std.fs.read` over the same policy. ADR 0016-ADR 0021 remain provisional.
+`std.fs.read` and atomic `std.fs.write_atomic` under separate canonical read
+and write roots. ADR 0016-ADR 0022 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked

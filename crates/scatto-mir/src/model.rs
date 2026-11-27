@@ -279,6 +279,11 @@ pub enum Inst {
         result: ValueId,
         resource: ValueId,
     },
+    FsWriteAtomic {
+        result: ValueId,
+        path: ValueId,
+        data: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,

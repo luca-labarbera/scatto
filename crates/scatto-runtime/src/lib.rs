@@ -1,7 +1,7 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -10,6 +10,7 @@ use std::process;
 use std::ptr;
 use std::slice;
 use std::str;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
@@ -25,6 +26,8 @@ const FS_RESULT_PAYLOAD_OFFSET: usize = 8;
 const FS_RESULT_ERROR_TAG_OFFSET: usize = FS_RESULT_PAYLOAD_OFFSET;
 const FS_RESULT_OK: u32 = 1;
 const FS_RESULT_ERR: u32 = 0;
+const FS_UNIT_RESULT_TAG_OFFSET: usize = 0;
+const FS_UNIT_RESULT_ERROR_OFFSET: usize = 4;
 const FS_MAX_HANDLES: usize = 4_096;
 
 const FS_ERROR_NOT_FOUND: u32 = 0;
@@ -38,6 +41,9 @@ const FS_ERROR_IO: u32 = 4;
 const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
 const FS_READ_ROOT_ENV_PREFIX: &str = "SCATTO_FS_READ_ROOT_";
 const FS_MAX_READ_ROOTS: usize = 64;
+const FS_WRITE_ROOT_COUNT_ENV: &str = "SCATTO_FS_WRITE_ROOT_COUNT";
+const FS_WRITE_ROOT_ENV_PREFIX: &str = "SCATTO_FS_WRITE_ROOT_";
+const FS_MAX_WRITE_ROOTS: usize = 64;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -333,6 +339,26 @@ pub unsafe extern "C" fn scatto_rt_fs_read_chunk(file: i64, max_bytes: i64, outp
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_fs_close_read(file: i64) {
     with_read_files(|table| table.close(file));
+}
+
+/// Atomically replaces a permitted file with the supplied managed bytes.
+///
+/// # Safety
+///
+/// `path` must reference a live managed `String`; `data` must reference a live
+/// managed `Bytes` object. `output` must be writable for the 8-byte
+/// `Result<Unit, FsError>` layout described by `scatto-abi`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_fs_write_atomic(
+    path: *const u8,
+    data: *const u8,
+    output: *mut u8,
+) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    let result = unsafe { write_atomic_impl(path, data) };
+    write_unit_fs_result(output, result);
 }
 
 const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
@@ -681,6 +707,194 @@ fn path_is_within_roots(canonical: &Path, roots: &[PathBuf]) -> bool {
             canonical == root
         }
     })
+}
+
+static WRITE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+struct PendingWrite {
+    path: PathBuf,
+    active: bool,
+}
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Resolves a managed path through the directory-only write-root policy.
+///
+/// # Safety
+///
+/// `path` must be null or reference a live managed `String` object.
+unsafe fn resolve_managed_write_path(path: *const u8) -> Result<PathBuf, u32> {
+    if path.is_null() {
+        return Err(FS_ERROR_INVALID_PATH);
+    }
+    let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
+    let path_text = str::from_utf8(bytes).map_err(|_| FS_ERROR_INVALID_PATH)?;
+    resolve_write_path(path_text)
+}
+
+fn configured_write_roots() -> Result<Vec<PathBuf>, u32> {
+    let Some(raw_count) = std::env::var_os(FS_WRITE_ROOT_COUNT_ENV) else {
+        return Ok(Vec::new());
+    };
+    let Some(raw_count) = raw_count.to_str() else {
+        return Err(FS_ERROR_DENIED);
+    };
+    let count = raw_count.parse::<usize>().map_err(|_| FS_ERROR_DENIED)?;
+    if count > FS_MAX_WRITE_ROOTS {
+        return Err(FS_ERROR_DENIED);
+    }
+    let mut roots = Vec::with_capacity(count);
+    for index in 0..count {
+        let name = format!("{FS_WRITE_ROOT_ENV_PREFIX}{index}");
+        let Some(raw_root) = std::env::var_os(name) else {
+            return Err(FS_ERROR_DENIED);
+        };
+        let path = PathBuf::from(raw_root);
+        let canonical = path.canonicalize().map_err(|_| FS_ERROR_DENIED)?;
+        if !canonical.is_dir() {
+            return Err(FS_ERROR_DENIED);
+        }
+        roots.push(canonical);
+    }
+    Ok(roots)
+}
+
+fn resolve_write_path(path_text: &str) -> Result<PathBuf, u32> {
+    if path_text.is_empty() {
+        return Err(FS_ERROR_INVALID_PATH);
+    }
+    let roots = configured_write_roots()?;
+    if roots.is_empty() {
+        return Err(FS_ERROR_DENIED);
+    }
+    let requested = Path::new(path_text);
+    let absolute = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| fs_error_from_io(&error))?
+            .join(requested)
+    };
+    let name = absolute
+        .file_name()
+        .filter(|name| *name != "." && *name != "..")
+        .ok_or(FS_ERROR_INVALID_PATH)?;
+    let parent = absolute.parent().ok_or(FS_ERROR_INVALID_PATH)?;
+    let canonical_parent = parent
+        .canonicalize()
+        .map_err(|error| fs_error_from_io(&error))?;
+    if !roots.iter().any(|root| canonical_parent.starts_with(root)) {
+        return Err(FS_ERROR_DENIED);
+    }
+    let destination = canonical_parent.join(name);
+    match std::fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(FS_ERROR_DENIED),
+        Ok(metadata) if !metadata.is_file() => Err(FS_ERROR_INVALID_PATH),
+        Ok(_) => Ok(destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(destination),
+        Err(error) => Err(fs_error_from_io(&error)),
+    }
+}
+
+fn create_atomic_temp(directory: &Path) -> io::Result<(File, PendingWrite)> {
+    for _ in 0..64 {
+        let counter = WRITE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = directory.join(format!(
+            ".scatto-write-{}-{timestamp}-{counter}",
+            process::id()
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                return Ok((file, PendingWrite { path, active: true }));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate an atomic-write temporary file",
+    ))
+}
+
+fn atomic_replace(destination: &Path, bytes: &[u8]) -> io::Result<()> {
+    let directory = destination
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
+    let existing_permissions = match std::fs::symlink_metadata(destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "destination is a symbolic link",
+            ));
+        }
+        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "destination is not a regular file",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let (mut temporary, mut pending) = create_atomic_temp(directory)?;
+    temporary.write_all(bytes)?;
+    if let Some(permissions) = existing_permissions {
+        temporary.set_permissions(permissions)?;
+    }
+    temporary.flush()?;
+    drop(temporary);
+    std::fs::rename(&pending.path, destination)?;
+    pending.active = false;
+    Ok(())
+}
+
+/// # Safety
+///
+/// `path` must reference a live managed `String`; `data` must reference a live
+/// managed `Bytes` object.
+unsafe fn write_atomic_impl(path: *const u8, data: *const u8) -> Result<(), u32> {
+    let destination = unsafe { resolve_managed_write_path(path) }?;
+    if data.is_null() {
+        runtime_failure("scatto runtime: null managed Bytes for atomic write\n");
+    }
+    let bytes = validate_text_object(data as usize, OBJECT_KIND_BYTES);
+    atomic_replace(&destination, bytes).map_err(|error| fs_error_from_io(&error))
+}
+
+fn write_unit_fs_result(output: *mut u8, result: Result<(), u32>) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    let tag = match result {
+        Ok(()) => FS_RESULT_OK,
+        Err(error) => {
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(FS_UNIT_RESULT_ERROR_OFFSET) as *mut u32,
+                    error.to_le(),
+                );
+            }
+            FS_RESULT_ERR
+        }
+    };
+    unsafe {
+        ptr::write_unaligned(
+            output.add(FS_UNIT_RESULT_TAG_OFFSET) as *mut u32,
+            tag.to_le(),
+        );
+    }
 }
 
 fn fs_error_from_io(error: &io::Error) -> u32 {
@@ -2810,6 +3024,42 @@ mod tests {
         }
     }
 
+    struct WriteRootEnv {
+        count: usize,
+    }
+
+    impl WriteRootEnv {
+        fn new(roots: &[&Path]) -> Self {
+            for index in 0..FS_MAX_WRITE_ROOTS {
+                unsafe {
+                    std::env::remove_var(format!("{FS_WRITE_ROOT_ENV_PREFIX}{index}"));
+                }
+            }
+            for (index, root) in roots.iter().enumerate() {
+                unsafe {
+                    std::env::set_var(format!("{FS_WRITE_ROOT_ENV_PREFIX}{index}"), root);
+                }
+            }
+            unsafe {
+                std::env::set_var(FS_WRITE_ROOT_COUNT_ENV, roots.len().to_string());
+            }
+            Self { count: roots.len() }
+        }
+    }
+
+    impl Drop for WriteRootEnv {
+        fn drop(&mut self) {
+            for index in 0..self.count {
+                unsafe {
+                    std::env::remove_var(format!("{FS_WRITE_ROOT_ENV_PREFIX}{index}"));
+                }
+            }
+            unsafe {
+                std::env::remove_var(FS_WRITE_ROOT_COUNT_ENV);
+            }
+        }
+    }
+
     impl Drop for TempFile {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
@@ -2818,6 +3068,10 @@ mod tests {
 
     fn managed_string(bytes: &[u8]) -> *const u8 {
         unsafe { scatto_rt_string_new(bytes.as_ptr(), bytes.len()) }
+    }
+
+    fn managed_bytes(bytes: &[u8]) -> *const u8 {
+        unsafe { scatto_rt_bytes_new(bytes.as_ptr(), bytes.len()) }
     }
 
     fn fs_result_tag(result: &[u64; 2]) -> u32 {
@@ -2834,6 +3088,14 @@ mod tests {
 
     fn fs_result_payload(result: &[u64; 2]) -> u64 {
         result[1]
+    }
+
+    fn fs_unit_result_error(result: &[u64; 2]) -> u32 {
+        unsafe {
+            ptr::read_unaligned(
+                (result.as_ptr() as *const u8).add(FS_UNIT_RESULT_ERROR_OFFSET) as *const u32,
+            )
+        }
     }
 
     fn open_result(path: *const u8) -> [u64; 2] {
@@ -2854,6 +3116,14 @@ mod tests {
         let mut result = [0_u64; 2];
         unsafe {
             scatto_rt_fs_read_chunk(file, max_bytes, result.as_mut_ptr() as *mut u8);
+        }
+        result
+    }
+
+    fn write_atomic_result(path: *const u8, data: *const u8) -> [u64; 2] {
+        let mut result = [0_u64; 2];
+        unsafe {
+            scatto_rt_fs_write_atomic(path, data, result.as_mut_ptr() as *mut u8);
         }
         result
     }
@@ -3051,6 +3321,97 @@ mod tests {
         assert_eq!(fs_result_tag(&no_policy), FS_RESULT_ERR);
         assert_eq!(fs_result_error(&no_policy), FS_ERROR_DENIED);
 
+        assert_eq!(test_live_read_files(), 0);
+        test_reset_read_files();
+    }
+
+    #[test]
+    fn filesystem_atomic_write_replaces_files_and_enforces_write_roots() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        test_reset_read_files();
+        scatto_rt_gc_stress(0);
+        let allowed = TempDir::new("atomic-write");
+        let outside = TempDir::new("atomic-write-outside");
+        let roots = WriteRootEnv::new(&[&allowed.0]);
+        let path = allowed.0.join("output.txt");
+
+        let written = write_atomic_result(
+            managed_string(path.to_string_lossy().as_bytes()),
+            managed_bytes(b"first"),
+        );
+        assert_eq!(fs_result_tag(&written), FS_RESULT_OK);
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+
+        let replaced = write_atomic_result(
+            managed_string(path.to_string_lossy().as_bytes()),
+            managed_bytes(b"replacement"),
+        );
+        assert_eq!(fs_result_tag(&replaced), FS_RESULT_OK);
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+
+        let empty = write_atomic_result(
+            managed_string(path.to_string_lossy().as_bytes()),
+            managed_bytes(b""),
+        );
+        assert_eq!(fs_result_tag(&empty), FS_RESULT_OK);
+        assert!(std::fs::read(&path).unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&allowed.0).unwrap().count(), 1);
+
+        let denied = write_atomic_result(
+            managed_string(outside.0.join("output.txt").to_string_lossy().as_bytes()),
+            managed_bytes(b"outside"),
+        );
+        assert_eq!(fs_result_tag(&denied), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&denied), FS_ERROR_DENIED);
+
+        let outside_file = outside.0.join("target.txt");
+        std::fs::write(&outside_file, b"unchanged").unwrap();
+        let link = allowed.0.join("link.txt");
+        std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+        let linked = write_atomic_result(
+            managed_string(link.to_string_lossy().as_bytes()),
+            managed_bytes(b"changed"),
+        );
+        assert_eq!(fs_result_tag(&linked), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&linked), FS_ERROR_DENIED);
+        assert_eq!(std::fs::read(&outside_file).unwrap(), b"unchanged");
+
+        let missing = write_atomic_result(
+            managed_string(
+                allowed
+                    .0
+                    .join("missing/output.txt")
+                    .to_string_lossy()
+                    .as_bytes(),
+            ),
+            managed_bytes(b"missing"),
+        );
+        assert_eq!(fs_result_tag(&missing), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&missing), FS_ERROR_NOT_FOUND);
+
+        let directory = allowed.0.join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        let invalid = write_atomic_result(
+            managed_string(directory.to_string_lossy().as_bytes()),
+            managed_bytes(b"directory"),
+        );
+        assert_eq!(fs_result_tag(&invalid), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&invalid), FS_ERROR_INVALID_PATH);
+
+        let empty_path = write_atomic_result(managed_string(b""), managed_bytes(b"empty"));
+        assert_eq!(fs_result_tag(&empty_path), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&empty_path), FS_ERROR_INVALID_PATH);
+
+        drop(roots);
+        let _empty_policy = WriteRootEnv::new(&[]);
+        let no_policy = write_atomic_result(
+            managed_string(path.to_string_lossy().as_bytes()),
+            managed_bytes(b"denied"),
+        );
+        assert_eq!(fs_result_tag(&no_policy), FS_RESULT_ERR);
+        assert_eq!(fs_unit_result_error(&no_policy), FS_ERROR_DENIED);
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
         assert_eq!(test_live_read_files(), 0);
         test_reset_read_files();
     }

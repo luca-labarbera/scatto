@@ -52,14 +52,17 @@ borrows an affine handle for one call; `open` produces the affine
 and `?` error propagation. M3.4 itself is a capability preflight, not filesystem
 isolation; the M3.5 slice below adds canonical read roots.
 
-M3.5 adds the first filesystem-read path policy under ADR 0020. The runner
-passes canonical manifest roots through an internal indexed environment channel
-only after request and grant. The runtime rejects absent policy, traversal,
-symlink escape and paths outside every canonical file/directory root with
-`FsError.Denied`; missing children inside a permitted directory remain
-`NotFound`. A residual check/open TOCTOU window remains, so this is still not
-an OS sandbox. `filesystem_write`, network endpoints, process allowlists and
-environment-value policy remain future work.
+M3.5 adds canonical filesystem path policy under ADR 0020, ADR 0021 and ADR
+0022. The runner passes separate canonical read roots and write roots through
+internal indexed environment channels only after request and grant. Read roots
+may name a file or directory; write roots must be directories. The runtime
+rejects absent policy, traversal, symlink escape and paths outside every
+applicable root with `FsError.Denied`; missing children inside a permitted
+directory remain `NotFound`. Atomic write uses a same-directory temporary file
+and rename and preserves the existing file's permission bits. Residual
+check/open and check/rename TOCTOU windows remain, so this is still not an OS
+sandbox. Network endpoints, process allowlists and environment-value policy
+remain future work.
 
 ## Async and tasks (M4)
 

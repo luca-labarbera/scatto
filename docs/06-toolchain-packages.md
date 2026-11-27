@@ -57,9 +57,9 @@ after `--`. The capability tokens are `network`, `filesystem_read`,
 external effects; a manifest request and an operator grant are both required.
 The test runner applies the same class policy without a grant flag. Child
 processes inherit no ambient environment except `SCATTO_GC_STRESS`. This is not
-an OS sandbox. M3.5 canonical root enforcement currently covers the read
-adapters; write, environment, process and network resource strings remain
-staged.
+an OS sandbox. M3.5 canonical root enforcement currently covers read and
+directory-rooted atomic-write adapters; environment, process and network
+resource strings remain staged.
 
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
@@ -109,8 +109,10 @@ For `filesystem_read`, `scatto run` canonicalizes the requested manifest roots
 and hands them to the runtime through internal indexed variables only when the
 operator also grants the capability. The runtime enforces canonical file or
 directory roots with fail-closed behavior. These variables are not a public
-language or environment API. Write roots, network endpoints and process
-allowlists remain adapter policy work.
+language or environment API. `filesystem_write` uses a separate indexed
+channel and accepts canonical directories only; the runtime requires the
+destination parent below one of those roots and rejects a final symlink.
+Network endpoints and process allowlists remain adapter policy work.
 
 No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
 

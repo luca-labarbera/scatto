@@ -223,6 +223,40 @@ pub(crate) fn restricted_execution_command(
         }
         command.env(scatto_abi::FS_READ_ROOT_COUNT_ENV, roots.len().to_string());
     }
+    if policy.grants(Capability::FileWrite)
+        && manifest.permissions().requested(Capability::FileWrite)
+    {
+        let roots = manifest.permissions().values(Capability::FileWrite);
+        if roots.len() > scatto_abi::MAX_FS_WRITE_ROOTS {
+            return Err(BuildError::Io {
+                operation: "apply filesystem_write permission roots",
+                path: root.to_path_buf(),
+                source: io::Error::other("filesystem_write root count exceeds the runtime limit"),
+            });
+        }
+        for (index, value) in roots.iter().enumerate() {
+            let candidate = root.join(value);
+            let canonical = candidate.canonicalize().map_err(|source| BuildError::Io {
+                operation: "canonicalize filesystem_write permission root",
+                path: candidate,
+                source,
+            })?;
+            if !canonical.is_dir() {
+                return Err(BuildError::Io {
+                    operation: "validate filesystem_write permission root",
+                    path: canonical,
+                    source: io::Error::other(
+                        "filesystem_write permission roots must be directories",
+                    ),
+                });
+            }
+            command.env(
+                format!("{}{index}", scatto_abi::FS_WRITE_ROOT_ENV_PREFIX),
+                canonical.as_os_str(),
+            );
+        }
+        command.env(scatto_abi::FS_WRITE_ROOT_COUNT_ENV, roots.len().to_string());
+    }
     Ok(command)
 }
 
@@ -551,6 +585,64 @@ mod tests {
             !command.get_envs().any(|(name, _)| {
                 name == std::ffi::OsStr::new(scatto_abi::FS_READ_ROOT_COUNT_ENV)
             })
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restricted_command_installs_directory_write_roots_only_with_request_and_grant() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-permission-write-roots-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("output")).unwrap();
+        let manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_write = [\"./output\"]\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+        let canonical = root.join("output").canonicalize().unwrap();
+
+        let mut granted = RunPolicy::restricted();
+        granted.grant(Capability::FileWrite);
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &manifest, &granted)
+                .unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::FS_WRITE_ROOT_COUNT_ENV)
+                && value == Some(std::ffi::OsStr::new("1"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("SCATTO_FS_WRITE_ROOT_0")
+                && value == Some(canonical.as_os_str())
+        }));
+
+        let command = restricted_execution_command(
+            Path::new("/bin/true"),
+            &root,
+            &manifest,
+            &RunPolicy::restricted(),
+        )
+        .unwrap();
+        assert!(!command.get_envs().any(|(name, _)| {
+            name == std::ffi::OsStr::new(scatto_abi::FS_WRITE_ROOT_COUNT_ENV)
+        }));
+
+        let file = root.join("not-a-directory");
+        std::fs::write(&file, b"x").unwrap();
+        let file_manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_write = [\"./not-a-directory\"]\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+        assert!(
+            restricted_execution_command(Path::new("/bin/true"), &root, &file_manifest, &granted)
+                .is_err()
         );
 
         std::fs::remove_dir_all(root).unwrap();

@@ -2882,7 +2882,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         let first_type = types[0];
         let rest = &types[1..];
         match self.types.kind(first_type) {
-            TypeKind::Integer { .. }
+            TypeKind::Unit
+            | TypeKind::Integer { .. }
             | TypeKind::Float { .. }
             | TypeKind::String
             | TypeKind::Bytes
@@ -3060,7 +3061,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     .collect();
                 self.constructor_rows_exhaustive(rows, &constructors, rest, budget)
             }
-            TypeKind::Unit | TypeKind::Error => Ok(false),
+            TypeKind::Error => Ok(false),
         }
     }
 

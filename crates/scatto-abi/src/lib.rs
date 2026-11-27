@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.6.0";
+pub const ABI_VERSION: &str = "0.7.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -36,9 +36,13 @@ pub const RUNTIME_FS_OPEN_SYMBOL: &str = "scatto_rt_fs_open";
 pub const RUNTIME_FS_READ_SYMBOL: &str = "scatto_rt_fs_read";
 pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
 pub const RUNTIME_FS_CLOSE_READ_SYMBOL: &str = "scatto_rt_fs_close_read";
+pub const RUNTIME_FS_WRITE_ATOMIC_SYMBOL: &str = "scatto_rt_fs_write_atomic";
 pub const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
 pub const FS_READ_ROOT_ENV_PREFIX: &str = "SCATTO_FS_READ_ROOT_";
 pub const MAX_FS_READ_ROOTS: usize = 64;
+pub const FS_WRITE_ROOT_COUNT_ENV: &str = "SCATTO_FS_WRITE_ROOT_COUNT";
+pub const FS_WRITE_ROOT_ENV_PREFIX: &str = "SCATTO_FS_WRITE_ROOT_";
+pub const MAX_FS_WRITE_ROOTS: usize = 64;
 pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
 pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
 pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
@@ -78,6 +82,11 @@ pub const FS_RESULT_TAG_OFFSET: usize = 0;
 pub const FS_RESULT_PAYLOAD_OFFSET: usize = 8;
 /// `FsError` is a tag-only enum stored at the Result payload offset.
 pub const FS_ERROR_TAG_OFFSET: usize = FS_RESULT_PAYLOAD_OFFSET;
+/// `Result<Unit, FsError>` uses the normal tagged-result layout, not the
+/// pointer-bearing 16-byte filesystem result slot.
+pub const FS_UNIT_RESULT_SIZE: usize = 8;
+pub const FS_UNIT_RESULT_TAG_OFFSET: usize = 0;
+pub const FS_UNIT_RESULT_ERROR_OFFSET: usize = 4;
 
 pub const KEY_KIND_BOOL: u32 = 1;
 pub const KEY_KIND_I8: u32 = 2;
@@ -162,6 +171,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_FS_READ_SYMBOL,
     RUNTIME_FS_READ_CHUNK_SYMBOL,
     RUNTIME_FS_CLOSE_READ_SYMBOL,
+    RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
     RUNTIME_GC_COLLECT_SYMBOL,
     RUNTIME_GC_STRESS_SYMBOL,
     RUNTIME_GC_LIVE_BYTES_SYMBOL,

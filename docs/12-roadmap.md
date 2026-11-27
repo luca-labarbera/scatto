@@ -67,7 +67,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.2 | VERIFIED | Commit `dcf489e`; persistent immutable Array/Map, runtime ABI `0.4.0`, fixed `IndexError`, Hash-key validation, managed element/key/value GC scanning, MIR verifier coverage, conformance fixtures, native CLI tests and a quick benchmark smoke under provisional ADR 0017. |
 | M3.3 | VERIFIED | Commit `75afc8f`; closed twelve-effect vocabulary, canonical/transitive/recursive checking, non-blocking unused-effect warnings, documented manifest requests, explicit operator grants and deny-by-default `run`/test preflight under provisional ADR 0018. |
 | M3.4 | VERIFIED | Commit `1bc7db5`; affine `ReadFile`, `using` cleanup, generation-safe runtime ABI `0.5.0`, type/MIR/runtime/CLI tests and the first permission-gated `std.fs` subset under provisional ADR 0019. |
-| M3.5 | IN PROGRESS | Commit `197e4ff`; ADR 0020 canonical file/directory read-root policy and ADR 0021 bounded `std.fs.read` are implemented and tested; atomic write, path/env/time/random/JSON/CLI/testkit remain. |
+| M3.5 | IN PROGRESS | Commits `197e4ff` and the atomic-write change; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read` and ADR 0022 atomic write are implemented and tested; path/env/time/random/JSON/CLI/testkit remain. |
 | M3.6-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger

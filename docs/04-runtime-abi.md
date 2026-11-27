@@ -146,6 +146,20 @@ existing managed `Bytes` result layout. It creates no `ReadFile` handle. A
 zero limit returns empty `Bytes`; negative and over-64-MiB limits return
 `FsError.Limit`.
 
+M3.5 atomic write (ADR 0022): runtime ABI `0.7.0` adds
+`scatto_rt_fs_write_atomic(path, data, output)`. `scatto run` installs
+`SCATTO_FS_WRITE_ROOT_COUNT` and indexed `SCATTO_FS_WRITE_ROOT_<n>` values only
+after the manifest requests and the operator grants `filesystem_write`. Write
+roots must be canonical directories. The runtime canonicalizes the destination
+parent, requires it below a write root, rejects a final symlink or non-file, and
+atomically renames a same-directory temporary file over the destination.
+Existing regular-file permissions are preserved. The adapter does not fsync or
+serialize concurrent writers.
+
+`Result<Unit, FsError>` uses its normal 8-byte aggregate layout here, not the
+pointer-bearing 16-byte filesystem result slot. The `u32` result tag is at
+offset 0 and an `FsError` tag is at offset 4.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

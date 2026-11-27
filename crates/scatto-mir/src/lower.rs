@@ -837,6 +837,20 @@ impl<'a> FunctionLowerer<'a> {
                             resource: *resource,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::FsWriteAtomic) => {
+                        let [path, data] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "fs.write_atomic requires path and data arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::FsWriteAtomic {
+                            result,
+                            path: *path,
+                            data: *data,
+                        })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -1546,6 +1560,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::FsRead { result, .. }
             | Inst::FsReadChunk { result, .. }
             | Inst::ResourceClose { result, .. }
+            | Inst::FsWriteAtomic { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {

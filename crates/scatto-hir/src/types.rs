@@ -36,6 +36,7 @@ impl Type {
     pub const FsError: Self = Self(22);
     pub const ReadFileResult: Self = Self(23);
     pub const BytesFsResult: Self = Self(24);
+    pub const UnitFsResult: Self = Self(25);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -248,6 +249,10 @@ impl Default for TypeTable {
             (
                 Type::BytesFsResult,
                 TypeKind::Result(Type::Bytes, Type::FsError),
+            ),
+            (
+                Type::UnitFsResult,
+                TypeKind::Result(Type::Unit, Type::FsError),
             ),
         ] {
             table.insert_fixed(id, kind);

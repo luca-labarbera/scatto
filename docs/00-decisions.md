@@ -57,6 +57,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D051 | OPEN | M3.4 opaque 64-bit `ReadFile` handles with generation-safe close, runtime ABI `0.5.0`, lexical `using` cleanup, affine path dataflow and the three-function `std.fs` subset; ADR 0019 is provisional until owner review |
 | D052 | OPEN | M3.5 internal runner-to-runtime filesystem-read root handoff, canonical file/directory roots and fail-closed path checks without a public environment API; ADR 0020 is provisional until owner review |
 | D053 | OPEN | M3.5 bounded whole-file `std.fs.read` adapter, shared canonical read-root policy and runtime ABI `0.6.0`; ADR 0021 is provisional until owner review |
+| D054 | OPEN | M3.5 atomic `std.fs.write_atomic` with directory-only write roots, same-directory temp/rename and runtime ABI `0.7.0`; ADR 0022 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

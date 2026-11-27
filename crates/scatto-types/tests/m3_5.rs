@@ -84,3 +84,89 @@ fn whole_file_read_rejects_wrong_arity() {
         [DiagnosticCode::E2006]
     );
 }
+
+#[test]
+fn atomic_write_returns_unit_and_requires_the_file_write_effect() {
+    let result = check_one(
+        "import std.fs\n\
+         import std.text\n\
+         \n\
+         fn write_output() -> Result<Unit, FsError> effects [FileWrite] {\n\
+             return fs.write_atomic(\"output.txt\", text.to_utf8(\"data\"))\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn atomic_write_requires_the_declared_effect() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main(data: Bytes) -> Result<Unit, FsError> {\n\
+                 return fs.write_atomic(\"output.txt\", data)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+}
+
+#[test]
+fn atomic_write_rejects_non_bytes_data() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main() -> Result<Unit, FsError> effects [FileWrite] {\n\
+                 return fs.write_atomic(\"output.txt\", 42)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+}
+
+#[test]
+fn atomic_write_rejects_wrong_arity() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main() -> Result<Unit, FsError> effects [FileWrite] {\n\
+                 return fs.write_atomic(\"output.txt\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}
+
+#[test]
+fn unit_result_payload_wildcards_are_exhaustive() {
+    let result = check_one(
+        "fn status(input: Result<Unit, FsError>) -> Int {\n\
+             return match input {\n\
+                 Ok(_) => 1,\n\
+                 Err(_) => 0,\n\
+             }\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}

@@ -165,6 +165,7 @@ struct RuntimeIds {
     fs_read: FuncId,
     fs_read_chunk: FuncId,
     fs_close_read: FuncId,
+    fs_write_atomic: FuncId,
 }
 
 struct RuntimeRefs {
@@ -194,6 +195,7 @@ struct RuntimeRefs {
     fs_read: FuncRef,
     fs_read_chunk: FuncRef,
     fs_close_read: FuncRef,
+    fs_write_atomic: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1067,6 +1069,7 @@ fn instruction_result_type(
         Inst::FsRead { result, .. } => (*result, Type::BytesFsResult),
         Inst::FsReadChunk { result, .. } => (*result, Type::BytesFsResult),
         Inst::ResourceClose { result, .. } => (*result, Type::Unit),
+        Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
     };
     Ok(Some(result))
 }
@@ -1514,6 +1517,7 @@ fn define_mir_function(
             fs_read: module.declare_func_in_func(runtime_ids.fs_read, builder.func),
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
             fs_close_read: module.declare_func_in_func(runtime_ids.fs_close_read, builder.func),
+            fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2248,6 +2252,17 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .call(self.runtime_refs.fs_close_read, &[resource]);
                 self.define(*result, MachineValue::Unit, Type::Unit)
+            }
+            Inst::FsWriteAtomic { result, path, data } => {
+                let path = self.scalar(*path)?;
+                let data = self.scalar(*data)?;
+                let slot = self.text_result_slot(Type::UnitFsResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.fs_write_atomic, &[path, data, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), Type::UnitFsResult)
             }
             Inst::TestAssertEqInt {
                 result,
@@ -3614,6 +3629,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_FS_CLOSE_READ_SYMBOL,
             call_conv,
             &[types::I64],
+            None,
+        )?,
+        fs_write_atomic: import(
+            module,
+            scatto_abi::RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
             None,
         )?,
     })

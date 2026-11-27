@@ -42,9 +42,11 @@ M3.5 adds bounded `std.fs.read` under ADR 0021: it returns managed `Bytes`,
 creates no handle and shares the canonical path policy. The 64 MiB
 managed-allocation limit bounds a single read. Path canonicalization now
 constrains both `open` and `read` under `scatto run` through provisional ADR
-0020; direct execution without that policy denies reads. Atomic write and all
-other `std.fs`/`std.path` signatures remain staged for M3.5. Other modules and
-signatures in this document remain staged contracts.
+0020; direct execution without that policy denies reads. ADR 0022 adds
+`std.fs.write_atomic` with directory roots, same-directory temp/rename and
+explicit `FileWrite` permission. `std.path` and all other filesystem signatures
+remain staged for M3.5. Other modules and signatures in this document remain
+staged contracts.
 
 ## JSON design
 
