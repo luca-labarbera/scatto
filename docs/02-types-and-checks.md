@@ -1,0 +1,65 @@
+# Type system and compiler checks
+
+## Implementation model
+
+Use nominal symbol IDs `(package, module, declaration)` with interned TyId in a session. Primitive aliases canonicalize. Types are `Error`, `Never` (internal only), `Unit`, `Bool`, integer/float kinds, `String`, `Bytes`, tuple, nominal application, function signature, type parameter, inference variable, affine resource and Task when enabled. No public `Error`/`Never` escape from recovery; prevent MIR for unresolved or erroneous modules. Equality of nominal applications requires same declaration and canonical arguments, not layout equality. Unification is first-order structural on type constructors plus nominal identity, with occurs check; finite worklist, no subtyping. Fresh inference variables local to function/call, never serialized unresolved. Numeric literals are constrained by context and default only after constraints settle. Public signatures resolved before bodies. Recursive function calls allowed with explicit return types; mutually recursive types layout checked by graph traversal.
+
+Algorithm: collect declarations; resolve imported interfaces; resolve type names and validate arity/visibility; compute layout dependency cycles; for each function build lexical scopes and type expected arguments, propagate local constraints; unify; check control flow, pattern coverage and effects; finalize concrete types; record dependencies and stable diagnostics; lower only if no errors. Limit recursion depth (256 syntax, 128 nested types initially), max 1,000 diagnostics/file, cancellation checks; on resource limits emit E0004. Limits configurable only within bounded supported range. Compiler errors never masquerade as successful checks.
+
+## Generic strategy
+
+M2 supports first-order generics on functions, structs, enums. No generic methods, higher-kinded types, default type parameters, variance, specialization or arbitrary trait implementations. Explicit concrete call type arguments where expected type/arguments leave ambiguity. No inference from unrelated downstream calls. Built-in capabilities checked syntactically via finite table; no recursive user-defined resolution. Initial codegen bounded monomorphization: per definition/package 256 instances and depth 32 configurable within max, emit E2020 with instantiation chain; cap total 20,000/package to avoid compiler blowup. Detect polymorphic recursion that expands type structure, reject. Cache instance keys include canonical arguments, body hash, compiler ABI and target. Public generic bodies serialized separately from public signatures; changes invalidate only dependent instance code and required semantic checks. This is intentionally a tradeoff; generic code sharing via uniform boxed representation/type descriptor and specialized primitive shapes requires separate benchmark-backed ADR. No claim of zero duplication.
+
+## Pattern and flow
+
+Finite constructors (Bool, enum, tuple recursively) use usefulness/exhaustiveness matrix, constructor specialization; infinite literal domains require wildcard/binding; recursively expanded patterns budgeted. Duplicate/subsumed arm error. Each arm bindings distinct and visible only in its expression. Guard support deferred to avoid pretending guarded arms cover all cases. Branch result unification exact, internal Never unifies with any reachable result. CFG blocks have explicit terminators. Every reachable non-Unit function exit returns; detect statements following return/break/continue, constant Bool conditions and unused locals; avoid unsound claims about arbitrary loops. Definite initialization from `let` and explicit CFG; no read before binding. Unused expression results are errors; discarding with `_` only ordinary types. Boundaries validate type/error/effect of foreign adapters too.
+
+## Refinements (M5)
+
+Predicates restricted to conjunction of comparisons against integer/finite Float constants and String byte length, inclusive/exclusive interval or membership in finite literal set. No user calls, loops, division, cross-variable constraints or solver. Normalize intervals; reject empty domains, NaN and ill-typed predicates. Prove literals, constants, and simple interval propagation for checked `+`/`-` only when no overflow possible. Otherwise emit E2031 with suggested `Type.try_from`. Constructor `try_from` returns `Result<Type, RefinementError>`; runtime same predicate; preserve invariant across serialization, FFI and rewrite. Arithmetic on refined values returns base type via `.value`, never silently refined. No proof from arbitrary `if` initially (flow narrowing optional). A refined String is immutable so invariant cannot be invalidated through aliases. No claim of full dependent types.
+
+## Diagnostic registry (initial codes reserved)
+
+| Code | Condition | Expected repair |
+|---|---|---|
+| E0001 | invalid UTF-8/token | replace invalid input |
+| E0002 | parse error | insert expected token |
+| E0003 | unsupported staged feature | remove or enable supported compiler phase |
+| E0004 | analysis resource limit | simplify input |
+| E1001 | unresolved name | import/declare |
+| E1002 | duplicate declaration/shadow | rename |
+| E1003 | private access | use public API |
+| E1004 | module cycle | split shared module |
+| E2001 | type mismatch | explicit conversion or correct value |
+| E2002 | type inference ambiguous | annotate |
+| E2003 | non-Bool condition | compare explicitly |
+| E2004 | invalid numeric literal/conversion | correct type/value |
+| E2005 | invalid field/variant | inspect declaration |
+| E2006 | wrong argument count | inspect signature |
+| E2007 | illegal recursive layout | use supported indirection |
+| E2008 | immutable assignment | let mut or refactor |
+| E2010 | nonexhaustive match | add missing patterns |
+| E2011 | unreachable pattern | remove/reorder |
+| E2012 | missing return | return on all paths |
+| E2013 | unused local/import | use or explicit ignore |
+| E2014 | discarded value/result | handle or bind |
+| E2015 | unreachable statement | remove |
+| E2016 | illegal break/continue | move inside loop |
+| E2017 | `?` error type mismatch | explicitly map error |
+| E2018 | invalid pattern | fix pattern |
+| E2020 | generic limit | refactor instantiation |
+| E2021 | unsatisfied capability | constrain type |
+| E2031 | unproven refinement | checked construction |
+| E3001 | undeclared effect | change contract or refactor |
+| E3002 | permission denied | explicitly configure allowed operation |
+| E4001 | resource copied/used after consume | move ownership |
+| E4002 | resource not discharged | use/close on all paths |
+| E4003 | invalid resource escape | return explicitly or close |
+| E5001 | typed hole | implement required expression |
+| E5002 | task lost/not joined | await or use scope |
+| E6001 | missing/invalid package | resolve explicitly |
+| E6002 | lock mismatch/hash failure | update or restore |
+| E7001 | unsafe migration gap | review source semantics |
+| E9001 | internal compiler failure | report reproducible fixture |
+
+Diagnostics are sorted file, start byte, code; primary range required for source errors, related spans for expected vs actual. Use error recovery with poisoned types to suppress cascades, but no successful build if any primary error. Warnings only non-safety/style suggestions; strict rules above are errors across debug/release. Stable codes not tied to message text; retire rather than reuse. Native runtime trap codes separate from compiler diagnostics. Test each code with positive counterpart and exact span; include CRLF, Unicode and overlapping errors.

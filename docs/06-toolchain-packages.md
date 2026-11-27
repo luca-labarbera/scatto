@@ -1,0 +1,51 @@
+# Toolchain, modules, dependencies, caching
+
+## Command contract
+
+| Command | Behavior |
+|---|---|
+| `scatto new NAME` | create minimal manifest, src/main, tests; refuse existing nonempty target |
+| `scatto check [--json]` | type/effect/resource checking; no codegen/link; exit 0 only clean |
+| `scatto build [--release] [--offline] [--locked]` | native artifact, no user code execution |
+| `scatto run [--restricted] [--allow ...] -- ARGS` | build then execute current artifact only |
+| `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
+| `scatto fmt [--check]` | canonical formatter, no semantics changes |
+| `scatto doc` | API docs from semantic index |
+| `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
+| `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
+| `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
+| `scatto context/inspect/references/impact/fix/mcp/lsp` | semantic tooling (07) |
+| `scatto rewrite ...` | migration pipeline (08) |
+| `scatto doctor` | versions, host/target, linker/SDK, ABI, cache; no secrets |
+
+Exit conventions 0 success, 1 user diagnostic/test failure, 2 invalid CLI/config, 3 dependency/network failure, 4 unsupported target/feature, 70 compiler internal error. `run` propagates application exit code after successful build. JSON mode emits only JSON or NDJSON explicitly documented; human diagnostics stderr, executable output stdout. Ctrl-C clean cancellation and temp cleanup. `--locked` refuses lock modification; default check/build require complete matching lock if nonempty dependencies; no implicit fetch. `--offline` no network even if cache miss. Build from root discovers manifest by nearest ancestor; no accidental traversal outside workspace. `--target` explicit triple, installed target kit required. `--release` initially moderate Cranelift opt settings only, never silently slower LLVM. `--version --json` includes compiler, ABI, std, schema and target. `scatto new` targets currently supported phase and must not emit future syntax.
+
+## Manifest example (planned)
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+
+[dependencies]
+"scatto-labs/web" = "^0.1.0"
+
+[permissions]
+network = ["https://api.example.com:443"]
+filesystem_read = ["./data"]
+filesystem_write = ["./output"]
+env = ["APP_MODE"]
+process = []
+```
+
+No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
+
+## Cache
+
+Use platform data directory (`~/.scatto` initially configurable `SCATTO_HOME`): `toolchains/`, `packages/`, `cache/interfaces/`, `cache/objects/`, `cache/runtime/`, `registry/`, `tmp/`. Project holds `scatto.toml`, `scatto.lock`, `src`, `tests`, `dist`; optional tiny metadata under `.scatto/` only, no duplicate artifacts. Key cryptographic hash (BLAKE3 candidate for local keys; SHA-256 for downloaded archive integrity) of canonical source/import hashes, compiler build ID, std/runtime ABI, target, profile, flags, feature set, relevant deterministic environment and linker/SDK identity. Separate keys for semantic/public surface, generic bodies, codegen and final link. Artifact manifest includes hash, length, kind, schema; validate on read. Write temp file, fsync where needed, atomic rename, per-key lock; multi-process readers safe. Corruption -> delete/rebuild from trusted source, no execute corrupt binary. Eviction LRU by recorded access (no reliance on file atime), soft limit 512 MiB by default for rebuildable artifacts, not installed toolchain or downloaded sources; report categories separately, protected in-use files not deleted. `cache prune --dry-run` lists bytes and reason; `limit 512MiB` explicit unit; if one build exceeds limit allow temporary overage and report; never break build to satisfy cosmetic target. Cleanup aborted temp files safely. Bench cold vs warm. Remote cache not initial feature, requires signed trust policy.
+
+## Distribution
+
+Host-specific release tar/zip contains `scatto` executable, runtime archive, std modules/interfaces, manifests, license notices, checksums; no Cargo/Rust installation for users. System linker/SDK may be required until bundled linker kit is proven; doctor reports. `scatto toolchain install VERSION` explicit signed download later, offline install from file. Target kit separately versioned with ABI, linker, sysroot policy; do not redistribute proprietary SDK without permission. macOS arm64 then Linux x86_64; Linux arm64/Windows/Wasm later with CI. Release artifacts verify signing/checksum, no curl-pipe-shell requirement. Package registry protocol: index signed metadata, archive by hash, immutable published versions, yank (not deletion) and advisory metadata. Operator and domain OPEN. Start local directory registry for tests, not public service. Archive extraction rejects traversal, symlinks outside root, decompression bombs, duplicate paths/case collisions, executable scripts. See 13.

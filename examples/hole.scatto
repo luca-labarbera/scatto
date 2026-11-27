@@ -1,0 +1,7 @@
+fn discount(price: Int) -> Int {
+    return ??discount_formula
+}
+
+fn main() -> Unit {
+    let _ = discount(100)
+}

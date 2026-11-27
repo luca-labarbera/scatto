@@ -1,0 +1,146 @@
+# Implementation plan and readiness review
+
+Status: active implementation plan, 2026-11-27.
+
+This document turns the release roadmap into an execution order with explicit
+verification gates. It does not replace the normative language documents. When
+this plan and a normative document disagree, the normative document wins and
+implementation stops until the conflict is recorded in an ADR.
+
+## Current baseline
+
+The repository starts as a documentation and design-asset seed. There is no
+compiler source, Cargo workspace, Git history, conformance runner or released
+language implementation. The first executable milestone is M0.1 from
+`12-roadmap.md`.
+
+The implementation order is:
+
+1. M0.1: reproducible Rust workspace, CLI identity and contract tests.
+2. M0.2: Cranelift object/link spike with a real native executable.
+3. M0.3: source VFS, byte spans and diagnostic envelope.
+4. M1.1-M1.6: scalar language frontend, checks, native backend and toolchain
+   loop.
+5. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache and
+   semantic queries.
+6. M3.1-M3.6: managed runtime, effects, resources, standard I/O and packages.
+7. M4.1-M4.5: structured async, networking and Linux support.
+8. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
+   1.0 readiness.
+
+No later-stage crate or syntax is created merely to make the tree look complete.
+
+## Readiness review
+
+The audited documents agree on the top-level architecture: Rust host compiler,
+nominal type system, Cranelift native backend, explicit effects, staged
+features, a single semantic engine, value semantics and a small initial
+release. No contradiction was found that permits implementing two different
+semantics for the same M0.1 behavior.
+
+The following gaps are material and are tracked before their dependent ticket:
+
+| ID | Gap | Blocks | Resolution |
+|---|---|---|---|
+| G001 | The exact shape and field names of `scatto --version --json` are not specified. | M0.1 | Provisional bootstrap contract in ADR 0001. |
+| G002 | `AGENTS.md` requires `cargo test -p scatto-conformance`, but the roadmap only says "test harness" for M0.1 and does not define that crate's boundary. | M0.1 | Provisional conformance/test boundary in ADR 0001. |
+| G003 | M1 enables only `Int`, `Bool`, `Unit` and `Console`, while the grammar also parses staged declarations and expressions. The exact parse-versus-E0003 boundary is not tabulated. | M1.1 | Add a feature-gate matrix before parser implementation. |
+| G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Add an ABI/runtime ADR before scalar lowering. |
+| G005 | Internal runtime helper names, entry-point convention and object symbol policy are not yet concrete. | M0.2 | Add a narrowly scoped internal ABI spike decision before linking. |
+| G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Add a project-template ADR after the M1 language subset is fixed. |
+| G007 | Canonical formatter layout rules are incomplete. | M1.6 | Add a formatter style ADR and golden fixtures before claiming `scatto fmt`. |
+| G008 | The meaning of the `std` version in M0.1 is ambiguous while no std library exists. | M0.1 | ADR 0001 records it as a contract identifier, not an availability claim. |
+
+Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
+`00-decisions.md` are not implementation tickets until their roadmap gate is
+reached.
+
+## M0 acceptance
+
+### M0.1 Bootstrap
+
+Deliverables:
+
+- pinned Rust toolchain and reproducible `Cargo.lock`;
+- workspace containing only the crates needed for this milestone;
+- `scatto --help` and `scatto --version`;
+- `scatto --version --json` with the ADR 0001 object;
+- exit code 2 for invalid command lines and unknown commands;
+- cross-crate contract tests plus real subprocess tests;
+- honest README quickstart and `STATUS.md` evidence.
+
+Verification:
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets -- -D warnings
+./scripts/cargo test --workspace --locked
+./scripts/cargo test -p scatto-conformance --locked
+```
+
+`scripts/cargo` pins Rust 1.97.1 and keeps Cargo and Rustup home directories
+inside the workspace cache, so routine builds do not write large artifacts to
+the user's home directory.
+
+### M0.2 Native backend spike
+
+Deliverables:
+
+- pinned, license-reviewed Cranelift dependency set;
+- real object generation for an arm64 macOS target;
+- a generated `main` returning 42;
+- one call through the documented internal runtime ABI;
+- deterministic symbol emission and a meaningful missing-linker diagnostic;
+- recorded compiler startup, codegen, link time and binary size.
+
+Verification includes an executed subprocess and exit-code assertion. A mock
+object or fabricated success is not acceptable.
+
+### M0.3 Source and diagnostics
+
+Deliverables:
+
+- bounded VFS with root containment and symlink policy;
+- byte spans and CRLF/UTF-8 mapping;
+- deterministic diagnostic model matching schema version 1;
+- human and JSON rendering with exact tests;
+- fixture loader with isolated temporary directories.
+
+No parser is started until these contracts are executable.
+
+## M1 acceptance
+
+The scalar language is delivered in dependency order:
+
+| Ticket | Required evidence |
+|---|---|
+| M1.1 | Feature-gate matrix, token/CST/Pratt tests, malformed recovery, deterministic fuzz smoke. |
+| M1.2 | Forward declaration resolution, scopes, import DAG, cycle/private-access diagnostics. |
+| M1.3 | Exact Int/Bool/Unit typing, CFG return/initialization checks, mutability and unused checks. |
+| M1.4 | Verified typed MIR, scalar native lowering, checked overflow and trap tests. |
+| M1.5 | Console intrinsic, end-to-end hello program, effect denial, stale-artifact safety. |
+| M1.6 | Formatter idempotence, isolated test runner, `scatto new` project that builds and runs. |
+
+No String value, aggregate, generic, hole, async, resource or package behavior
+is accepted in M1 outside the explicit Console and scalar subset.
+
+## M2-M7 gates
+
+M2 starts only after all M1 conformance and native tests pass. Interfaces and
+semantic hashes are validated before Salsa is introduced. M3 starts only after
+the runtime ABI, shadow roots and trap behavior have reviewed tests. M4 starts
+only after the single-threaded managed runtime is stable. M5 starts only after
+the semantic database can bind revisions and typed holes reliably. M6 package
+work starts only after offline lock/cache verification. M7 release work starts
+only after supported targets have continuous conformance evidence.
+
+## Change control
+
+- A language change updates its normative document, grammar, diagnostic
+  registry, fixtures, ADR, examples and `STATUS.md` together.
+- A provisional clarification is never described as implemented language
+  behavior.
+- Tests are added with the behavior, not after a release claim.
+- Performance numbers are recorded only with hardware, toolchain, command,
+  cache state and raw samples.
+- A ticket with an unmet acceptance item remains open.

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+CACHE_ROOT=${SCATTO_CACHE_ROOT:-"$ROOT/.cache"}
+
+export CARGO_HOME="$CACHE_ROOT/cargo"
+export RUSTUP_HOME="$CACHE_ROOT/rustup"
+
+exec rustup run 1.97.1 cargo "$@"

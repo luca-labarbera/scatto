@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto diagnostics v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "success",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "success": {
+      "type": "boolean"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "message",
+          "primary"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[EWI][0-9]{4}$"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "path",
+                  "start_byte",
+                  "end_byte"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "start_byte": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "end_byte": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "actual": {
+            "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "span",
+                "message"
+              ],
+              "properties": {
+                "span": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "start_byte",
+                    "end_byte"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "start_byte": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end_byte": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "applicability",
+                "edits"
+              ],
+              "properties": {
+                "applicability": {
+                  "enum": [
+                    "safe",
+                    "review"
+                  ]
+                },
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "span",
+                      "source_hash",
+                      "replacement"
+                    ],
+                    "properties": {
+                      "span": {
+                        "type": "object",
+                        "required": [
+                          "path",
+                          "start_byte",
+                          "end_byte"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "start_byte": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "end_byte": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "source_hash": {
+                        "type": "string"
+                      },
+                      "replacement": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

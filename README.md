@@ -1,0 +1,68 @@
+# Scatto.
+
+**Strict code. Instant feedback.**
+
+A native programming language for humans and AI agents.
+
+This repository seed is a **design specification, not an implemented compiler**. Version: design 0.1.0, 2026-11-27. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
+
+## Product in one paragraph
+
+Scatto combines a Rust-like surface language, a strict nominal type system, exhaustive algebraic data types, explicit failure, immutable value semantics, bounded compilation work, a small native toolchain, shared build artifacts, and a compiler-backed agent interface. It is designed primarily for CLI tools, HTTP services, automation, data processing, developer tools, and safe network applications. It is not a kernel language, a Python interpreter, or a Rust-compatible compiler. The first release is intentionally small; the final architecture is documented so early implementations do not paint themselves into a corner.
+
+## Reading order
+
+| File | Authority and contents |
+|---|---|
+| `AGENTS.md` | Mandatory agent working rules and acceptance protocol |
+| `docs/00-decisions.md` | Decision register; status, phases, non-goals |
+| `docs/01-language.md` | Normative language syntax and semantics |
+| `docs/02-types-and-checks.md` | Type rules, generics, refinement, diagnostics |
+| `docs/03-compiler.md` | Rust workspace, frontend, MIR, native backend, incremental architecture |
+| `docs/04-runtime-abi.md` | Layout, garbage collection, resource lifetime, native boundary |
+| `docs/05-effects-concurrency.md` | Effect checking, permissions, async and tasks |
+| `docs/06-toolchain-packages.md` | CLI, cache, manifests, registry, release distribution |
+| `docs/07-agent-engine.md` | Semantic queries, typed holes, patches, MCP and JSON contracts |
+| `docs/08-rewrite.md` | Migration from Go, Rust, TypeScript, Python, C#; verification |
+| `docs/09-stdlib.md` | Standard library contracts and staging |
+| `docs/10-ecosystem.md` | Initial libraries, including advanced HTTP, HTML, DB, AI |
+| `docs/11-testing-benchmarks.md` | Conformance, test strategy, benchmarks and budgets |
+| `docs/12-roadmap.md` | Implementation tickets, dependency order and release gates |
+| `docs/13-security-release.md` | Trust model, sandbox, supply chain and governance |
+| `docs/14-research.md` | Sources and tradeoffs |
+| `docs/15-examples-guide.md` | Example stages, syntax cross-reference |
+| `docs/16-grammar.md` | Core EBNF and parsing decisions |
+| `docs/17-library-api.md` | Initial official package API contracts |
+| `docs/18-rewrite-recipes.md` | Mapping rules, behavior traps, golden migration fixtures |
+| `brand/` | Lightning, outlined logos, identity rules and typography |
+| `schemas/` | Draft versioned diagnostic and migration JSON Schemas |
+| `examples/` | Illustrative source fixtures, not yet executable |
+
+## Start here
+
+1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
+2. Implement only roadmap ticket M0.1, then its acceptance tests. Continue in dependency order.
+3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
+4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
+
+## Implementation status
+
+The current workspace implements only the M0.1 bootstrap surface. It is not yet
+a compiler and does not accept Scatto source files.
+
+```sh
+./scripts/cargo build --locked
+target/debug/scatto --version --json
+target/debug/scatto --help
+```
+
+`scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
+the workspace `.cache/` directory, which is ignored by Git. Set
+`SCATTO_CACHE_ROOT` to move that cache to another location. The wrapper requires
+Rustup and downloads nothing by itself.
+
+The exact metadata contract and current gaps are recorded in
+`docs/19-implementation-plan.md`, `adr/0001-bootstrap-cli-metadata-and-conformance.md`
+and `STATUS.md`.
+
+The brand name is selected by the project owner. Trademark, domain and registry name availability are still unverified. Suggested open-source licensing is a proposal, not a grant of a license to third-party material.

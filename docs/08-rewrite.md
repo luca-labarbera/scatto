@@ -1,0 +1,48 @@
+# Scatto Rewrite — source migration architecture
+
+## Goal and explicit limits
+
+`scatto rewrite` should make it practical to migrate real libraries and services in stages. It is not a textual search/replace, universal transpiler, or guarantee that arbitrary dynamic code can be represented. It never mutates the source project by default, never silently drops functionality, never claims test equivalence unless observed tests pass. A full rewrite and a native wrapper are distinct strategies; report which one is used per module. Preserve source license/attribution, ask operator to approve external model data transfer, never migrate secrets or production databases by default.
+
+## CLI (M5+)
+
+```sh
+scatto rewrite scan ./old --from go --out ./migration
+scatto rewrite plan ./migration --target ./new --json
+scatto rewrite convert ./migration --module internal/users --mode deterministic
+scatto rewrite convert ./migration --module internal/users --mode assisted
+scatto rewrite verify ./migration --offline
+scatto rewrite report ./migration --json
+scatto rewrite resume ./migration
+```
+
+Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` only structural verified rules; `assisted` optional pluggable model produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundary when translation impractical, never secretly embed original runtime in a pure Scatto package. `scan`/`plan` read only, do not execute source build scripts. `convert` writes target staging tree and reports. Source/target must not overlap. Resume checks source hashes and invalidates affected plan; no overwriting user edits silently. `verify` may execute original and new only after explicit approval and in isolated fixtures; `--offline` no network. Output reports statuses per symbol, not fabricated percent complete.
+
+## Pipeline
+
+1. Inventory source manifest/lock, languages, entry points, dependency graph, tests, public API, licenses, generated code, native/unsafe modules, external services. Redact secrets and exclude vendor/build directories. Snapshot hashes and source adapter version.
+2. Parse using real language parser; resolve symbols/types with language-native tooling where available. Tree-sitter useful for CST/inventory, insufficient for type resolution. Go: go/packages + go/types/go/ast; TypeScript: pinned compiler API Program/TypeChecker with strict flags; Rust: rust-analyzer or compiler metadata via supported API, detect macros/cfg, never claim syntax AST alone knows borrow semantics; Python: ast plus optional type checker metadata; C#: Roslyn semantic model. Each importer is separately installed tool, version pinned, normalized JSON exchange, not runtime dependency of Scatto. Do not auto-run source generators, plugins, `build.rs`, npm scripts, MSBuild tasks, Python imports. If full semantic loading requires them, explicit approval/sandbox or record unresolved gap.
+3. Build migration IR (MIR-Migrate, distinct from compiler MIR). Nodes: source module/symbol ID, source ranges/hash, type with nullability/ownership/mutation/width, CFG, calls, exceptions/error flow, side effects, async/concurrency model, dependency API, wire formats, annotations and provenance. Represent unsupported/unknown explicitly, not Any. Preserve evaluation order and overflow semantics. IR versioned and immutable per snapshot.
+4. Construct dependency/mapping graph: classify each symbol `direct`, `adapter`, `manual`, `blocked`, `excluded` with reason; map well-known APIs to exact versioned Scatto signatures; propose module split for cycles; identify external service contracts. Inventory test coverage. Plan DAG order leaf pure functions first, boundary adapters next, integration last. Do not convert an entire repo in one prompt.
+5. Deterministic AST-to-AST rules for safe subset; emit source map source span -> generated span and rule ID; format with Scatto formatter. A rule requires preconditions and source/target equivalence fixtures. If semantics differ, emit explicit adapter or migration issue. No textual heuristics alone. Preserve documentation/comments when meaningful. Source remains read-only. Missing dependency becomes blocked; no invented package/API.
+6. Assisted pass consumes only unresolved symbol IR, exact available target APIs, relevant tests and diagnostics, allowed effects and approved context. Model outputs patch + assumptions + gaps; apply to staging only if revision matches and compiler validates; max 3 repair attempts per symbol by default, then manual issue. Never remove/disable tests, widen permission, loosen type, invent dependency, substitute constant response, or silently change error handling to make check pass. Model provider configurable, local model preferred when confidentiality required; no upload by default. No dependence on one provider. Log model identifier, prompt hash, tokens, patch hash, decision; redact source/secrets in logs. Human review before promoting assisted patches.
+7. Verify: baseline original test suite, captured behavior, generated target test suite, differential fixtures, wire format comparison, error cases and performance. Same inputs and controlled clock/random/network responses. Compare stdout/stderr (specified normalization), exit, structured outputs, side effects and ordering. Never replay live destructive operations. Non-deterministic order compared only if contract explicitly permits. Test failure is a migration failure, not a reason to rewrite expected outputs. No coverage of an important behavior -> mark unverified. Report compile success separately from functional equivalence. Full suite and manual review before switch.
+8. Incremental adoption: run old/new side-by-side on synthetic or approved read-only traffic; compare results without double-writing. Keep old as fallback until reviewed cutover; versioned schema/API boundaries, explicit rollback. Do not auto-deploy or replace original repo.
+
+## Artifact structure
+
+```text
+migration/
+  manifest.json          # source/target/tool versions and hashes
+  inventory.json         # modules, dependencies, licenses, tests
+  graph.json             # dependency mapping
+  plan.json              # deterministic ordered steps + statuses
+  ir/                    # normalized typed source IR per module
+  maps/                  # source maps and rule provenance
+  patches/               # proposed changes, review state
+  fixtures/              # sanitized input and expected baseline
+  reports/               # compiler, tests, equivalence, unresolved gaps
+  review.md              # human decisions and rollback checklist
+```
+
+Report schema in `schemas/rewrite-report.schema.json`. Progress counts symbols, not lines; status `unscanned`, `planned`, `converted`, `compile_passed`, `verified`, `manual`, `blocked`, `excluded`; `verified` requires evidence IDs, may be invalidated by revision. Reports state original tests not run/unavailable vs failed separately. No “100% translated” based on file creation. Mapping recipes and golden examples in 18. Migrate std API mapping data separate from compiler, versioned by source library and target std/package version. Rule registry fields `id`, source language/version range, source signature, target signature, preconditions, semantic notes, required adapters, fixtures, known limitations. Only supported version matched; unknown versions require review.

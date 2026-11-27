@@ -1,0 +1,32 @@
+# Standard library strategy
+
+Minimal prelude always available: primitive types, Option/Result constructors, tuples. No globally imported I/O. `std` tied to toolchain edition, independently packaged optional official libraries not imported implicitly. Every public API has exact signature, effect declaration, error cases, resource ownership, examples, tests and complexity/limits. `std` must not depend on external package registry. Native wrappers precompiled per supported target, user source need not install Cargo or build C code. Split archive objects/features so basic CLI does not link HTTP/TLS/database. Do not promise size before measuring actual link.
+
+| Module | Phase | Contract |
+|---|---|---|
+| `std.io` | M1 | Console print/print_int, newline defined; explicit Console effect |
+| `std.num` | M2 | checked arithmetic and conversions; no silent overflow |
+| `std.option`, `std.result` | M2 | explicit helpers; preserve errors, no implicit conversion |
+| `std.text`, `std.bytes` | M3 | UTF-8 validation, byte/scalar operations, search, encode/decode |
+| `std.array`, `std.map` | M3 | immutable API, checked index, deterministic iteration |
+| `std.fs`, `std.path` | M3 | typed path/handle; bounded read, atomic write, cleanup |
+| `std.env`, `std.process` | M3/4 | approved env/process, explicit args, no shell default |
+| `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
+| `std.json` | M3 | parser, encoder, explicit typed codec descriptors; no dynamic object type |
+| `std.log` | M3 | structured logs, redact secrets, Console effect |
+| `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
+| `std.crypto` | M4 | hash/HMAC/secure random; mature native implementation, no homemade crypto |
+| `std.net`, `std.http` | M4 | sockets/basic HTTP client/server, TLS verification, bounded streams |
+| `std.task` | M4 | affine tasks, timeout, cancellation, bounded scope |
+| `std.test` | M1+ | compiler-discovered test functions in tests directory, deterministic runner |
+| `std.sql` | M5 | driver interface and typed values, no string interpolation SQL |
+
+Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` initially recognizes functions `test_*() -> Unit` in `tests/` modules; `test.assert_eq_int`, `test.assert_bool` trap with test context, no syntax attributes. Separate subprocess for each test, deterministic order, max duration configured. Failure snapshots escaped and bounded. Test module can import public project modules; no private access magic. Later property testing external package.
+
+## JSON design
+
+No `Any`. `Value` is recursive enum `Null`, `Bool(Bool)`, `Number(JsonNumber)`, `String(String)`, `Array(Array<Value>)`, `Object(Map<String,Value>)`; JSON null is a variant, not language null. Number stores original lexical token or validated decimal representation, avoid silently converting huge integers to Float. Duplicate object keys reject by default; strict UTF-8, max depth/size configurable. Decoding validates required/missing/unknown keys per explicit schema policy, returns path-aware error. M3 start explicit per-type decoder functions, no imaginary reflection/derive macro; M5 compiler intrinsic `json.decode<T>` may use compiler-generated static codec only for supported types with explicit versioned field policy. Until then use Value and explicit decoder; no generic API promised earlier. Serialization stable order insertion by default, canonical sorted mode explicit. Do not roundtrip native memory. Never log entire JSON error containing credentials.
+
+## Networking design
+
+Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.

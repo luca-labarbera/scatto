@@ -1,0 +1,25 @@
+import std.io
+
+enum MathError {
+    Negative,
+}
+
+fn validate(n: Int) -> Result<Int, MathError> {
+    if n < 0 {
+        return Err(MathError.Negative)
+    }
+    return Ok(n)
+}
+
+fn twice(n: Int) -> Result<Int, MathError> {
+    let positive = validate(n)?
+    return Ok(positive * 2)
+}
+
+fn main() -> Unit effects [Console] {
+    let output = match twice(21) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+    io.print_int(output)
+}

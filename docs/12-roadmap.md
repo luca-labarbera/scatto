@@ -1,0 +1,57 @@
+# Implementation roadmap and release gates
+
+Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 0.3 M3, 0.4 M4, 0.5 M5, 0.6 M6, 1.0 M7 after stability. Each ticket requires actual tests and STATUS entry. No big-bang build; implement in sequence. Feature flags are compiler build/development gates, not hidden unstable semantics in production. Read `AGENTS.md`.
+
+| Ticket | Concrete output | Acceptance (minimum) |
+|---|---|---|
+| M0.1 | Rust workspace, pinned toolchain/lock, CLI version/help, test harness | clean fmt/clippy/test; version JSON; unknown command exit 2 |
+| M0.2 | Cranelift native/link spike arm64 macOS | real object/executable returning 42; runtime call; missing linker error |
+| M0.3 | VFS, spans, diagnostic JSON schema | CRLF/UTF-8 tests, deterministic order, invalid path handling |
+| M1.1 | Lexer, CST, Pratt parser, grammar subset | pass/fail snapshots, precedence, malformed input, fuzz smoke |
+| M1.2 | HIR, symbol resolution, function signatures | forward declarations, scopes, imports DAG, cycle/private errors |
+| M1.3 | Primitive checker + CFG | Int/Bool/Unit, arithmetic, if/while, return, mutation, unused/errors exact codes |
+| M1.4 | MIR + verifier + Cranelift scalar lowering | native arithmetic/branches/calls, overflow/trap tests, bad MIR rejected |
+| M1.5 | std.io Console intrinsic + build/run/check | hello fixture, pure effect error, failed build never runs stale binary |
+| M1.6 | formatter/test runner, initial docs | idempotent formatter, test fixture stdout/exit, `scatto new` compile/run |
+| M2.1 | fixed-width primitives, tuples/struct/enum/Option/Result | nominal mismatch, match exhaustiveness, `?` exact error type, native tag/layout tests |
+| M2.2 | generic functions/types, bounded instantiation | inference, explicit args, recursive budget error, generic body invalidation |
+| M2.3 | interfaces/semantic hashes, cache | body vs signature edit, generic/layout changes, cross-project reuse, corruption handling |
+| M2.4 | Salsa query integration + initial LSP | warm incremental equivalence to clean, cancellation, hover/definition, revision tests |
+| M2.5 | numeric helpers, benchmark harness | checked conversions, workload W0–W3, raw measurements |
+| M3.1 | GC shadow stack, object descriptors, Strings/Bytes | roots, stress allocations, cycles, malformed UTF-8, native ABI tests |
+| M3.2 | immutable Array/Map and text | aliasing semantics, bounds, deterministic iteration, key rules |
+| M3.3 | full finite effects + permission requests | transitive/recursive effect violation, no unauthorized adapters |
+| M3.4 | affine resources + using/cleanup | move/close on all paths, early error cleanup, no copy/escape |
+| M3.5 | FS/path/env/time/random/JSON/CLI/testkit subset | local fixtures, malformed JSON, limits, path policy, deterministic tests |
+| M3.6 | package manifest/lock/resolver/cache limits | offline, reproducibility, version conflict, tampered archive, no scripts |
+| M4.1 | async sequential Task state machine | await, frame roots, cancellation, dropped task errors |
+| M4.2 | reactor + scoped tasks + timeouts | bounded concurrency, cleanup after failure, backpressure, no shared managed heap |
+| M4.3 | native net/http/crypto adapters | verified TLS local fixture, streaming limits, cancellation, no unsafe public pointers |
+| M4.4 | initial net/web prototype API | one real CLI HTTP client and local HTTP server; exact phase restrictions |
+| M4.5 | Linux x86_64 support and target kits | same conformance, explicit SDK/linker requirements, release packaging |
+| M5.1 | distinct/refinement types | static literal rejection, dynamic validation, serialized boundary checks |
+| M5.2 | semantic CLI + typed holes + MCP stdio | JSON contracts, stale revision, holes block build, no hidden tools |
+| M5.3 | rewrite Go importer + migration IR | inventory without executing source, pure subset golden fixtures, gaps blocked |
+| M5.4 | rewrite verification + optional model adapter | original untouched, differential fixtures, failure evidence, max repair count, opt-in transfer |
+| M5.5 | std.sql interface/codec and validate | typed values/parameters, explicit schema policy, no invented reflection |
+| M6.1 | official config/cli/testkit packages | locked offline sample and release gate |
+| M6.2 | net/html/sqlite packages | local compatibility tests, prepared statements, prebuilt archive/size data |
+| M6.3 | web/postgres/redis | local service fixtures, typed errors and concurrency limits |
+| M6.4 | crawl/jobs/ai/mcp | authorization, rate/cost/bounds, mock providers, no secret logs |
+| M6.5 | strict TS importer, then Rust importer | equivalent golden fixtures; unsupported dynamic/macro/ownership cases explicitly blocked |
+| M6.6 | typed Python and C# importer research | bounded supported subset ADR; do not claim complete runtime translation |
+| M7.1 | security/reproducibility/registry review | threat model, signed releases, SBOM, critical findings fixed |
+| M7.2 | optimizer/generic sharing experiments | measured benefit, equivalence suite; LLVM/VM optional only if justified |
+| M7.3 | additional platforms/workers/advanced packages | separate CI and ADR per feature |
+| M7.4 | 1.0 stability decision | syntax/edition policy, compatibility matrix, benchmarks, governance and documented gaps |
+
+## First coding sprint (agent checklist)
+
+1. Create only crates needed for M0.1. No GC, async, network, registry or rewrite yet. Add Cargo.lock and rust-toolchain.toml after verifying current stable. CLI version/schema tests and README quickstart for actual features only.
+2. M0.2 choose compatible Cranelift pinned release, compile tiny function/object, native linker adapter and test exit. Record object/link timings and binary size. If linker/SDK unavailable, report blocker and do not claim success.
+3. M0.3 implement spans/source storage; then M1.1 grammar. Add fixture runner and diagnostics before extending syntax.
+4. For each stage open next ticket only when prerequisites pass. Keep later design docs intact; update implementation status explicitly.
+
+## Go/no-go decisions
+
+After M1: can compile/run meaningful scalar program with stable diagnostics? After M2: does separate compilation actually avoid downstream checks? After M3: GC and affine tests under stress, no unsound native boundary? After M4: working native HTTP/async application, measured toolchain size and no false sandbox claim? After M5: migration equivalence demonstrated and agent semantic tools useful? After M6: actual external packages available offline on supported platforms? If no, fix gate or revise via ADR; do not increment version just because code exists. Owner approves public beta and 1.0.

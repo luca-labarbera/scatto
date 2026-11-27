@@ -1,0 +1,9 @@
+import std.http
+import std.io
+
+async fn main() -> Result<Unit, http.HttpError> effects [Console, Network, Task] {
+    let response = (await http.get("https://example.com", http.defaults()))?
+    let text = (await http.body_text(response, 65536))?
+    io.print(text)
+    return Ok(())
+}

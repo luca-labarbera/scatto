@@ -1,0 +1,49 @@
+# Decision register
+
+LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified direction, not available before its phase; EXPERIMENT = prototype only, must not become a dependency of core; OPEN = no implementation choice authorized beyond explicit research ticket. Stage definitions in `12-roadmap.md`.
+
+| ID | Status | Decision |
+|---|---|---|
+| D001 | LOCKED | Scatto, `.scatto`, `scatto`, brand orange #F97316 |
+| D002 | LOCKED | Rust host compiler; no self-hosting requirement |
+| D003 | LOCKED | Native AOT via Cranelift object backend; no mandatory LLVM or VM |
+| D004 | LOCKED | Explicit signatures at module boundaries, local inference, no implicit numeric conversions |
+| D005 | LOCKED | Algebraic data types, exhaustive match, Option and Result, no null/Any/exceptions |
+| D006 | LOCKED | Immutable bindings by default; value semantics for ordinary values; mutation explicit and local |
+| D007 | LOCKED | No macros, unrestricted comptime execution, inheritance, operator overloading or recursive trait solving |
+| D008 | LOCKED | Bounded generic instantiation and explicit generic arguments when inference insufficient |
+| D009 | LOCKED | Module DAG, explicit imports, serialized public interfaces, cache content addressing |
+| D010 | LOCKED | Precise nonmoving tracing GC, initially stop-the-world on one managed thread, explicit roots |
+| D011 | PLANNED | Affine resources with `using` and consuming close; no full borrow checker |
+| D012 | PLANNED | Finite explicit effect sets, permissions separate from type checking |
+| D013 | PLANNED | Cooperative structured async; isolate-style worker parallelism later |
+| D014 | LOCKED | One semantic engine for build/check/LSP/agent, stable diagnostic codes and machine formats |
+| D015 | LOCKED | Rewrite is source migration, not promise of full semantic equivalence; report gaps and verify behavior |
+| D016 | LOCKED | Standard library layered; advanced optional libraries separately versioned; native adapters prebuilt |
+| D017 | LOCKED | Default global cache soft limit 512 MiB, configurable; no per-project multi-GB build tree |
+| D018 | PLANNED | Refinements restricted to bounded predicates, no general solver |
+| D019 | PLANNED | Generic code sharing after measuring initial bounded monomorphization |
+| D020 | EXPERIMENT | LLVM release backend and bytecode runner; neither is necessary for first release |
+| D021 | PLANNED | Isolated optional local/remote model for migration; never compiler dependency |
+| D022 | LOCKED | No automatic unsafe source interop or native loading by untrusted projects |
+| D023 | OPEN | Exact package registry operator, trademark/domain clearance, project license; recommend MIT OR Apache-2.0 for implementation after owner decision |
+| D024 | OPEN | Stable third-party binary ABI; internal ABI always versioned, no stability promised pre-1.0 |
+| D025 | LOCKED | Native standard-library wrappers may use existing Rust/C dependencies, not expose their language ABI |
+| D026 | PLANNED | Public functions declare effects, pure is default; user-facing permission deny-by-default for restricted run |
+| D027 | LOCKED | No implicit semicolon insertion ambiguity: explicit newline/semicolon separators specified in grammar |
+| D028 | LOCKED | English canonical diagnostics and documentation; optional localized presentation later |
+| D029 | PLANNED | `scatto rewrite` uses semantic importers and side-by-side verification; source remains untouched |
+| D030 | LOCKED | Do not call unsupported source compile-ready; typed holes block build |
+| D031 | PLANNED | Standard `http` simple; `scatto-labs/net` advanced profile-controlled HTTP for authorized compatibility testing |
+| D032 | LOCKED | macOS arm64 first, Linux x86_64 second; cross toolchains and SDKs are separate optional components |
+| D033 | OPEN | Exact bootstrap `--version --json` contract and M0.1 conformance-package boundary; ADR 0001 is provisional until owner review |
+
+## Deliberate tradeoffs
+
+Fast checks are not guaranteed fast optimized builds. Native performance competes with GC/runtime overhead, less aggressive optimizations and bounded generics. Strict types do not prove application correctness. Effects are coarse-grained declarations, not a security sandbox. No blanket claims of data-race freedom until concurrency semantics are implemented and tested. A single native binary may depend on platform system libraries, especially macOS; “standalone” means no separately installed Scatto runtime, not zero OS dependencies.
+
+Non-goals before 1.0: kernel/drivers, bare metal, unrestricted C pointer manipulation, browser DOM UI framework, fully compatible Rust/Go/Python/TS runtime, distributed GC, full formal verification, GPU language, general dependent types, macros, package build scripts, self-hosting, complete automatic translation of arbitrary repos.
+
+## Decisions made to remove ambiguity from earlier brainstorming
+
+Choose one initial backend rather than three; delay bytecode/LLVM until core passes. Use precise shadow-stack roots to bootstrap GC instead of requiring native stack maps initially. Start with bounded monomorphization rather than invent a dictionary ABI before measuring. Treat `String?` as sugar for `Option<String>`, and `?` after an expression as explicit Result propagation (no implicit conversion). Use `Int` = signed 64 bit, `Float` = IEEE binary64; platform `usize` is not a public language type. Use value semantics, not unrestricted mutable aliases. Effect checking becomes mandatory before I/O is exposed. Source migration starts with Go, then strict TypeScript, then Rust/Python/C# according to coverage gates. All APIs in later-stage documents are contracts/proposals, not existing libraries.

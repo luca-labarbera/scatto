@@ -1,0 +1,55 @@
+# Compiler architecture
+
+## Implementation repository (future scaffold)
+
+```text
+Cargo.toml                 # workspace, pinned toolchain and lock
+crates/
+  scatto-cli/              # command dispatch; no semantic rules
+  scatto-source/           # VFS, file IDs, line/byte maps, hashes
+  scatto-syntax/           # lexer, immutable lossless CST, parser, formatter
+  scatto-diagnostics/      # stable codes, spans, rendering, schema
+  scatto-hir/              # declarations, symbols, type syntax, lowering
+  scatto-types/            # unification, nominal types, match, CFG checks
+  scatto-effects/          # effect and affine dataflow (M3)
+  scatto-db/               # query database, dependency tracking
+  scatto-mir/              # typed CFG, explicit operations, verifier
+  scatto-codegen/          # backend-neutral contract
+  scatto-cranelift/        # native object generation
+  scatto-link/             # target driver and linker integration
+  scatto-runtime/          # Rust staticlib, GC, roots, traps
+  scatto-abi/              # shared versioned layout/bridge contract
+  scatto-package/          # manifest, resolution, archive verification
+  scatto-build/            # DAG, cache, artifact orchestration
+  scatto-lsp/              # editor adapter to same db
+  scatto-agent/            # semantic index, MCP adapter
+  scatto-rewrite/          # importers, migration IR, mapping, verification
+  scatto-conformance/      # fixtures, runner
+stdlib/                   # Scatto modules + audited native bridges
+packages/                 # independently versioned official packages
+fixtures/{parse,type,run,fail,rewrite,ffi}/
+benches/                   # reproducible workload generator + runner
+adr/                       # decisions
+```
+
+Dependencies flow downward: CLI -> build/IDE/rewrite -> DB/HIR -> syntax/source/diagnostics. Codegen reads validated MIR, never AST. Runtime must not depend on compiler. ABI crate no semantic dependencies. Shared types/IDs belong in their owning crate; avoid mega `common` crate. Start with small workspace crates, not all empty directories on day one. Rust compiler itself builds using Cargo but distributed binary and std artifacts are prebuilt. Pin Rust, Cranelift and selected dependencies after spike, retain lock; no unverified version numbers in spec.
+
+## Pipeline
+
+1. VFS normalizes paths, hashes bytes, maps byte spans to editor UTF-16 separately. Validate root containment and symlinks.
+2. Lexer linear scan with trivia. Parser recursive descent + Pratt; green CST with stable structural sharing (Rowan candidate). Store error nodes. CST -> AST wrappers preserve source ranges. Formatter reads CST, preserves comments and string contents; format idempotent and semantic equivalence check.
+3. Module graph from imports only. Resolve dependencies using manifest/lock; topological order; independent modules analyzed in parallel within resource budget. Emit full cycle trace.
+4. HIR names resolved to stable logical IDs, local scope table, public/private metadata, expressions lowered without losing source provenance. Separate declaration signatures from body queries. Type check and CFG analysis as 02; effect/affine analysis as 05. Diagnostics from pure queries; do not mutate global diagnostic vector from parallel workers.
+5. MIR: typed control-flow graph with basic blocks; parameters and temporaries; explicit terminators `Goto`, `Branch`, `SwitchTag`, `Return`, `Trap`; instructions `Const`, `Move`, `Call`, checked arithmetic, `MakeRecord`, `MakeVariant`, `GetField`, root operations, allocation, resource cleanup. Convert locals to SSA via block parameters or explicit stack locals then promote. Lower `?` to tag switch and error edge; `match` to tag/literal branches. Preserve evaluation order. No runtime generic reflection in M2. Verifier checks SSA dominance, operand type, terminator presence, valid tag, layout, root liveness, cleanup obligations; reject invalid MIR even in release.
+6. Cranelift lowering: target ISA, calling convention, object module, local/imported/exported symbols and data, checked arithmetic trap branches, stack alignment, relocations, function/data definitions; deterministic emission order. M1 only scalar functions then structured values; no dynamic JIT of user code. Runtime helper names/version from `scatto-abi`; never invent imports per backend. Cranelift is a code generator, not a linker/GC/runtime. Debug info and source trap mapping incrementally introduced. Initially no whole-program optimization, aggressive inlining, or LTO. Optional LLVM backend remains experiment after equivalence test suite and measured need; bytecode optional after native semantics stable.
+7. Link target objects and exact runtime/stdlib archives; macOS native linker via documented system tool (requires installed Apple CLI tools in dev until bundled approach evaluated), Linux target linker via system or validated LLD. Link driver discovers SDK/sysroot; explicit E-link when missing. Do not promise universal cross-compile without target sysroots. Use separate debug symbols when supported. Atomic output to `dist/`; preserve old executable on failed link but mark it stale in machine result; `run` must not execute it.
+
+## Incremental database
+
+Use Salsa for in-process memoized queries once M2. Prototype simple explicit hashes in M0/M1 rather than depend on advanced Salsa features before pin. Query graph: `file_text -> parse -> declaration_index -> public_interface`, `resolve_body -> check_body -> effects -> mir -> object`; `interface_of_dependency` input only where needed. Session VFS overlays editor buffers; build uses disk snapshot, checks reject mixed revisions. Query keys use stable symbol IDs across edits when possible; no persistent pointer IDs. A function body change invalidates only its own body, dependent semantic summaries if changed, and codegen; unchanged public signature keeps downstream type queries valid. Generic public body hash is separate. Changing public type layout invalidates downstream layout/codegen even if source signatures look same. ABI hash includes target layout; doc-only changes should not change semantic hash. Cancellation checks between worklist iterations. Parallel query scheduling deterministic diagnostic sort and resource limits; no parallel native runtime semantics implied.
+
+Persistent cache separate from Salsa: normalized typed-interface serialization with schema version, public surface hash, private code hash, target, compiler version, ABI, std version and relevant flags. Interface contains canonical type definitions, layout recipes, public symbol signatures, effects, doc strings in separate digest, and generic bodies when needed. Never load arbitrary object bytes from untrusted cache without integrity policy (13). Reuse package artifacts across workspaces by content address. In development use one object per module initially (function-granular object emission only after linker profiling). Incremental compile target refers to measured whole command including link, not just codegen. `check` has no link/codegen. Keep fast and optimized cache namespaces separate.
+
+## Backend acceptance spike
+
+M0 emits and links a native function `main -> 42` via Cranelift on arm64 macOS and demonstrates external runtime call, symbol resolution, deterministic output flags and meaningful missing-linker error. Then test scalar i64 overflow, calling conventions, aggregate representation and stack alignment. Validate object with platform tooling, execute subprocess and assert exit/output. Use target-specific tests, not byte-for-byte comparison across OS. Measure compiler executable size, memory, process startup, cold/warm check/codegen/link separately. Cranelift stack map support exists but does not automatically track language roots; use explicit shadow roots first. Document any target restriction in STATUS.

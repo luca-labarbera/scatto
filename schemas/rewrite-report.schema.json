@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto rewrite report v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source_revision",
+    "target_revision",
+    "symbols",
+    "original_tests",
+    "target_tests"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "source_revision": {
+      "type": "string"
+    },
+    "target_revision": {
+      "type": "string"
+    },
+    "original_tests": {
+      "enum": [
+        "not_run",
+        "unavailable",
+        "passed",
+        "failed"
+      ]
+    },
+    "target_tests": {
+      "enum": [
+        "not_run",
+        "unavailable",
+        "passed",
+        "failed"
+      ]
+    },
+    "symbols": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "status",
+          "strategy",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "unscanned",
+              "planned",
+              "converted",
+              "compile_passed",
+              "verified",
+              "manual",
+              "blocked",
+              "excluded"
+            ]
+          },
+          "strategy": {
+            "enum": [
+              "direct",
+              "adapter",
+              "assisted",
+              "manual",
+              "blocked",
+              "excluded"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_span": {
+            "type": "object",
+            "required": [
+              "path",
+              "start_byte",
+              "end_byte"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "start_byte": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end_byte": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "verified"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "evidence": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

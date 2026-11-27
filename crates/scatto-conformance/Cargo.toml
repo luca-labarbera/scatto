@@ -1,0 +1,11 @@
+[package]
+name = "scatto-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+build = "build.rs"
+
+[dependencies]
+scatto-cli.workspace = true
+serde_json.workspace = true

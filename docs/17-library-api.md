@@ -1,0 +1,82 @@
+# API contracts for initial libraries
+
+Design signatures; implementation must preserve exact types/effects unless ADR. These are not available packages. Module qualifiers omitted for local types. Generic APIs available only after M2. Public enum error variants listed as minimum; exact payload layout chosen before implementation with fixtures. All returned strings/bytes immutable. No extension methods or implicit error conversions. For resource operations `borrow` in prose is trusted adapter metadata, not language syntax. `Unit` return for infallible operations only; failed I/O always Result. Generic callbacks and stream types require later grammar/ownership ADR; do not invent signatures with unsupported function type syntax.
+
+## std core
+
+```text
+std.io.print(text: String) -> Unit effects [Console]         # M3
+std.io.print_int(n: Int) -> Unit effects [Console]          # M1
+std.num.checked_add(a: Int, b: Int) -> Result<Int, NumericError>
+std.num.checked_sub(a: Int, b: Int) -> Result<Int, NumericError>
+std.num.checked_mul(a: Int, b: Int) -> Result<Int, NumericError>
+std.num.checked_div(a: Int, b: Int) -> Result<Int, NumericError>
+std.num.to_i32(n: Int) -> Result<I32, NumericError>
+std.text.char_count(s: String) -> Int
+std.text.slice_bytes(s: String, start: Int, end: Int) -> Result<String, TextError>
+std.text.from_utf8(b: Bytes) -> Result<String, TextError>
+std.text.to_utf8(s: String) -> Bytes
+std.array.empty<T>() -> Array<T>
+std.array.len<T>(xs: Array<T>) -> Int
+std.array.get<T>(xs: Array<T>, i: Int) -> Option<T>
+std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
+std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
+std.map.empty<K: Hash,V>() -> Map<K,V>
+std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
+std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
+```
+
+Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
+
+## std I/O and data
+
+```text
+std.fs.read(path: String, max_bytes: Int) -> Result<Bytes, FsError> effects [FileRead]
+std.fs.write_atomic(path: String, data: Bytes) -> Result<Unit, FsError> effects [FileWrite]
+std.fs.open(path: String) -> Result<ReadFile, FsError> effects [FileRead]
+std.fs.read_chunk(file: ReadFile, max_bytes: Int) -> Result<Bytes, FsError> effects [FileRead]
+std.fs.close_read(file: ReadFile) -> Unit effects [FileRead]
+std.env.get(name: String) -> Result<Option<String>, EnvError> effects [Env]
+std.env.args() -> Array<String> effects [Env]
+std.time.monotonic_ms() -> Int effects [Clock]
+std.time.unix_ms() -> Int effects [Clock]
+std.random.secure_bytes(n: Int) -> Result<Bytes, RandomError> effects [Random]
+std.json.parse(input: String) -> Result<Value, JsonError>
+std.json.stringify(value: Value) -> Result<String, JsonError>
+std.json.field(value: Value, name: String) -> Result<Value, JsonError>
+std.json.as_string(value: Value) -> Result<String, JsonError>
+std.json.as_int(value: Value) -> Result<Int, JsonError>
+```
+
+ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
+
+## std.http and advanced net
+
+```text
+std.http.get(url: String, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.defaults() -> RequestOptions
+std.http.body_bytes(response: Response, max_bytes: Int) -> Task<Result<Bytes, HttpError>> effects [Network, Task]
+std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, HttpError>> effects [Network, Task]
+std.http.close(response: Response) -> Unit effects [Network]
+```
+
+Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. RequestOptions fields timeout_ms, max_redirects, max_body_bytes, headers (immutable array of Header), HTTP version preference; use defaults with constructor helper until record update exists. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces deferred until native adapter spike; do not invent `net.emulate` or profile catalog before audit. Local fixture must verify TLS, timeout, response size, cookie isolation, redirect allowlist and connection reuse.
+
+## Initial package contracts
+
+| Package | First supported operation | Required result/ownership |
+|---|---|---|
+| html | parse(String) -> Result<Document, HtmlError>; select(Document, String) -> Result<Array<Node>, HtmlError> | Document/Node immutable snapshots or safe handle ADR, malformed selectors errors, bounded tree |
+| sqlite | open(String) -> Result<Connection, DbError>; query(Connection, String, Array<SqlValue>) -> Result<Array<Row>, DbError> | Connection affine, query borrows, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
+| config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
+| cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |
+| regex | compile(String) -> Result<Pattern, RegexError>; is_match(Pattern, String) -> Bool | finite bounded regex engine, invalid syntax typed error |
+| data | parse_csv(Bytes, CsvOptions) -> Result<Array<Row>, CsvError> | explicit delimiter/encoding/headers/limits; streaming later |
+| validate | validate_port(Int) -> Result<Port, RefinementError> | delegates to same refinement constructor, no duplicate incompatible type |
+| ai | provider client with typed completion, validated structured output | Network + Task, explicit model/key source, timeout, budget, cancellation, provider error and invalid JSON distinguished |
+| crawl | bounded fetch/parse pipeline, checkpoints | Network + Task, opt-in file storage, allowlisted scope, rate-limit/robots compliance |
+| web | route table, request limits, response builder | typed handler and middleware signatures after closure ADR, no callback syntax invented |
+| jobs | persisted work, bounded retries | explicit idempotency, max attempts and cancellation, storage optional |
+| mcp | typed tool registration, stdio transport | no shell default, tool allowlist and explicit approval |
+
+For SQL use enum `SqlValue` (Null, Int(Int), Float(Float), Text(String), Blob(Bytes), Bool(Bool)), `Row` explicit column name/index access returning Result; parameter count mismatch error. Transaction affine; consuming commit/rollback, auto rollback if using unfinished. Remote database additionally Network/Task. Every listed package needs concrete source API spec, fixture and adapter version before implementation. This staged list is a dependency plan, not permission to invent unspecified APIs. Additional packages in 10 each receive ADR/API contract when gate reached.

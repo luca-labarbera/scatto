@@ -1,0 +1,39 @@
+# Testing, conformance and performance budgets
+
+## Layers
+
+Lexer/parser unit tests: every token, trivia, precedence, CRLF/Unicode spans, malformed source, resource bounds, recovery, lossless CST and formatter roundtrip/idempotence. Golden CST and HIR snapshots stable by logical ID, no nondeterministic pointers. Type positive/negative fixture pairs for every diagnostic, patterns nested and exhaustive, all return paths, generic inference/limits, visibility/cycles. MIR verifier deliberately malformed test IR (dominance, types, tags, roots, resource edges). Native end-to-end run fixtures assert stdout/stderr/exit, release/debug same semantics, checked overflow/min-int, cross-module ABI and runtime traps. Runtime stress GC every allocation, cycles, nested aggregate roots, task cancellation, resource cleanup all exit edges, native handles and malformed data. Fuzz lexer/parser/checker/cache/manifest/JSON/ABI; bounded memory/time, never crash on source input. Property tests for roundtrip parser/formatter and reference arithmetic. Differential execution between MIR reference evaluator (test-only, not production VM) and native backend for supported pure subset; never use Rust semantics blindly as reference. Mutation tests optional for compiler checks. Integration tests use local services/mock, no credentials/network by default. Rewrite differential fixtures across source semantics, blocked cases and false-positive prevention. Security tests path traversal, cache poisoning, tampered lock, package decompression, permission denial, symlink/redirect, stale patch, hostile MCP input.
+
+## Fixture format
+
+`fixtures/pass/<feature>/main.scatto` + `expect.json` (stage, stdout, exit); `fixtures/fail/<code>/main.scatto` + `expect.json` (stage, code, byte span, optional related). `fixtures/rewrite/<language>/<case>/source`, `expected-plan.json`, `expected-target`, `inputs`, `expected-behavior.json`. Test runner sorts paths, copies to temp dirs, uses isolated SCATTO_HOME and environment, checks exit/timeouts, captures actual output. Never automatically update goldens on mismatch; explicit `--update` review. Target-specific skip with reason; no unconditional skip of feature claimed supported. CI stages Rust fmt/clippy/tests, conformance, native execution arm64 macOS and Linux x86_64 when supported, fuzz smoke, sanitizer runtime, cache reproducibility. Release gate requires all supported targets green, no known critical correctness/security bug.
+
+## Benchmark protocol
+
+Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.
+
+| Workload | Shape |
+|---|---|
+| W0 | hello scalar console, startup/size |
+| W1 | 1k/10k/100k LOC deterministic modules, no dependencies |
+| W2 | 100 modules DAG, leaf edit and public layout edit |
+| W3 | 50 generic declarations, controlled instantiations and adversarial budget |
+| W4 | structs/enums/string/JSON data transformations, memory stress |
+| W5 | local HTTP + SQLite service, cold start and throughput/p95 |
+| W6 | CLI file transformation, package graph and cache cross-project reuse |
+| W7 | agent tasks: add endpoint, fix type error, migrate pure Go library, handle missing API |
+
+## Proposed budgets (not measured)
+
+| Metric | Stretch target | Gate interpretation |
+|---|---:|---|
+| Compiler startup | <30 ms | report p50/p95 including process launch |
+| Warm semantic check after local edit (daemon) | <=50 ms | 10k LOC W2; CLI process separately |
+| Warm native rebuild after local edit | <=200 ms | includes link, 10k LOC W2 |
+| Cold build 10k LOC | <=2 s | W1 native debug, installed dependencies |
+| Toolchain base installed | 50–100 MiB | excludes SDK and optional target kits; report all categories |
+| Hello executable | <1 MiB stripped | platform-specific; don't remove safety checks to win |
+| Artifact cache | 512 MiB soft cap | separate from packages/toolchain; in-use/oversized reported |
+| Runtime RSS | benchmark baseline first | no fabricated budget |
+
+If targets fail, profile before redesign: startup, parsing, type checking, generic instantiations, object emission, link, runtime archive dead stripping. Evaluate per-module vs function objects, cache layout, linker behavior; document evidence. A missed performance target is a known gap, not an instruction to hide tests, relax typing or omit dependencies from disk accounting. Freeze formal release budgets after baseline. Compare agent productivity as 07; measure correctness with independent hidden tests (no test editing by agent). Publish raw results and benchmark scripts with revision.
