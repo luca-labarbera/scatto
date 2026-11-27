@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const ABI_VERSION: &str = scatto_abi::ABI_VERSION;
 pub const STD_VERSION: &str = "0.1.0";
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = scatto_diagnostics::SCHEMA_VERSION;
 pub const EDITION: &str = "2026";
 pub const TARGET: &str = env!("SCATTO_BUILD_TARGET");
 

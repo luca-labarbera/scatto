@@ -50,6 +50,8 @@ The following gaps are material and are tracked before their dependent ticket:
 | G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Add a project-template ADR after the M1 language subset is fixed. |
 | G007 | Canonical formatter layout rules are incomplete. | M1.6 | Add a formatter style ADR and golden fixtures before claiming `scatto fmt`. |
 | G008 | The meaning of the `std` version in M0.1 is ambiguous while no std library exists. | M0.1 | ADR 0001 records it as a contract identifier, not an availability claim. |
+| G009 | VFS path, symlink, size-limit and CRLF policies are not specified. | M0.3 | Resolved provisionally by ADR 0003. |
+| G010 | Diagnostic JSON does not state whether spans use original or normalized bytes. | M0.3 | ADR 0003 selects normalized UTF-8 bytes with original-range mapping. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is

@@ -37,6 +37,10 @@ Dependencies flow downward: CLI -> build/IDE/rewrite -> DB/HIR -> syntax/source/
 ## Pipeline
 
 1. VFS normalizes paths, hashes bytes, maps byte spans to editor UTF-16 separately. Validate root containment and symlinks.
+
+The bootstrap lexical path, symlink, source-limit, CRLF and revision rules are
+concretized in ADR 0003. The VFS is not yet claimed as a race-free filesystem
+sandbox.
 2. Lexer linear scan with trivia. Parser recursive descent + Pratt; green CST with stable structural sharing (Rowan candidate). Store error nodes. CST -> AST wrappers preserve source ranges. Formatter reads CST, preserves comments and string contents; format idempotent and semantic equivalence check.
 3. Module graph from imports only. Resolve dependencies using manifest/lock; topological order; independent modules analyzed in parallel within resource budget. Emit full cycle trace.
 4. HIR names resolved to stable logical IDs, local scope table, public/private metadata, expressions lowered without losing source provenance. Separate declaration signatures from body queries. Type check and CFG analysis as 02; effect/affine analysis as 05. Diagnostics from pure queries; do not mutate global diagnostic vector from parallel workers.

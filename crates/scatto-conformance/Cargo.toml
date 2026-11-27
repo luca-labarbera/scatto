@@ -7,6 +7,7 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+libc.workspace = true
 scatto-abi.workspace = true
 scatto-cli.workspace = true
 scatto-cranelift.workspace = true

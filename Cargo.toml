@@ -4,8 +4,10 @@ members = [
     "crates/scatto-cli",
     "crates/scatto-conformance",
     "crates/scatto-cranelift",
+    "crates/scatto-diagnostics",
     "crates/scatto-link",
     "crates/scatto-runtime",
+    "crates/scatto-source",
 ]
 resolver = "3"
 
@@ -15,14 +17,23 @@ edition = "2024"
 rust-version = "1.97"
 
 [workspace.dependencies]
+blake3 = "=1.8.8"
 clap = { version = "=4.6.10", default-features = false, features = ["error-context", "help", "std", "usage"] }
 cranelift-codegen = { version = "=0.138.0", default-features = false, features = ["arm64", "std"] }
 cranelift-frontend = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-module = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-native = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-object = { version = "=0.138.0", default-features = false }
+libc = "=0.2.191"
 scatto-abi = { path = "crates/scatto-abi" }
 scatto-cli = { path = "crates/scatto-cli" }
 scatto-cranelift = { path = "crates/scatto-cranelift" }
+scatto-diagnostics = { path = "crates/scatto-diagnostics" }
 scatto-link = { path = "crates/scatto-link" }
+scatto-source = { path = "crates/scatto-source" }
+serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "=1.0.154"
+
+[workspace.dependencies.jsonschema]
+version = "=0.63.2"
+default-features = false

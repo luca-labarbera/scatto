@@ -17,4 +17,5 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 scatto-abi.workspace = true
+scatto-diagnostics.workspace = true
 serde_json.workspace = true

@@ -57,10 +57,12 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 
 ## Implementation status
 
-The workspace implements the M0.1 CLI contract and the isolated M0.2 native
-backend spike. It is not yet a compiler and does not accept Scatto source
-files. The spike proves Mach-O object generation, a Rust runtime call, system
-linker integration and execution, but it is not wired to the public CLI.
+The workspace implements the M0.1 CLI contract, the isolated M0.2 native
+backend spike and the M0.3 source/diagnostic foundations. It is not yet a
+compiler and does not accept Scatto source files. The native spike proves
+Mach-O object generation, a Rust runtime call, system linker integration and
+execution, but it is not wired to the public CLI. The VFS currently validates
+and normalizes source text; parsing begins at M1.1.
 
 ```sh
 ./scripts/cargo build --locked

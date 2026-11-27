@@ -18,6 +18,10 @@ The compiler is the sole source of truth. No separate LLM parser, no regex symbo
 
 Default maximum result 200 symbols, 64 KiB JSON, page token opaque revision-bound; report truncation and continuation instead of cutting JSON. Stable ordering module/path/offset. No hidden source files beyond workspace. `--include-source` explicit, honors redaction and allowlist. Agent can request subset. Structured diagnostic spans are zero-based UTF-8 byte half-open intervals relative to normalized logical file, plus optional 1-based line and scalar column; preserve CRLF mapping. LSP converts to negotiated editor encoding. Fix edits sorted by path and offset, atomic apply only if hashes match, dry-run by default; no fix that introduces unsafe, broadens permissions or changes application behavior without explicit confirmation. Validate proposed edit by reparse/recheck, but passing type check does not prove equivalence. Machine-applicable repairs limited to unambiguous syntactic/import fixes; rename and behavior change review only.
 
+ADR 0003 fixes the bootstrap interpretation: stored source is LF-normalized,
+diagnostic and parser spans use normalized UTF-8 bytes, and original ranges
+remain available through the CRLF mapping.
+
 ## Typed holes (M5)
 
 `??calculate_discount` is parsed as expression with unique ID within module; allowed in `check` and IDE, emits E5001 and a diagnostic with expected type from context. Introduce poisoned typed placeholder for continued checking of independent code; if unknown expected type report explicitly. `build`, `run`, publish, release always fail with holes. Hole cannot exist in const, type signature, permission or native bridge; no default value or runtime placeholder generated. Inspect returns in-scope bindings (including moved state), candidate functions by compatible exact type/effects, expected result and context; candidate list deterministic, not LLM guess. Do not suppress real errors independent of hole. `rewrite` emits holes for unconverted expressions only when type known; otherwise block file and record migration gap.

@@ -1,5 +1,9 @@
 use std::io;
 
+mod harness;
+
+pub use harness::{CommandOutcome, ProcessError, TestWorkspace, run_command_with_timeout};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedRun {
     pub exit_code: u8,
