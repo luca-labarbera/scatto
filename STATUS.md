@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.5 verified. M1.6 is the next dependency.
+Current phase: M1.6 verified. M2.1 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -463,6 +463,78 @@ schema-v1 report and `run` wrote exactly `42\n`, exit 0. The release compiler
 is 4,637,792 bytes and the sidecar runtime archive is 7,163,640 bytes on this
 host.
 
+## M1.6 Formatter, tests and project workflow
+
+Status: verified against provisional ADR 0009.
+
+- Implementation commit: `bc7896d` (`feat: implement M1.6 formatter tests and
+  project workflow`).
+- Manifest: `scatto.toml` is required at the current project root and is
+  bounded to 64 KiB. The accepted schema is `[package]` with lowercase local
+  name, SemVer, edition `2026`, kind `bin`, plus optional
+  `[test] timeout_ms = 100..=600_000` defaulting to 10,000.
+- Formatter: `scatto-fmt` canonicalizes LF output, four-space indentation,
+  horizontal spacing and one final newline while preserving explicit line
+  breaks and comment text. Any syntax diagnostic aborts all writes.
+- Formatting transaction: every `src/` and `tests/` input is validated before
+  replacement. Changed files use a same-directory temporary and rename while
+  preserving permissions.
+- Test mapping: `tests/**/*.scatto` maps to the reserved `tests.*` namespace;
+  production sources under `src/tests/` are rejected. Test modules can import
+  public production modules, but production commands never load `tests/`.
+- Test runner: tests are discovered by sorted source path and declaration
+  order, compiled into separate native executables, and run sequentially under
+  the project lock. Each process has the manifest timeout; failures continue
+  the remaining tests and captured stdout/stderr are bounded and escaped.
+- Assertions: `std.test.assert_eq_int` and `std.test.assert_bool` lower to
+  explicit MIR/runtime operations, fail only the current test process with
+  exit 1 and emit deterministic stderr.
+- Project generator: `scatto new NAME` creates `scatto.toml`, `src/main.scatto`,
+  `tests/smoke.scatto` and a README containing only implemented commands. It
+  refuses invalid names, symlinks and nonempty targets without changing them.
+- Exit contract: diagnostics and test failures exit 1; project, manifest and
+  CLI errors exit 2; unsupported targets exit 4; linker, codegen, spawn,
+  capture and other infrastructure failures exit 70.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Manifest | Positive schema and negative name, SemVer, edition, kind, timeout, unknown, duplicate, symlink, size and UTF-8 cases | pass |
+| Formatter | M1 golden, comments, CRLF, blank lines, indentation, unary/binary spacing, idempotence and zero-diagnostic reparse | pass |
+| Format safety | `fmt --check` writes nothing; parse failure aborts every write; permissions retained | pass |
+| Test discovery | Sorted source and declaration order, public source imports, private tests, E6004 parameter and return-signature cases | pass |
+| Test execution | Separate processes, exact assertion failure, continuation, no-tests success, timeout and process-group termination | pass |
+| Test resources | Bounded output capture, escaped failure report and `.scatto/test/` cleanup | pass |
+| Generator | Exact manifest/template bytes; generated project passes `check`, `fmt --check`, `test` and `run` | pass |
+| CLI exits | Formatter, manifest, test, runtime and linker failures assert their documented codes | pass |
+| Workspace | fmt, Clippy `-D warnings`, 211 tests, conformance and release build pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+211 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+17 passed, 0 failed
+
+./scripts/cargo build --release --workspace --locked
+exit 0; warm local build 1.93 s (not a benchmark)
+```
+
+The release smoke created a fresh project under `target/tmp/`, then ran
+`check`, `fmt --check`, `test` and `run` with the release compiler. Test output
+was exactly `test tests.smoke::test_smoke ... ok\n1 tests passed\n`; program
+stdout was exactly `42\n` with exit 0. The release compiler is 5,011,280 bytes
+and the sidecar runtime archive is 7,165,632 bytes on this host.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -473,12 +545,15 @@ host.
 - ADR 0006 is provisional and requires owner review before the 0.1 release.
 - ADR 0007 is provisional and requires owner review before the 0.1 release.
 - ADR 0008 is provisional and requires owner review before the 0.1 release.
+- ADR 0009 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- No canonical formatter, isolated `scatto test` runner or `scatto new`
-  project template exists yet; those are M1.6.
-- The public project subset is current-directory-only and has no manifest,
-  package resolution, cache, network, build script or application arguments.
+- The public project subset is current-directory-only and has no package
+  resolution, lockfile, cache, network, build script or application arguments.
+- Test executables are rebuilt individually without caching, as selected by
+  ADR 0009 for the first isolated runner.
+- The formatter intentionally does not reflow or choose new structural line
+  breaks.
 - Native build support is currently `aarch64-apple-darwin` with a system
   linker/Command Line Tools. Other hosts fail with an explicit unsupported
   target or linker error rather than producing an artifact.
@@ -488,11 +563,13 @@ host.
   as race-free OS sandboxing.
 - Human diagnostics currently show byte ranges, not source excerpts or
   line/column labels.
-- A child terminated by a signal has no numeric exit code and is currently
-  reported as internal failure 70; signal propagation is not specified.
+- A production `run` child terminated by a signal has no numeric exit code and
+  is currently reported as internal failure 70; signal propagation is not
+  specified. A test child with no numeric exit code is a test failure.
 
 ## Next ticket
 
-M1.6: implement formatter idempotence and golden fixtures, an isolated
-`scatto test` subprocess runner with exact stdout/stderr/exit assertions, and a
-`scatto new` project template that builds and runs without future syntax.
+M2.1: fixed-width primitives, tuples, nominal structs/enums,
+`Option`/`Result` and exhaustive `match`, starting with a scoped ADR and
+positive/negative conformance fixtures. M1 conformance and native tests remain
+green.

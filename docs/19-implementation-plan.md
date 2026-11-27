@@ -9,14 +9,14 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M1.5. M0.1-M0.3 and M1.1-M1.5 are verified; M1.6 is
+Updated 2026-11-27 after M1.6. M0.1-M0.3 and M1.1-M1.6 are verified; M2.1 is
 the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
-resolved HIR, a fully typed scalar checked AST, verified scalar MIR and a public
-native `check`/`build`/`run` path with Console output and stale-artifact
-protection. It remains an early compiler: there is no formatter, test command,
-project generator, manifest, package system, cache, managed runtime or
-environment/argument API.
+resolved HIR, a fully typed scalar checked AST, verified scalar MIR, a public
+native `check`/`build`/`run` path, a conservative canonical formatter, bounded
+manifest handling, isolated native tests and a safe project generator. It
+remains an early compiler: there is no package system, lockfile, cache, managed
+runtime or environment/argument API.
 
 The implementation order is:
 
@@ -50,8 +50,8 @@ The following gaps are material and are tracked before their dependent ticket:
 | G002 | `AGENTS.md` requires `cargo test -p scatto-conformance`, but the roadmap only says "test harness" for M0.1 and does not define that crate's boundary. | M0.1 | Provisional conformance/test boundary in ADR 0001. |
 | G003 | M1 enables only `Int`, `Bool`, `Unit` and `Console`, while the grammar also parses staged declarations and expressions. The exact parse-versus-E0003 boundary is not tabulated. | M1.1 | Resolved provisionally by ADR 0004 and `20-m1-feature-gates.md`. |
 | G005 | Internal runtime helper names, entry-point convention and object symbol policy are not yet concrete. | M0.2 | Resolved provisionally by ADR 0002; remains open until owner review. |
-| G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Add a project-template ADR after the M1 language subset is fixed. |
-| G007 | Canonical formatter layout rules are incomplete. | M1.6 | Add a formatter style ADR and golden fixtures before claiming `scatto fmt`. |
+| G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Resolved provisionally by ADR 0009 and exact template/manifest fixtures. |
+| G007 | Canonical formatter layout rules are incomplete. | M1.6 | Resolved provisionally by ADR 0009, formatter unit coverage and the M1 golden fixture. |
 | G008 | The meaning of the `std` version in M0.1 is ambiguous while no std library exists. | M0.1 | ADR 0001 records it as a contract identifier, not an availability claim. |
 | G009 | VFS path, symlink, size-limit and CRLF policies are not specified. | M0.3 | Resolved provisionally by ADR 0003. |
 | G010 | Diagnostic JSON does not state whether spans use original or normalized bytes. | M0.3 | ADR 0003 selects normalized UTF-8 bytes with original-range mapping. |
@@ -178,8 +178,37 @@ Verification covers hello stdout/exit, JSON check output, E3001 effect denial,
 E6003 entry failures, missing runtime exit 2, release execution, sidecar
 discovery under a cleared environment, stale-artifact denial, symlink rejection
 and concurrent build serialization. `STATUS.md` contains exact commands, counts
-and artifact sizes. M1.6 is unblocked but formatter/test/`scatto new` behavior is
-not claimed.
+and artifact sizes. M1.6 is verified against provisional ADR 0009.
+
+### M1.6 Formatter, tests and project workflow
+
+Implementation commit: `bc7896d`. ADR 0009 remains provisional.
+
+Deliverables:
+
+- `scatto-fmt` formats the M1 token surface conservatively, rejects syntax
+  diagnostics, preserves explicit line breaks/comments and is idempotent;
+- project formatting validates all `src/` and `tests/` sources before writing,
+  preserves permissions and uses same-directory temporary files plus rename;
+- `scatto.toml` accepts only the bounded M1.6 package/test schema and reports
+  unknown, duplicate, oversized, non-UTF-8, symlinked or invalid values as
+  configuration errors;
+- `tests/**/*.scatto` maps to the reserved `tests.*` namespace and production
+  commands never load it;
+- `scatto test` discovers sorted parameterless `test_*() -> Unit` functions,
+  builds one native executable per test, runs them sequentially under the
+  project lock and removes artifacts after the attempt;
+- assertion failures, timeouts and nonnumeric exits are isolated test failures,
+  while output capture is bounded, escaped and suppressed for passing tests;
+- `scatto new NAME` validates names, refuses unsafe/nonempty targets and
+  generates the exact M1.6 manifest, source, test and README files.
+
+Verification covers manifest boundaries, formatter goldens and idempotence,
+project-wide formatting aborts, E6004 signatures, test ordering and
+continuation, timeout/process-group termination, bounded output, cleanup,
+exact CLI exits, template bytes and a generated project passing `check`,
+`fmt --check`, `test` and `run`. `STATUS.md` records 211 workspace tests,
+17 conformance tests, release sizing and the end-to-end smoke.
 
 ## M2-M7 gates
 
