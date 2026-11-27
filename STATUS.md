@@ -5,8 +5,8 @@ Last updated: 2026-11-27.
 Current phase: M3.5 in progress. M0-M2.5, B0/B1, the managed text/container
 runtime, closed effects, restricted permission preflight, affine file
 resources, canonical read/write roots, bounded whole-file reads and atomic
-writes are implemented. ADR 0014-ADR 0022 remain provisional pending owner
-review.
+writes plus clock intrinsics are implemented. ADR 0014-ADR 0023 remain
+provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1333,11 +1333,12 @@ Limitations:
   process termination can leave external state unrecovered.
 - M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
 
-## M3.5 Canonical filesystem adapters
+## M3.5 Canonical filesystem and clock adapters
 
 Status: in progress. Implementation commits: `197e4ff`
 (`feat: add canonical roots and bounded file reads`) and `e8cfd73`
-(`feat: add restricted atomic writes`).
+(`feat: add restricted atomic writes`), plus `1e2aace`
+(`feat: add monotonic and wall clock intrinsics`).
 
 ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
 canonicalizes `filesystem_read` manifest values and passes them through bounded
@@ -1367,6 +1368,17 @@ The same change fixes a checker defect exposed by `Result<Unit, FsError>`:
 incorrectly reported as non-exhaustive. A dedicated regression test now covers
 the case.
 
+ADR 0023 adds `std.time.monotonic_ms` and `std.time.unix_ms` and runtime ABI
+`0.8.0`. Monotonic time is measured from an opaque process-local `Instant`
+origin initialized on first call. Unix time is signed milliseconds from the
+epoch, including pre-epoch values. Both require `Clock`; the closed manifest
+capability set has no clock token. Deterministic clock injection remains
+testkit work.
+
+`std.path` is not implemented because the normative documents name the module
+but provide no signatures, separator/normalization policy or error variants.
+This is recorded as G019 rather than filled with invented API.
+
 Acceptance evidence:
 
 | Requirement | Evidence | Result |
@@ -1377,17 +1389,18 @@ Acceptance evidence:
 | Verified lowering | Explicit `FsRead`/`FsWriteAtomic` MIR instructions validate operand/result types and are imported by Cranelift | pass |
 | Bounds and allocation | Runtime tests cover content, zero limit, negative/oversized limit and managed `Bytes` allocation | pass |
 | Match coverage | `Result<Unit, FsError>` with wildcard payload patterns is exhaustive | pass |
+| Clock surface | HIR/type tests cover zero-argument signatures, `Clock` and missing-effect rejection; native CLI prints monotonic ordering and wall validity | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
-| ABI consistency | Version JSON reports `0.7.0`; conformance and workspace suites remain green | pass |
+| ABI consistency | Version JSON reports `0.8.0`; conformance and workspace suites remain green | pass |
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -p scatto-runtime --lib --locked
-29 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+30 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
 
 ./scripts/cargo test -p scatto-types --test m3_5 --locked
-9 passed, 0 failed
+11 passed, 0 failed
 
 ./scripts/cargo test -p scatto-mir --test mir --locked
 18 passed, 0 failed
@@ -1402,7 +1415,7 @@ Commands and actual outcomes:
 1 passed, 0 failed
 
 ./scripts/cargo test --workspace --all-targets --locked
-exit 0; CLI 32, HIR 30, runtime 29 plus 6 ignored, and every other suite green
+exit 0; CLI 33, HIR 31, runtime 30 plus 6 ignored, and every other suite green
 
 ./scripts/cargo test -p scatto-conformance --locked
 17 passed, 0 failed across unit and integration targets
@@ -1414,7 +1427,7 @@ exit 0
 exit 0
 
 target/debug/scatto --version --json
-{"abi":"0.7.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.8.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 Limitations:
@@ -1430,8 +1443,10 @@ Limitations:
   remains denied.
 - Write roots are directories only; an exact pre-existing output file is not a
   root.
-- `std.path`, environment, clock, random, JSON and the CLI/testkit subset remain
-  open M3.5 work.
+- `std.path` is blocked on missing normative signatures (G019).
+- Deterministic clock injection and the broader testkit remain open.
+- Environment, random, JSON and the remaining CLI/testkit subset remain open
+  M3.5 work.
 
 ## Next ticket
 

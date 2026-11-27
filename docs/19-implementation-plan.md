@@ -453,7 +453,8 @@ permissions and renames atomically. The operation uses the normal 8-byte
 `Result<Unit, FsError>` layout. Atomic replacement is not a durability or
 concurrent-writer serialization guarantee.
 
-ADR 0023 adds `std.time.monotonic_ms` and `unix_ms` under runtime ABI `0.8.0`.
+ADR 0023 (commit `1e2aace`) adds `std.time.monotonic_ms` and `unix_ms` under
+runtime ABI `0.8.0`.
 Monotonic time uses an opaque process-local origin; Unix time is signed
 milliseconds. `Clock` has no manifest capability. Deterministic clock injection
 remains testkit work.
