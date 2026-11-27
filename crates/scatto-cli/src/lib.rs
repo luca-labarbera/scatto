@@ -1,3 +1,4 @@
+mod doctor;
 mod metadata;
 
 use std::env;
@@ -30,6 +31,7 @@ const ARG_NAME: &str = "name";
 const ARG_RESTRICTED: &str = "restricted";
 const ARG_ALLOW: &str = "allow";
 const ARG_PROGRAM_ARGS: &str = "args";
+const ARG_VERBOSE: &str = "verbose";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -37,6 +39,7 @@ const COMMAND_NEW: &str = "new";
 const COMMAND_FMT: &str = "fmt";
 const COMMAND_TEST: &str = "test";
 const COMMAND_LSP: &str = "lsp";
+const COMMAND_DOCTOR: &str = "doctor";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -113,6 +116,22 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(Command::new(COMMAND_TEST).about("Build and run project tests"))
+        .subcommand(
+            Command::new(COMMAND_DOCTOR)
+                .about("Inspect local toolchain and project health without changing state")
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write the schema-v1 doctor report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_VERBOSE)
+                        .long("verbose")
+                        .action(ArgAction::SetTrue)
+                        .help("Include detailed evidence in human output"),
+                ),
+        )
         .subcommand(Command::new(COMMAND_LSP).about("Run the Scatto language server on stdio"))
         .subcommand(
             Command::new(COMMAND_NEW)
@@ -169,6 +188,11 @@ where
         Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
         Some((COMMAND_TEST, _)) => run_tests(stdout, stderr),
+        Some((COMMAND_DOCTOR, matches)) => doctor::run(
+            matches.get_flag(ARG_JSON),
+            matches.get_flag(ARG_VERBOSE),
+            stdout,
+        ),
         Some((COMMAND_LSP, _)) => run_lsp(stderr),
         Some((COMMAND_NEW, matches)) => run_new(
             matches.get_one::<String>(ARG_NAME).map(String::as_str),
@@ -470,14 +494,8 @@ fn open_project(stderr: &mut impl Write) -> io::Result<Option<Project>> {
 }
 
 fn build_options(release: bool) -> Result<BuildOptions, String> {
-    let executable = env::current_exe()
-        .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
-    let explicit = env::var_os("SCATTO_RUNTIME_ARCHIVE").map(PathBuf::from);
-    let runtime_archive = resolve_runtime_archive(explicit.as_deref(), &executable)
-        .map_err(|error| error.to_string())?;
-    let linker = env::var_os("CC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("cc"));
+    let runtime_archive = configured_runtime_archive()?;
+    let linker = configured_linker();
     let mut options = BuildOptions::new(linker, runtime_archive);
     options.profile = if release {
         BuildProfile::Release
@@ -485,6 +503,19 @@ fn build_options(release: bool) -> Result<BuildOptions, String> {
         BuildProfile::Debug
     };
     Ok(options)
+}
+
+fn configured_runtime_archive() -> Result<PathBuf, String> {
+    let executable = env::current_exe()
+        .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
+    let explicit = env::var_os("SCATTO_RUNTIME_ARCHIVE").map(PathBuf::from);
+    resolve_runtime_archive(explicit.as_deref(), &executable).map_err(|error| error.to_string())
+}
+
+fn configured_linker() -> PathBuf {
+    env::var_os("CC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("cc"))
 }
 
 fn write_project_error(error: &ProjectError, stderr: &mut impl Write) -> io::Result<u8> {

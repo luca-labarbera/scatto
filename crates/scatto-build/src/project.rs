@@ -485,9 +485,14 @@ fn validate_entry(program: &CheckedProgram, revision: &str) -> Result<(), BuildE
 }
 
 fn resolve_cache_root(options: &BuildOptions) -> PathBuf {
-    if let Some(root) = &options.cache_root {
-        return root.clone();
-    }
+    options
+        .cache_root
+        .clone()
+        .unwrap_or_else(default_cache_root)
+}
+
+/// Returns the cache root used when `BuildOptions` does not override it.
+pub fn default_cache_root() -> PathBuf {
     if let Some(root) = std::env::var_os("SCATTO_HOME") {
         return PathBuf::from(root).join("cache");
     }

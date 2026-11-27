@@ -2,11 +2,11 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M3.5 in progress. M0-M2.5, B0/B1, the managed text/container
-runtime, closed effects, restricted permission preflight, affine file
-resources, canonical read/write roots, bounded whole-file reads and atomic
+Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1, the managed
+text/container runtime, closed effects, restricted permission preflight, affine
+file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics and restricted environment lookup are implemented.
-ADR 0014-ADR 0024 remain provisional pending owner review.
+ADR 0014-ADR 0025 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1474,10 +1474,57 @@ Limitations:
 - Deterministic clock injection and the broader testkit remain open.
 - Random, JSON and the remaining CLI/testkit subset remain open M3.5 work.
 
+## X0.1 Read-only doctor
+
+Status: verified against provisional ADR 0025.
+
+- Implementation slice: read-only `scatto doctor [--json] [--verbose]`.
+- Schema: version 1 with stable check order `compiler.identity`,
+  `toolchain.runtime`, `toolchain.linker`, `toolchain.sdk`, `state.cache` and
+  `project.manifest`.
+- Local evidence: compiler identity, bounded runtime-archive BLAKE3 identity,
+  linker resolution without executing `CC`, bounded cache-category inspection
+  without following symlinks and optional current-directory project validation.
+- Safety: no network access, project execution, package-manager invocation,
+  cache creation or automatic repair.
+- Limits: SDK probing is explicitly `unsupported`; cache writability cannot be
+  proven without mutation; ADR 0025 awaits owner review.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Stable machine output | Two consecutive JSON runs are byte-identical and preserve schema/check order | pass |
+| Healthy project | Manifest and entry source validate without mutating the empty cache | pass |
+| Missing linker | Configured absent `CC` produces check `toolchain.linker=error`, overall `error`, exit 1 | pass |
+| Missing cache root | `state.cache=warning`, overall `warning`, exit 0 and no directory created | pass |
+| Invalid cache root | Non-directory cache root produces `state.cache=error`, exit 1 | pass |
+| SDK honesty | `toolchain.sdk=unsupported` and does not change overall status | pass |
+| Outside project | Missing `scatto.toml` reports `project.manifest=not_run`, exit 0 | pass |
+| Human output | `--verbose` includes evidence without writing stderr | pass |
+| CLI validation | Unknown doctor flag exits 2 through the existing CLI contract | pass |
+| Workspace | fmt, Clippy with `-D warnings` and all-target tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-cli --test cli doctor --locked
+6 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0
+```
+
 ## Next ticket
 
 M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` is complete;
 `std.env.args` waits on G020.
-X0.1 and X0.2 remain available as smaller extension slices. M3.4 resource and
+X0.2 remains available as a smaller extension slice. M3.4 resource and
 permission tests, container/managed-runtime tests, release CLI tests and the
 B0/B1 harness must remain green.

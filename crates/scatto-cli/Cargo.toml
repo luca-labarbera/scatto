@@ -15,6 +15,7 @@ name = "scatto"
 path = "src/main.rs"
 
 [dependencies]
+blake3.workspace = true
 clap.workspace = true
 scatto-abi.workspace = true
 scatto-build.workspace = true

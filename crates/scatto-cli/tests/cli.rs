@@ -218,7 +218,7 @@ fn plain_version_and_help_succeed() {
     let help_text = String::from_utf8(help.stdout).unwrap();
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
-    for command in ["check", "build", "run", "fmt", "test", "new"] {
+    for command in ["check", "build", "run", "fmt", "test", "new", "doctor"] {
         assert!(help_text.contains(command), "help omits {command}");
     }
 }
@@ -230,6 +230,7 @@ fn invalid_commands_exit_two() {
         vec!["--json"],
         vec!["--version", "--unexpected"],
         vec!["--version", "check"],
+        vec!["doctor", "--unexpected"],
     ] {
         let output = scatto(&args);
         assert_eq!(
@@ -1226,6 +1227,167 @@ fn non_utf8_authorized_environment_value_fails_before_launch() {
         String::from_utf8_lossy(&run.stderr)
             .contains("authorized environment value must be valid UTF-8")
     );
+}
+
+#[test]
+fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
+    let project = TempProject::new("doctor");
+    project.source(HELLO);
+    let cache = project.root.join("home/cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let doctor = project.command(&["doctor", "--json"]);
+
+    assert_eq!(
+        doctor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    assert!(doctor.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["schema"], 1);
+    assert_eq!(report["overall"], "ok");
+    assert_eq!(report["compiler"]["version"], "0.1.0");
+    assert_eq!(report["compiler"]["abi"], "0.9.0");
+    let checks = report["checks"].as_array().unwrap();
+    let ids = checks
+        .iter()
+        .map(|check| check["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            "compiler.identity",
+            "toolchain.runtime",
+            "toolchain.linker",
+            "toolchain.sdk",
+            "state.cache",
+            "project.manifest",
+        ]
+    );
+    assert_eq!(checks[3]["status"], "unsupported");
+    assert_eq!(checks[5]["status"], "ok");
+    assert_eq!(
+        std::fs::read_dir(&cache).unwrap().count(),
+        0,
+        "doctor must not create cache entries"
+    );
+    let repeated = project.command(&["doctor", "--json"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(doctor.stdout, repeated.stdout);
+}
+
+#[test]
+fn doctor_reports_a_missing_linker_as_an_error() {
+    let project = TempProject::new("doctor-linker");
+    project.source(HELLO);
+    std::fs::create_dir_all(project.root.join("home/cache")).unwrap();
+    let missing = project.root.join("missing-cc");
+
+    let doctor =
+        project.command_with_env(&["doctor", "--json"], &[("CC", missing.to_str().unwrap())]);
+
+    assert_eq!(doctor.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["overall"], "error");
+    let linker = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "toolchain.linker")
+        .unwrap();
+    assert_eq!(linker["status"], "error");
+    assert!(linker["evidence"].as_str().unwrap().contains("missing-cc"));
+}
+
+#[test]
+fn doctor_reports_an_invalid_cache_root_as_an_error() {
+    let project = TempProject::new("doctor-cache");
+    project.source(HELLO);
+    std::fs::create_dir_all(project.root.join("home")).unwrap();
+    std::fs::write(project.root.join("home/cache"), b"not-a-directory").unwrap();
+
+    let doctor = project.command(&["doctor", "--json"]);
+
+    assert_eq!(doctor.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["overall"], "error");
+    let cache = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "state.cache")
+        .unwrap();
+    assert_eq!(cache["status"], "error");
+}
+
+#[test]
+fn doctor_reports_a_missing_cache_root_as_a_non_failing_warning() {
+    let project = TempProject::new("doctor-missing-cache");
+    project.source(HELLO);
+    std::fs::create_dir_all(project.root.join("home")).unwrap();
+
+    let doctor = project.command(&["doctor", "--json"]);
+
+    assert_eq!(
+        doctor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["overall"], "warning");
+    let cache = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "state.cache")
+        .unwrap();
+    assert_eq!(cache["status"], "warning");
+    assert!(!project.root.join("home/cache").exists());
+}
+
+#[test]
+fn doctor_verbose_human_output_includes_evidence() {
+    let project = TempProject::new("doctor-verbose");
+    project.source(HELLO);
+    std::fs::create_dir_all(project.root.join("home/cache")).unwrap();
+
+    let doctor = project.command(&["doctor", "--verbose"]);
+
+    assert_eq!(
+        doctor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    assert!(doctor.stderr.is_empty());
+    let text = String::from_utf8(doctor.stdout).unwrap();
+    assert!(text.contains("doctor: ok"));
+    assert!(text.contains("compiler.identity"));
+    assert!(text.contains("evidence:"));
+    assert!(text.contains("repair: none"));
+}
+
+#[test]
+fn doctor_outside_a_project_reports_manifest_not_run() {
+    let project = TempProject::new("doctor-no-project");
+    std::fs::remove_file(project.root.join("scatto.toml")).unwrap();
+    std::fs::create_dir_all(project.root.join("home/cache")).unwrap();
+
+    let doctor = project.command(&["doctor", "--json"]);
+
+    assert_eq!(doctor.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["overall"], "ok");
+    let manifest = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "project.manifest")
+        .unwrap();
+    assert_eq!(manifest["status"], "not_run");
 }
 
 #[test]

@@ -61,6 +61,16 @@ an OS sandbox. M3.5 canonical root enforcement currently covers read and
 directory-rooted atomic-write adapters; environment, process and network
 resource strings remain staged.
 
+X0.1 adds read-only `scatto doctor [--json] [--verbose]`. ADR 0025 defines
+schema version 1 and the initial stable checks `compiler.identity`,
+`toolchain.runtime`, `toolchain.linker`, `toolchain.sdk`, `state.cache` and
+`project.manifest`. The doctor resolves the runtime and linker without
+executing `CC`, hashes a bounded runtime archive, inspects cache categories
+without following symlinks or writing, and reports an optional project
+manifest without compiling source. JSON output is deterministic; warnings
+alone exit 0 and local errors exit 1. The SDK check is explicitly
+`unsupported` because no SDK/sysroot probe contract exists yet.
+
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.

@@ -1,6 +1,6 @@
 # Implementation plan and readiness review
 
-Status: active implementation plan, 2026-11-27.
+Status: active implementation plan, 2026-11-28.
 
 This document turns the release roadmap into an execution order with explicit
 verification gates. It does not replace the normative language documents. When
@@ -9,8 +9,8 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after the first M3.5 slices. M0.1-M0.3, M1.1-M1.6,
-M2.1-M2.5 and M3.1-M3.4 are verified; M3.5 is in progress. The workspace now
+Updated 2026-11-28 after the first M3.5 slices and X0.1. M0.1-M0.3, M1.1-M1.6,
+M2.1-M2.5, M3.1-M3.4 and X0.1 are verified; M3.5 is in progress. The workspace now
 has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
@@ -21,11 +21,11 @@ handling, isolated native tests, a safe project generator, a Salsa semantic
 snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
-preflight, affine file handles, canonical bounded file reads, atomic writes and
-clock intrinsics. `std.path` is explicitly blocked on G019. It remains an early
-compiler: HIR and
+preflight, affine file handles, canonical bounded file reads, atomic writes,
+clock intrinsics, restricted `std.env.get` and the read-only doctor extension.
+`std.path` is explicitly blocked on G019. It remains an early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
-checking, package system, lockfile or environment/argument API.
+checking, package system, lockfile or argument API.
 
 The implementation order is:
 
@@ -81,6 +81,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
 | G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
 | G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There is no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Blocked pending an owner-approved capability representation; do not invent a reserved variable or hidden permit. |
+| G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -460,18 +461,35 @@ Monotonic time uses an opaque process-local origin; Unix time is signed
 milliseconds. `Clock` has no manifest capability. Deterministic clock injection
 remains testkit work.
 
-ADR 0024 (commit `387f567`) adds `std.env.get` under runtime ABI `0.9.0`. `scatto run` validates
-the manifest `env` name list, copies only present values into an internal
-indexed allowlist, and the runtime distinguishes authorized present, authorized
-missing and unauthorized lookup. `EnvError` has the sole variant `Denied`.
-Non-UTF-8 authorized values are rejected before launch. `std.env.args` is
-blocked by G020 because the manifest has no arguments-only authorization form.
+ADR 0024 (commit `387f567`) adds `std.env.get` under runtime ABI `0.9.0`.
+`scatto run` validates the manifest `env` name list, copies only present values
+into an internal indexed allowlist, and the runtime distinguishes authorized
+present, authorized missing and unauthorized lookup. `EnvError` has the sole
+variant `Denied`. Non-UTF-8 authorized values are rejected before launch.
+`std.env.args` is blocked by G020 because the manifest has no arguments-only
+authorization form.
 
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
 M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
 G020), random, JSON and the CLI/testkit subset. The milestone stays IN PROGRESS
 until those acceptance items and their tests exist.
+
+### X0.1 Read-only doctor
+
+ADR 0025 defines schema version 1 for `scatto doctor [--json] [--verbose]` and
+the initial checks `compiler.identity`, `toolchain.runtime`,
+`toolchain.linker`, `toolchain.sdk`, `state.cache` and `project.manifest`.
+The command does not execute `CC`, source code, package managers or network
+requests. It hashes a bounded runtime archive, resolves the linker through
+`PATH`, measures cache categories without following symlinks, and validates the
+optional current-directory manifest. SDK compatibility remains explicitly
+`unsupported`.
+
+Warnings alone exit 0, local errors exit 1 and invalid flags exit 2. JSON checks
+use stable IDs and deterministic order. Tests cover a missing linker, an absent
+cache root, an invalid cache root, a healthy project, repeated deterministic
+JSON, verbose output and execution outside a project.
 
 ## Change control
 

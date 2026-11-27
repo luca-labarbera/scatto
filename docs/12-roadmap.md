@@ -80,7 +80,7 @@ full acceptance criteria and safety boundaries live in
 |---|---|---|---|
 | B0 | M2.4 | VERIFIED | Real W0-W3 support audit and raw performance baseline. |
 | B1 | B0 | VERIFIED | Cold/warm cache, phase, RSS, disk, startup and comparison evidence. |
-| X0.1 | M2.5-M3 | PLANNED | Read-only doctor extension from actual local state. |
+| X0.1 | M2.5-M3 | VERIFIED | Read-only doctor extension from actual local state; five implemented checks, explicit unsupported SDK status and missing-cache/linker fixtures. |
 | X0.2 | M2.5-M3 | PLANNED | CLI command registry schema and local command search. |
 | X1.1 | M3.6 | PLANNED | Offline audit of lock, hashes and permissions. |
 | X1.2 | M3.6+ | PLANNED | Deterministic public documentation generator. |

@@ -60,6 +60,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D054 | OPEN | M3.5 atomic `std.fs.write_atomic` with directory-only write roots, same-directory temp/rename and runtime ABI `0.7.0`; ADR 0022 is provisional until owner review |
 | D055 | OPEN | M3.5 process-local opaque monotonic clock, signed Unix milliseconds, `Clock` without a manifest capability and runtime ABI `0.8.0`; ADR 0023 is provisional until owner review |
 | D056 | OPEN | M3.5 restricted `std.env.get` with exact manifest-name allowlisting, `EnvError.Denied`, indexed runner handoff and runtime ABI `0.9.0`; ADR 0024 is provisional until owner review |
+| D057 | OPEN | X0.1 read-only doctor schema version 1, initial stable check IDs, status/exit mapping and bounded hash/cache inspection; ADR 0025 is provisional until owner review |
 
 ## Deliberate tradeoffs
 
