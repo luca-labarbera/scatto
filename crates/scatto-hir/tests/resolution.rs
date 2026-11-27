@@ -1,4 +1,5 @@
 use scatto_diagnostics::DiagnosticCode;
+use scatto_effects::Effect;
 use scatto_hir::{
     Analysis, AnalysisOptions, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind,
     HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, Type, ValueRef, analyze,
@@ -416,6 +417,34 @@ fn main() -> Result<Int, NumericError> {
             .name(BuiltinFunction::NumericCheckedAdd.return_type()),
         "Result<I64, NumericError>"
     );
+}
+
+#[test]
+fn std_fs_read_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.fs
+
+fn main() -> Result<Bytes, FsError> effects [FileRead] {
+    return fs.read(\"data.txt\", 16)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::FsRead)]);
+    assert_eq!(
+        BuiltinFunction::FsRead.parameter_types(),
+        &[Type::String, Type::Int]
+    );
+    assert_eq!(BuiltinFunction::FsRead.return_type(), Type::BytesFsResult);
+    assert_eq!(BuiltinFunction::FsRead.effects(), &[Effect::FileRead]);
 }
 
 #[test]

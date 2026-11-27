@@ -1,0 +1,86 @@
+use scatto_diagnostics::{DiagnosticCode, Severity};
+use scatto_hir::{ModuleSource, analyze};
+use scatto_types::check;
+
+fn check_one(source: &str) -> scatto_types::CheckResult {
+    check(&analyze([ModuleSource::new("src/main.scatto", source)]))
+}
+
+fn error_codes(source: &str) -> Vec<DiagnosticCode> {
+    check_one(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn whole_file_read_returns_managed_bytes_with_the_file_read_effect() {
+    let result = check_one(
+        "import std.fs\n\
+         import std.text\n\
+         \n\
+         fn read_length() -> Int effects [FileRead] {\n\
+             return match fs.read(\"input.txt\", 8) {\n\
+                 Ok(bytes) => match text.from_utf8(bytes) {\n\
+                     Ok(value) => text.char_count(value),\n\
+                     Err(_) => 2,\n\
+                 },\n\
+                 Err(_) => 1,\n\
+             }\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn whole_file_read_requires_the_declared_effect() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main() -> Result<Bytes, FsError> {\n\
+                 return fs.read(\"input.txt\", 8)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+}
+
+#[test]
+fn whole_file_read_rejects_a_non_string_path() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main() -> Result<Bytes, FsError> effects [FileRead] {\n\
+                 return fs.read(42, 8)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+}
+
+#[test]
+fn whole_file_read_rejects_wrong_arity() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             fn main() -> Result<Bytes, FsError> effects [FileRead] {\n\
+                 return fs.read(\"input.txt\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}

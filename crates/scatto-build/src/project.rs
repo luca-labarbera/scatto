@@ -254,14 +254,15 @@ impl Project {
     ) -> Result<RunOutput, BuildError> {
         let _lock = self.acquire_lock()?;
         let output = self.build_locked(options, Some(policy))?;
-        let status = restricted_execution_command(&output.artifact, &self.root)
-            .args(arguments)
-            .status()
-            .map_err(|source| BuildError::Io {
-                operation: "execute built program",
-                path: output.artifact.clone(),
-                source,
-            })?;
+        let status =
+            restricted_execution_command(&output.artifact, &self.root, &self.manifest, policy)?
+                .args(arguments)
+                .status()
+                .map_err(|source| BuildError::Io {
+                    operation: "execute built program",
+                    path: output.artifact.clone(),
+                    source,
+                })?;
         let code = status.code().ok_or(BuildError::ApplicationTerminated)?;
         let exit_code = u8::try_from(code).map_err(|_| BuildError::ApplicationTerminated)?;
         Ok(RunOutput {

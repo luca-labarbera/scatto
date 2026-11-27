@@ -55,6 +55,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::MapGet { result, .. }
                 | Inst::MapInsert { result, .. }
                 | Inst::FsOpen { result, .. }
+                | Inst::FsRead { result, .. }
                 | Inst::FsReadChunk { result, .. }
                 | Inst::ResourceClose { result, .. }
                 | Inst::TestAssertEqInt { result, .. }

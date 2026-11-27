@@ -38,10 +38,9 @@ an empty inherited environment except the non-secret `SCATTO_GC_STRESS` runtime
 test hook. The test runner applies the same default-deny policy without a grant
 flag.
 
-Resource-level path, endpoint, redirect, process and environment enforcement
-is not implemented before the trusted M3.5 adapters. M3.3 is a capability gate,
-not an OS sandbox; X4.1 and later providers remain required for isolation
-claims.
+Resource-level endpoint, redirect, process and environment enforcement is not
+implemented before the trusted M3.5 adapters. M3.3 is a capability gate, not an
+OS sandbox; X4.1 and later providers remain required for isolation claims.
 
 M3.4 enables the first `FileRead` adapter subset: `std.fs.open`,
 `std.fs.read_chunk` and `std.fs.close_read`. These functions require
@@ -50,9 +49,17 @@ request and explicit operator grant at restricted run time. `read_chunk`
 borrows an affine handle for one call; `open` produces the affine
 `Result<ReadFile, FsError>` and `close_read` consumes a non-`using` handle.
 `using` cleanup releases scoped handles on normal exit, early return, loop exit
-and `?` error propagation. The adapter does not yet enforce resource-level path
-allowlists or canonical roots; M3.4 is a capability preflight, not filesystem
-isolation. Path policy and the remaining filesystem effects remain M3.5/X4.1.
+and `?` error propagation. M3.4 itself is a capability preflight, not filesystem
+isolation; the M3.5 slice below adds canonical read roots.
+
+M3.5 adds the first filesystem-read path policy under ADR 0020. The runner
+passes canonical manifest roots through an internal indexed environment channel
+only after request and grant. The runtime rejects absent policy, traversal,
+symlink escape and paths outside every canonical file/directory root with
+`FsError.Denied`; missing children inside a permitted directory remain
+`NotFound`. A residual check/open TOCTOU window remains, so this is still not
+an OS sandbox. `filesystem_write`, network endpoints, process allowlists and
+environment-value policy remain future work.
 
 ## Async and tasks (M4)
 

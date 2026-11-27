@@ -9,8 +9,9 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M3.3. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5 and M3.1-M3.3
-are verified. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after the first M3.5 slices. M0.1-M0.3, M1.1-M1.6,
+M2.1-M2.5 and M3.1-M3.4 are verified; M3.5 is in progress. The workspace now
+has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
@@ -19,8 +20,9 @@ interface hashes, a verified cross-project executable cache, a public native
 handling, isolated native tests, a safe project generator, a Salsa semantic
 snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
-container GC scanning, the closed effect vocabulary and restricted-run
-permission preflight. It remains an early compiler: HIR and
+container GC scanning, the closed effect vocabulary, restricted-run permission
+preflight, affine file handles and canonical bounded file reads. It remains an
+early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or environment/argument API.
 
@@ -418,6 +420,32 @@ matched to canonical paths yet; symlink/TOCTOU policy, atomic write/path APIs,
 environment, clock, random and JSON remain M3.5. There is no user-written
 borrow syntax, no resource generic/container/field placement and no concurrent
 resource table.
+
+### M3.5 Filesystem-read path policy (in progress)
+
+ADR 0020 is the first M3.5 slice. `scatto run` now canonicalizes
+`filesystem_read` manifest values and passes them to the runtime through
+indexed internal variables only after the operator grants the capability.
+Direct execution without that policy fails closed. File roots permit one exact
+canonical file; directory roots permit canonical descendants.
+
+The runtime resolves `..`, `.` and symlinks before comparison and opens the
+canonical target. Missing children inside a permitted directory return
+`FsError.NotFound`; absent policy and outside targets return
+`FsError.Denied`. Runner, runtime and native CLI tests cover allowed roots,
+outside paths, traversal, symlink escape, absent policy and missing paths.
+
+ADR 0021 adds `std.fs.read(path, max_bytes)` under runtime ABI `0.6.0`. The
+adapter checks the limit before opening, shares the canonical-root policy,
+reads at most the requested prefix into managed `Bytes`, and creates no
+resource handle. HIR/type/MIR, runtime and native CLI tests cover the success,
+limit and denial cases.
+
+The canonical check/open sequence still has a residual TOCTOU window and does
+not replace descriptor-relative enforcement or X4.1 isolation. The rest of
+M3.5 remains open: atomic write/write roots, `std.path`, env, time, random,
+JSON and the CLI/testkit subset. The milestone stays IN PROGRESS until those
+acceptance items and their tests exist.
 
 ## Change control
 

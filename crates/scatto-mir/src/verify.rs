@@ -886,6 +886,34 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::FsRead {
+            result,
+            path,
+            max_bytes,
+        } => {
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.read path must be String",
+                ));
+            }
+            if value_type(function, block, *max_bytes, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "fs.read max_bytes must be Int",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BytesFsResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::FsReadChunk {
             result,
             file,

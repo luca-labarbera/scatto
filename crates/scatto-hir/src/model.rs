@@ -293,6 +293,7 @@ pub enum BuiltinFunction {
     MapGet,
     MapInsert,
     FsOpen,
+    FsRead,
     FsReadChunk,
     FsCloseRead,
     TestAssertEqInt,
@@ -320,6 +321,7 @@ impl BuiltinFunction {
             Self::ArraySet => "set",
             Self::MapInsert => "insert",
             Self::FsOpen => "open",
+            Self::FsRead => "read",
             Self::FsReadChunk => "read_chunk",
             Self::FsCloseRead => "close_read",
             Self::TestAssertEqInt => "assert_eq_int",
@@ -345,7 +347,9 @@ impl BuiltinFunction {
             | Self::ArrayPush
             | Self::ArraySet => BuiltinModule::StdArray,
             Self::MapEmpty | Self::MapGet | Self::MapInsert => BuiltinModule::StdMap,
-            Self::FsOpen | Self::FsReadChunk | Self::FsCloseRead => BuiltinModule::StdFs,
+            Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
+                BuiltinModule::StdFs
+            }
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -372,6 +376,7 @@ impl BuiltinFunction {
             | Self::MapGet
             | Self::MapInsert => &[],
             Self::FsOpen => &[Type::String],
+            Self::FsRead => &[Type::String, Type::Int],
             Self::FsReadChunk => &[Type::ReadFile, Type::Int],
             Self::FsCloseRead => &[Type::ReadFile],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
@@ -398,6 +403,7 @@ impl BuiltinFunction {
             | Self::MapGet
             | Self::MapInsert => Type::Error,
             Self::FsOpen => Type::ReadFileResult,
+            Self::FsRead => Type::BytesFsResult,
             Self::FsReadChunk => Type::BytesFsResult,
             Self::FsCloseRead => Type::Unit,
             Self::ConsolePrintInt
@@ -430,7 +436,9 @@ impl BuiltinFunction {
             | Self::MapInsert
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
-            Self::FsOpen | Self::FsReadChunk | Self::FsCloseRead => &[Effect::FileRead],
+            Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
+                &[Effect::FileRead]
+            }
         }
     }
 
@@ -468,6 +476,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
             (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
             (BuiltinModule::StdFs, "open") => Some(Self::FsOpen),
+            (BuiltinModule::StdFs, "read") => Some(Self::FsRead),
             (BuiltinModule::StdFs, "read_chunk") => Some(Self::FsReadChunk),
             (BuiltinModule::StdFs, "close_read") => Some(Self::FsCloseRead),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),

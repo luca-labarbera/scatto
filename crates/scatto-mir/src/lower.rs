@@ -796,6 +796,20 @@ impl<'a> FunctionLowerer<'a> {
                             path: *path,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::FsRead) => {
+                        let [path, max_bytes] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "fs.read requires path and max_bytes arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::FsRead {
+                            result,
+                            path: *path,
+                            max_bytes: *max_bytes,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::FsReadChunk) => {
                         let [file, max_bytes] = values.as_slice() else {
                             return Err(self.invalid(
@@ -1529,6 +1543,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::MapGet { result, .. }
             | Inst::MapInsert { result, .. }
             | Inst::FsOpen { result, .. }
+            | Inst::FsRead { result, .. }
             | Inst::FsReadChunk { result, .. }
             | Inst::ResourceClose { result, .. }
             | Inst::TestAssertEqInt { result, .. }

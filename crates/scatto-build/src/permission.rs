@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use std::io;
 use std::path::{Component, Path};
 use std::process::Command;
 
@@ -10,7 +11,7 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use scatto_effects::{Capability, Effect};
 use scatto_types::{CheckedFunction, CheckedProgram};
 
-use crate::Manifest;
+use crate::{BuildError, Manifest};
 
 const MAX_PERMISSION_ENTRIES: usize = 64;
 const MAX_PERMISSION_VALUE_BYTES: usize = 4_096;
@@ -185,7 +186,12 @@ pub(crate) fn function_policy_diagnostics(
     diagnostics
 }
 
-pub(crate) fn restricted_execution_command(executable: &Path, root: &Path) -> Command {
+pub(crate) fn restricted_execution_command(
+    executable: &Path,
+    root: &Path,
+    manifest: &Manifest,
+    policy: &RunPolicy,
+) -> Result<Command, BuildError> {
     let mut command = Command::new(executable);
     command.current_dir(root).env_clear();
     // This variable controls the runtime's documented GC stress test hook. It
@@ -193,7 +199,31 @@ pub(crate) fn restricted_execution_command(executable: &Path, root: &Path) -> Co
     if let Some(value) = std::env::var_os("SCATTO_GC_STRESS") {
         command.env("SCATTO_GC_STRESS", value);
     }
-    command
+    if policy.grants(Capability::FileRead) && manifest.permissions().requested(Capability::FileRead)
+    {
+        let roots = manifest.permissions().values(Capability::FileRead);
+        if roots.len() > scatto_abi::MAX_FS_READ_ROOTS {
+            return Err(BuildError::Io {
+                operation: "apply filesystem_read permission roots",
+                path: root.to_path_buf(),
+                source: io::Error::other("filesystem_read root count exceeds the runtime limit"),
+            });
+        }
+        for (index, value) in roots.iter().enumerate() {
+            let candidate = root.join(value);
+            let canonical = candidate.canonicalize().map_err(|source| BuildError::Io {
+                operation: "canonicalize filesystem_read permission root",
+                path: candidate,
+                source,
+            })?;
+            command.env(
+                format!("{}{index}", scatto_abi::FS_READ_ROOT_ENV_PREFIX),
+                canonical.as_os_str(),
+            );
+        }
+        command.env(scatto_abi::FS_READ_ROOT_COUNT_ENV, roots.len().to_string());
+    }
+    Ok(command)
 }
 
 fn policy_error(
@@ -461,5 +491,68 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("permissions.network entry 1"));
         assert!(!message.contains("secret"));
+    }
+
+    #[test]
+    fn restricted_command_installs_canonical_read_roots_only_with_request_and_grant() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-permission-roots-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("data.txt"), b"data").unwrap();
+        let manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./data.txt\"]\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+        let canonical = root.join("data.txt").canonicalize().unwrap();
+
+        let mut granted = RunPolicy::restricted();
+        granted.grant(Capability::FileRead);
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &manifest, &granted)
+                .unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::FS_READ_ROOT_COUNT_ENV)
+                && value == Some(std::ffi::OsStr::new("1"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("SCATTO_FS_READ_ROOT_0")
+                && value == Some(canonical.as_os_str())
+        }));
+
+        let command = restricted_execution_command(
+            Path::new("/bin/true"),
+            &root,
+            &manifest,
+            &RunPolicy::restricted(),
+        )
+        .unwrap();
+        assert!(
+            !command.get_envs().any(|(name, _)| {
+                name == std::ffi::OsStr::new(scatto_abi::FS_READ_ROOT_COUNT_ENV)
+            })
+        );
+
+        let no_request = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &no_request, &granted)
+                .unwrap();
+        assert!(
+            !command.get_envs().any(|(name, _)| {
+                name == std::ffi::OsStr::new(scatto_abi::FS_READ_ROOT_COUNT_ENV)
+            })
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

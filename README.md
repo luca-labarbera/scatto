@@ -57,9 +57,10 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified. Continue with
-   M3.5 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
-   remain available separately.
+2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
+   progress on canonical read roots and bounded `std.fs.read`. Continue the
+   remaining M3.5 adapters; the small X0.1/X0.2 extension slices remain
+   available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -114,7 +115,10 @@ restricted-run/test preflight with explicit operator grants. M3.4 adds affine
 generation-safe native close, and exactly the permission-gated
 `std.fs.open`/`read_chunk`/`close_read` subset. The native CLI stress test opens
 and closes more handles than the runtime table capacity under
-`SCATTO_GC_STRESS=1`. ADR 0016-ADR 0019 remain provisional.
+`SCATTO_GC_STRESS=1`. M3.5 now constrains read opens to canonical manifest
+file/directory roots installed by the runner; missing policy, traversal and
+symlink escape fail closed. It also provides bounded whole-file
+`std.fs.read` over the same policy. ADR 0016-ADR 0021 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked

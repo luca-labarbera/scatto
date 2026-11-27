@@ -106,12 +106,12 @@ handle is safe: close is a no-op and read returns `FsError.IO`. The runtime
 owns `std::fs::File` values behind a mutex; generated code never receives a Rust
 type or an OS descriptor.
 
-Both fallible adapter calls receive caller-provided 16-byte result storage. The
-result tag is at offset 0 (`Err = 0`, `Ok = 1`), the aligned payload is at
-offset 8, and an `Err` writes the nested `FsError` tag at offset 8. `ReadFile`
-uses the payload as an `i64`; `Bytes` uses the payload as a managed object
-address. The fixed `FsError` tags are `NotFound = 0`, `Denied = 1`, `Limit = 2`,
-`InvalidPath = 3`, `IO = 4`.
+The fallible filesystem adapter calls receive caller-provided 16-byte result
+storage. The result tag is at offset 0 (`Err = 0`, `Ok = 1`), the aligned
+payload is at offset 8, and an `Err` writes the nested `FsError` tag at offset
+8. `ReadFile` uses the payload as an `i64`; `Bytes` uses the payload as a
+managed object address. The fixed `FsError` tags are `NotFound = 0`,
+`Denied = 1`, `Limit = 2`, `InvalidPath = 3`, `IO = 4`.
 
 `open` accepts a managed `String` path. `read_chunk` rejects negative limits and
 requests above the 64 MiB managed-allocation limit with `Limit` before
@@ -124,9 +124,27 @@ MIR has an explicit `ResourceClose` instruction. The lowerer records lexical
 `using` scopes and emits reverse-order closes before normal block exit, every
 `return`, every `break`/`continue` leaving the binding scope, and the error edge
 of `?`. Only `using` bindings are closed implicitly; ordinary resources require
-an explicit consuming operation. The M3.4 adapter is not an OS sandbox and does
-not yet enforce manifest path allowlists, canonical roots or
-descriptor-relative TOCTOU resistance. Those remain M3.5/X4.1 work.
+an explicit consuming operation.
+
+M3.5 path-policy slice (ADR 0020): `scatto run` installs indexed internal
+environment variables `SCATTO_FS_READ_ROOT_COUNT` and
+`SCATTO_FS_READ_ROOT_<n>` only when the manifest requests `filesystem_read` and
+the operator grants it. Roots are canonical absolute file or directory paths.
+The runtime resolves the requested path, compares the canonical target against
+the roots, and opens that canonical target. A directory root permits
+descendants; a file root permits exactly that file. Symlink and `..` escapes
+return `FsError.Denied`. An absent or malformed policy fails closed. The
+canonical-check/open sequence still has a residual TOCTOU window and is not an
+OS sandbox; descriptor-relative enforcement and X4.1 isolation remain future
+work.
+
+M3.5 whole-file read (ADR 0021): runtime ABI `0.6.0` adds
+`scatto_rt_fs_read(path, max_bytes, output)`. It validates the limit before
+opening or allocating, resolves the managed path through the ADR 0020 roots,
+reads at most the requested prefix from the canonical target and returns the
+existing managed `Bytes` result layout. It creates no `ReadFile` handle. A
+zero limit returns empty `Bytes`; negative and over-64-MiB limits return
+`FsError.Limit`.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

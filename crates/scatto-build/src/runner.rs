@@ -148,7 +148,8 @@ impl Project {
         let timeout = self.manifest().test_timeout();
         let mut results = Vec::with_capacity(tests.len());
         for (test, artifact) in tests.into_iter().zip(artifacts) {
-            let command = restricted_execution_command(&artifact, self.root());
+            let command =
+                restricted_execution_command(&artifact, self.root(), self.manifest(), &policy)?;
             let outcome = run_with_timeout(command, timeout).map_err(BuildError::Process)?;
             let passed = !outcome.timed_out && outcome.status.code() == Some(0);
             let (stdout, stderr, stdout_truncated, stderr_truncated) = if passed {

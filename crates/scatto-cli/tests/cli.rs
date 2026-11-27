@@ -176,7 +176,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.5.0");
+    assert_eq!(object["abi"], "0.6.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -935,6 +935,105 @@ fn native_file_resources_use_repeatable_scoped_cleanup() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"126\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn native_file_reads_are_limited_to_manifest_roots() {
+    let project = TempProject::new("file-root-policy");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./input.txt\"]\n",
+    );
+    project.write("input.txt", "allowed");
+    project.write("other.txt", "not allowed");
+    project.source(
+        "import std.io\n\
+         import std.fs\n\
+         \n\
+         fn finish(file: ReadFile, value: Int) -> Int effects [FileRead] {\n\
+             fs.close_read(file)\n\
+             return value\n\
+         }\n\
+         \n\
+         fn can_open(path: String) -> Int effects [FileRead] {\n\
+             return match fs.open(path) {\n\
+                 Ok(file) => finish(file, 1),\n\
+                 Err(_) => 0,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, FileRead] {\n\
+             io.print_int(can_open(\"input.txt\") * 10 + can_open(\"other.txt\"))\n\
+         }\n",
+    );
+
+    let run = project.command(&["run", "--allow", "filesystem_read"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"10\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn native_whole_file_reads_are_bounded_and_enforce_manifest_roots() {
+    let project = TempProject::new("whole-file-read");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./input.txt\"]\n",
+    );
+    project.write("input.txt", "allowed");
+    project.write("other.txt", "not allowed");
+    project.source(
+        "import std.io\n\
+         import std.fs\n\
+         import std.text\n\
+         \n\
+         fn text_length(bytes: Bytes) -> Int {\n\
+             return match text.from_utf8(bytes) {\n\
+                 Ok(value) => text.char_count(value),\n\
+                 Err(_) => -1,\n\
+             }\n\
+         }\n\
+         \n\
+         fn read_length(path: String, limit: Int) -> Int effects [FileRead] {\n\
+             return match fs.read(path, limit) {\n\
+                 Ok(bytes) => text_length(bytes),\n\
+                 Err(_) => 0,\n\
+             }\n\
+         }\n\
+         \n\
+         fn limit_status() -> Int effects [FileRead] {\n\
+             return match fs.read(\"input.txt\", -1) {\n\
+                 Ok(_) => 9,\n\
+                 Err(FsError.Limit) => 1,\n\
+                 Err(_) => 2,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, FileRead] {\n\
+             io.print_int(read_length(\"input.txt\", 16))\n\
+             io.print_int(read_length(\"input.txt\", 3))\n\
+             io.print_int(read_length(\"other.txt\", 16))\n\
+             io.print_int(limit_status())\n\
+         }\n",
+    );
+
+    let run = project.command_with_env(
+        &["run", "--allow", "filesystem_read"],
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"7\n3\n0\n1\n");
     assert!(run.stderr.is_empty());
 }
 

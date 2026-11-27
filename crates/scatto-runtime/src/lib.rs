@@ -5,6 +5,7 @@ use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::process;
 use std::ptr;
 use std::slice;
@@ -31,6 +32,12 @@ const FS_ERROR_DENIED: u32 = 1;
 const FS_ERROR_LIMIT: u32 = 2;
 const FS_ERROR_INVALID_PATH: u32 = 3;
 const FS_ERROR_IO: u32 = 4;
+
+// Mirrored from `scatto-abi`; the runtime staticlib deliberately has no crate
+// dependency on the compiler-side ABI crate.
+const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
+const FS_READ_ROOT_ENV_PREFIX: &str = "SCATTO_FS_READ_ROOT_";
+const FS_MAX_READ_ROOTS: usize = 64;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -194,21 +201,15 @@ pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
     if output.is_null() {
         runtime_failure("scatto runtime: null filesystem result storage\n");
     }
-    if path.is_null() {
-        write_fs_result_tag(output, FS_RESULT_ERR);
-        write_fs_error(output, FS_ERROR_INVALID_PATH);
-        return;
-    }
-    let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
-    let path_text = match str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(_) => {
+    let canonical = match unsafe { resolve_managed_read_path(path) } {
+        Ok(path) => path,
+        Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
-            write_fs_error(output, FS_ERROR_INVALID_PATH);
+            write_fs_error(output, error);
             return;
         }
     };
-    match File::open(path_text) {
+    match File::open(canonical) {
         Ok(file) => match with_read_files(|table| table.insert(file)) {
             Ok(handle) => {
                 write_fs_result_tag(output, FS_RESULT_OK);
@@ -228,6 +229,57 @@ pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
     }
 }
 
+/// Reads at most `max_bytes` from a permitted path into a managed `Bytes`.
+///
+/// # Safety
+///
+/// `path` must reference a live managed `String`. `output` must be writable
+/// for the 16-byte `Result` layout described by `scatto-abi`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_fs_read(path: *const u8, max_bytes: i64, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null filesystem result storage\n");
+    }
+    let limit = match checked_fs_read_limit(max_bytes) {
+        Ok(limit) => limit,
+        Err(error) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, error);
+            return;
+        }
+    };
+    let canonical = match unsafe { resolve_managed_read_path(path) } {
+        Ok(path) => path,
+        Err(error) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, error);
+            return;
+        }
+    };
+    let bytes = File::open(canonical).and_then(|mut file| {
+        let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
+        let mut limited = std::io::Read::take(&mut file, limit as u64);
+        limited.read_to_end(&mut buffer)?;
+        Ok(buffer)
+    });
+    match bytes {
+        Ok(bytes) => {
+            let payload = alloc_text(OBJECT_KIND_BYTES, &bytes) as *mut u8;
+            write_fs_result_tag(output, FS_RESULT_OK);
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(FS_RESULT_PAYLOAD_OFFSET) as *mut usize,
+                    payload as usize,
+                );
+            }
+        }
+        Err(error) => {
+            write_fs_result_tag(output, FS_RESULT_ERR);
+            write_fs_error(output, fs_error_from_io(&error));
+        }
+    }
+}
+
 /// Reads at most `max_bytes` from a read-only file into a managed `Bytes`.
 ///
 /// # Safety
@@ -240,11 +292,11 @@ pub unsafe extern "C" fn scatto_rt_fs_read_chunk(file: i64, max_bytes: i64, outp
     if output.is_null() {
         runtime_failure("scatto runtime: null filesystem result storage\n");
     }
-    let limit = match usize::try_from(max_bytes) {
-        Ok(limit) if limit <= GC_MAX_ALLOCATION => limit,
-        _ => {
+    let limit = match checked_fs_read_limit(max_bytes) {
+        Ok(limit) => limit,
+        Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
-            write_fs_error(output, FS_ERROR_LIMIT);
+            write_fs_error(output, error);
             return;
         }
     };
@@ -529,6 +581,106 @@ fn decode_read_file_handle(handle: i64) -> Option<(usize, u32)> {
         return None;
     }
     Some(((index - 1) as usize, generation))
+}
+
+fn checked_fs_read_limit(max_bytes: i64) -> Result<usize, u32> {
+    match usize::try_from(max_bytes) {
+        Ok(limit) if limit <= GC_MAX_ALLOCATION => Ok(limit),
+        _ => Err(FS_ERROR_LIMIT),
+    }
+}
+
+/// Resolves a managed path through the runner-configured read-root policy.
+///
+/// # Safety
+///
+/// `path` must be null or reference a live managed `String` object.
+unsafe fn resolve_managed_read_path(path: *const u8) -> Result<PathBuf, u32> {
+    if path.is_null() {
+        return Err(FS_ERROR_INVALID_PATH);
+    }
+    let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
+    let path_text = str::from_utf8(bytes).map_err(|_| FS_ERROR_INVALID_PATH)?;
+    resolve_read_path(path_text)
+}
+
+fn configured_read_roots() -> Result<Vec<PathBuf>, u32> {
+    let Some(raw_count) = std::env::var_os(FS_READ_ROOT_COUNT_ENV) else {
+        return Ok(Vec::new());
+    };
+    let Some(raw_count) = raw_count.to_str() else {
+        return Err(FS_ERROR_DENIED);
+    };
+    let count = raw_count.parse::<usize>().map_err(|_| FS_ERROR_DENIED)?;
+    if count > FS_MAX_READ_ROOTS {
+        return Err(FS_ERROR_DENIED);
+    }
+    let mut roots = Vec::with_capacity(count);
+    for index in 0..count {
+        let name = format!("{FS_READ_ROOT_ENV_PREFIX}{index}");
+        let Some(raw_root) = std::env::var_os(name) else {
+            return Err(FS_ERROR_DENIED);
+        };
+        let path = PathBuf::from(raw_root);
+        let canonical = path.canonicalize().map_err(|_| FS_ERROR_DENIED)?;
+        roots.push(canonical);
+    }
+    Ok(roots)
+}
+
+fn resolve_read_path(path_text: &str) -> Result<PathBuf, u32> {
+    if path_text.is_empty() {
+        return Err(FS_ERROR_INVALID_PATH);
+    }
+    let roots = configured_read_roots()?;
+    if roots.is_empty() {
+        return Err(FS_ERROR_DENIED);
+    }
+    let requested = Path::new(path_text);
+    match requested.canonicalize() {
+        Ok(canonical) => {
+            if path_is_within_roots(&canonical, &roots) {
+                Ok(canonical)
+            } else {
+                Err(FS_ERROR_DENIED)
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let Some(candidate) = missing_path_candidate(requested) else {
+                return Err(FS_ERROR_DENIED);
+            };
+            if path_is_within_roots(&candidate, &roots) {
+                Err(FS_ERROR_NOT_FOUND)
+            } else {
+                Err(FS_ERROR_DENIED)
+            }
+        }
+        Err(error) => Err(fs_error_from_io(&error)),
+    }
+}
+
+fn missing_path_candidate(requested: &Path) -> Option<PathBuf> {
+    let absolute = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(requested)
+    };
+    let name = absolute.file_name()?;
+    if name == "." || name == ".." {
+        return None;
+    }
+    let parent = absolute.parent()?.canonicalize().ok()?;
+    Some(parent.join(name))
+}
+
+fn path_is_within_roots(canonical: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        if root.is_dir() {
+            canonical.starts_with(root)
+        } else {
+            canonical == root
+        }
+    })
 }
 
 fn fs_error_from_io(error: &io::Error) -> u32 {
@@ -2582,16 +2734,79 @@ mod tests {
 
     impl TempFile {
         fn new(label: &str, contents: &[u8]) -> Self {
+            Self::new_in(&std::env::temp_dir(), label, contents)
+        }
+
+        fn new_in(directory: &Path, label: &str, contents: &[u8]) -> Self {
             let unique = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .expect("system clock after the Unix epoch")
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!(
+            let path = directory.join(format!(
                 "scatto-runtime-{label}-{}-{unique}",
                 std::process::id()
             ));
             std::fs::write(&path, contents).expect("temporary fixture");
             Self(path)
+        }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock after the Unix epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "scatto-runtime-{label}-dir-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("temporary directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct ReadRootEnv {
+        count: usize,
+    }
+
+    impl ReadRootEnv {
+        fn new(roots: &[&Path]) -> Self {
+            for index in 0..FS_MAX_READ_ROOTS {
+                unsafe {
+                    std::env::remove_var(format!("{FS_READ_ROOT_ENV_PREFIX}{index}"));
+                }
+            }
+            for (index, root) in roots.iter().enumerate() {
+                unsafe {
+                    std::env::set_var(format!("{FS_READ_ROOT_ENV_PREFIX}{index}"), root);
+                }
+            }
+            unsafe {
+                std::env::set_var(FS_READ_ROOT_COUNT_ENV, roots.len().to_string());
+            }
+            Self { count: roots.len() }
+        }
+    }
+
+    impl Drop for ReadRootEnv {
+        fn drop(&mut self) {
+            for index in 0..self.count {
+                unsafe {
+                    std::env::remove_var(format!("{FS_READ_ROOT_ENV_PREFIX}{index}"));
+                }
+            }
+            unsafe {
+                std::env::remove_var(FS_READ_ROOT_COUNT_ENV);
+            }
         }
     }
 
@@ -2627,6 +2842,14 @@ mod tests {
         result
     }
 
+    fn read_result(path: *const u8, max_bytes: i64) -> [u64; 2] {
+        let mut result = [0_u64; 2];
+        unsafe {
+            scatto_rt_fs_read(path, max_bytes, result.as_mut_ptr() as *mut u8);
+        }
+        result
+    }
+
     fn read_chunk_result(file: i64, max_bytes: i64) -> [u64; 2] {
         let mut result = [0_u64; 2];
         unsafe {
@@ -2640,6 +2863,7 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         test_reset_read_files();
         let file = TempFile::new("read", b"abcdef");
+        let _roots = ReadRootEnv::new(&[&file.0]);
         let path = file.0.to_string_lossy().into_owned();
         let path = managed_string(path.as_bytes());
 
@@ -2683,8 +2907,10 @@ mod tests {
     fn filesystem_adapter_maps_path_and_limit_errors() {
         let _guard = TEST_LOCK.lock().unwrap();
         test_reset_read_files();
+        let directory = TempDir::new("limit");
+        let _roots = ReadRootEnv::new(&[&directory.0]);
 
-        let missing = std::env::temp_dir().join(format!(
+        let missing = directory.0.join(format!(
             "scatto-runtime-missing-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -2703,7 +2929,7 @@ mod tests {
         assert_eq!(fs_result_tag(&invalid), FS_RESULT_ERR);
         assert_eq!(fs_result_error(&invalid), FS_ERROR_INVALID_PATH);
 
-        let file = TempFile::new("limit", b"x");
+        let file = TempFile::new_in(&directory.0, "limit", b"x");
         let path = file.0.to_string_lossy().into_owned();
         let opened = open_result(managed_string(path.as_bytes()));
         assert_eq!(fs_result_tag(&opened), FS_RESULT_OK);
@@ -2717,6 +2943,114 @@ mod tests {
         assert_eq!(fs_result_error(&oversized), FS_ERROR_LIMIT);
 
         scatto_rt_fs_close_read(handle);
+        assert_eq!(test_live_read_files(), 0);
+        test_reset_read_files();
+    }
+
+    #[test]
+    fn filesystem_path_policy_rejects_outside_and_symlink_escape() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        test_reset_read_files();
+        let allowed = TempDir::new("allowed");
+        let outside = TempDir::new("outside");
+        let inside = TempFile::new_in(&allowed.0, "inside", b"ok");
+        let outside_file = TempFile::new_in(&outside.0, "outside", b"no");
+        let roots = ReadRootEnv::new(&[&allowed.0]);
+
+        let inside_path = inside.0.to_string_lossy().into_owned();
+        let opened = open_result(managed_string(inside_path.as_bytes()));
+        assert_eq!(fs_result_tag(&opened), FS_RESULT_OK);
+        scatto_rt_fs_close_read(fs_result_payload(&opened) as i64);
+
+        let outside_path = outside_file.0.to_string_lossy().into_owned();
+        let denied = open_result(managed_string(outside_path.as_bytes()));
+        assert_eq!(fs_result_tag(&denied), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&denied), FS_ERROR_DENIED);
+
+        let relative_escape = format!(
+            "{}/../{}/{}",
+            allowed.0.display(),
+            outside
+                .0
+                .file_name()
+                .expect("temporary directory name")
+                .to_string_lossy(),
+            outside_file
+                .0
+                .file_name()
+                .expect("temporary file name")
+                .to_string_lossy()
+        );
+        let escaped = open_result(managed_string(relative_escape.as_bytes()));
+        assert_eq!(fs_result_tag(&escaped), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&escaped), FS_ERROR_DENIED);
+
+        let link = allowed.0.join("outside-link");
+        std::os::unix::fs::symlink(&outside_file.0, &link).expect("symlink fixture");
+        let linked = open_result(managed_string(link.to_string_lossy().as_bytes()));
+        assert_eq!(fs_result_tag(&linked), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&linked), FS_ERROR_DENIED);
+
+        let missing = allowed.0.join("missing-file");
+        let missing = open_result(managed_string(missing.to_string_lossy().as_bytes()));
+        assert_eq!(fs_result_tag(&missing), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&missing), FS_ERROR_NOT_FOUND);
+
+        drop(roots);
+        let _empty = ReadRootEnv::new(&[]);
+        let no_policy = open_result(managed_string(inside.0.to_string_lossy().as_bytes()));
+        assert_eq!(fs_result_tag(&no_policy), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&no_policy), FS_ERROR_DENIED);
+
+        assert_eq!(test_live_read_files(), 0);
+        test_reset_read_files();
+    }
+
+    #[test]
+    fn filesystem_read_returns_bounded_managed_bytes_under_path_policy() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        test_reset_read_files();
+        let allowed = TempDir::new("whole-read");
+        let outside = TempDir::new("whole-read-outside");
+        let file = TempFile::new_in(&allowed.0, "input", b"abcdef");
+        let outside_file = TempFile::new_in(&outside.0, "outside", b"no");
+        let roots = ReadRootEnv::new(&[&allowed.0]);
+        let path = managed_string(file.0.to_string_lossy().as_bytes());
+
+        let limited = read_result(path, 4);
+        assert_eq!(fs_result_tag(&limited), FS_RESULT_OK);
+        assert_eq!(object_bytes(fs_result_payload(&limited) as usize), b"abcd");
+
+        let empty = read_result(path, 0);
+        assert_eq!(fs_result_tag(&empty), FS_RESULT_OK);
+        assert!(object_bytes(fs_result_payload(&empty) as usize).is_empty());
+
+        let negative = read_result(path, -1);
+        assert_eq!(fs_result_tag(&negative), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&negative), FS_ERROR_LIMIT);
+
+        let oversized = read_result(path, GC_MAX_ALLOCATION as i64 + 1);
+        assert_eq!(fs_result_tag(&oversized), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&oversized), FS_ERROR_LIMIT);
+
+        let denied = read_result(
+            managed_string(outside_file.0.to_string_lossy().as_bytes()),
+            4,
+        );
+        assert_eq!(fs_result_tag(&denied), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&denied), FS_ERROR_DENIED);
+
+        let missing = allowed.0.join("missing");
+        let missing = read_result(managed_string(missing.to_string_lossy().as_bytes()), 4);
+        assert_eq!(fs_result_tag(&missing), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&missing), FS_ERROR_NOT_FOUND);
+
+        drop(roots);
+        let _empty = ReadRootEnv::new(&[]);
+        let no_policy = read_result(path, 4);
+        assert_eq!(fs_result_tag(&no_policy), FS_RESULT_ERR);
+        assert_eq!(fs_result_error(&no_policy), FS_ERROR_DENIED);
+
         assert_eq!(test_live_read_files(), 0);
         test_reset_read_files();
     }

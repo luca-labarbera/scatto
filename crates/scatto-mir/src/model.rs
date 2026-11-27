@@ -265,6 +265,11 @@ pub enum Inst {
         result: ValueId,
         path: ValueId,
     },
+    FsRead {
+        result: ValueId,
+        path: ValueId,
+        max_bytes: ValueId,
+    },
     FsReadChunk {
         result: ValueId,
         file: ValueId,
