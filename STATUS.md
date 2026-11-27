@@ -2,7 +2,8 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.4 verified. M2.5 is the next dependency.
+Current phase: M2.5 in progress. B0/B1 are verified; checked numeric helpers
+remain.
 
 ## M0.1 Bootstrap
 
@@ -771,6 +772,75 @@ exit 0
 1 passed, 0 failed
 ```
 
+## M2.5 B0/B1 benchmark harness and baseline
+
+Status: B0/B1 verified; M2.5 remains in progress for checked numeric helpers.
+ADR 0014 remains provisional pending owner review.
+
+- Implementation commit: `8259e2d` (`feat: add M2.5 benchmark harness and
+  baseline`).
+- Harness: `benches/scatto-bench`, a non-installed workspace crate that
+  generates deterministic W0–W3 projects, isolates `SCATTO_HOME`, invokes the
+  release `scatto` executable and records phase timings from the production
+  build path.
+- Workloads: scalar hello; 1k/10k/100k generated source checks; 1k/10k cold
+  builds; 100-module DAG warm no-op, leaf edit and public-layout edit; 50
+  generic declarations; adversarial `E2020`; Rust and Go hello compile/run.
+- Evidence: full profile with 20 samples where applicable, three samples for
+  W1-100k. Raw report, generated Markdown and reviewed baseline are under
+  `benches/raw/` and `benches/baselines/aarch64-apple-darwin/full/`.
+- Host and toolchains: macOS 27.3 arm64, Apple M4 Pro, 24 GiB, AC power;
+  Rust 1.97.1, Go 1.26.1, Apple clang 21.0.0.
+- Headline median/p95: startup 7.741/7.788 ms; W0 cold build
+  108.591/118.899 ms; W0 warm-cache build 34.625/37.618 ms; 10k cold build
+  151.835/166.585 ms; 100k check 169.829/170.036 ms; W2 leaf edit
+  125.027/133.564 ms; W2 interface edit 73.245/83.774 ms.
+- Artifacts: hello 409,120 bytes; DAG 433,136 bytes; generic 431,440 bytes;
+  compiler plus runtime sidecar 15,159,152 bytes. Target budgets are not
+  claimed as universal results.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| B0 support audit | Every declared W0–W3 case generated, checked/built/run and marked `ok`; unsupported values would remain explicit | pass |
+| B1 cold/warm | Cache-cleared and cache-hit cases are labeled and measured separately | pass |
+| Phases | Check, cache lookup, MIR, codegen, object write, link, publish and total are emitted from the real build | pass |
+| RSS/disk/startup | `/usr/bin/time` peak RSS, executable/cache/dist/toolchain bytes and process startup are recorded | pass |
+| Comparisons | Equivalent Rust/Go hello compile/run cases pass; compiler workloads are not claimed equivalent | pass |
+| Reproducibility | Raw JSON, generated Markdown, schema test, deterministic generator tests and compare/report tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+exit 0
+
+./scripts/cargo run -p scatto-bench --offline -- run --profile full \
+  --scatto target/release/scatto \
+  --output benches/raw/m2.5-baseline-full.json
+20 cases, all status ok
+
+./scripts/cargo run -p scatto-bench --offline -- report \
+  --input benches/raw/m2.5-baseline-full.json --format markdown \
+  --output benches/raw/m2.5-baseline-full.md
+exit 0
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+all workspace, integration and doc tests passed
+```
+
+The 100k check has only three samples, so its p95 is explicitly limited. HIR
+and checking remain whole-package; edit cases are not partial-invalidation
+claims. RSS excludes linker child peaks. Cache cap/eviction and a 100k native
+build remain unmeasured.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -790,6 +860,8 @@ exit 0
   called stable.
 - ADR 0013 is provisional and requires owner review before the M2 release is
   called stable.
+- ADR 0014 is provisional and requires owner review before benchmark
+  regression gates or extension commands are called stable.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
 - The public project subset is current-directory-only and has no package

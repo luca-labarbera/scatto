@@ -92,25 +92,26 @@ Workloads:
 
 | Case | Median wall | p95 | Notes |
 |---|---:|---:|---|
-| Startup (`--version`) | 7.701 ms | 7.933 ms | 20 samples |
-| W0 check | 7.831 ms | 13.239 ms | 20 samples |
-| W0 cold build | 73.907 ms | 78.064 ms | cache cleared, linker included |
-| W0 warm cache build | 21.835 ms | 29.400 ms | verified executable-cache hit |
-| W0 native run | 7.725 ms | 7.825 ms | 409,120-byte executable |
-| W1 1k check | 7.741 ms | 12.251 ms | 20 samples |
-| W1 10k check | 28.278 ms | 30.812 ms | 20 samples |
-| W1 10k cold build | 109.092 ms | 116.326 ms | linker included |
-| W1 100k check | 193.343 ms | 193.552 ms | only 3 samples; p95 limited |
-| W2 100-module no-op | 28.618 ms | 30.329 ms | executable-cache hit |
-| W2 leaf edit | 79.517 ms | 85.636 ms | whole-package check |
-| W2 public-layout edit | 82.772 ms | 86.816 ms | whole-package check |
-| W3 generic check | 7.691 ms | 8.042 ms | 50 declarations |
-| W3 generic run | 107.951 ms | 190.234 ms | build/cache plus execution |
-| E2020 budget check | 7.757 ms | 13.348 ms | expected diagnostic |
-| Rust hello compile | 102.678 ms | 139.287 ms | `rustc -O` |
-| Go hello compile | 125.321 ms | 1,896.058 ms | Go cache warmup included; p95 is noisy |
-| Rust hello run | 7.688 ms | 7.752 ms | equivalent scalar output |
-| Go hello run | 7.714 ms | 7.795 ms | equivalent scalar output |
+| Startup (`--version`) | 7.741 ms | 7.788 ms | 20 samples |
+| W0 check | 7.727 ms | 7.797 ms | 20 samples |
+| W0 cold build | 108.591 ms | 118.899 ms | cache cleared, linker included |
+| W0 warm cache build | 34.625 ms | 37.618 ms | verified executable-cache hit |
+| W0 native run | 7.670 ms | 7.713 ms | 409,120-byte executable |
+| W1 1k check | 7.689 ms | 12.360 ms | 20 samples |
+| W1 1k cold build | 115.414 ms | 126.998 ms | linker included |
+| W1 10k check | 22.464 ms | 25.717 ms | 20 samples |
+| W1 10k cold build | 151.835 ms | 166.585 ms | linker included |
+| W1 100k check | 169.829 ms | 170.036 ms | only 3 samples; p95 limited |
+| W2 100-module no-op | 37.171 ms | 44.860 ms | executable-cache hit |
+| W2 leaf edit | 125.027 ms | 133.564 ms | whole-package check |
+| W2 public-layout edit | 73.245 ms | 83.774 ms | whole-package check |
+| W3 generic check | 7.685 ms | 7.748 ms | 50 declarations |
+| W3 generic run | 96.070 ms | 141.326 ms | build/cache plus execution |
+| E2020 budget check | 7.846 ms | 13.707 ms | expected diagnostic |
+| Rust hello compile | 83.181 ms | 474.489 ms | `rustc -O` |
+| Go hello compile | 133.553 ms | 1,725.017 ms | Go cache warmup included; p95 is noisy |
+| Rust hello run | 7.659 ms | 7.816 ms | equivalent scalar output |
+| Go hello run | 7.677 ms | 7.780 ms | equivalent scalar output |
 
 Observed budgets:
 
