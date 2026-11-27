@@ -717,7 +717,7 @@ downstream whole-package checks remains open after M2.4.
 
 Status: verified. ADR 0013 remains provisional pending owner review.
 
-- Implementation commit: recorded below after publication.
+- Implementation commit: `cbed29d` (`feat: implement M2.4 semantic database and LSP`).
 - Semantic database: Salsa `0.28.6` stores sorted source inputs, a BLAKE3
   workspace revision, per-file parse summaries, whole-package HIR, checked AST
   and M2.3 interface hashes. Rowan `SyntaxNode` is not stored in Salsa because
