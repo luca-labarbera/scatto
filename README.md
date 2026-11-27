@@ -54,7 +54,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M2.1 is verified and M2.2 is next. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M2.3 is verified and M2.4 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -79,7 +79,10 @@ aggregate layout and cross-function value copies. The public CLI builds and runs
 these aggregate programs. M2.2 adds first-order generic functions, structs and
 enums with local inference, explicit type arguments, deterministic
 monomorphization, bounded instantiation and native execution. Generic methods,
-bounds, managed references and user-defined resource types remain gated.
+bounds, managed references and user-defined resource types remain gated. M2.3
+adds deterministic public/layout/private/generic hashes and a verified
+cross-project executable cache keyed by source, compiler, ABI, target, profile,
+runtime and linker identity; corrupt entries are discarded and rebuilt.
 
 ```sh
 ./scripts/cargo build --locked
@@ -107,7 +110,7 @@ places `libscatto_runtime.a` beside the compiler and supports:
 
 Current projects use the current directory as the project root. Ancestor manifest
 discovery, package resolution, lockfiles, `--offline`/`--locked`, run arguments
-and interface/cache reuse are not yet implemented.
+and dependency-aware partial checking are not yet implemented.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

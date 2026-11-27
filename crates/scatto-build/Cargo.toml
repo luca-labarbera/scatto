@@ -6,14 +6,17 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+blake3.workspace = true
 libc.workspace = true
 semver.workspace = true
 serde.workspace = true
 scatto-abi.workspace = true
+scatto-cache.workspace = true
 scatto-cranelift.workspace = true
 scatto-diagnostics.workspace = true
 scatto-fmt.workspace = true
 scatto-hir.workspace = true
+scatto-interface.workspace = true
 scatto-link.workspace = true
 scatto-mir.workspace = true
 scatto-source.workspace = true

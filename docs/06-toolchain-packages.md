@@ -29,6 +29,15 @@ ancestor search, dependency table, lockfile, package resolution, cache,
 network, build script, offline/locked mode, target flag, run arguments or
 restricted mode; unknown tables, fields and options are errors.
 
+M2.3 adds a verified executable cache without adding dependency or lockfile
+commands. `SCATTO_HOME` selects `<home>/cache`; otherwise the default is
+`$HOME/.scatto/cache`. Cache entries live under `cache/executables/` and are
+content-addressed by source/interface hashes, compiler executable, ABI,
+target, profile, runtime archive and linker identity. `scatto check` remains
+network- and cache-independent. Cache lookup happens only after a successful
+source check and entry validation; corruption is a cache miss followed by a
+normal rebuild.
+
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.
@@ -71,6 +80,19 @@ No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compile
 ## Cache
 
 Use platform data directory (`~/.scatto` initially configurable `SCATTO_HOME`): `toolchains/`, `packages/`, `cache/interfaces/`, `cache/objects/`, `cache/runtime/`, `registry/`, `tmp/`. Project holds `scatto.toml`, `scatto.lock`, `src`, `tests`, `dist`; optional tiny metadata under `.scatto/` only, no duplicate artifacts. Key cryptographic hash (BLAKE3 candidate for local keys; SHA-256 for downloaded archive integrity) of canonical source/import hashes, compiler build ID, std/runtime ABI, target, profile, flags, feature set, relevant deterministic environment and linker/SDK identity. Separate keys for semantic/public surface, generic bodies, codegen and final link. Artifact manifest includes hash, length, kind, schema; validate on read. Write temp file, fsync where needed, atomic rename, per-key lock; multi-process readers safe. Corruption -> delete/rebuild from trusted source, no execute corrupt binary. Eviction LRU by recorded access (no reliance on file atime), soft limit 512 MiB by default for rebuildable artifacts, not installed toolchain or downloaded sources; report categories separately, protected in-use files not deleted. `cache prune --dry-run` lists bytes and reason; `limit 512MiB` explicit unit; if one build exceeds limit allow temporary overage and report; never break build to satisfy cosmetic target. Cleanup aborted temp files safely. Bench cold vs warm. Remote cache not initial feature, requires signed trust policy.
+
+M2.3 implements `cache/executables/` and `locks/` under the cache root. Public,
+layout, private-code and generic-body hashes are separate even though the first
+stored object is the final executable. Each entry has a schema/key/kind/length/
+BLAKE3 manifest; publication uses a per-key lock, temp file, `fsync` and atomic
+rename. The cached executable is rehashed on every hit and deleted when any
+manifest field or bytes disagree. `SCATTO_HOME` isolation is used by every
+build/CLI test.
+
+Not yet implemented: `cache/interfaces/`, per-module objects, `cache stats`,
+`limit`, `prune`, LRU eviction, remote cache and interface deserialization that
+skips downstream checks. These limitations are recorded in ADR 0012 and
+`STATUS.md`; no soft-limit or separate-compilation claim is made yet.
 
 ## Distribution
 

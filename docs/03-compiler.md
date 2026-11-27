@@ -22,6 +22,8 @@ crates/
   scatto-abi/              # shared versioned layout/bridge contract
   scatto-package/          # manifest, resolution, archive verification
   scatto-build/            # manifest, project DAG, artifacts, tests, generator
+  scatto-cache/            # verified content-addressed rebuildable artifacts
+  scatto-interface/        # public, layout and private/generic code identities
   scatto-lsp/              # editor adapter to same db
   scatto-agent/            # semantic index, MCP adapter
   scatto-rewrite/          # importers, migration IR, mapping, verification
@@ -112,11 +114,38 @@ sandbox.
    artifacts after the attempt and reports linker, codegen and process
    infrastructure failures with exit 70.
 
+   M2.3 adds `scatto-interface` identities and the `scatto-cache` executable
+   store under ADR 0012. Public surface, layout, private body and generic body
+   digests are computed from resolved HIR. The build key additionally commits
+   to source revision, compiler executable, ABI, target, profile, runtime,
+   linker and deterministic SDK environment. A verified cross-project hit
+   skips MIR/codegen/link and atomically installs the cached executable;
+   malformed entries are deleted and rebuilt. Source analysis and checking
+   remain full-project until M2.4 introduces the query graph.
+
 ## Incremental database
 
 Use Salsa for in-process memoized queries once M2. Prototype simple explicit hashes in M0/M1 rather than depend on advanced Salsa features before pin. Query graph: `file_text -> parse -> declaration_index -> public_interface`, `resolve_body -> check_body -> effects -> mir -> object`; `interface_of_dependency` input only where needed. Session VFS overlays editor buffers; build uses disk snapshot, checks reject mixed revisions. Query keys use stable symbol IDs across edits when possible; no persistent pointer IDs. A function body change invalidates only its own body, dependent semantic summaries if changed, and codegen; unchanged public signature keeps downstream type queries valid. Generic public body hash is separate. Changing public type layout invalidates downstream layout/codegen even if source signatures look same. ABI hash includes target layout; doc-only changes should not change semantic hash. Cancellation checks between worklist iterations. Parallel query scheduling deterministic diagnostic sort and resource limits; no parallel native runtime semantics implied.
 
-Persistent cache separate from Salsa: normalized typed-interface serialization with schema version, public surface hash, private code hash, target, compiler version, ABI, std version and relevant flags. Interface contains canonical type definitions, layout recipes, public symbol signatures, effects, doc strings in separate digest, and generic bodies when needed. Never load arbitrary object bytes from untrusted cache without integrity policy (13). Reuse package artifacts across workspaces by content address. In development use one object per module initially (function-granular object emission only after linker profiling). Incremental compile target refers to measured whole command including link, not just codegen. `check` has no link/codegen. Keep fast and optimized cache namespaces separate.
+Persistent cache separate from Salsa: normalized typed-interface serialization
+with schema version, public surface hash, private code hash, target, compiler
+version, ABI, std version and relevant flags. Interface contains canonical type
+definitions, layout recipes, public symbol signatures, effects, doc strings in
+a separate digest, and generic bodies when needed. Never load arbitrary object
+bytes from untrusted cache without an integrity policy (13).
+
+M2.3 implements the first executable slice under ADR 0012: deterministic module
+public/layout/private/generic hashes and a verified content-addressed cache of
+the final native executable. The cache key includes compiler, ABI, target,
+profile, runtime and linker identity. A valid hit is copied atomically into
+`dist/program`; corruption is removed and rebuilt. There is no per-module
+interface consumer, MIR/object cache or partial checking yet, so the M2 phase
+go/no-go on avoiding downstream checks remains open for M2.4. Reuse package
+artifacts across workspaces by content address. In development use one object
+per module initially (function-granular object emission only after linker
+profiling). Incremental compile target refers to measured whole command
+including link, not just codegen. `check` has no link/codegen. Keep fast and
+optimized cache namespaces separate.
 
 ## Backend acceptance spike
 

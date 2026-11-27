@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M2.2 verified. M2.3 is the next dependency.
+Current phase: M2.3 verified. M2.4 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -658,6 +658,61 @@ exit 0
 1 passed, 0 failed
 ```
 
+## M2.3 Interface hashes and executable cache
+
+Status: verified. ADR 0012 remains provisional pending owner review.
+
+- Implementation commit: recorded by the `feat: implement M2.3 interface hashes
+  and cache` commit after this evidence update.
+- Interface identity: `scatto-interface` emits deterministic BLAKE3 hashes for
+  public surfaces, all type-layout inputs, private function bodies and generic
+  bodies. A body-only edit preserves the public hash; signature, layout and
+  generic-body edits remain observable.
+- Cache identity: the final executable key covers cache schema, compiler
+  version and executable hash, ABI, edition, target, profile, VFS revision,
+  all module identities, runtime archive hash, linker identity and deterministic
+  SDK/toolchain environment.
+- Storage: `scatto-cache` writes bounded manifests and artifacts under
+  `SCATTO_HOME/cache`, or `$HOME/.scatto/cache`. Publication holds a per-key
+  lock, preserves executable permissions and uses temp files, `fsync` and
+  atomic rename.
+- Integrity: every hit validates schema, namespace, key, length and BLAKE3.
+  Missing, malformed, truncated, symlinked or tampered entries are removed and
+  rebuilt. A build test corrupts a cached executable, rebuilds it and installs
+  a runnable artifact.
+- Reuse: a second project with identical source and toolchain identity uses the
+  first project's cached executable; debug/release and runtime changes produce
+  distinct keys.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Body vs signature | Public hash unchanged for body edits; signature edits change it | pass |
+| Generic/layout changes | Layout and generic-body digests change independently | pass |
+| Cross-project reuse | Two temporary projects share one cache and the second build reports a hit | pass |
+| Corruption handling | Tampered bytes and partial entries become verified misses and are deleted | pass |
+| Key separation | Compiler, ABI, target, profile, runtime, linker and source identity are committed | pass |
+| Atomicity/safety | Per-key lock, validated namespace/key, temp+sync+rename publication and runnable permissions | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+267 passed, 0 failed
+```
+
+This ticket does not yet deserialize interfaces to skip parsing/checking
+unchanged modules, and it does not cache MIR or per-module objects. The M2
+release go/no-go on avoiding downstream checks therefore remains open for
+M2.4.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -673,10 +728,12 @@ exit 0
   called stable.
 - ADR 0011 is provisional and requires owner review before the M2 release is
   called stable.
+- ADR 0012 is provisional and requires owner review before the M2 release is
+  called stable.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
 - The public project subset is current-directory-only and has no package
-  resolution, lockfile, cache, network, build script or application arguments.
+  resolution, lockfile, network, build script or application arguments.
 - Test executables are rebuilt individually without caching, as selected by
   ADR 0009 for the first isolated runner.
 - The formatter intentionally does not reflow or choose new structural line
@@ -695,14 +752,17 @@ exit 0
   specified. A test child with no numeric exit code is a test failure.
 - M2.2 generic bounds, generic methods, defaults, variance, specialization,
   higher-kinded types and runtime generic descriptors remain unavailable.
-- The M2.2 instance key is session-local; serialization, persistent interfaces
-  and cross-project cache reuse belong to M2.3.
+- The M2.2 instance key is session-local. M2.3 hashes and caches final
+  executables but does not yet deserialize interfaces or reuse checked modules.
+- The executable cache has no LRU eviction, soft-limit accounting or
+  `cache stats/prune/limit` commands yet.
+- Shared/remote cache, partial checking, MIR/object cache and per-module reuse
+  remain M2.4 or later work.
 - M2.2 has no managed references, heap aggregates, native aggregate exports or
   aggregate-capable Console formatter. Those remain gated by later roadmap
   tickets.
 
 ## Next ticket
 
-M2.3: serialized public interfaces, semantic hashes and a
-content-addressed, corruption-safe build cache. M2.2 conformance and native
-tests must remain green.
+M2.4: dependency-aware semantic queries, partial invalidation and the initial
+LSP. M2.3 interface/cache tests and native tests must remain green.

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use scatto_build::{BuildError, BuildOptions, Project, ProjectError};
+use scatto_build::{BuildError, BuildOptions, BuildProfile, Project, ProjectError};
 
 struct TempProject {
     root: PathBuf,
@@ -44,7 +44,18 @@ impl Drop for TempProject {
 fn options(project: &TempProject) -> BuildOptions {
     let runtime = project.root.join("dummy-runtime.a");
     fs::write(&runtime, b"archive").unwrap();
-    BuildOptions::new("cc", runtime)
+    BuildOptions::new("cc", runtime).with_cache_root(project.root.join("cache"))
+}
+
+#[cfg(unix)]
+fn write_exit_zero_linker(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = "#!/bin/sh\nset -eu\noutput=\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then\n    shift\n    output=$1\n  fi\n  shift\ndone\nprintf '#!/bin/sh\\nexit 0\\n' > \"$output\"\nchmod +x \"$output\"\n";
+    fs::write(path, script).unwrap();
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).unwrap();
 }
 
 #[test]
@@ -155,6 +166,89 @@ fn failed_build_never_creates_or_replaces_the_artifact() {
 
 #[cfg(unix)]
 #[test]
+fn identical_projects_reuse_and_recover_the_content_addressed_cache() {
+    let first = TempProject::new("cache-first");
+    let second = TempProject::new("cache-second");
+    let source = "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n";
+    first.write("src/main.scatto", source);
+    second.write("src/main.scatto", source);
+
+    let runtime = first.root.join("dummy-runtime.a");
+    fs::write(&runtime, b"archive").unwrap();
+    let linker = first.root.join("fake-linker");
+    write_exit_zero_linker(&linker);
+    let cache_root = first.root.join("shared-cache");
+    let options = BuildOptions::new(&linker, &runtime).with_cache_root(&cache_root);
+
+    let initial = Project::open(&first.root).unwrap().build(&options).unwrap();
+    assert!(!initial.cache_hit);
+    let reused = Project::open(&second.root)
+        .unwrap()
+        .build(&options)
+        .unwrap();
+    assert!(reused.cache_hit);
+    assert!(!reused.cache_corruption_recovered);
+    assert_eq!(
+        std::process::Command::new(&reused.artifact)
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+
+    let cached = fs::read_dir(cache_root.join("executables"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "artifact")
+        })
+        .expect("cached executable");
+    fs::write(&cached, b"corrupt").unwrap();
+
+    let rebuilt = Project::open(&second.root)
+        .unwrap()
+        .build(&options)
+        .unwrap();
+    assert!(!rebuilt.cache_hit);
+    assert!(rebuilt.cache_corruption_recovered);
+    let recovered = Project::open(&second.root)
+        .unwrap()
+        .build(&options)
+        .unwrap();
+    assert!(recovered.cache_hit);
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_keys_separate_profile_and_runtime_identity() {
+    let project = TempProject::new("cache-identity");
+    project.write(
+        "src/main.scatto",
+        "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
+    );
+    let runtime = project.root.join("dummy-runtime.a");
+    fs::write(&runtime, b"archive-v1").unwrap();
+    let linker = project.root.join("fake-linker");
+    write_exit_zero_linker(&linker);
+    let cache_root = project.root.join("cache");
+    let mut options = BuildOptions::new(&linker, &runtime).with_cache_root(&cache_root);
+
+    let open = || Project::open(&project.root).unwrap();
+    assert!(!open().build(&options).unwrap().cache_hit);
+    assert!(open().build(&options).unwrap().cache_hit);
+
+    options.profile = BuildProfile::Release;
+    assert!(!open().build(&options).unwrap().cache_hit);
+    assert!(open().build(&options).unwrap().cache_hit);
+
+    fs::write(&runtime, b"archive-v2").unwrap();
+    assert!(!open().build(&options).unwrap().cache_hit);
+    assert!(open().build(&options).unwrap().cache_hit);
+}
+
+#[cfg(unix)]
+#[test]
 fn source_symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
 
@@ -228,7 +322,8 @@ fn concurrent_builds_are_serialized_by_the_project_lock() {
         let runtime = Arc::clone(&runtime);
         handles.push(thread::spawn(move || {
             barrier.wait();
-            let options = BuildOptions::new(linker.as_ref().clone(), runtime.as_ref().clone());
+            let options = BuildOptions::new(linker.as_ref().clone(), runtime.as_ref().clone())
+                .with_cache_root(Arc::clone(&root).join("cache"));
             Project::open(root.as_ref())
                 .unwrap()
                 .build(&options)
@@ -284,7 +379,7 @@ fn test_runner_orders_tests_and_reports_failures_and_timeouts() {
     let mut permissions = fs::metadata(&linker).unwrap().permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(&linker, permissions).unwrap();
-    let options = BuildOptions::new(&linker, &runtime);
+    let options = BuildOptions::new(&linker, &runtime).with_cache_root(project.root.join("cache"));
 
     let report = Project::open(&project.root)
         .unwrap()
@@ -333,7 +428,7 @@ fn invalid_test_signatures_and_production_std_test_imports_are_rejected() {
     fs::write(&runtime, b"archive").unwrap();
     let error = Project::open(&project.root)
         .unwrap()
-        .test(&BuildOptions::new("cc", runtime))
+        .test(&BuildOptions::new("cc", runtime).with_cache_root(project.root.join("cache")))
         .unwrap_err();
     let report = error.diagnostics().expect("E6004 diagnostics");
     assert_eq!(report.diagnostics().len(), 2);

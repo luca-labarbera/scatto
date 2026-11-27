@@ -1,13 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use scatto_cache::Cache;
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
 use scatto_hir::{Analysis, AnalysisOptions, ModuleSource, Type, analyze, analyze_with_options};
+use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
 use scatto_source::{SourceLimits, Vfs};
@@ -19,6 +21,8 @@ use crate::{BuildError, Manifest};
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
 const ENTRY_SOURCE_PATH: &str = "src/main.scatto";
 const ENTRY_FUNCTION_NAME: &str = "main";
+const CACHE_NAMESPACE: &str = "executables";
+const CACHE_ARTIFACT_KIND: &str = "native-executable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildProfile {
@@ -31,6 +35,7 @@ pub struct BuildOptions {
     pub profile: BuildProfile,
     pub linker: PathBuf,
     pub runtime_archive: PathBuf,
+    pub cache_root: Option<PathBuf>,
 }
 
 impl BuildOptions {
@@ -39,7 +44,13 @@ impl BuildOptions {
             profile: BuildProfile::Debug,
             linker: linker.into(),
             runtime_archive: runtime_archive.into(),
+            cache_root: None,
         }
+    }
+
+    pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.cache_root = Some(root.into());
+        self
     }
 }
 
@@ -47,6 +58,7 @@ impl BuildOptions {
 pub struct CheckOutput {
     report: DiagnosticReport,
     checked: Option<CheckedProgram>,
+    interfaces: Option<PackageInterface>,
 }
 
 impl CheckOutput {
@@ -66,6 +78,10 @@ impl CheckOutput {
         self.checked.as_ref()
     }
 
+    pub fn interfaces(&self) -> Option<&PackageInterface> {
+        self.interfaces.as_ref()
+    }
+
     pub(crate) fn into_checked(self) -> Option<CheckedProgram> {
         self.checked
     }
@@ -75,6 +91,8 @@ impl CheckOutput {
 pub struct BuildOutput {
     pub artifact: PathBuf,
     pub source_revision: String,
+    pub cache_hit: bool,
+    pub cache_corruption_recovered: bool,
 }
 
 #[derive(Debug)]
@@ -123,14 +141,18 @@ impl Project {
     }
 
     pub fn check(&self) -> Result<CheckOutput, ProjectError> {
-        self.check_sources(false)
+        self.check_sources(false, false)
     }
 
     pub(crate) fn check_tests(&self) -> Result<CheckOutput, ProjectError> {
-        self.check_sources(true)
+        self.check_sources(true, false)
     }
 
-    fn check_sources(&self, include_tests: bool) -> Result<CheckOutput, ProjectError> {
+    fn check_sources(
+        &self,
+        include_tests: bool,
+        include_interfaces: bool,
+    ) -> Result<CheckOutput, ProjectError> {
         let mut vfs =
             Vfs::new(&self.root, SourceLimits::default()).map_err(ProjectError::Source)?;
         let paths = self.source_paths(include_tests)?;
@@ -139,6 +161,7 @@ impl Project {
             let file = vfs.load(path).map_err(ProjectError::Source)?;
             sources.push(ModuleSource::new(file.path(), file.text().to_owned()));
         }
+        let interface_sources = sources.clone();
         let mut analysis = if include_tests {
             analyze_with_options(sources, AnalysisOptions { test_mode: true })
         } else {
@@ -147,6 +170,14 @@ impl Project {
         if include_tests {
             validate_test_signatures(&mut analysis);
         }
+        let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
+            Some(
+                compute_interfaces(&analysis, &interface_sources)
+                    .map_err(ProjectError::Interface)?,
+            )
+        } else {
+            None
+        };
         let checked = check(&analysis);
         let report = DiagnosticReport::new(vfs.source_revision(), checked.diagnostics.clone())
             .map_err(|error| ProjectError::Io {
@@ -157,6 +188,7 @@ impl Project {
         Ok(CheckOutput {
             report,
             checked: checked.program,
+            interfaces,
         })
     }
 
@@ -220,17 +252,49 @@ impl Project {
                 options.runtime_archive.clone(),
             ));
         }
-        let checked = self.check()?;
+        let checked = self.check_sources(false, true)?;
         if !checked.success() {
             return Err(BuildError::Diagnostics(checked.report().clone()));
         }
         let revision = checked.revision().to_owned();
+        let interfaces = checked
+            .interfaces()
+            .cloned()
+            .ok_or_else(|| BuildError::Io {
+                operation: "compute build interfaces",
+                path: self.root.clone(),
+                source: io::Error::other("successful check produced no package interface"),
+            })?;
         let checked_program = checked.into_checked().ok_or_else(|| BuildError::Io {
             operation: "retain checked program",
             path: self.root.clone(),
             source: io::Error::other("successful check produced no checked program"),
         })?;
         validate_entry(&checked_program, &revision)?;
+
+        let cache = Cache::open(resolve_cache_root(options)).map_err(BuildError::Cache)?;
+        let cache_key = build_cache_key(options, &revision, &interfaces)?;
+        let _cache_lock = cache
+            .lock_key(CACHE_NAMESPACE, &cache_key)
+            .map_err(BuildError::Cache)?;
+        let lookup = cache
+            .lookup(CACHE_NAMESPACE, &cache_key)
+            .map_err(BuildError::Cache)?;
+        let dist = self.root.join("dist");
+        require_or_create_directory(&dist)?;
+        let temporary_dir = self.root.join(".scatto/tmp");
+        require_or_create_directory(&temporary_dir)?;
+        let artifact = self.root.join(ARTIFACT_RELATIVE_PATH);
+        if let Some(cached) = lookup.artifact {
+            materialize_cached_artifact(&cached, &artifact, &temporary_dir)?;
+            return Ok(BuildOutput {
+                artifact,
+                source_revision: revision,
+                cache_hit: true,
+                cache_corruption_recovered: lookup.corruption_recovered,
+            });
+        }
+
         let mir = lower(&checked_program).map_err(BuildError::Lower)?;
         let entry = mir
             .functions
@@ -251,14 +315,9 @@ impl Project {
         let object = emit_program_object_with_profile(&mir, Some(&export), profile)
             .map_err(BuildError::Codegen)?;
 
-        let dist = self.root.join("dist");
-        require_or_create_directory(&dist)?;
-        let temporary_dir = self.root.join(".scatto/tmp");
-        require_or_create_directory(&temporary_dir)?;
         let object_path = temporary_dir.join(format!("program-{}.o", std::process::id()));
         let _ = fs::remove_file(&object_path);
         write_object(&object_path, &object)?;
-        let artifact = self.root.join(ARTIFACT_RELATIVE_PATH);
         let link_result = SystemLinker::new(&options.linker).link(
             &object_path,
             &options.runtime_archive,
@@ -266,9 +325,38 @@ impl Project {
         );
         let _ = fs::remove_file(&object_path);
         link_result.map_err(BuildError::Link)?;
+        cache
+            .publish_file(
+                CACHE_NAMESPACE,
+                &cache_key,
+                CACHE_ARTIFACT_KIND,
+                &artifact,
+                BTreeMap::from([
+                    (
+                        "public_surface_hash".to_owned(),
+                        interfaces.public_surface_hash.clone(),
+                    ),
+                    (
+                        "private_code_hash".to_owned(),
+                        interfaces.private_code_hash.clone(),
+                    ),
+                    (
+                        "generic_bodies_hash".to_owned(),
+                        interfaces.generic_bodies_hash.clone(),
+                    ),
+                    (
+                        "profile".to_owned(),
+                        profile_name(options.profile).to_owned(),
+                    ),
+                    ("source_revision".to_owned(), revision.clone()),
+                ]),
+            )
+            .map_err(BuildError::Cache)?;
         Ok(BuildOutput {
             artifact,
             source_revision: revision,
+            cache_hit: false,
+            cache_corruption_recovered: lookup.corruption_recovered,
         })
     }
 
@@ -330,6 +418,198 @@ fn validate_entry(program: &CheckedProgram, revision: &str) -> Result<(), BuildE
         ));
     }
     Ok(())
+}
+
+fn resolve_cache_root(options: &BuildOptions) -> PathBuf {
+    if let Some(root) = &options.cache_root {
+        return root.clone();
+    }
+    if let Some(root) = std::env::var_os("SCATTO_HOME") {
+        return PathBuf::from(root).join("cache");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".scatto/cache");
+    }
+    std::env::temp_dir().join("scatto-cache")
+}
+
+fn build_cache_key(
+    options: &BuildOptions,
+    revision: &str,
+    interfaces: &PackageInterface,
+) -> Result<String, BuildError> {
+    let compiler = std::env::current_exe().map_err(|source| BuildError::Io {
+        operation: "locate compiler for cache identity",
+        path: PathBuf::from("compiler executable"),
+        source,
+    })?;
+    let compiler_hash = hash_file(&compiler, "hash compiler for cache identity")?;
+    let runtime_hash = hash_file(
+        &options.runtime_archive,
+        "hash runtime archive for cache identity",
+    )?;
+    let linker = linker_identity(&options.linker)?;
+
+    let mut hasher = KeyHasher::new();
+    hasher.field(b"scatto-build-cache");
+    hasher.field(env!("CARGO_PKG_VERSION").as_bytes());
+    hasher.field(scatto_cache::CACHE_SCHEMA_VERSION.to_string().as_bytes());
+    hasher.field(scatto_abi::ABI_VERSION.as_bytes());
+    hasher.field(b"2026");
+    hasher.field(target_identity().as_bytes());
+    hasher.field(profile_name(options.profile).as_bytes());
+    hasher.field(revision.as_bytes());
+    hasher.field(compiler_hash.as_bytes());
+    hasher.field(runtime_hash.as_bytes());
+    hasher.field(linker.as_bytes());
+    hasher.field(interfaces.public_surface_hash.as_bytes());
+    hasher.field(interfaces.private_code_hash.as_bytes());
+    hasher.field(interfaces.generic_bodies_hash.as_bytes());
+    for module in &interfaces.modules {
+        hasher.field(module.source_path.as_bytes());
+        hasher.field(module.module_path.as_bytes());
+        hasher.field(module.source_hash.as_bytes());
+        hasher.field(module.public_surface_hash.as_bytes());
+        hasher.field(module.layout_hash.as_bytes());
+        hasher.field(module.private_code_hash.as_bytes());
+        hasher.field(module.generic_bodies_hash.as_bytes());
+    }
+    for name in [
+        "SDKROOT",
+        "DEVELOPER_DIR",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "LIBRARY_PATH",
+        "PATH",
+    ] {
+        hasher.field(name.as_bytes());
+        hasher.field(std::env::var(name).unwrap_or_default().as_bytes());
+    }
+    Ok(hasher.finish())
+}
+
+fn materialize_cached_artifact(
+    cached: &Path,
+    artifact: &Path,
+    temporary_dir: &Path,
+) -> Result<(), BuildError> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let temporary = temporary_dir.join(format!("cached-program-{}-{nonce}", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+    fs::copy(cached, &temporary).map_err(|source| BuildError::Io {
+        operation: "copy cached executable",
+        path: cached.to_path_buf(),
+        source,
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(&temporary)
+            .map_err(|source| BuildError::Io {
+                operation: "inspect cached executable permissions",
+                path: temporary.clone(),
+                source,
+            })?
+            .permissions();
+        permissions.set_mode(permissions.mode() | 0o100);
+        fs::set_permissions(&temporary, permissions).map_err(|source| BuildError::Io {
+            operation: "mark cached executable runnable",
+            path: temporary.clone(),
+            source,
+        })?;
+    }
+    File::open(&temporary)
+        .and_then(|file| file.sync_all())
+        .map_err(|source| BuildError::Io {
+            operation: "sync cached executable",
+            path: temporary.clone(),
+            source,
+        })?;
+    fs::rename(&temporary, artifact).map_err(|source| BuildError::Io {
+        operation: "commit cached executable",
+        path: artifact.to_path_buf(),
+        source,
+    })
+}
+
+fn hash_file(path: &Path, operation: &'static str) -> Result<String, BuildError> {
+    let mut file = File::open(path).map_err(|source| BuildError::Io {
+        operation,
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|source| BuildError::Io {
+            operation,
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn linker_identity(linker: &Path) -> Result<String, BuildError> {
+    let resolved = if linker.components().count() == 1 {
+        std::env::var_os("PATH")
+            .and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|directory| directory.join(linker))
+                    .find(|candidate| candidate.is_file())
+            })
+            .unwrap_or_else(|| linker.to_path_buf())
+    } else {
+        linker.to_path_buf()
+    };
+    let mut hasher = KeyHasher::new();
+    hasher.field(linker.to_string_lossy().as_bytes());
+    if resolved.is_file() {
+        let canonical = fs::canonicalize(&resolved).map_err(|source| BuildError::Io {
+            operation: "resolve linker identity",
+            path: resolved.clone(),
+            source,
+        })?;
+        hasher.field(canonical.to_string_lossy().as_bytes());
+        hasher.field(hash_file(&canonical, "hash linker for cache identity")?.as_bytes());
+    } else {
+        hasher.field(b"missing-linker");
+    }
+    Ok(hasher.finish())
+}
+
+fn target_identity() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+fn profile_name(profile: BuildProfile) -> &'static str {
+    match profile {
+        BuildProfile::Debug => "debug",
+        BuildProfile::Release => "release",
+    }
+}
+
+struct KeyHasher(blake3::Hasher);
+
+impl KeyHasher {
+    fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    fn field(&mut self, value: &[u8]) {
+        self.0.update(&(value.len() as u64).to_le_bytes());
+        self.0.update(value);
+    }
+
+    fn finish(self) -> String {
+        self.0.finalize().to_hex().to_string()
+    }
 }
 
 fn validate_test_signatures(analysis: &mut Analysis) {

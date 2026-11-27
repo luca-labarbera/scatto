@@ -9,6 +9,12 @@ Untrusted: source text, package archives/index responses, migration repos, model
 - Compiler: bound token/input/recursion/instantiation/diagnostic counts, fuzz, cancellation; robust errors instead of panic; never execute compile-time project code.
 - Runtime: precise roots, checked sizes/tags, validated UTF-8, no user unsafe or pointer casts, affine resource state, native adapters audited. Address sanitizer and stress tests; triage unsoundness as critical.
 - Supply chain: exact lock archive hashes, signed registry snapshots/releases, immutable version artifacts, verify before extraction, safe paths and quotas, dependency SBOM and license notices, pinned CI toolchain. Trust keys distributed separately; rotation/revocation documented. No package install scripts. Cache local ownership, integrity, atomic write; shared remote cache disabled by default.
+
+M2.3 local executable cache entries are content-addressed, locked per key,
+published by atomic rename and rehashed before reuse. A digest failure removes
+the entry. The manifest is not authenticated, so a principal that can rewrite
+both bytes and manifest is outside this integrity boundary; remote or shared
+cache remains disabled pending signed policy.
 - Permissions: explicit operator grant, deny unspecified restricted capabilities; verify every redirect/path operation, no shell concatenation or implicit secret env. Network and filesystem path policies reviewed per OS. Do not advertise strong isolation without actual OS enforcement.
 - Logging: redact Authorization/Cookie/keys, bounded error excerpts, no full input body by default. Model prompts and migration fixtures sanitize confidential values, telemetry opt-in only. Do not store credentials in manifest/lock/cache.
 - Release: `scatto --version --json` identifies compiler/ABI/edition; publish SHA-256, signatures, source tag, SBOM, supported target list, reproducibility report and known issues. No fake platform builds. CVE/dependency update process and security contact before public packages.

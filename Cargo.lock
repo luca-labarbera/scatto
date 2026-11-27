@@ -907,12 +907,15 @@ version = "0.1.0"
 name = "scatto-build"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "libc",
  "scatto-abi",
+ "scatto-cache",
  "scatto-cranelift",
  "scatto-diagnostics",
  "scatto-fmt",
  "scatto-hir",
+ "scatto-interface",
  "scatto-link",
  "scatto-mir",
  "scatto-source",
@@ -920,6 +923,15 @@ dependencies = [
  "semver",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "scatto-cache"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -985,6 +997,15 @@ version = "0.1.0"
 dependencies = [
  "scatto-diagnostics",
  "scatto-syntax",
+]
+
+[[package]]
+name = "scatto-interface"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "scatto-hir",
+ "scatto-source",
 ]
 
 [[package]]

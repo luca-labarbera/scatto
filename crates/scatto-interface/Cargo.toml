@@ -1,0 +1,11 @@
+[package]
+name = "scatto-interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+blake3.workspace = true
+scatto-hir.workspace = true
+scatto-source.workspace = true

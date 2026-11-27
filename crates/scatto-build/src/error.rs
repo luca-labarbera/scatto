@@ -3,8 +3,10 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use scatto_cache::CacheError;
 use scatto_cranelift::CodegenError;
 use scatto_diagnostics::DiagnosticReport;
+use scatto_interface::InterfaceError;
 use scatto_link::LinkError;
 use scatto_mir::LowerError;
 use scatto_source::SourceError;
@@ -23,6 +25,7 @@ pub enum ProjectError {
     NoSourceFiles(PathBuf),
     Manifest(ManifestError),
     Source(SourceError),
+    Interface(InterfaceError),
     Io {
         operation: &'static str,
         path: PathBuf,
@@ -76,6 +79,7 @@ impl fmt::Display for ProjectError {
             }
             Self::Manifest(error) => error.fmt(formatter),
             Self::Source(error) => error.fmt(formatter),
+            Self::Interface(error) => error.fmt(formatter),
             Self::Io {
                 operation,
                 path,
@@ -90,6 +94,7 @@ impl Error for ProjectError {
         match self {
             Self::Source(error) => Some(error),
             Self::Manifest(error) => Some(error),
+            Self::Interface(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,
         }
@@ -104,6 +109,7 @@ pub enum BuildError {
     Lower(LowerError),
     Codegen(CodegenError),
     Link(LinkError),
+    Cache(CacheError),
     Process(ProcessError),
     Io {
         operation: &'static str,
@@ -129,6 +135,7 @@ impl BuildError {
             Self::Lower(_)
             | Self::Codegen(_)
             | Self::Link(_)
+            | Self::Cache(_)
             | Self::Process(_)
             | Self::Io { .. }
             | Self::ApplicationTerminated => 70,
@@ -151,6 +158,7 @@ impl fmt::Display for BuildError {
             Self::Lower(error) => write!(formatter, "MIR lowering failed: {error}"),
             Self::Codegen(error) => write!(formatter, "native code generation failed: {error}"),
             Self::Link(error) => error.fmt(formatter),
+            Self::Cache(error) => write!(formatter, "build cache failed: {error}"),
             Self::Process(error) => error.fmt(formatter),
             Self::Io {
                 operation,
@@ -171,6 +179,7 @@ impl Error for BuildError {
             Self::Lower(error) => Some(error),
             Self::Codegen(error) => Some(error),
             Self::Link(error) => Some(error),
+            Self::Cache(error) => Some(error),
             Self::Process(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,

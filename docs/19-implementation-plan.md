@@ -9,15 +9,16 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M2.2. M0.1-M0.3, M1.1-M1.6, M2.1 and M2.2 are
-verified; M2.3 is the next dependency. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-27 after M2.3. M0.1-M0.3, M1.1-M1.6, M2.1, M2.2 and M2.3 are
+verified; M2.4 is the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
-aggregates, bounded first-order generics with monomorphization, a public native
+aggregates, bounded first-order generics with monomorphization, deterministic
+interface hashes, a verified cross-project executable cache, a public native
 `check`/`build`/`run` path, a conservative canonical formatter, bounded manifest
 handling, isolated native tests and a safe project generator. It remains an
-early compiler: there is no serialized interface cache, package system,
-lockfile, managed runtime or environment/argument API.
+early compiler: there is no dependency-aware query graph, partial checking,
+package system, lockfile, managed runtime or environment/argument API.
 
 The implementation order is:
 
@@ -63,6 +64,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G014 | The language `main` wrapper, bootstrap project-root subset, Console lowering, runtime sidecar lookup, build/run locking and stale-artifact policy are unspecified. | M1.5 | Resolved provisionally by ADR 0008; owner review remains required. |
 | G015 | The executable layout, aggregate internal ABI, literal specialization, analysis budgets and usefulness-matrix form for the M2.1 surface are unspecified. | M2.1 | Resolved provisionally by ADR 0010 and the M2.1 conformance/native fixtures. |
 | G016 | Generic syntax, inference domains, instance identity, budget placement, layout substitution and diagnostic-chain form for M2.2 are unspecified. | M2.2 | Resolved provisionally by ADR 0011 and the M2.2 type/MIR/CLI tests. |
+| G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains assigned to M2.4. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -246,7 +248,25 @@ package; `E2020` carries the active specialization chain.
 Capability bounds, generic methods, defaults, variance, specialization,
 higher-kinded types and runtime reflection remain unavailable. Instance keys
 are session-local by design; durable interfaces and cross-project cache reuse
-belong to M2.3. Evidence is recorded in `STATUS.md`; M2.3 is the next ticket.
+became M2.3. Evidence is recorded in `STATUS.md`.
+
+### M2.3 Interface hashes and content-addressed cache
+
+Implementation is governed by provisional ADR 0012 and is verified as of
+2026-11-27. `scatto-interface` emits deterministic public-surface, layout,
+private-code and generic-body hashes from resolved HIR. `scatto-cache` stores
+the final native executable by a key covering source revision, compiler
+executable, ABI, target, profile, runtime and linker identity. Entries have a
+bounded manifest, per-key lock, atomic durable publication and digest
+verification; corruption becomes a safe miss and rebuild.
+
+The cache reuses executables across identical projects but deliberately does
+not deserialize interfaces or skip analysis/checking. Therefore this ticket
+does not yet satisfy the M2 go/no-go on avoiding downstream checks;
+dependency-aware partial invalidation belongs to M2.4. LRU eviction,
+`cache stats/prune/limit`, intermediate MIR/object entries and remote cache
+remain future work. Evidence is recorded in `STATUS.md`; M2.4 is the next
+ticket.
 
 ## Change control
 

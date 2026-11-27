@@ -68,6 +68,14 @@ layout and every monomorphization budget. `E2020` related spans assert the
 specialization chain. A public CLI fixture builds and executes a generic
 struct/enum/function program and prints `42`.
 
+M2.3 adds interface-hash tests for body-only edits, signatures, layouts and
+generic bodies. Cache tests cover atomic publication, digest verification,
+tampered artifacts, missing manifest/artifact pairs and unsafe namespace/key
+input. Build tests prove cross-project reuse, runnable permissions, debug versus
+release separation, runtime-identity invalidation and automatic recovery after
+an artifact is corrupted. These tests do not claim partial checking: source is
+still parsed and checked on every build.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.
