@@ -1,0 +1,793 @@
+use scatto_diagnostics::DiagnosticCode;
+use scatto_hir::{
+    Analysis, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind, HirFunction,
+    HirModule, HirStmt, LocalKind, ModuleSource, Type, ValueRef, analyze,
+};
+
+fn analyze_sources(sources: &[(&str, &str)]) -> Analysis {
+    analyze(
+        sources
+            .iter()
+            .map(|(path, text)| ModuleSource::new(*path, *text)),
+    )
+}
+
+fn module<'a>(analysis: &'a Analysis, path: &str) -> &'a HirModule {
+    analysis
+        .module_by_source_path(path)
+        .unwrap_or_else(|| panic!("missing module {path}"))
+}
+
+fn function<'a>(analysis: &'a Analysis, module_path: &str, name: &str) -> &'a HirFunction {
+    module(analysis, module_path)
+        .function(name)
+        .unwrap_or_else(|| panic!("missing function {name}"))
+}
+
+fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
+    match &expression.kind {
+        HirExprKind::Call { target, arguments } => {
+            if let Some(target) = target {
+                calls.push(*target);
+            }
+            for argument in arguments {
+                collect_expr_calls(argument, calls);
+            }
+        }
+        HirExprKind::Group(expression) => collect_expr_calls(expression, calls),
+        HirExprKind::Unary(_, operand) => collect_expr_calls(operand, calls),
+        HirExprKind::Binary(_, left, right) => {
+            collect_expr_calls(left, calls);
+            collect_expr_calls(right, calls);
+        }
+        HirExprKind::Unit
+        | HirExprKind::Bool(_)
+        | HirExprKind::Int(_)
+        | HirExprKind::Path(_)
+        | HirExprKind::Invalid => {}
+    }
+}
+
+fn collect_stmt_calls(statement: &HirStmt, calls: &mut Vec<CallTarget>) {
+    match statement {
+        HirStmt::Let { value, .. } | HirStmt::Assign { value, .. } => {
+            collect_expr_calls(value, calls);
+        }
+        HirStmt::Return { value, .. } => {
+            if let Some(value) = value {
+                collect_expr_calls(value, calls);
+            }
+        }
+        HirStmt::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_expr_calls(condition, calls);
+            for statement in &then_block.statements {
+                collect_stmt_calls(statement, calls);
+            }
+            if let Some(else_branch) = else_branch {
+                match else_branch {
+                    ElseBranch::Block(block) => {
+                        for statement in &block.statements {
+                            collect_stmt_calls(statement, calls);
+                        }
+                    }
+                    ElseBranch::If(statement) => collect_stmt_calls(statement, calls),
+                }
+            }
+        }
+        HirStmt::While {
+            condition, body, ..
+        } => {
+            collect_expr_calls(condition, calls);
+            for statement in &body.statements {
+                collect_stmt_calls(statement, calls);
+            }
+        }
+        HirStmt::Expr { expr, .. } => collect_expr_calls(expr, calls),
+        HirStmt::Break { .. } | HirStmt::Continue { .. } | HirStmt::Invalid { .. } => {}
+    }
+}
+
+fn calls(function: &HirFunction) -> Vec<CallTarget> {
+    let mut calls = Vec::new();
+    for statement in &function.body.statements {
+        collect_stmt_calls(statement, &mut calls);
+    }
+    calls
+}
+
+fn range_of(source: &str, needle: &str) -> (usize, usize) {
+    let start = source
+        .find(needle)
+        .expect("fixture contains the expected text");
+    (start, start + needle.len())
+}
+
+#[test]
+fn forward_function_calls_resolve_before_their_declaration() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    return add(20, 22)
+}
+
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    let main_calls = calls(main);
+    let [CallTarget::Function(target)] = main_calls.as_slice() else {
+        panic!("expected one module call, got {main_calls:?}");
+    };
+    assert_eq!(analysis.function(*target).unwrap().name, "add");
+}
+
+#[test]
+fn let_bindings_are_visible_only_after_initialization() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    let value = missing
+    let missing = 1
+    return value
+}
+",
+    )]);
+
+    assert!(analysis.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == DiagnosticCode::E1001 && diagnostic.message.contains("`missing`")
+    }));
+}
+
+#[test]
+fn active_outer_bindings_cannot_be_shadowed_but_sibling_scopes_can_reuse_names() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    let outer = 1
+    if true {
+        let outer = 2
+    }
+    if true {
+        let sibling = 1
+    }
+    if true {
+        let sibling = 2
+    }
+    return outer
+}
+",
+    )]);
+
+    assert_eq!(
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn duplicate_functions_and_parameters_are_rejected() {
+    let duplicate_functions = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn duplicate() -> Unit {}
+fn duplicate() -> Unit {}
+",
+    )]);
+    assert!(
+        duplicate_functions
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+    );
+
+    let duplicate_parameters = analyze_sources(&[(
+        "src/main.scatto",
+        "fn main(value: Int, value: Int) -> Unit {}",
+    )]);
+    assert!(
+        duplicate_parameters
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+    );
+}
+
+#[test]
+fn imported_public_functions_resolve_and_private_ones_do_not() {
+    let public = analyze_sources(&[
+        (
+            "src/app/math.scatto",
+            "\
+pub fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+",
+        ),
+        (
+            "src/main.scatto",
+            "\
+import app.math as math
+
+fn main() -> Int {
+    return math.add(1, 2)
+}
+",
+        ),
+    ]);
+    assert!(public.diagnostics.is_empty(), "{:?}", public.diagnostics);
+    let main = function(&public, "src/main.scatto", "main");
+    let main_calls = calls(main);
+    let [CallTarget::Function(target)] = main_calls.as_slice() else {
+        panic!("expected one imported call, got {main_calls:?}");
+    };
+    assert_eq!(public.function(*target).unwrap().name, "add");
+
+    let private_source = "\
+import app.math as math
+
+fn main() -> Int {
+    return math.hidden()
+}
+";
+    let expected_reference = range_of(private_source, "math.hidden");
+    let private = analyze_sources(&[
+        ("src/app/math.scatto", "fn hidden() -> Int { return 1 }"),
+        ("src/main.scatto", private_source),
+    ]);
+    assert!(
+        private.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E1003
+                && diagnostic.primary.as_ref().is_some_and(|span| {
+                    span.path() == "src/main.scatto"
+                        && span.start_byte() == expected_reference.0
+                        && span.end_byte() == expected_reference.1
+                })
+        }),
+        "{:?}",
+        private.diagnostics
+    );
+}
+
+#[test]
+fn missing_imports_and_cycles_have_distinct_diagnostics() {
+    let missing = analyze_sources(&[(
+        "src/main.scatto",
+        "import app.missing\nfn main() -> Unit {}",
+    )]);
+    assert!(
+        missing
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+
+    let cycle = analyze_sources(&[
+        ("src/a.scatto", "import b\nfn a() -> Unit {}"),
+        ("src/b.scatto", "import a\nfn b() -> Unit {}"),
+    ]);
+    let cycle_diagnostics: Vec<_> = cycle
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1004)
+        .collect();
+    assert_eq!(cycle_diagnostics.len(), 2);
+    assert!(
+        cycle_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/a.scatto")
+    );
+    assert!(
+        cycle_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/b.scatto")
+    );
+}
+
+#[test]
+fn std_io_print_int_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.io
+
+fn main() -> Unit effects [Console] {
+    io.print_int(42)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::ConsolePrintInt)]
+    );
+    assert_eq!(
+        BuiltinFunction::ConsolePrintInt.parameter_types(),
+        &[Type::Int]
+    );
+    assert_eq!(BuiltinFunction::ConsolePrintInt.return_type(), Type::Unit);
+}
+
+#[test]
+fn unknown_types_module_values_and_field_access_are_rejected() {
+    let unknown_type =
+        analyze_sources(&[("src/main.scatto", "fn main(value: LocalType) -> Unit {}")]);
+    assert!(
+        unknown_type
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+
+    let module_value = analyze_sources(&[(
+        "src/main.scatto",
+        "import std.io\nfn main() -> Unit { let value = io }",
+    )]);
+    assert!(
+        module_value
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+
+    let field_access = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    let value = 1
+    return value.field
+}
+",
+    )]);
+    assert!(
+        field_access
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+    );
+}
+
+#[test]
+fn local_binding_can_shadow_a_module_function_for_lexical_resolution() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn value() -> Int {
+    return 1
+}
+
+fn main() -> Int {
+    let value = 2
+    return value
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    let HirStmt::Return {
+        value: Some(expression),
+        ..
+    } = main.body.statements.last().unwrap()
+    else {
+        panic!("expected final return");
+    };
+    assert!(matches!(
+        expression.kind,
+        HirExprKind::Path(ValueRef::Local(_))
+    ));
+    assert!(matches!(main.locals.last().unwrap().kind, LocalKind::Let));
+}
+
+#[test]
+fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "fn main( -> Unit { let value = \"staged\" }",
+    )]);
+
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+    );
+    assert!(module(&analysis, "src/main.scatto").functions.is_empty());
+}
+
+#[test]
+fn signatures_expose_parameters_return_type_effects_and_visibility() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "pub fn report(value: Int, enabled: Bool) -> Unit effects [Console] {}",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let function = function(&analysis, "src/main.scatto", "report");
+    assert_eq!(
+        function
+            .signature
+            .parameters
+            .iter()
+            .map(|parameter| parameter.ty)
+            .collect::<Vec<_>>(),
+        [Some(Type::Int), Some(Type::Bool)]
+    );
+    assert_eq!(function.signature.return_type, Some(Type::Unit));
+    assert_eq!(function.signature.effects, [scatto_hir::Effect::Console]);
+    assert_eq!(function.visibility, scatto_hir::Visibility::Public);
+}
+
+#[test]
+fn control_flow_mutations_and_loop_edges_lower_to_local_targets() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    let mut total: Int = 0
+    while total < 3 {
+        total = total + 1
+        if total == 2 {
+            continue
+        }
+        if total == 3 {
+            break
+        }
+    }
+    return total
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    let total = main
+        .locals
+        .iter()
+        .find(|local| local.name == "total")
+        .expect("total local exists");
+    assert!(total.mutable);
+    assert_eq!(total.ty, Some(Type::Int));
+
+    let HirStmt::While { body, .. } = &main.body.statements[1] else {
+        panic!("expected while statement");
+    };
+    let HirStmt::Assign { target, .. } = &body.statements[0] else {
+        panic!("expected assignment");
+    };
+    assert_eq!(*target, ValueRef::Local(total.id));
+    let HirStmt::If { then_block, .. } = &body.statements[1] else {
+        panic!("expected continue branch");
+    };
+    assert!(matches!(
+        then_block.statements.as_slice(),
+        [HirStmt::Continue { .. }]
+    ));
+    let HirStmt::If { then_block, .. } = &body.statements[2] else {
+        panic!("expected break branch");
+    };
+    assert!(matches!(
+        then_block.statements.as_slice(),
+        [HirStmt::Break { .. }]
+    ));
+}
+
+#[test]
+fn else_if_and_sibling_branch_scopes_are_independent() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Unit {
+    if true {
+        let branch = 1
+    } else if false {
+        let branch = 2
+    } else {
+        let branch = 3
+    }
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    let HirStmt::If { else_branch, .. } = &main.body.statements[0] else {
+        panic!("expected if statement");
+    };
+    assert!(matches!(else_branch, Some(ElseBranch::If(_))));
+}
+
+#[test]
+fn branch_locals_do_not_escape_and_parameters_cannot_be_shadowed() {
+    let leaked = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Int {
+    if true {
+        let inner = 1
+    }
+    return inner
+}
+",
+    )]);
+    assert!(
+        leaked
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+
+    let parameter_shadow = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main(value: Int) -> Int {
+    let value = 1
+    return value
+}
+",
+    )]);
+    assert!(
+        parameter_shadow
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+    );
+}
+
+#[test]
+fn import_aliases_missing_members_and_local_calls_fail_without_cascades() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.io
+
+fn main() -> Unit {
+    let callable = 1
+    io.missing()
+    io.print_int.value
+    callable(1)
+}
+",
+    )]);
+
+    assert_eq!(
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+            .count(),
+        1
+    );
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+    );
+
+    let failed_import = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import app.missing
+
+fn main() -> Unit {
+    missing.call()
+}
+",
+    )]);
+    assert_eq!(
+        failed_import
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn import_and_declaration_namespace_collisions_are_rejected() {
+    let analysis = analyze_sources(&[
+        ("src/app/math.scatto", "pub fn add() -> Unit {}"),
+        ("src/app/other.scatto", "pub fn add() -> Unit {}"),
+        (
+            "src/main.scatto",
+            "\
+import app.math as shared
+import app.other as shared
+import app.math as value
+
+fn value() -> Unit {}
+",
+        ),
+    ]);
+
+    assert_eq!(
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn self_import_and_three_module_cycles_report_every_member() {
+    let self_cycle = analyze_sources(&[("src/a.scatto", "import a\nfn a() -> Unit {}")]);
+    assert_eq!(
+        self_cycle
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1004)
+            .count(),
+        1
+    );
+
+    let cycle = analyze_sources(&[
+        ("src/a.scatto", "import b\nfn a() -> Unit {}"),
+        ("src/b.scatto", "import c\nfn b() -> Unit {}"),
+        ("src/c.scatto", "import a\nfn c() -> Unit {}"),
+    ]);
+    assert_eq!(
+        cycle
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E1004)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn private_functions_remain_callable_inside_their_own_module() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn hidden() -> Int {
+    return 1
+}
+
+fn main() -> Int {
+    return hidden()
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn diagnostics_are_sorted_and_can_be_rendered_as_the_schema_report() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+fn main() -> Unit {
+    missing_one()
+    missing_two()
+    missing_three()
+}
+",
+    )]);
+
+    assert!(analysis.diagnostics.windows(2).all(|pair| {
+        pair[0]
+            .primary
+            .as_ref()
+            .map(|span| span.start_byte())
+            .unwrap_or(0)
+            <= pair[1]
+                .primary
+                .as_ref()
+                .map(|span| span.start_byte())
+                .unwrap_or(0)
+    }));
+    let report = analysis.diagnostic_report("revision").unwrap();
+    assert!(!report.success());
+    assert_eq!(report.diagnostics().len(), 3);
+}
+
+#[test]
+fn duplicate_source_paths_and_invalid_source_paths_are_reported() {
+    let duplicate = analyze_sources(&[
+        ("src/main.scatto", "fn main() -> Unit {}"),
+        ("src/main.scatto", "fn main() -> Unit {}"),
+    ]);
+    assert_eq!(duplicate.modules.len(), 1);
+    assert!(
+        duplicate
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
+    );
+
+    let invalid = analyze_sources(&[("main.scatto", "fn main() -> Unit {}")]);
+    assert!(invalid.modules.is_empty());
+    assert!(
+        invalid
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+}
+
+#[test]
+fn modules_are_sorted_and_builtin_import_aliases_work() {
+    let analysis = analyze_sources(&[
+        ("src/z.scatto", "pub fn z() -> Unit {}"),
+        (
+            "src/main.scatto",
+            "\
+import std.io as console
+
+fn main() -> Unit effects [Console] {
+    console.print_int(7)
+}
+",
+        ),
+    ]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(
+        analysis
+            .modules
+            .iter()
+            .map(|module| module.source_path.as_str())
+            .collect::<Vec<_>>(),
+        ["src/main.scatto", "src/z.scatto"]
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::ConsolePrintInt)]
+    );
+}

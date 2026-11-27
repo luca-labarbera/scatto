@@ -1,0 +1,9 @@
+fn main() -> Int {
+    let before = after
+    let after = 1
+    if true {
+        let before = 2
+        return before
+    }
+    return after
+}

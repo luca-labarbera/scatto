@@ -571,6 +571,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_binary_expression(&mut self, min_precedence: u8, allow_record_literal: bool) {
+        self.bump_trivia();
         let checkpoint = self.builder.checkpoint();
         self.parse_unary_expression(allow_record_literal);
         let mut previous_nonassoc = None;
@@ -921,6 +922,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_path(&mut self) {
+        self.bump_trivia();
         self.start(SyntaxKind::PATH);
         if !self.expect(SyntaxKind::IDENT, "expected name") {
             self.finish();
@@ -942,6 +944,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_name(&mut self) {
+        self.bump_trivia();
         self.start(SyntaxKind::NAME);
         self.expect(SyntaxKind::IDENT, "expected identifier");
         self.finish();

@@ -54,6 +54,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G009 | VFS path, symlink, size-limit and CRLF policies are not specified. | M0.3 | Resolved provisionally by ADR 0003. |
 | G010 | Diagnostic JSON does not state whether spans use original or normalized bytes. | M0.3 | ADR 0003 selects normalized UTF-8 bytes with original-range mapping. |
 | G011 | `a.b` is syntactically ambiguous between a qualified path and field access; the EBNF does not define a call production or argument trailing-comma rule. | M1.1 | ADR 0004 defines path-attached calls without trailing commas and defers `a.b` disambiguation to M1.2; post-call field access is E0003. |
+| G012 | Module-path mapping, HIR ownership, import-alias namespace, built-in `std.io`, local shadowing of module names and missing-module diagnostics are unspecified. | M1.2 | Resolved provisionally by ADR 0005. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is

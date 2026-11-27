@@ -1,0 +1,9 @@
+module src/app/math.scatto => app.math
+  fn public add(a: Int, b: Int) -> Int effects []
+    local a: Int parameter
+    local b: Int parameter
+module src/main.scatto => main
+  import app.math as math -> app.math
+  fn private main() -> Int effects []
+    local value: ? let
+    call function app.math.add

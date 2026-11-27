@@ -1,0 +1,6 @@
+import app.math as math
+
+fn main() -> Int {
+    let value = math.add(20, 22)
+    return value
+}

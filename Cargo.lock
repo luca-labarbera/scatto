@@ -922,6 +922,7 @@ dependencies = [
  "scatto-cli",
  "scatto-cranelift",
  "scatto-diagnostics",
+ "scatto-hir",
  "scatto-link",
  "scatto-syntax",
  "serde_json",
@@ -946,6 +947,14 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scatto-hir"
+version = "0.1.0"
+dependencies = [
+ "scatto-diagnostics",
+ "scatto-syntax",
 ]
 
 [[package]]

@@ -1,0 +1,9 @@
+module src/main.scatto => main
+  import std.io as io -> std.io
+  fn private main() -> Unit effects [Console]
+    local value: ? let
+    local value: ? let
+    call function main.next
+    call builtin std.io.print_int
+    call builtin std.io.print_int
+  fn private next() -> Int effects []

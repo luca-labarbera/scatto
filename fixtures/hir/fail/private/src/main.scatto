@@ -1,0 +1,5 @@
+import app.math as math
+
+fn main() -> Int {
+    return math.hidden()
+}

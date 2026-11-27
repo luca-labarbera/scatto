@@ -1,0 +1,347 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
+use scatto_syntax::parse;
+
+use crate::ModulePath;
+use crate::lower::{self, ModuleBuild};
+use crate::model::{
+    Analysis, FunctionId, HirBlock, HirFunction, HirImport, HirModule, ModuleSource, ModuleTarget,
+    Visibility,
+};
+use crate::resolver;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ModuleLookup {
+    pub(crate) path: ModulePath,
+    pub(crate) source_path: String,
+    pub(crate) imports: Vec<HirImport>,
+    pub(crate) function_map: BTreeMap<String, FunctionInfo>,
+}
+
+impl ModuleLookup {
+    pub(crate) fn import(&self, alias: &str) -> Option<&HirImport> {
+        self.imports.iter().find(|import| import.alias == alias)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FunctionInfo {
+    pub(crate) id: FunctionId,
+    pub(crate) name: String,
+    pub(crate) visibility: Visibility,
+    pub(crate) name_span: Span,
+}
+
+pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
+    let mut diagnostics = Vec::new();
+    let mut inputs: Vec<ModuleSource> = sources.into_iter().collect();
+    inputs.sort_by(|left, right| left.path().cmp(right.path()));
+
+    let mut seen_source_paths = BTreeMap::<String, String>::new();
+    let mut seen_module_paths = BTreeMap::<ModulePath, String>::new();
+    let mut module_specs = Vec::new();
+
+    for input in inputs {
+        if let Some(first) = seen_source_paths.get(input.path()) {
+            diagnostics.push(duplicate_declaration(
+                format!("duplicate source module path `{}`", input.path()),
+                Span::new(input.path(), 0, 0).ok(),
+                Span::new(first, 0, 0).ok(),
+                "first declaration is here",
+            ));
+            continue;
+        }
+        seen_source_paths.insert(input.path().to_owned(), input.path().to_owned());
+
+        let module_path = match ModulePath::from_source_path(input.path()) {
+            Ok(path) => path,
+            Err(error) => {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1001,
+                    format!("invalid source module: {error}"),
+                    None,
+                ));
+                continue;
+            }
+        };
+        if let Some(first) = seen_module_paths.get(&module_path) {
+            diagnostics.push(duplicate_declaration(
+                format!("duplicate module path `{module_path}`"),
+                Span::new(input.path(), 0, 0).ok(),
+                Span::new(first, 0, 0).ok(),
+                "first module with this path is here",
+            ));
+            continue;
+        }
+        seen_module_paths.insert(module_path.clone(), input.path().to_owned());
+
+        let parsed = parse(input.text());
+        for diagnostic in &parsed.diagnostics {
+            match diagnostic.to_diagnostic(input.path()) {
+                Ok(diagnostic) => diagnostics.push(diagnostic),
+                Err(_) => diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1001,
+                    "source path cannot be represented in a diagnostic span",
+                    None,
+                )),
+            }
+        }
+        module_specs.push((
+            input.path().to_owned(),
+            module_path,
+            parsed.syntax,
+            parsed.diagnostics.is_empty(),
+        ));
+    }
+
+    let mut modules: Vec<ModuleBuild> = module_specs
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, (source_path, path, syntax, parse_ok))| ModuleBuild {
+                id: crate::ModuleId::from_raw(index as u32),
+                source_path,
+                path,
+                syntax,
+                parse_ok,
+                imports: Vec::new(),
+                functions: Vec::new(),
+            },
+        )
+        .collect();
+    let module_map: BTreeMap<ModulePath, crate::ModuleId> = modules
+        .iter()
+        .map(|module| (module.path.clone(), module.id))
+        .collect();
+
+    for module in &mut modules {
+        if module.parse_ok {
+            lower::lower_module(module, &module_map, &mut diagnostics);
+        }
+    }
+
+    let lookups: Vec<ModuleLookup> = modules.iter().map(build_lookup).collect();
+    report_import_cycles(&lookups, &mut diagnostics);
+    resolver::resolve_bodies(&mut modules, &lookups, &mut diagnostics);
+    sort_diagnostics(&mut diagnostics);
+
+    let modules = modules
+        .into_iter()
+        .map(|module| HirModule {
+            id: module.id,
+            source_path: module.source_path,
+            path: module.path,
+            syntax: module.syntax,
+            imports: module.imports,
+            functions: module
+                .functions
+                .into_iter()
+                .map(|function| {
+                    let signature = function.signature();
+                    let fallback_span = function.span.clone();
+                    HirFunction {
+                        id: function.id,
+                        name: function.name,
+                        visibility: function.visibility,
+                        signature,
+                        locals: function.locals,
+                        body: function.body.unwrap_or(HirBlock {
+                            statements: Vec::new(),
+                            span: fallback_span,
+                        }),
+                        span: function.span,
+                        name_span: function.name_span,
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+
+    Analysis {
+        modules,
+        diagnostics,
+    }
+}
+
+fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
+    let mut function_map = BTreeMap::new();
+    for function in &module.functions {
+        let info = FunctionInfo {
+            id: function.id,
+            name: function.name.clone(),
+            visibility: function.visibility,
+            name_span: function.name_span.clone(),
+        };
+        function_map.insert(function.name.clone(), info.clone());
+    }
+    ModuleLookup {
+        path: module.path.clone(),
+        source_path: module.source_path.clone(),
+        imports: module.imports.clone(),
+        function_map,
+    }
+}
+
+fn report_import_cycles(lookups: &[ModuleLookup], diagnostics: &mut Vec<Diagnostic>) {
+    let edges = module_edges(lookups);
+    let mut edge_set = BTreeSet::new();
+    for (source, targets) in edges.iter().enumerate() {
+        for &target in targets {
+            edge_set.insert((source, target as usize));
+        }
+    }
+
+    let reverse = reverse_edges(&edges);
+    let order = finishing_order(&edges);
+    let mut visited = vec![false; lookups.len()];
+    let mut components = Vec::new();
+    for &start in order.iter().rev() {
+        if visited[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        visited[start] = true;
+        let mut component = Vec::new();
+        while let Some(node) = stack.pop() {
+            component.push(node);
+            for &next in &reverse[node] {
+                if !visited[next as usize] {
+                    visited[next as usize] = true;
+                    stack.push(next as usize);
+                }
+            }
+        }
+        component.sort_unstable();
+        let cyclic = component.len() > 1
+            || component
+                .first()
+                .is_some_and(|node| edge_set.contains(&(*node, *node)));
+        if cyclic {
+            components.push(component);
+        }
+    }
+
+    for component in components {
+        let members: BTreeSet<usize> = component.iter().copied().collect();
+        let mut names: Vec<String> = component
+            .iter()
+            .map(|&index| lookups[index].path.to_string())
+            .collect();
+        names.sort();
+        let message = format!("module import cycle: {}", names.join(", "));
+        for &index in &component {
+            let span = lookups[index]
+                .imports
+                .iter()
+                .find_map(|import| match import.target {
+                    Some(ModuleTarget::Source(target))
+                        if members.contains(&(target.as_u32() as usize)) =>
+                    {
+                        Some(import.path_span.clone())
+                    }
+                    _ => None,
+                })
+                .or_else(|| Span::new(&lookups[index].source_path, 0, 0).ok());
+            if let Some(span) = span {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E1004,
+                    message.clone(),
+                    Some(span),
+                ));
+            }
+        }
+    }
+}
+
+fn module_edges(lookups: &[ModuleLookup]) -> Vec<Vec<u32>> {
+    lookups
+        .iter()
+        .map(|lookup| {
+            let targets: BTreeSet<u32> = lookup
+                .imports
+                .iter()
+                .filter_map(|import| match import.target {
+                    Some(ModuleTarget::Source(target)) => Some(target.as_u32()),
+                    _ => None,
+                })
+                .collect();
+            targets.into_iter().collect()
+        })
+        .collect()
+}
+
+fn reverse_edges(edges: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    let mut reverse = vec![Vec::new(); edges.len()];
+    for (source, targets) in edges.iter().enumerate() {
+        for &target in targets {
+            reverse[target as usize].push(source as u32);
+        }
+    }
+    reverse
+}
+
+fn finishing_order(edges: &[Vec<u32>]) -> Vec<usize> {
+    let mut visited = vec![false; edges.len()];
+    let mut order = Vec::with_capacity(edges.len());
+    for start in 0..edges.len() {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut stack = vec![(start, 0usize)];
+        while let Some((node, next_index)) = stack.last_mut() {
+            if let Some(&next) = edges[*node].get(*next_index) {
+                *next_index += 1;
+                if !visited[next as usize] {
+                    visited[next as usize] = true;
+                    stack.push((next as usize, 0));
+                }
+            } else {
+                order.push(*node);
+                stack.pop();
+            }
+        }
+    }
+    order
+}
+
+fn duplicate_declaration(
+    message: String,
+    primary: Option<Span>,
+    related: Option<Span>,
+    related_message: &str,
+) -> Diagnostic {
+    Diagnostic {
+        code: DiagnosticCode::E1002,
+        severity: Severity::Error,
+        message,
+        primary,
+        expected: None,
+        actual: None,
+        related: related
+            .map(|span| RelatedDiagnostic {
+                span,
+                message: related_message.to_owned(),
+            })
+            .into_iter()
+            .collect(),
+        fixes: Vec::new(),
+    }
+}
+
+fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
+    diagnostics.sort_by(|left, right| diagnostic_key(left).cmp(&diagnostic_key(right)));
+}
+
+fn diagnostic_key(diagnostic: &Diagnostic) -> (&str, usize, usize, &'static str) {
+    match &diagnostic.primary {
+        Some(span) => (
+            span.path(),
+            span.start_byte(),
+            span.end_byte(),
+            diagnostic.code.as_str(),
+        ),
+        None => ("", 0, 0, diagnostic.code.as_str()),
+    }
+}

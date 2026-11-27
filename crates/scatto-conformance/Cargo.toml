@@ -12,6 +12,7 @@ scatto-abi.workspace = true
 scatto-cli.workspace = true
 scatto-cranelift.workspace = true
 scatto-diagnostics.workspace = true
+scatto-hir.workspace = true
 scatto-link.workspace = true
 scatto-syntax.workspace = true
 serde_json.workspace = true

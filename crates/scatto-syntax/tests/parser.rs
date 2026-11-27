@@ -505,3 +505,29 @@ fn left_associative_arithmetic_groups_from_the_left() {
         .expect("left operand is subtraction");
     assert_eq!(direct_operator(&left), Some(SyntaxKind::MINUS));
 }
+
+#[test]
+fn name_and_path_ranges_exclude_leading_trivia() {
+    let source = "fn main() -> Int {\n    let value = 1\n    return value\n}\n";
+    let parsed = parse(source);
+    let path_node = parsed
+        .syntax
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::PATH && node.text() == "value")
+        .expect("return path exists");
+
+    assert_eq!(
+        usize::from(path_node.text_range().start()),
+        source.rfind("value").unwrap()
+    );
+
+    let literal = parsed
+        .syntax
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::LITERAL_EXPR && node.text() == "1")
+        .expect("integer literal exists");
+    assert_eq!(
+        usize::from(literal.text_range().start()),
+        source.find("1").unwrap()
+    );
+}

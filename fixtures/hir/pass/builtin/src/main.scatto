@@ -1,0 +1,15 @@
+import std.io
+
+fn main() -> Unit effects [Console] {
+    if true {
+        let value = next()
+        io.print_int(value)
+    } else {
+        let value = 0
+        io.print_int(value)
+    }
+}
+
+fn next() -> Int {
+    return 42
+}

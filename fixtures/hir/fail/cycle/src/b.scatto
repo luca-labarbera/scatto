@@ -1,0 +1,5 @@
+import a
+
+pub fn b() -> Int {
+    return a.a()
+}

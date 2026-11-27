@@ -40,6 +40,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D034 | OPEN | Exact bootstrap C ABI symbol names and linker invocation; ADR 0002 is provisional until owner review |
 | D035 | OPEN | Exact VFS path/symlink policy, source limits and diagnostic span coordinates; ADR 0003 is provisional until owner review |
 | D036 | OPEN | Rowan CST foundation and the exact M1 parse-versus-E0003 matrix; ADR 0004 is provisional until owner review |
+| D037 | OPEN | M1 module identity, HIR shape, built-in import and name-resolution diagnostic ownership; ADR 0005 is provisional until owner review |
 
 ## Deliberate tradeoffs
 
