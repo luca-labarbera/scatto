@@ -472,12 +472,12 @@ variant `Denied`. Non-UTF-8 authorized values are rejected before launch.
 `std.env.args` is blocked by G020 because the manifest has no arguments-only
 authorization form.
 
-ADR 0027 adds `std.random.secure_bytes` under runtime ABI `0.10.0`. The fixed
-`RandomError` has `Limit` for a negative or over-64-MiB request and
-`Unavailable` for a complete CSPRNG failure. `getrandom` 0.4.3 supplies
-operating-system entropy; there is no fallback PRNG or partial success.
-Zero-length requests return empty managed `Bytes`. HIR, type, MIR, runtime and
-native CLI tests cover the success and closed error paths.
+ADR 0027 (commit `230c5ef`) adds `std.random.secure_bytes` under runtime ABI
+`0.10.0`. The fixed `RandomError` has `Limit` for a negative or over-64-MiB
+request and `Unavailable` for a complete CSPRNG failure. `getrandom` 0.4.3
+supplies operating-system entropy; there is no fallback PRNG or partial
+success. Zero-length requests return empty managed `Bytes`. HIR, type, MIR,
+runtime and native CLI tests cover the success and closed error paths.
 
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of

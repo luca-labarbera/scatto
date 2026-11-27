@@ -1340,7 +1340,8 @@ Status: in progress. Implementation commits: `197e4ff`
 (`feat: add canonical roots and bounded file reads`) and `e8cfd73`
 (`feat: add restricted atomic writes`), plus `1e2aace`
 (`feat: add monotonic and wall clock intrinsics`) and `387f567`
-(`feat: add restricted environment lookup`).
+(`feat: add restricted environment lookup`), plus `230c5ef`
+(`feat: add secure random bytes`).
 
 ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
 canonicalizes `filesystem_read` manifest values and passes them through bounded
