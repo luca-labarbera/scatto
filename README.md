@@ -14,7 +14,7 @@
 
 > Native language design and implementation workspace.
 
-This repository seed is a **design specification, not an implemented compiler**. Version: design 0.1.0, 2026-11-27. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
+This repository contains the **design specification and a partial implementation, not yet a complete compiler**. Version: design 0.1.0, 2026-11-27. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
 
 ## Product in one paragraph
 
@@ -53,18 +53,19 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Implement only roadmap ticket M0.1, then its acceptance tests. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M1.1 is verified and M1.2 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
 ## Implementation status
 
 The workspace implements the M0.1 CLI contract, the isolated M0.2 native
-backend spike and the M0.3 source/diagnostic foundations. It is not yet a
-compiler and does not accept Scatto source files. The native spike proves
-Mach-O object generation, a Rust runtime call, system linker integration and
-execution, but it is not wired to the public CLI. The VFS currently validates
-and normalizes source text; parsing begins at M1.1.
+backend spike, the M0.3 source/diagnostic foundations and the M1.1 lexer,
+lossless Rowan CST and parser for the documented M1 subset. It is not yet a
+complete compiler: HIR, name resolution and type checking start at M1.2, and
+the parser is not yet wired to the public CLI. The native spike proves Mach-O
+object generation, a Rust runtime call, system linker integration and
+execution, but it is not wired to the public CLI either.
 
 ```sh
 ./scripts/cargo build --locked

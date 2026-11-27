@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M0.3 verified. M1.1 is the next dependency.
+Current phase: M1.1 verified. M1.2 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -161,16 +161,75 @@ exit 0; warm local rebuild: 3.45 s (not a benchmark)
 The M0.3 release CLI remains 914,576 bytes. It still does not link the parser
 or Cranelift backend.
 
+## M1.1 Lexer, CST and parser
+
+Status: verified against the provisional ADR 0004 surface.
+
+- Implementation commit: `71e87ea` (`feat: implement M1.1 lexer CST and
+  parser`).
+- CST: Rowan 0.16.1 with a Scatto-specific `SyntaxKind` and lossless source
+  coverage, including whitespace, comments and newlines.
+- Lexer: complete core token vocabulary, nested comments, string escapes,
+  numeric classification, bounded diagnostic/token/comment counts.
+- Parser: imports, M1 function declarations, parameter/return types, Console
+  effect sets, statements, direct path calls, Pratt precedence and recovery.
+- Stage gates: E0003 fixtures cover every staged syntax class tabulated in
+  `docs/20-m1-feature-gates.md`.
+- Conformance fixtures: golden CST at `fixtures/parse/pass/m1_core.tree` and
+  exact E0003 code/spans at `fixtures/parse/fail/staged_e0003.diagnostics`.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Lossless CST | Every parser fixture and deterministic smoke source round-trips byte-for-byte | pass |
+| Token vocabulary | Every keyword, punctuation token and longest-match operator has an exact lexer assertion | pass |
+| Pratt precedence | Arithmetic, comparison, equality and logical tree relations are asserted | pass |
+| Newline rules | Newline after an operator continues; newline before an operator terminates | pass |
+| Stage matrix | E0003 code and exact span asserted for each documented staged class | pass |
+| Recovery | Malformed source retains all bytes and emits E0002/E0004 without panic | pass |
+| Limits | Parser depth, token count, comment depth and diagnostic count are bounded | pass |
+| Conformance | Pass snapshot, fail snapshot and design-example parse gate pass | pass |
+| Workspace | fmt and Clippy with `-D warnings` pass; 61 tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+61 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+12 passed, 0 failed
+
+./scripts/cargo build --release --workspace --locked
+exit 0; warm build 1.22 s (not a benchmark)
+
+target/release/scatto --version --json
+{"abi":"0.1.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+The parser is a library boundary. The public CLI still exposes only the M0.1
+identity/help contract and does not parse source files.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
 - ADR 0002 is provisional and requires owner review before the 0.1 release.
 - ADR 0003 is provisional and requires owner review before the 0.1 release.
+- ADR 0004 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- The conformance crate has the isolated subprocess foundation, but the
-  declarative pass/fail fixture schema must be fixed with M1.1 stage semantics.
-- No source file is parsed, checked, compiled or executed.
+- M1.1 syntax trees are not yet lowered to HIR and no name resolution, type
+  checking, effects analysis, formatting or code generation exists.
+- `a.b` remains a `PATH_EXPR` until M1.2 name resolution decides whether it is
+  a qualified symbol or field access.
+- The parser is not exposed through the public CLI.
 - The native backend spike is not connected to the public CLI; M1.4 owns MIR
   and general scalar lowering.
 - M0.2 timings use an unoptimized test harness and do not measure a release
@@ -182,5 +241,6 @@ or Cranelift backend.
 
 ## Next ticket
 
-M1.1: fix the M1 feature-gate matrix, then implement the lexer, lossless CST,
-Pratt parser and malformed-input recovery with exact diagnostic spans.
+M1.2: lower the M1 syntax tree to HIR, collect declarations, resolve names,
+validate function signatures, scopes and imports, and reject cycles/private
+access with exact diagnostics.

@@ -9,10 +9,11 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-The repository starts as a documentation and design-asset seed. There is no
-compiler source, Cargo workspace, Git history, conformance runner or released
-language implementation. The first executable milestone is M0.1 from
-`12-roadmap.md`.
+Updated 2026-11-27 after M1.1. M0.1-M0.3 and M1.1 are verified; M1.2 is the
+next dependency. The workspace now has a reproducible Rust build, isolated
+native/source/diagnostic foundations, a lossless Rowan CST and a bounded M1
+parser. It is still not a complete compiler and the parser is not exposed by
+the public CLI.
 
 The implementation order is:
 

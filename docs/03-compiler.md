@@ -42,6 +42,12 @@ The bootstrap lexical path, symlink, source-limit, CRLF and revision rules are
 concretized in ADR 0003. The VFS is not yet claimed as a race-free filesystem
 sandbox.
 2. Lexer linear scan with trivia. Parser recursive descent + Pratt; green CST with stable structural sharing (Rowan candidate). Store error nodes. CST -> AST wrappers preserve source ranges. Formatter reads CST, preserves comments and string contents; format idempotent and semantic equivalence check.
+
+   M1.1 concretizes this step with Rowan 0.16.1, a Scatto-specific `SyntaxKind`,
+   exact LF-byte spans, bounded lexer/parser work and pass/fail CST fixtures.
+   The parser's public result always retains all source text but is not
+   compile-ready when any diagnostic exists. ADR 0004 is the provisional stage
+   surface; AST wrappers and HIR begin in M1.2.
 3. Module graph from imports only. Resolve dependencies using manifest/lock; topological order; independent modules analyzed in parallel within resource budget. Emit full cycle trace.
 4. HIR names resolved to stable logical IDs, local scope table, public/private metadata, expressions lowered without losing source provenance. Separate declaration signatures from body queries. Type check and CFG analysis as 02; effect/affine analysis as 05. Diagnostics from pure queries; do not mutate global diagnostic vector from parallel workers.
 5. MIR: typed control-flow graph with basic blocks; parameters and temporaries; explicit terminators `Goto`, `Branch`, `SwitchTag`, `Return`, `Trap`; instructions `Const`, `Move`, `Call`, checked arithmetic, `MakeRecord`, `MakeVariant`, `GetField`, root operations, allocation, resource cleanup. Convert locals to SSA via block parameters or explicit stack locals then promote. Lower `?` to tag switch and error edge; `match` to tag/literal branches. Preserve evaluation order. No runtime generic reflection in M2. Verifier checks SSA dominance, operand type, terminator presence, valid tag, layout, root liveness, cleanup obligations; reject invalid MIR even in release.

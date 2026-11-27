@@ -9,8 +9,12 @@ Lexer/parser unit tests: every token, trivia, precedence, CRLF/Unicode spans, ma
 `fixtures/pass/<feature>/main.scatto` + `expect.json` (stage, stdout, exit); `fixtures/fail/<code>/main.scatto` + `expect.json` (stage, code, byte span, optional related). `fixtures/rewrite/<language>/<case>/source`, `expected-plan.json`, `expected-target`, `inputs`, `expected-behavior.json`. Test runner sorts paths, copies to temp dirs, uses isolated SCATTO_HOME and environment, checks exit/timeouts, captures actual output. Never automatically update goldens on mismatch; explicit `--update` review. Target-specific skip with reason; no unconditional skip of feature claimed supported. CI stages Rust fmt/clippy/tests, conformance, native execution arm64 macOS and Linux x86_64 when supported, fuzz smoke, sanitizer runtime, cache reproducibility. Release gate requires all supported targets green, no known critical correctness/security bug.
 
 M0.3 provides the isolated `TestWorkspace` and timeout-bounded subprocess
-runner used by later fixtures. The declarative pass/fail fixture schema and
-stage names remain to be fixed together with the M1.1 parser gate.
+runner used by later fixtures. M1.1 fixes the initial declarative parser
+schema: a pass fixture has a `.scatto` source and `.tree` snapshot; a fail
+fixture has a `.scatto` source and `.diagnostics` lines in
+`CODE:start..end` form. The conformance runner sorts fixture paths and never
+updates goldens automatically. Later stages add stage/stdout/exit fields
+without changing the parser fixture meaning.
 
 ## Benchmark protocol
 
