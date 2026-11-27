@@ -53,7 +53,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M1.4 is verified and M1.5 is next. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M1.5 is verified and M1.6 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -66,9 +66,11 @@ collection, lexical scopes, imports and visibility checks, followed by the M1.3
 checked scalar AST with exact typing, CFG reachability, mutation/usage and
 Console effect checks. M1.4 adds verified scalar MIR, an independent verifier
 for malformed MIR, checked arithmetic/trap helpers and deterministic Cranelift
-lowering exercised through a C-ABI conformance harness. It is not yet a
-complete compiler: the Console intrinsic, public `check`/`build`/`run` commands
-and executable entry contract belong to M1.5.
+lowering exercised through a C-ABI conformance harness. M1.5 completes the
+first executable path: lowered `std.io.print_int`, the `src/main.scatto`
+process entry, public `check`/`build`/`run`, release selection, runtime sidecar
+discovery, project locking and stale-artifact protection. M1.6 now owns the
+formatter, isolated test runner and `scatto new`.
 
 ```sh
 ./scripts/cargo build --locked
@@ -77,6 +79,19 @@ target/debug/scatto --help
 ./scripts/cargo test -p scatto-conformance --test native_spike --locked
 ./scripts/cargo test -p scatto-conformance --test native_mir --locked
 ```
+
+For an existing M1 project directory containing `src/main.scatto`, the
+debug build produced by `./scripts/cargo build --workspace --locked` places
+`libscatto_runtime.a` beside the compiler and supports:
+
+```sh
+/absolute/path/to/scatto/target/debug/scatto check --json
+/absolute/path/to/scatto/target/debug/scatto run
+```
+
+M1 projects currently use the current directory as the project root. Manifest
+discovery, `--offline`/`--locked`, run arguments and `scatto new` are not yet
+implemented.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

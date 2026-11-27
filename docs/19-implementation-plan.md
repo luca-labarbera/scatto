@@ -9,13 +9,14 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M1.4. M0.1-M0.3 and M1.1-M1.4 are verified; M1.5 is
+Updated 2026-11-27 after M1.5. M0.1-M0.3 and M1.1-M1.5 are verified; M1.6 is
 the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
-resolved HIR, a fully typed scalar checked AST and verified scalar MIR lowered
-to deterministic native objects. It is still not a complete compiler:
-semantic analysis and execution are not exposed by the public CLI, and the
-Console intrinsic remains staged for M1.5.
+resolved HIR, a fully typed scalar checked AST, verified scalar MIR and a public
+native `check`/`build`/`run` path with Console output and stale-artifact
+protection. It remains an early compiler: there is no formatter, test command,
+project generator, manifest, package system, cache, managed runtime or
+environment/argument API.
 
 The implementation order is:
 
@@ -58,6 +59,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G012 | Module-path mapping, HIR ownership, import-alias namespace, built-in `std.io`, local shadowing of module names and missing-module diagnostics are unspecified. | M1.2 | Resolved provisionally by ADR 0005. |
 | G013 | The checked-AST boundary, constant-loop reachability, diagnostic ownership and M1.3-versus-M1.5 effect split are unspecified. | M1.3 | Resolved provisionally by ADR 0006; M1.3 performs semantics, M1.5 integrates the public CLI and Console path. |
 | G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Resolved provisionally by ADR 0007: checked arithmetic helpers, trap codes 1-3, deterministic stderr and exit 70. |
+| G014 | The language `main` wrapper, bootstrap project-root subset, Console lowering, runtime sidecar lookup, build/run locking and stale-artifact policy are unspecified. | M1.5 | Resolved provisionally by ADR 0008; owner review remains required. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -150,6 +152,34 @@ Deliverables:
 
 No String value, aggregate, generic, hole, async, resource or package behavior
 is accepted in M1 outside the explicit Console and scalar subset.
+
+### M1.5 Console, process entry and build/run
+
+Implementation commit: `aa1a861`. ADR 0008 remains provisional.
+
+Deliverables:
+
+- resolved `std.io.print_int` lowers to `Inst::ConsolePrintInt`, verifies its
+  Int/Unit contract and calls the runtime helper;
+- `src/main.scatto` exposes a parameterless `main() -> Unit` through an
+  `int32_t main(void)` native wrapper returning 0 after the generated function;
+- `scatto check [--json]`, `scatto build [--release]` and `scatto run` are
+  public commands over the current-directory project subset;
+- project discovery sorts `src/**/*.scatto`, rejects symlinks and requires the
+  entry source without introducing a manifest or network behavior;
+- runtime resolution prefers `SCATTO_RUNTIME_ARCHIVE`, otherwise requires the
+  sidecar archive beside the compiler;
+- `.scatto/build.lock` serializes builds; `run` retains it through child
+  termination and never executes the old `dist/program` after a failed rebuild;
+- failed linking preserves the previous artifact for diagnosis but intermediate
+  objects are removed.
+
+Verification covers hello stdout/exit, JSON check output, E3001 effect denial,
+E6003 entry failures, missing runtime exit 2, release execution, sidecar
+discovery under a cleared environment, stale-artifact denial, symlink rejection
+and concurrent build serialization. `STATUS.md` contains exact commands, counts
+and artifact sizes. M1.6 is unblocked but formatter/test/`scatto new` behavior is
+not claimed.
 
 ## M2-M7 gates
 

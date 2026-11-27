@@ -56,8 +56,9 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M1.2 | VERIFIED | Commit `dfcc0a5`; HIR, declaration collection, imports, scopes, cycle/private diagnostics and semantic fixtures in `STATUS.md`. |
 | M1.3 | VERIFIED | Commit `1e7fc87`; checked scalar AST, CFG reachability, mutation/usage and Console effect checks in `STATUS.md`. |
 | M1.4 | VERIFIED | Commit `0f61f05`; verified scalar MIR, malformed-MIR matrix, checked arithmetic helpers, deterministic Cranelift objects, C-ABI harness and exact trap exit behavior in `STATUS.md`. |
-| M1.5 | NEXT | Console intrinsic plus public check/build/run and stale-artifact safety. |
-| M1.6-M7.4 | PLANNED | Not started. |
+| M1.5 | VERIFIED | Commit `aa1a861`; Console lowering, `main` process entry, public check/build/run, runtime sidecar, release path, project lock and stale-artifact safety in `STATUS.md`. |
+| M1.6 | NEXT | Formatter, isolated test runner and `scatto new` project template. |
+| M2.1-M7.4 | PLANNED | Not started. |
 
 ## First coding sprint (agent checklist)
 

@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.4 verified. M1.5 is the next dependency.
+Current phase: M1.5 verified. M1.6 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -396,6 +396,73 @@ is built once. It covers Bool/Unit boundaries, cross-function calls, loops,
 branching, short-circuit skipping, equality, negation, remainder and all M1
 arithmetic trap classes.
 
+## M1.5 Console, process entry and public build pipeline
+
+Status: verified against provisional ADR 0008.
+
+- Implementation commit: `aa1a861` (`feat: implement M1.5 console entry and
+  build pipeline`).
+- Console: resolved `std.io.print_int` lowers to explicit
+  `Inst::ConsolePrintInt`; MIR verifies an Int argument and Unit result, and
+  Cranelift calls `scatto_rt_console_print_i64(i64) -> void`.
+- Process entry: `src/main.scatto` must define a local parameterless
+  `main() -> Unit`. Signature failures are E6003; the generated C `main`
+  returns 0 and retains the stable exit-70 runtime trap contract.
+- Projects: the current directory is the bootstrap root. `src/**/*.scatto` is
+  discovered in deterministic order, with symlink rejection and no manifest,
+  ancestor search, cache, network, script or argument forwarding.
+- Commands: `check [--json]`, `build [--release]` and `run` are public.
+  `build` does not execute user code. `run` keeps `.scatto/build.lock` through
+  child termination and cannot execute an artifact after a failed rebuild.
+- Distribution: the runtime archive comes from `SCATTO_RUNTIME_ARCHIVE` or as
+  `libscatto_runtime.a` beside the compiler executable. `CC`, when set, is a
+  literal linker executable path; otherwise `cc` is used.
+- Build isolation: links use a temporary output before replacement;
+  intermediate objects are removed from `.scatto/tmp/` after the attempt.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Console MIR | `ConsolePrintInt` lowering and verifier tests | pass |
+| End-to-end hello | Public `check --json`, `build` and `run` produce exact `42\n`, exit 0 | pass |
+| Effect denial | Missing Console effect is E3001, exit 1, and creates no artifact | pass |
+| Entry contract | Missing, parameterized and non-Unit `main` are E6003 before codegen | pass |
+| Runtime discovery | Sidecar and explicit override tests; missing archive is exit 2 | pass |
+| Release path | `build --release` creates a runnable executable | pass |
+| Stale safety | Failed `run` rebuild emits no old-program output | pass |
+| Concurrency | Two concurrent builds are serialized and leave no temporary object | pass |
+| Distribution smoke | Copied `scatto` plus sidecar runtime under a cleared environment builds and runs hello | pass |
+| Workspace | fmt, Clippy `-D warnings`, 176 tests, conformance and release build pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+176 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+17 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --test native_mir --release --locked
+1 test passed; its native case matrix executes in the optimized test profile
+
+./scripts/cargo build --release --workspace --locked
+exit 0; warm local build 2.84 s (not a benchmark)
+```
+
+The sidecar smoke used a copied release compiler and
+`libscatto_runtime.a` under `env -i`. `check --json` returned a successful
+schema-v1 report and `run` wrote exactly `42\n`, exit 0. The release compiler
+is 4,637,792 bytes and the sidecar runtime archive is 7,163,640 bytes on this
+host.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -405,21 +472,27 @@ arithmetic trap classes.
 - ADR 0005 is provisional and requires owner review before the 0.1 release.
 - ADR 0006 is provisional and requires owner review before the 0.1 release.
 - ADR 0007 is provisional and requires owner review before the 0.1 release.
+- ADR 0008 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- The checked AST is not yet formatted or connected to the public CLI.
-- The parser is not exposed through the public CLI.
-- Verified MIR and scalar Cranelift lowering are internal library boundaries;
-  M1.5 owns language `main`, Console execution and public check/build/run.
+- No canonical formatter, isolated `scatto test` runner or `scatto new`
+  project template exists yet; those are M1.6.
+- The public project subset is current-directory-only and has no manifest,
+  package resolution, cache, network, build script or application arguments.
+- Native build support is currently `aarch64-apple-darwin` with a system
+  linker/Command Line Tools. Other hosts fail with an explicit unsupported
+  target or linker error rather than producing an artifact.
 - M0.2 timings use an unoptimized test harness and do not measure a release
   compiler.
 - VFS symlink rejection prevents traversal in a stable tree but is not claimed
   as race-free OS sandboxing.
 - Human diagnostics currently show byte ranges, not source excerpts or
   line/column labels.
+- A child terminated by a signal has no numeric exit code and is currently
+  reported as internal failure 70; signal propagation is not specified.
 
 ## Next ticket
 
-M1.5: lower the documented `std.io.print_int` intrinsic, define the public
-language `main` process contract, expose `check`/`build`/`run`, enforce Console
-effects end to end and prevent execution of stale artifacts.
+M1.6: implement formatter idempotence and golden fixtures, an isolated
+`scatto test` subprocess runner with exact stdout/stderr/exit assertions, and a
+`scatto new` project template that builds and runs without future syntax.

@@ -32,6 +32,15 @@ behavior for every checked trap in debug and release test profiles. Tests are
 target-gated to `aarch64-apple-darwin`; unsupported hosts exercise the explicit
 backend error instead.
 
+M1.5 adds public-process tests in `scatto-cli` and build-boundary tests in
+`scatto-build`. They assert schema-v1 `check --json`, exact hello stdout and
+exit, Console effect denial, E6003 entry failures, missing runtime and linker
+configuration, release execution, failed-rebuild stale-artifact safety,
+sidecar lookup, symlink source rejection and serialized concurrent builds.
+The runtime archive used by CLI tests is built once into SSD-local test output
+and reused until its source changes. This is functional coverage, not a
+compiler-speed benchmark.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

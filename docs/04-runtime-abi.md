@@ -19,7 +19,17 @@ normalized I8, Int as I64 and Unit as no payload. Checked `+`, `-`, `*`, `/`,
 70. Codes 1-3 are source-level arithmetic traps; code 0 and unknown codes are
 reported as internal runtime failures. The optional M1.4 export is a
 parameterless C-ABI wrapper returning I64, I8 or void; it does not define the
-M1.5 public `main` process contract.
+public process contract.
+
+M1.5 concretization (ADR 0008): `std.io.print_int` lowers to
+`Inst::ConsolePrintInt` and calls `scatto_rt_console_print_i64(i64) -> void`,
+which writes one decimal line. The executable entry is a local parameterless
+`main() -> Unit` in `src/main.scatto`; its exported C wrapper has signature
+`int32_t main(void)`, calls the generated function and returns 0. Source-level
+arithmetic traps still terminate with exit 70 and deterministic stderr. The
+runtime archive is a trusted distribution sidecar named
+`libscatto_runtime.a`, found beside the compiler or through the explicit
+`SCATTO_RUNTIME_ARCHIVE` path.
 
 ## Representation
 

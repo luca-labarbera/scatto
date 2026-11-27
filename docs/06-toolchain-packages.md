@@ -20,6 +20,22 @@
 
 Exit conventions 0 success, 1 user diagnostic/test failure, 2 invalid CLI/config, 3 dependency/network failure, 4 unsupported target/feature, 70 compiler internal error. `run` propagates application exit code after successful build. JSON mode emits only JSON or NDJSON explicitly documented; human diagnostics stderr, executable output stdout. Ctrl-C clean cancellation and temp cleanup. `--locked` refuses lock modification; default check/build require complete matching lock if nonempty dependencies; no implicit fetch. `--offline` no network even if cache miss. Build from root discovers manifest by nearest ancestor; no accidental traversal outside workspace. `--target` explicit triple, installed target kit required. `--release` initially moderate Cranelift opt settings only, never silently slower LLVM. `--version --json` includes compiler, ABI, std, schema and target. `scatto new` targets currently supported phase and must not emit future syntax.
 
+The M1.5 bootstrap implementation (ADR 0008) exposes only
+`check [--json]`, `build [--release]` and `run`. It treats the current
+directory as the project root, requires `src/main.scatto`, loads every regular
+`.scatto` file below `src/` in sorted order and rejects symlinks. It has no
+manifest, ancestor search, package resolution, cache, network, build script,
+offline/locked mode, target flag, run arguments, restricted mode or
+`scatto new`; those documented forms remain future work and unknown options
+are usage errors. The build lock is `.scatto/build.lock`, and the only stable
+artifact is `dist/program`.
+
+For distribution, `libscatto_runtime.a` must be beside the compiler executable
+or named explicitly through `SCATTO_RUNTIME_ARCHIVE`. `CC`, when present, is a
+literal executable path, not a shell command line; otherwise the host `cc` is
+used. Missing runtime, linker or target support is reported rather than
+silently substituted.
+
 ## Manifest example (planned)
 
 ```toml
