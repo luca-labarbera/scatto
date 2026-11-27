@@ -17,8 +17,8 @@ does not make a construct available.
 | Imports and `as` aliases | yes | yes | syntax yes; resolution M1.2 |
 | `pub fn`, parameters, return type | yes | yes | yes |
 | Generic parameters/calls | yes | E0003 | M2.2 |
-| Effect set with `Console` | yes | yes | yes |
-| Other effect names | yes | E0003 | M3 |
+| Effect set with closed M3 names | yes | yes | yes (M3.3) |
+| Unknown/user-defined effect names | yes | E0003 | No current release gate |
 | `let`, `mut`, assignment | yes | yes | yes |
 | `if` / `else`, `while` | yes | yes | yes |
 | `break` / `continue` / `return` | yes | yes | yes |
@@ -37,10 +37,11 @@ does not make a construct available.
 | For, distinct, refinement, where | yes | E0003 | M5 |
 | Trait/impl/class/macros/null/throw/try and other reserved words | yes | E0003 | No current release gate |
 
-M1 accepted type names are exactly `Int`, `Bool` and `Unit`. Accepted effect
-names are exactly `Console`; an explicitly empty effect set is pure and
-accepted. Other spellings are unresolved or staged as appropriate, never
-silently treated as valid.
+M1 accepted type names were exactly `Int`, `Bool` and `Unit`, and the initial
+effect set accepted only `Console`. M3.3 expands the implemented effect gate to
+the closed canonical set in `05`; an explicitly empty effect set is pure.
+Unknown spellings are rejected with E0003 and are never silently treated as
+valid.
 
 Amending this matrix is a language-stage change and requires updates to ADR
 0004, parser fixtures and `STATUS.md`.

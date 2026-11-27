@@ -9,7 +9,7 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M3.2. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5 and M3.1-M3.2
+Updated 2026-11-27 after M3.3. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5 and M3.1-M3.3
 are verified. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
@@ -19,7 +19,8 @@ interface hashes, a verified cross-project executable cache, a public native
 handling, isolated native tests, a safe project generator, a Salsa semantic
 snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
-container GC scanning. It remains an early compiler: HIR and
+container GC scanning, the closed effect vocabulary and restricted-run
+permission preflight. It remains an early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or environment/argument API.
 
@@ -36,10 +37,11 @@ The implementation order is:
 7. X0.1/X0.2: small read-only doctor and command-discovery slices.
 8. M3.1: managed heap, precise roots and initial text.
 9. M3.2: immutable Array/Map and variable-length managed descriptors.
-10. M3.3-M3.6: effects, resources, standard I/O and packages.
-11. M4.1-M4.5: structured async, networking and Linux support.
-12. X1/X2/X3/X4/X5 as their documented prerequisites become available.
-13. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
+10. M3.3: closed effects and restricted permission preflight.
+11. M3.4-M3.6: resources, standard I/O and packages.
+12. M4.1-M4.5: structured async, networking and Linux support.
+13. X1/X2/X3/X4/X5 as their documented prerequisites become available.
+14. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
 
 No later-stage crate or syntax is created merely to make the tree look complete.
@@ -362,6 +364,27 @@ syntax, Map literals and structural hashing of aggregates remain unavailable.
 Array updates are O(n), and every Map update rebuilds the index, which is the
 accepted correctness baseline for this milestone. No performance claim beyond
 the recorded quick regression smoke is made.
+
+### M3.3 Closed effects and permission preflight
+
+Implementation is governed by provisional ADR 0018 and is verified as of
+2026-11-27. The compiler now accepts the complete closed M3 effect vocabulary,
+canonicalizes declarations, rejects duplicate/unknown names and checks
+transitive and recursive upper bounds. Reachable unions are recorded; a
+declared effect with no reachable operation is a non-blocking warning.
+
+The manifest optionally accepts the five documented permission keys. Resource
+values are bounded, validated and canonicalized but do not grant access. Run is
+deny-by-default: `[permissions]` requests and repeated `scatto run --allow`
+operator grants must both cover each reachable external effect class. Missing
+authorization is E3002 before code generation/execution. `Database` and `Native`
+fail closed until an audited adapter mapping exists. The test runner uses the
+same class policy.
+
+Child processes start with a cleared environment except the non-secret GC
+stress test hook. Resource-level filesystem, network, redirect, process and
+environment enforcement remains with M3.5 adapters and X4.1; no OS sandbox or
+isolation claim is made here.
 
 ## Change control
 

@@ -9,6 +9,7 @@ members = [
     "crates/scatto-cache",
     "crates/scatto-diagnostics",
     "crates/scatto-db",
+    "crates/scatto-effects",
     "crates/scatto-fmt",
     "crates/scatto-hir",
     "crates/scatto-interface",
@@ -48,6 +49,7 @@ scatto-build = { path = "crates/scatto-build" }
 scatto-cache = { path = "crates/scatto-cache" }
 scatto-diagnostics = { path = "crates/scatto-diagnostics" }
 scatto-db = { path = "crates/scatto-db" }
+scatto-effects = { path = "crates/scatto-effects" }
 scatto-fmt = { path = "crates/scatto-fmt" }
 scatto-hir = { path = "crates/scatto-hir" }
 scatto-interface = { path = "crates/scatto-interface" }

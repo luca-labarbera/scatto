@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 rowan.workspace = true
 scatto-diagnostics.workspace = true
+scatto-effects.workspace = true

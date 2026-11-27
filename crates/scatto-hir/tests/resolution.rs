@@ -639,6 +639,50 @@ fn signatures_expose_parameters_return_type_effects_and_visibility() {
 }
 
 #[test]
+fn effect_sets_are_resolved_in_canonical_finite_order() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "fn main() -> Unit effects [Task, Native, Trap, Env, Random, Clock, Process, Database, FileWrite, FileRead, Network, Console] {}",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let function = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        function.signature.effects,
+        [
+            scatto_hir::Effect::Console,
+            scatto_hir::Effect::Network,
+            scatto_hir::Effect::FileRead,
+            scatto_hir::Effect::FileWrite,
+            scatto_hir::Effect::Database,
+            scatto_hir::Effect::Process,
+            scatto_hir::Effect::Clock,
+            scatto_hir::Effect::Random,
+            scatto_hir::Effect::Env,
+            scatto_hir::Effect::Trap,
+            scatto_hir::Effect::Native,
+            scatto_hir::Effect::Task,
+        ]
+    );
+}
+
+#[test]
+fn duplicate_effects_are_rejected_with_the_first_occurrence_related() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "fn main() -> Unit effects [Network, Console, Network] {}",
+    )]);
+
+    assert_eq!(analysis.diagnostics.len(), 1);
+    assert_eq!(analysis.diagnostics[0].code, DiagnosticCode::E1002);
+    assert_eq!(analysis.diagnostics[0].related.len(), 1);
+}
+
+#[test]
 fn control_flow_mutations_and_loop_edges_lower_to_local_targets() {
     let analysis = analyze_sources(&[(
         "src/main.scatto",

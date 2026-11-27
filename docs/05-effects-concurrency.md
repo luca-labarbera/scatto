@@ -4,6 +4,14 @@
 
 M1 bootstrap exposes only trusted diagnostic print intrinsic with declared Console effect (checker mandatory before other I/O). M3 finite closed set: `Console`, `Network`, `FileRead`, `FileWrite`, `Database`, `Process`, `Clock`, `Random`, `Env`, `Trap`, `Native`, `Task`. Pure default; deterministic allocation/local mutation not an effect, integer traps remain inherent checked semantics, explicit panic/assert outside tests is Trap. No user-defined effects or algebraic handlers initially. Every public and private function declares effect upper bound; calls must be subset; infer actual union of body operations, compare to declared. Recursive SCC compute finite union; calling function uses declared upper bound, not body hidden effect. Function values include effect set when introduced; no implicit narrowing. Generic instantiations initially cannot accept effect polymorphism; future effect variables must be bounded and separately specified. Compiler checks `?`/cleanup effects too; native std adapter metadata verified against trusted manifest. `Database` does not automatically grant `Network`; adapter may require both. Effect signatures part of interface hash. Unused declared effects warning (not error if deliberate upper bound). Effect names sorted in canonical interface. No effects via const evaluation or imports.
 
+M3.3 implements this finite vocabulary through provisional ADR 0018. The
+parser accepts all twelve names and rejects user-defined names with `E0003`;
+HIR sorts and deduplicates the set, reporting duplicates as `E1002`. Calls use
+the declared callee upper bound, so recursive signatures are finite and a body
+change cannot acquire an unreviewed effect without changing its declaration.
+Reachable unions populate `actual_effects`; a declared but unobserved effect is
+a non-blocking `E3001` warning. Missing caller bounds remain `E3001` errors.
+
 ```rust
 fn calculate(x: Int) -> Int { return x * 2 }
 fn report(x: Int) -> Unit effects [Console] {
@@ -16,6 +24,24 @@ A pure caller cannot call report. Tests can use explicit deterministic clock/ran
 ## Permission enforcement
 
 Manifest requests capabilities, never grants itself capability; caller/operator approves with explicit run flags/config. `scatto run --restricted` denies unspecified network/files/process/env; `run` default also denies external capabilities except console and project build operations needed to produce artifact (build separate trust domain). Permission config in 06. Runtime checks at trusted adapter before each effect: canonical paths rooted in allowed directories, resolve symlinks and avoid TOCTOU with descriptor-relative safe OS operations where available; if cannot enforce robustly, reject restricted operation rather than claim sandbox. Network allowlist scheme/host/port, DNS resolution/IP checks and redirect each hop; prevent access to private/local/metadata IPs unless explicitly authorized, validate TLS certificates and hostnames. No credentials in permissions/logs. Process denied by default, explicit executable allowlist + args policy, never shell concatenation. Native effect prohibited in restricted execution unless built-in audited adapter; native executable can call OS directly if compromised. Real hostile code isolation requires OS sandbox/container/VM; language runtime checks alone insufficient. `scatto run` environment access explicitly selected; child inherits no secret env by default. `scatto build` never executes project code or package scripts. Capability check errors typed Result; unapproved permission E3002 before run or runtime error at operation.
+
+M3.3 implements the class-level preflight slice. The optional manifest table
+supports the five documented keys, requires non-empty resource lists to count
+as requests, and retains their canonical values for later adapters. `scatto
+run` is restricted by default; repeated `--allow network`,
+`--allow filesystem_read`, `--allow filesystem_write`, `--allow env` and
+`--allow process` grant classes for that invocation. The effective decision is
+manifest request plus explicit operator grant. Missing request or grant is
+`E3002` before execution. `Database` and `Native` fail closed until an audited
+adapter declares concrete underlying capabilities. Child processes start with
+an empty inherited environment except the non-secret `SCATTO_GC_STRESS` runtime
+test hook. The test runner applies the same default-deny policy without a grant
+flag.
+
+Resource-level path, endpoint, redirect, process and environment enforcement
+is not implemented before the trusted M3.5 adapters. M3.3 is a capability gate,
+not an OS sandbox; X4.1 and later providers remain required for isolation
+claims.
 
 ## Async and tasks (M4)
 

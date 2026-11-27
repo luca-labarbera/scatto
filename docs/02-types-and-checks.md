@@ -6,6 +6,19 @@ Use nominal symbol IDs `(package, module, declaration)` with interned TyId in a 
 
 Algorithm: collect declarations; resolve imported interfaces; resolve type names and validate arity/visibility; compute layout dependency cycles; for each function build lexical scopes and type expected arguments, propagate local constraints; unify; check control flow, pattern coverage and effects; finalize concrete types; record dependencies and stable diagnostics; lower only if no errors. Limit recursion depth (256 syntax, 128 nested types initially), max 1,000 diagnostics/file, cancellation checks; on resource limits emit E0004. Limits configurable only within bounded supported range. Compiler errors never masquerade as successful checks.
 
+## Effects (M3.3)
+
+The checker consumes the closed effect set defined in `05`. Calls require
+their declared upper bound to be present in the caller contract; missing bounds
+produce `E3001` at the call. Recursive calls are finite because the callee
+signature is the contract, not an inferred body effect. Reachable calls populate
+the checked function's canonical `actual_effects`; unreachable calls and a
+proven short-circuited right operand do not. A declaration wider than the
+observed reachable union produces a non-blocking `E3001` warning.
+
+Effect checks are not permission checks. Manifest requests, operator grants and
+restricted-execution preflight are defined in `05` and `06`.
+
 ## Generic strategy
 
 M2.2 implements first-order generics on functions, structs and enums. No

@@ -14,6 +14,7 @@ scatto-abi.workspace = true
 scatto-cache.workspace = true
 scatto-cranelift.workspace = true
 scatto-diagnostics.workspace = true
+scatto-effects.workspace = true
 scatto-fmt.workspace = true
 scatto-hir.workspace = true
 scatto-interface.workspace = true

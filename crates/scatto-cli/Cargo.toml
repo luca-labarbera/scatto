@@ -19,5 +19,6 @@ clap.workspace = true
 scatto-abi.workspace = true
 scatto-build.workspace = true
 scatto-diagnostics.workspace = true
+scatto-effects.workspace = true
 scatto-lsp.workspace = true
 serde_json.workspace = true

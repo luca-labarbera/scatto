@@ -2,9 +2,9 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M3.2 verified. M0-M2.5, B0/B1 and the managed text/container
-runtime are complete. ADR 0014-ADR 0017 remain provisional pending owner
-review.
+Current phase: M3.3 verified. M0-M2.5, B0/B1, the managed text/container
+runtime, closed effects and restricted permission preflight are complete.
+ADR 0014-ADR 0018 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1048,6 +1048,98 @@ compiler and 7,165,632 bytes for the runtime archive; these are local
 measurements, not target claims. The quick profile is a regression smoke, not a
 new full B0/B1 baseline.
 
+## M3.3 closed effects and restricted permission preflight
+
+Status: verified. ADR 0018 remains provisional pending owner review.
+
+- Implementation commit: recorded in the verification follow-up.
+- Effect vocabulary: the complete closed set is centralised in
+  `scatto-effects`: `Console`, `Network`, `FileRead`, `FileWrite`, `Database`,
+  `Process`, `Clock`, `Random`, `Env`, `Trap`, `Native`, `Task`.
+- Parsing and HIR: all twelve names are accepted case-sensitively, unknown
+  user-defined effects report `E0003`, duplicate entries report `E1002`, and
+  declarations are canonicalized in the order above.
+- Checking: calls use the callee's declared upper bound. Reachable unions feed
+  `actual_effects`; recursive SCCs are finite; missing caller effects report
+  `E3001`; declared but unreachable effects produce a non-blocking `E3001`
+  warning. Generic instances do not duplicate the template warning.
+- Manifest: optional `[permissions]` accepts exactly `network`,
+  `filesystem_read`, `filesystem_write`, `env` and `process`, each as an array
+  of bounded strings. Values are validated, sorted and deduplicated. Empty
+  arrays request nothing. Unknown keys and malformed values are configuration
+  errors.
+- Restricted execution: `scatto run` is deny-by-default. `--restricted` makes
+  that mode explicit; repeated `--allow network`,
+  `--allow filesystem_read`, `--allow filesystem_write`, `--allow env` and
+  `--allow process` add operator grants. A non-empty manifest request and an
+  operator grant are both required for each reachable mapped external effect.
+- Fail-closed adapters: `Database` and `Native` reachable effects report E3002
+  until an audited adapter declares concrete underlying capabilities. No
+  external I/O adapter is claimed in this milestone.
+- Process boundary: production and test children start in the project root with
+  a cleared environment. Only the non-secret `SCATTO_GC_STRESS` test hook is
+  forwarded. `scatto run -- ...` forwards native arguments, but no Scatto
+  source API exists to inspect them yet.
+- Diagnostics: denied execution is an E3002 report before code generation,
+  cache installation or process launch. A failed run never falls back to an
+  older artifact.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Closed effect grammar | Parser test accepts all twelve names and rejects `Telepathy`; parse fail fixture snapshots E0003 | pass |
+| Canonical declarations | HIR test resolves shuffled all-effect lists to canonical order and rejects duplicates | pass |
+| Transitive/recursive contracts | Type tests and `m3_3_recursive_effect` fixture exercise declared-bound propagation and recursive violation | pass |
+| Warning semantics | Unused-effect warning is non-blocking; generic instances emit no duplicate warning | pass |
+| Manifest requests | Unit tests cover canonical values, empty requests, unknown keys and malformed endpoint/path/env values | pass |
+| Operator consent | CLI test requires both a manifest request and `--allow` before running a reachable Network effect | pass |
+| No unauthorized adapter | Database/Native have no generic class grant; external classes cannot be inferred from declarations alone | pass |
+| Test isolation | `scatto test` reports E3002 for a reachable external effect without a test grant mechanism | pass |
+| Argument and environment boundary | `run -- ...` forwards native arguments; child environment is cleared except documented GC stress | pass |
+| Regression suite | Workspace fmt/Clippy/tests, release CLI, native MIR and quick benchmark smoke remain green | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked --offline
+349 tests listed; 343 passed, 6 ignored helper children, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli --locked --offline
+28 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked --offline
+1 passed, 0 failed
+
+./scripts/cargo run -q -p scatto-bench --offline -- run --profile quick \
+  --scatto target/release/scatto --output benches/raw/m3.3-quick.json
+20 cases, all status ok
+
+./scripts/cargo run -q -p scatto-bench --offline -- report \
+  --input benches/raw/m3.3-quick.json --format markdown \
+  --output benches/raw/m3.3-quick.md
+exit 0
+
+target/release/scatto --version --json
+{"abi":"0.4.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+The quick smoke used revision `cb4d203-dirty` with five samples except
+W1-100k (one). Medians: startup 7.788 ms; W0 check 7.947 ms; W0 cold build
+82.390 ms; W0 warm-cache build 26.005 ms; 10k check 28.856 ms; 10k cold build
+111.939 ms; 100k check 194.799 ms; W2 leaf edit 86.527 ms; W2 interface edit
+86.210 ms; generic run 96.894 ms. Raw JSON and Markdown are versioned under
+`benches/raw/m3.3-quick.*`. Release artifacts measure 8,324,368 bytes for the
+compiler and 7,165,632 bytes for the runtime archive. These are local
+measurements and a regression smoke, not a new B0/B1 baseline or a target
+claim.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -1130,10 +1222,24 @@ new full B0/B1 baseline.
   `map.insert` copies every entry and rebuilds the index, so updates are O(n).
 - Container allocation obeys the 64 MiB managed-object limit; oversized lengths
   and capacities fail deterministically rather than wrapping or truncating.
+- M3.3 permission enforcement is class-level preflight. The retained manifest
+  resource strings are not matched against canonical filesystem paths, network
+  endpoints, redirects, process arguments or environment variables until the
+  trusted M3.5 adapters exist.
+- `scatto test` has no operator-grant flag; tests with reachable external
+  effects are denied under the default policy.
+- `Database` and `Native` fail closed because no audited restricted adapter
+  mapping exists. `Clock`, `Random`, `Trap` and `Task` are effects but have no
+  source API or host permission key in this milestone.
+- Environment requests are parsed but not applied. Child processes inherit no
+  ambient environment except `SCATTO_GC_STRESS`, and `std.env` remains staged.
+- M3.3 is not an OS sandbox. It does not isolate native code, syscalls, file
+  descriptors, credentials or network traffic; X4.1 and a verified backend are
+  required before any isolation claim.
 
 ## Next ticket
 
-M3.3: full finite effects and permission requests.
-X0.1 and X0.2 remain available as smaller extension slices. M3.2 container,
-managed heap/text tests, release CLI tests and the B0/B1 harness must remain
-green.
+M3.4: affine resources and `using`/cleanup.
+X0.1 and X0.2 remain available as smaller extension slices. M3.3 effect and
+permission tests, container/managed-runtime tests, release CLI tests and the
+B0/B1 harness must remain green.

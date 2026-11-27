@@ -182,9 +182,7 @@ fn dump_function(analysis: &Analysis, output: &mut String, function: &HirFunctio
         .signature
         .effects
         .iter()
-        .map(|effect| match effect {
-            scatto_hir::Effect::Console => "Console",
-        })
+        .map(|effect| effect.name())
         .collect::<Vec<_>>()
         .join(", ");
     writeln!(

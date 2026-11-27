@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
-    BuildError, BuildOptions, BuildProfile, Project, ProjectError, TestReport, create_project,
-    resolve_runtime_archive,
+    BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
+    create_project, resolve_runtime_archive,
 };
+use scatto_effects::Capability;
 
 pub use metadata::{
     ABI_VERSION, COMPILER_VERSION, EDITION, SCHEMA_VERSION, STD_VERSION, TARGET, VersionInfo,
@@ -26,6 +27,9 @@ const ARG_JSON: &str = "json";
 const ARG_RELEASE: &str = "release";
 const ARG_CHECK: &str = "check";
 const ARG_NAME: &str = "name";
+const ARG_RESTRICTED: &str = "restricted";
+const ARG_ALLOW: &str = "allow";
+const ARG_PROGRAM_ARGS: &str = "args";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -73,7 +77,31 @@ pub fn command() -> Command {
                         .help("Enable Cranelift speed optimization"),
                 ),
         )
-        .subcommand(Command::new(COMMAND_RUN).about("Build and execute dist/program"))
+        .subcommand(
+            Command::new(COMMAND_RUN)
+                .about("Build and execute dist/program with restricted external access")
+                .arg(
+                    Arg::new(ARG_RESTRICTED)
+                        .long("restricted")
+                        .action(ArgAction::SetTrue)
+                        .help("Select explicit restricted execution"),
+                )
+                .arg(
+                    Arg::new(ARG_ALLOW)
+                        .long("allow")
+                        .value_name("CAPABILITY")
+                        .action(ArgAction::Append)
+                        .help("Grant one manifest capability: network, filesystem_read, filesystem_write, env or process"),
+                )
+                .arg(
+                    Arg::new(ARG_PROGRAM_ARGS)
+                        .value_name("ARGS")
+                        .num_args(0..)
+                        .trailing_var_arg(true)
+                        .allow_hyphen_values(true)
+                        .help("Arguments passed to the program after `--`"),
+                ),
+        )
         .subcommand(
             Command::new(COMMAND_FMT)
                 .about("Format project Scatto sources")
@@ -138,7 +166,7 @@ where
     match matches.subcommand() {
         Some((COMMAND_CHECK, matches)) => run_check(matches.get_flag(ARG_JSON), stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
-        Some((COMMAND_RUN, _)) => run_program(stdout, stderr),
+        Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
         Some((COMMAND_TEST, _)) => run_tests(stdout, stderr),
         Some((COMMAND_LSP, _)) => run_lsp(stderr),
@@ -237,7 +265,11 @@ fn duration_ms(duration: Option<Duration>) -> Option<f64> {
     duration.map(|duration| duration.as_secs_f64() * 1000.0)
 }
 
-fn run_program(_stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+fn run_program(
+    matches: &clap::ArgMatches,
+    _stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
     let Some(project) = open_project(stderr)? else {
         return Ok(EXIT_USAGE);
     };
@@ -248,7 +280,24 @@ fn run_program(_stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<
             return Ok(EXIT_USAGE);
         }
     };
-    match project.run(&options) {
+    let mut policy = RunPolicy::restricted();
+    for value in matches.get_many::<String>(ARG_ALLOW).into_iter().flatten() {
+        let Some(capability) = Capability::from_name(value) else {
+            writeln!(
+                stderr,
+                "scatto: unknown permission `{value}`; expected network, filesystem_read, filesystem_write, env or process"
+            )?;
+            return Ok(EXIT_USAGE);
+        };
+        policy.grant(capability);
+    }
+    let arguments = matches
+        .get_many::<String>(ARG_PROGRAM_ARGS)
+        .into_iter()
+        .flatten()
+        .map(OsString::from)
+        .collect::<Vec<_>>();
+    match project.run(&options, &policy, &arguments) {
         Ok(output) => Ok(output.exit_code),
         Err(error) => write_build_error(&error, stderr),
     }

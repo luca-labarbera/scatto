@@ -66,6 +66,9 @@ sandbox.
    M1.2 concretizes declaration/name resolution in `scatto-hir` (ADR 0005).
    M1.3 emits a separate fully typed scalar AST from clean HIR in
    `scatto-types`; no recovery type escapes to later phases (ADR 0006).
+   M3.3 places the closed effect vocabulary in `scatto-effects`; the parser
+   validates names, HIR canonicalizes declarations and `scatto-types` checks
+   reachable upper-bound propagation under provisional ADR 0018.
    M1.4 concretizes the scalar MIR boundary in `scatto-mir`: deterministic
    function/block/value IDs, typed stack locals, explicit CFG terminators,
    mandatory verification and block-local values. CFG-producing operands or

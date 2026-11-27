@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use scatto_diagnostics::DiagnosticCode;
+use scatto_diagnostics::{DiagnosticCode, Severity};
 use scatto_hir::{ModuleSource, Span, Type, analyze};
 use scatto_types::{CheckResult, CheckedProgram, check};
 
@@ -10,7 +10,14 @@ fn analyze_one(text: &str) -> scatto_hir::Analysis {
 
 fn checked(text: &str) -> (CheckResult, CheckedProgram) {
     let result = check(&analyze_one(text));
-    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
     let program = result.program.clone().expect("typed program");
     (result, program)
 }
@@ -23,6 +30,7 @@ fn diagnostics<'a>(source: &'a str, result: &CheckResult) -> Vec<(DiagnosticCode
     result
         .diagnostics
         .iter()
+        .filter(|diagnostic| diagnostic.severity != Severity::Warning)
         .map(|diagnostic| {
             let span = diagnostic.primary.as_ref().expect("primary span");
             (diagnostic.code, span_text(source, span))
@@ -460,7 +468,9 @@ fn pure_caller_of_effectful_function_receives_one_effect_error() {
     let effect_errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == DiagnosticCode::E3001)
+        .filter(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E3001 && diagnostic.severity == Severity::Error
+        })
         .collect();
 
     assert_eq!(effect_errors.len(), 1);
@@ -482,6 +492,101 @@ fn recursive_effect_contract_is_bounded_and_accepted() {
         .expect("function");
 
     assert_eq!(function.actual_effects, [scatto_hir::Effect::Console]);
+}
+
+#[test]
+fn recursive_effect_violation_is_reported_at_the_effectful_edge() {
+    let source = "fn first() -> Unit {\n    second()\n}\n\nfn second() -> Unit effects [Network] {\n    first()\n}\n";
+    let result = check(&analyze_one(source));
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E3001 && diagnostic.severity == Severity::Error
+        })
+        .collect();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        span_text(source, errors[0].primary.as_ref().unwrap()),
+        "second()"
+    );
+    assert_eq!(errors[0].related.len(), 1);
+}
+
+#[test]
+fn canonical_effect_sets_record_their_actual_union() {
+    let source = "fn io() -> Unit effects [FileWrite, Console, Network] {\n    return\n}\n\nfn main() -> Unit effects [Network, Console, FileWrite] {\n    io()\n}\n";
+    let (result, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert_eq!(
+        main.signature.effects,
+        [
+            scatto_hir::Effect::Console,
+            scatto_hir::Effect::Network,
+            scatto_hir::Effect::FileWrite
+        ]
+    );
+    assert_eq!(
+        main.actual_effects,
+        [
+            scatto_hir::Effect::Console,
+            scatto_hir::Effect::Network,
+            scatto_hir::Effect::FileWrite
+        ]
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity == Severity::Warning)
+    );
+}
+
+#[test]
+fn unused_declared_effect_is_a_non_blocking_warning() {
+    let source = "fn main() -> Unit effects [Network] {\n    return\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert!(result.program.is_some());
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].code, DiagnosticCode::E3001);
+    assert_eq!(result.diagnostics[0].severity, Severity::Warning);
+    assert_eq!(
+        span_text(
+            source,
+            result.diagnostics[0]
+                .primary
+                .as_ref()
+                .expect("warning span")
+        ),
+        "main"
+    );
+}
+
+#[test]
+fn generic_instances_do_not_duplicate_unused_effect_warnings() {
+    let source = "fn keep<T>(value: T) -> T effects [Network] {\n    return value\n}\n\nfn main() -> Unit effects [Network] {\n    let _ = keep(1)\n    let _ = keep(true)\n}\n";
+    let result = check(&analyze_one(source));
+    let warnings: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E3001 && diagnostic.severity == Severity::Warning
+        })
+        .collect();
+
+    assert!(result.program.is_some());
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        span_text(source, warnings[0].primary.as_ref().unwrap()),
+        "keep"
+    );
 }
 
 #[test]

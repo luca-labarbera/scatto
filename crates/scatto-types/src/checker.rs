@@ -91,6 +91,7 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
                     substitutions: BTreeMap::new(),
                     stack: Vec::new(),
                     request_instances: !generic,
+                    report_unused_effects: true,
                 },
             );
             let checked = checker.check();
@@ -155,6 +156,7 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
                 substitutions,
                 stack: request.stack,
                 request_instances: true,
+                report_unused_effects: false,
             },
         );
         let checked = checker.check();
@@ -754,6 +756,7 @@ struct CheckSpec {
     substitutions: BTreeMap<TypeParamId, Type>,
     stack: Vec<InstantiationFrame>,
     request_instances: bool,
+    report_unused_effects: bool,
 }
 
 struct FunctionChecker<'a, 'd, 'i> {
@@ -766,6 +769,7 @@ struct FunctionChecker<'a, 'd, 'i> {
     display_name: String,
     instance_stack: Vec<InstantiationFrame>,
     request_instances: bool,
+    report_unused_effects: bool,
     return_type: Ty,
     locals: Vec<Option<LocalState>>,
     declared_effects: BTreeSet<Effect>,
@@ -824,6 +828,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             display_name: spec.display_name,
             instance_stack: spec.stack,
             request_instances: spec.request_instances,
+            report_unused_effects: spec.report_unused_effects,
             return_type,
             locals,
             declared_effects,
@@ -834,6 +839,20 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
 
     fn check(mut self) -> FunctionDraft {
         let body = self.check_block(&self.function.body, true);
+        if self.report_unused_effects {
+            for effect in self.declared_effects.difference(&self.actual_effects) {
+                self.diagnostics.push(Diagnostic::new(
+                    DiagnosticCode::E3001,
+                    Severity::Warning,
+                    format!(
+                        "function `{}` declares effect `{}` but no reachable operation requires it",
+                        self.function.name,
+                        effect.name()
+                    ),
+                    Some(self.function.name_span.clone()),
+                ));
+            }
+        }
         let return_type = self.return_type;
         if return_type != Ty::Unit && body.flow.falls_through {
             let return_name = return_type
@@ -3913,9 +3932,7 @@ fn constant_bool(expression: &HirExpr) -> Option<bool> {
 }
 
 fn effect_name(effect: Effect) -> &'static str {
-    match effect {
-        Effect::Console => "Console",
-    }
+    effect.name()
 }
 
 fn statement_span(statement: &HirStmt) -> &Span {

@@ -1,0 +1,7 @@
+fn network() -> Unit effects [Network] {
+    network()
+}
+
+fn main() -> Unit {
+    network()
+}

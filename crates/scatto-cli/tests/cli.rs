@@ -768,6 +768,91 @@ fn effect_denial_blocks_build_and_run() {
 }
 
 #[test]
+fn restricted_run_requires_manifest_request_and_operator_grant() {
+    let project = TempProject::new("permission");
+    project.source(
+        "import std.io\n\nfn may_use_network() -> Unit effects [Network] {\n    return\n}\n\nfn main() -> Unit effects [Console, Network] {\n    io.print_int(7)\n    may_use_network()\n}\n",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(check.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let build = project.command(&["build"]);
+    assert_eq!(build.status.code(), Some(0));
+
+    let missing_request = project.command(&["run"]);
+    assert_eq!(missing_request.status.code(), Some(1));
+    assert!(missing_request.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&missing_request.stderr);
+    assert!(stderr.contains("E3002"), "{stderr}");
+    assert!(stderr.contains("manifest does not request `network`"));
+
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://api.example.com:443\"]\n",
+    );
+    let missing_grant = project.command(&["run", "--restricted"]);
+    assert_eq!(missing_grant.status.code(), Some(1));
+    assert!(missing_grant.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&missing_grant.stderr);
+    assert!(stderr.contains("E3002"));
+    assert!(
+        stderr.contains("operator did not grant `network`"),
+        "{stderr}"
+    );
+
+    let granted = project.command(&[
+        "run",
+        "--restricted",
+        "--allow",
+        "network",
+        "--",
+        "--ignored-program-argument",
+    ]);
+    assert_eq!(
+        granted.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&granted.stderr)
+    );
+    assert_eq!(granted.stdout, b"7\n");
+    assert!(granted.stderr.is_empty());
+}
+
+#[test]
+fn unknown_run_permission_is_a_usage_error() {
+    let project = TempProject::new("permission-unknown");
+    project.source(HELLO);
+
+    let run = project.command(&["run", "--allow", "shell"]);
+
+    assert_eq!(run.status.code(), Some(2));
+    assert!(run.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("unknown permission `shell`"));
+}
+
+#[test]
+fn native_effect_fails_closed_without_an_audited_adapter() {
+    let project = TempProject::new("permission-native");
+    project.source(
+        "fn native_effect() -> Unit effects [Native] {\n    native_effect()\n}\n\nfn main() -> Unit effects [Native] {\n    native_effect()\n}\n",
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(build.status.code(), Some(0));
+
+    let run = project.command(&["run"]);
+
+    assert_eq!(run.status.code(), Some(1));
+    assert!(run.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("E3002"));
+    assert!(stderr.contains("no approved restricted adapter exists"));
+}
+
+#[test]
 fn missing_runtime_archive_is_a_configuration_error() {
     let project = TempProject::new("runtime-missing");
     project.source(HELLO);
@@ -908,6 +993,32 @@ fn test_command_executes_assertions_in_separate_processes() {
         b"test tests.smoke::test_smoke ... ok\n1 tests passed\n"
     );
     assert!(tests.stderr.is_empty());
+    assert!(!project.root.join(".scatto/test").exists());
+}
+
+#[test]
+fn test_runner_denies_external_effects_without_an_operator_grant() {
+    let project = TempProject::new("tests-permission");
+    project.source(HELLO);
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://api.example.com:443\"]\n",
+    );
+    project.write(
+        "tests/network.scatto",
+        "fn network_effect() -> Unit effects [Network] {\n    return\n}\n\nfn test_denied() -> Unit effects [Network] {\n    network_effect()\n}\n",
+    );
+
+    let tests = project.command(&["test"]);
+
+    assert_eq!(tests.status.code(), Some(1));
+    assert!(tests.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&tests.stderr);
+    assert!(stderr.contains("E3002"), "{stderr}");
+    assert!(
+        stderr.contains("operator did not grant `network`"),
+        "{stderr}"
+    );
     assert!(!project.root.join(".scatto/test").exists());
 }
 

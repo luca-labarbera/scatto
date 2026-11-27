@@ -5,8 +5,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use scatto_effects::Capability;
 use semver::Version;
 use serde::Deserialize;
+
+use crate::permission::{PermissionError, Permissions};
 
 pub const MANIFEST_FILE_NAME: &str = "scatto.toml";
 pub const DEFAULT_TEST_TIMEOUT_MS: u64 = 10_000;
@@ -19,6 +22,7 @@ const MAX_ERROR_CHARS: usize = 4_096;
 pub struct Manifest {
     package: PackageManifest,
     test_timeout_ms: u64,
+    permissions: Permissions,
 }
 
 impl Manifest {
@@ -92,6 +96,14 @@ impl Manifest {
         if !(MIN_TEST_TIMEOUT_MS..=MAX_TEST_TIMEOUT_MS).contains(&raw.test.timeout_ms) {
             return Err(ManifestError::TimeoutOutOfRange(raw.test.timeout_ms));
         }
+        let permissions = Permissions::from_entries([
+            (Capability::Network, raw.permissions.network),
+            (Capability::FileRead, raw.permissions.filesystem_read),
+            (Capability::FileWrite, raw.permissions.filesystem_write),
+            (Capability::Env, raw.permissions.env),
+            (Capability::Process, raw.permissions.process),
+        ])
+        .map_err(ManifestError::InvalidPermissions)?;
 
         Ok(Self {
             package: PackageManifest {
@@ -101,6 +113,7 @@ impl Manifest {
                 kind: raw.package.kind,
             },
             test_timeout_ms: raw.test.timeout_ms,
+            permissions,
         })
     }
 
@@ -114,6 +127,10 @@ impl Manifest {
 
     pub fn test_timeout_ms(&self) -> u64 {
         self.test_timeout_ms
+    }
+
+    pub fn permissions(&self) -> &Permissions {
+        &self.permissions
     }
 }
 
@@ -162,6 +179,7 @@ pub enum ManifestError {
     InvalidEdition(String),
     UnsupportedKind(String),
     TimeoutOutOfRange(u64),
+    InvalidPermissions(PermissionError),
     Io {
         operation: &'static str,
         path: PathBuf,
@@ -222,6 +240,7 @@ impl fmt::Display for ManifestError {
                 formatter,
                 "test.timeout_ms must be between {MIN_TEST_TIMEOUT_MS} and {MAX_TEST_TIMEOUT_MS}, found {timeout}"
             ),
+            Self::InvalidPermissions(error) => error.fmt(formatter),
             Self::Io {
                 operation,
                 path,
@@ -235,6 +254,7 @@ impl Error for ManifestError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
+            Self::InvalidPermissions(error) => Some(error),
             _ => None,
         }
     }
@@ -264,6 +284,8 @@ struct RawManifest {
     package: RawPackage,
     #[serde(default)]
     test: RawTest,
+    #[serde(default)]
+    permissions: RawPermissions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -288,6 +310,16 @@ impl Default for RawTest {
             timeout_ms: DEFAULT_TEST_TIMEOUT_MS,
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawPermissions {
+    network: Vec<String>,
+    filesystem_read: Vec<String>,
+    filesystem_write: Vec<String>,
+    env: Vec<String>,
+    process: Vec<String>,
 }
 
 const fn default_timeout_ms() -> u64 {
@@ -330,6 +362,62 @@ mod tests {
         assert_eq!(manifest.package().version(), "0.1.0");
         assert_eq!(manifest.test_timeout_ms(), DEFAULT_TEST_TIMEOUT_MS);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn documented_permission_requests_are_canonicalized() {
+        let root = test_dir("permissions");
+        write_manifest(
+            &root,
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://b.example\", \"https://a.example\", \"https://a.example\"]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./output\"]\nenv = [\"APP_MODE\"]\nprocess = []\n",
+        );
+
+        let manifest = Manifest::load(&root).unwrap();
+        let permissions = manifest.permissions();
+
+        assert!(permissions.requested(Capability::Network));
+        assert_eq!(
+            permissions.values(Capability::Network),
+            ["https://a.example", "https://b.example"]
+        );
+        assert!(permissions.requested(Capability::FileRead));
+        assert!(permissions.requested(Capability::FileWrite));
+        assert!(permissions.requested(Capability::Env));
+        assert!(!permissions.requested(Capability::Process));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_or_unknown_permissions_are_rejected() {
+        for (label, table) in [
+            (
+                "unknown",
+                "[permissions]\nnetwork = [\"https://example.com\"]\nshell = []\n",
+            ),
+            (
+                "relative-network",
+                "[permissions]\nnetwork = [\"example.com\"]\n",
+            ),
+            (
+                "absolute-read",
+                "[permissions]\nfilesystem_read = [\"/etc\"]\n",
+            ),
+            ("lower-env", "[permissions]\nenv = [\"app_mode\"]\n"),
+        ] {
+            let root = test_dir(label);
+            write_manifest(
+                &root,
+                &format!(
+                    "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n{table}"
+                ),
+            );
+
+            assert!(
+                Manifest::load(&root).is_err(),
+                "{label} was accepted unexpectedly"
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

@@ -603,9 +603,7 @@ fn type_parameters_text<'a>(parameters: impl Iterator<Item = &'a str>) -> String
 }
 
 fn effect_name(effect: &scatto_hir::Effect) -> &'static str {
-    match effect {
-        scatto_hir::Effect::Console => "Console",
-    }
+    effect.name()
 }
 
 fn contains(start: usize, end: usize, offset: usize) -> bool {

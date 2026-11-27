@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use scatto_cache::Cache;
@@ -17,11 +17,12 @@ use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{CheckedProgram, check};
 
 use crate::error::ProjectError;
-use crate::{BuildError, Manifest};
+use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
+use crate::{BuildError, Manifest, RunPolicy};
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
-const ENTRY_SOURCE_PATH: &str = "src/main.scatto";
-const ENTRY_FUNCTION_NAME: &str = "main";
+pub(crate) const ENTRY_SOURCE_PATH: &str = "src/main.scatto";
+pub(crate) const ENTRY_FUNCTION_NAME: &str = "main";
 const CACHE_NAMESPACE: &str = "executables";
 const CACHE_ARTIFACT_KIND: &str = "native-executable";
 
@@ -242,13 +243,19 @@ impl Project {
 
     pub fn build(&self, options: &BuildOptions) -> Result<BuildOutput, BuildError> {
         let _lock = self.acquire_lock()?;
-        self.build_locked(options)
+        self.build_locked(options, None)
     }
 
-    pub fn run(&self, options: &BuildOptions) -> Result<RunOutput, BuildError> {
+    pub fn run(
+        &self,
+        options: &BuildOptions,
+        policy: &RunPolicy,
+        arguments: &[OsString],
+    ) -> Result<RunOutput, BuildError> {
         let _lock = self.acquire_lock()?;
-        let output = self.build_locked(options)?;
-        let status = Command::new(&output.artifact)
+        let output = self.build_locked(options, Some(policy))?;
+        let status = restricted_execution_command(&output.artifact, &self.root)
+            .args(arguments)
             .status()
             .map_err(|source| BuildError::Io {
                 operation: "execute built program",
@@ -264,7 +271,11 @@ impl Project {
         })
     }
 
-    fn build_locked(&self, options: &BuildOptions) -> Result<BuildOutput, BuildError> {
+    fn build_locked(
+        &self,
+        options: &BuildOptions,
+        policy: Option<&RunPolicy>,
+    ) -> Result<BuildOutput, BuildError> {
         let build_started = Instant::now();
         let mut timings = BuildTimings::default();
         if !options.runtime_archive.is_file() {
@@ -293,6 +304,20 @@ impl Project {
             source: io::Error::other("successful check produced no checked program"),
         })?;
         validate_entry(&checked_program, &revision)?;
+        if let Some(policy) = policy {
+            let diagnostics = entry_policy_diagnostics(&checked_program, &self.manifest, policy);
+            if !diagnostics.is_empty() {
+                let report =
+                    DiagnosticReport::new(revision.clone(), diagnostics).map_err(|error| {
+                        BuildError::Io {
+                            operation: "create permission diagnostic report",
+                            path: self.root.clone(),
+                            source: io::Error::other(error.to_string()),
+                        }
+                    })?;
+                return Err(BuildError::Diagnostics(report));
+            }
+        }
 
         let cache_started = Instant::now();
         let cache = Cache::open(resolve_cache_root(options)).map_err(BuildError::Cache)?;

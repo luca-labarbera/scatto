@@ -15,7 +15,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D009 | LOCKED | Module DAG, explicit imports, serialized public interfaces, cache content addressing |
 | D010 | LOCKED | Precise nonmoving tracing GC, initially stop-the-world on one managed thread, explicit roots |
 | D011 | PLANNED | Affine resources with `using` and consuming close; no full borrow checker |
-| D012 | PLANNED | Finite explicit effect sets, permissions separate from type checking |
+| D012 | LOCKED | Finite explicit effect sets, permissions separate from type checking |
 | D013 | PLANNED | Cooperative structured async; isolate-style worker parallelism later |
 | D014 | LOCKED | One semantic engine for build/check/LSP/agent, stable diagnostic codes and machine formats |
 | D015 | LOCKED | Rewrite is source migration, not promise of full semantic equivalence; report gaps and verify behavior |
@@ -29,7 +29,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D023 | OPEN | Exact package registry operator, trademark/domain clearance, project license; recommend MIT OR Apache-2.0 for implementation after owner decision |
 | D024 | OPEN | Stable third-party binary ABI; internal ABI always versioned, no stability promised pre-1.0 |
 | D025 | LOCKED | Native standard-library wrappers may use existing Rust/C dependencies, not expose their language ABI |
-| D026 | PLANNED | Public functions declare effects, pure is default; user-facing permission deny-by-default for restricted run |
+| D026 | LOCKED | Public functions declare effects, pure is default; user-facing permission deny-by-default for restricted run |
 | D027 | LOCKED | No implicit semicolon insertion ambiguity: explicit newline/semicolon separators specified in grammar |
 | D028 | LOCKED | English canonical diagnostics and documentation; optional localized presentation later |
 | D029 | PLANNED | `scatto rewrite` uses semantic importers and side-by-side verification; source remains untouched |
@@ -53,6 +53,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D047 | OPEN | M2.5 fixed prelude numeric result types, recoverable checked-arithmetic lowering and `NumericError` mapping; ADR 0015 is provisional until owner review |
 | D048 | OPEN | M3.1 non-moving managed heap, precise shadow roots, relative descriptor blobs, String/Bytes representation and text ABI; ADR 0016 is provisional until owner review |
 | D049 | OPEN | M3.2 persistent Array/Map representation, runtime ABI `0.4.0`, fixed `IndexError`, closed built-in Hash keys, deterministic Map insertion order and variable-length GC descriptors; ADR 0017 is provisional until owner review |
+| D050 | OPEN | M3.3 closed effect vocabulary, canonical propagation, manifest permission request schema, operator grant tokens, class-level preflight and cleared child environment; ADR 0018 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

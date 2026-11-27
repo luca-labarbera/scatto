@@ -1,16 +1,17 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
+use scatto_diagnostics::DiagnosticReport;
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
 
+use crate::permission::{function_policy_diagnostics, restricted_execution_command};
 use crate::process::run_with_timeout;
 use crate::project::{BuildOptions, BuildProfile, Project};
-use crate::{BuildError, ProjectError};
+use crate::{BuildError, ProjectError, RunPolicy};
 
 const TEST_DIRECTORY: &str = ".scatto/test";
 
@@ -69,6 +70,7 @@ impl Project {
         if !checked.success() {
             return Err(BuildError::Diagnostics(checked.report().clone()));
         }
+        let revision = checked.revision().to_owned();
         let checked_program = checked.into_checked().ok_or_else(|| BuildError::Io {
             operation: "retain checked test program",
             path: self.root().to_path_buf(),
@@ -80,6 +82,31 @@ impl Project {
                 results: Vec::new(),
                 elapsed: Duration::ZERO,
             });
+        }
+        let policy = RunPolicy::restricted();
+        let mut policy_diagnostics = Vec::new();
+        for test in &tests {
+            let Some(module) = checked_program.module_by_source_path(&test.source_path) else {
+                continue;
+            };
+            let Some(function) = module.function(&test.function) else {
+                continue;
+            };
+            policy_diagnostics.extend(function_policy_diagnostics(
+                function,
+                self.manifest(),
+                &policy,
+            ));
+        }
+        if !policy_diagnostics.is_empty() {
+            let report = DiagnosticReport::new(revision, policy_diagnostics).map_err(|error| {
+                BuildError::Io {
+                    operation: "create test permission diagnostic report",
+                    path: self.root().to_path_buf(),
+                    source: io::Error::other(error.to_string()),
+                }
+            })?;
+            return Err(BuildError::Diagnostics(report));
         }
 
         let mir = lower(&checked_program).map_err(BuildError::Lower)?;
@@ -121,8 +148,7 @@ impl Project {
         let timeout = self.manifest().test_timeout();
         let mut results = Vec::with_capacity(tests.len());
         for (test, artifact) in tests.into_iter().zip(artifacts) {
-            let mut command = Command::new(&artifact);
-            command.current_dir(self.root());
+            let command = restricted_execution_command(&artifact, self.root());
             let outcome = run_with_timeout(command, timeout).map_err(BuildError::Process)?;
             let passed = !outcome.timed_out && outcome.status.code() == Some(0);
             let (stdout, stderr, stdout_truncated, stderr_truncated) = if passed {

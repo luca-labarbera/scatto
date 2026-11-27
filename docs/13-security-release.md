@@ -15,6 +15,14 @@ published by atomic rename and rehashed before reuse. A digest failure removes
 the entry. The manifest is not authenticated, so a principal that can rewrite
 both bytes and manifest is outside this integrity boundary; remote or shared
 cache remains disabled pending signed policy.
+
+M3.3 adds a deny-by-default class-level preflight for reachable external
+effects. A repository manifest only requests; an invocation must also carry an
+explicit operator grant. Run and test children inherit no ambient environment
+except the documented GC stress hook. This still does not verify resource
+strings, syscalls, paths or network peers: those checks belong at trusted M3.5
+adapters, and OS isolation remains a separate X4 capability.
+
 - Permissions: explicit operator grant, deny unspecified restricted capabilities; verify every redirect/path operation, no shell concatenation or implicit secret env. Network and filesystem path policies reviewed per OS. Do not advertise strong isolation without actual OS enforcement.
 - Logging: redact Authorization/Cookie/keys, bounded error excerpts, no full input body by default. Model prompts and migration fixtures sanitize confidential values, telemetry opt-in only. Do not store credentials in manifest/lock/cache.
 - Release: `scatto --version --json` identifies compiler/ABI/edition; publish SHA-256, signatures, source tag, SBOM, supported target list, reproducibility report and known issues. No fake platform builds. CVE/dependency update process and security contact before public packages.

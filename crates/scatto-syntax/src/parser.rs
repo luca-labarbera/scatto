@@ -1,5 +1,6 @@
 use rowan::GreenNodeBuilder;
 use scatto_diagnostics::DiagnosticCode;
+use scatto_effects::Effect;
 
 use crate::{
     ByteRange, DiagnosticSink, SyntaxDiagnostic, SyntaxKind, SyntaxLimits, SyntaxNode,
@@ -397,10 +398,11 @@ impl Parser<'_, '_> {
             let path_start = self.index;
             self.parse_path();
             let range = self.significant_range_since(path_start);
-            if self.path_text_since(path_start) != "Console" {
+            let effect_name = self.path_text_since(path_start);
+            if Effect::from_name(&effect_name).is_none() {
                 self.error(
                     DiagnosticCode::E0003,
-                    "only the Console effect is available in M1",
+                    format!("effect `{effect_name}` is not in the closed M3 effect set"),
                     range,
                 );
             }

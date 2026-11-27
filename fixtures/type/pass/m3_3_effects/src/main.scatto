@@ -1,0 +1,7 @@
+fn all() -> Unit effects [Task, Native, Trap, Env, Random, Clock, Process, Database, FileWrite, FileRead, Network, Console] {
+    all()
+}
+
+fn main() -> Unit effects [Task, Native, Trap, Env, Random, Clock, Process, Database, FileWrite, FileRead, Network, Console] {
+    all()
+}

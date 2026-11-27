@@ -357,17 +357,13 @@ fn dump_program(program: &CheckedProgram) -> String {
                 .signature
                 .effects
                 .iter()
-                .map(|effect| match effect {
-                    scatto_hir::Effect::Console => "Console",
-                })
+                .map(|effect| effect.name())
                 .collect::<Vec<_>>()
                 .join(", ");
             let actual = function
                 .actual_effects
                 .iter()
-                .map(|effect| match effect {
-                    scatto_hir::Effect::Console => "Console",
-                })
+                .map(|effect| effect.name())
                 .collect::<Vec<_>>()
                 .join(", ");
             writeln!(

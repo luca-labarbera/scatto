@@ -288,9 +288,7 @@ fn visibility(visibility: Visibility) -> &'static str {
 }
 
 fn effect_name(effect: Effect) -> &'static str {
-    match effect {
-        Effect::Console => "Console",
-    }
+    effect.name()
 }
 
 struct CanonicalHasher(blake3::Hasher);

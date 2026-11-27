@@ -1,0 +1,465 @@
+//! Manifest permission requests and restricted-execution policy.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt;
+use std::path::{Component, Path};
+use std::process::Command;
+
+use scatto_diagnostics::{Diagnostic, DiagnosticCode, Span};
+use scatto_effects::{Capability, Effect};
+use scatto_types::{CheckedFunction, CheckedProgram};
+
+use crate::Manifest;
+
+const MAX_PERMISSION_ENTRIES: usize = 64;
+const MAX_PERMISSION_VALUE_BYTES: usize = 4_096;
+const MAX_ENV_NAME_BYTES: usize = 128;
+
+/// Capability request lists parsed from the optional `[permissions]` table.
+///
+/// An empty list requests nothing. Values are canonicalized and retained for
+/// the later resource-level adapters; M3.3 policy checks capability classes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Permissions {
+    entries: BTreeMap<Capability, Vec<String>>,
+}
+
+impl Permissions {
+    pub(crate) fn from_entries(
+        entries: impl IntoIterator<Item = (Capability, Vec<String>)>,
+    ) -> Result<Self, PermissionError> {
+        let mut canonical = BTreeMap::new();
+        for (capability, mut values) in entries {
+            if values.len() > MAX_PERMISSION_ENTRIES {
+                return Err(PermissionError {
+                    capability,
+                    entry: None,
+                    reason: "too many permission entries",
+                });
+            }
+            for (entry, value) in values.iter().enumerate() {
+                validate_permission_value(capability, entry, value)?;
+            }
+            values.sort_unstable();
+            values.dedup();
+            if !values.is_empty() {
+                canonical.insert(capability, values);
+            }
+        }
+        Ok(Self { entries: canonical })
+    }
+
+    /// Returns true only when at least one resource value was requested.
+    pub fn requested(&self, capability: Capability) -> bool {
+        self.entries
+            .get(&capability)
+            .is_some_and(|values| !values.is_empty())
+    }
+
+    /// Canonical resource values for adapter-level checks in a later ticket.
+    pub fn values(&self, capability: Capability) -> &[String] {
+        self.entries
+            .get(&capability)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+}
+
+/// Operator grants for one restricted run.
+///
+/// A manifest request never grants itself. The effective class-level grant is
+/// the intersection of non-empty manifest requests and these operator tokens.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunPolicy {
+    grants: BTreeSet<Capability>,
+}
+
+impl RunPolicy {
+    /// Explicit restricted mode with no external capability grants.
+    pub fn restricted() -> Self {
+        Self::default()
+    }
+
+    /// Add one explicit operator grant.
+    pub fn grant(&mut self, capability: Capability) {
+        self.grants.insert(capability);
+    }
+
+    /// Whether the operator granted this capability class.
+    pub fn grants(&self, capability: Capability) -> bool {
+        self.grants.contains(&capability)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionError {
+    capability: Capability,
+    entry: Option<usize>,
+    reason: &'static str,
+}
+
+impl fmt::Display for PermissionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "permissions.{}", self.capability.name())?;
+        if let Some(entry) = self.entry {
+            write!(formatter, " entry {}", entry + 1)?;
+        }
+        write!(formatter, " is invalid: {}", self.reason)
+    }
+}
+
+impl Error for PermissionError {}
+
+pub(crate) fn entry_policy_diagnostics(
+    program: &CheckedProgram,
+    manifest: &Manifest,
+    policy: &RunPolicy,
+) -> Vec<Diagnostic> {
+    let Some(module) = program.module_by_source_path(crate::project::ENTRY_SOURCE_PATH) else {
+        return Vec::new();
+    };
+    let Some(function) = module.function(crate::project::ENTRY_FUNCTION_NAME) else {
+        return Vec::new();
+    };
+    function_policy_diagnostics(function, manifest, policy)
+}
+
+pub(crate) fn function_policy_diagnostics(
+    function: &CheckedFunction,
+    manifest: &Manifest,
+    policy: &RunPolicy,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for effect in &function.actual_effects {
+        if let Some(capability) = effect.capability() {
+            if !manifest.permissions().requested(capability) {
+                diagnostics.push(policy_error(
+                    &function.name_span,
+                    format!(
+                        "function `{}` requires `{}` but the manifest does not request `{}`",
+                        function.name,
+                        effect.name(),
+                        capability.name()
+                    ),
+                    format!(
+                        "[permissions] {} with at least one authorized value",
+                        capability.name()
+                    ),
+                    "manifest request is missing",
+                ));
+                continue;
+            }
+            if !policy.grants(capability) {
+                diagnostics.push(policy_error(
+                    &function.name_span,
+                    format!(
+                        "function `{}` requires `{}` but the operator did not grant `{}`",
+                        function.name,
+                        effect.name(),
+                        capability.name()
+                    ),
+                    format!("scatto run --allow {}", capability.name()),
+                    "operator grant is missing",
+                ));
+            }
+            continue;
+        }
+
+        if matches!(effect, Effect::Database | Effect::Native) {
+            diagnostics.push(policy_error(
+                &function.name_span,
+                format!(
+                    "function `{}` reaches `{}` but no approved restricted adapter exists",
+                    function.name,
+                    effect.name()
+                ),
+                format!(
+                    "an audited adapter declaring the concrete capabilities for `{}`",
+                    effect.name()
+                ),
+                "adapter is unavailable",
+            ));
+        }
+    }
+    diagnostics
+}
+
+pub(crate) fn restricted_execution_command(executable: &Path, root: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.current_dir(root).env_clear();
+    // This variable controls the runtime's documented GC stress test hook. It
+    // is not a user secret and is the only ambient runtime setting forwarded.
+    if let Some(value) = std::env::var_os("SCATTO_GC_STRESS") {
+        command.env("SCATTO_GC_STRESS", value);
+    }
+    command
+}
+
+fn policy_error(
+    span: &Span,
+    message: String,
+    expected: String,
+    actual: &'static str,
+) -> Diagnostic {
+    let mut diagnostic = Diagnostic::error(DiagnosticCode::E3002, message, Some(span.clone()));
+    diagnostic.expected = Some(expected);
+    diagnostic.actual = Some(actual.to_owned());
+    diagnostic
+}
+
+fn validate_permission_value(
+    capability: Capability,
+    entry: usize,
+    value: &str,
+) -> Result<(), PermissionError> {
+    if value.is_empty() {
+        return Err(invalid(capability, entry, "value must not be empty"));
+    }
+    if value.len() > MAX_PERMISSION_VALUE_BYTES {
+        return Err(invalid(
+            capability,
+            entry,
+            "value exceeds the permission string limit",
+        ));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(invalid(
+            capability,
+            entry,
+            "value must not contain control characters",
+        ));
+    }
+
+    match capability {
+        Capability::Network => {
+            validate_network_endpoint(capability, entry, value)?;
+        }
+        Capability::FileRead | Capability::FileWrite => {
+            validate_manifest_path(capability, entry, value)?;
+        }
+        Capability::Env => {
+            if value.len() > MAX_ENV_NAME_BYTES
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+                || value.as_bytes()[0].is_ascii_digit()
+            {
+                return Err(invalid(
+                    capability,
+                    entry,
+                    "expected an uppercase environment name using A-Z, 0-9 or `_`",
+                ));
+            }
+        }
+        Capability::Process => validate_manifest_path(capability, entry, value)?,
+    }
+    Ok(())
+}
+
+fn validate_manifest_path(
+    capability: Capability,
+    entry: usize,
+    value: &str,
+) -> Result<(), PermissionError> {
+    if value.contains('\\') {
+        return Err(invalid(capability, entry, "path must use `/` separators"));
+    }
+    let path = Path::new(value);
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(invalid(
+                    capability,
+                    entry,
+                    "path must remain relative and must not contain `..`",
+                ));
+            }
+        }
+    }
+    if !has_normal {
+        return Err(invalid(
+            capability,
+            entry,
+            "path must name a file or directory below the project",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_network_endpoint(
+    capability: Capability,
+    entry: usize,
+    value: &str,
+) -> Result<(), PermissionError> {
+    if value.contains('#') {
+        return Err(invalid(
+            capability,
+            entry,
+            "endpoint must not contain a fragment",
+        ));
+    }
+    let Some(remainder) = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+    else {
+        return Err(invalid(
+            capability,
+            entry,
+            "expected an absolute http:// or https:// endpoint",
+        ));
+    };
+    if value.chars().any(char::is_whitespace) {
+        return Err(invalid(
+            capability,
+            entry,
+            "endpoint must not contain whitespace",
+        ));
+    }
+    let authority = remainder.split(['/', '?']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('\\')
+        || !authority.is_ascii()
+    {
+        return Err(invalid(
+            capability,
+            entry,
+            "endpoint authority must be an ASCII host with an optional port and no credentials",
+        ));
+    }
+
+    let port = if authority.starts_with('[') {
+        let Some(close) = authority.find(']') else {
+            return Err(invalid(
+                capability,
+                entry,
+                "unterminated IPv6 endpoint authority",
+            ));
+        };
+        let suffix = &authority[close + 1..];
+        if suffix.is_empty() {
+            None
+        } else {
+            Some(suffix.strip_prefix(':').ok_or_else(|| {
+                invalid(
+                    capability,
+                    entry,
+                    "expected `:port` after the IPv6 endpoint authority",
+                )
+            })?)
+        }
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() || host.contains(':') {
+            return Err(invalid(
+                capability,
+                entry,
+                "IPv6 endpoint authorities must use brackets",
+            ));
+        }
+        Some(port)
+    } else {
+        None
+    };
+
+    if let Some(port) = port {
+        let parsed = port.parse::<u16>().map_err(|_| {
+            invalid(
+                capability,
+                entry,
+                "endpoint port must be an integer in 1..=65535",
+            )
+        })?;
+        if parsed == 0 {
+            return Err(invalid(
+                capability,
+                entry,
+                "endpoint port must be an integer in 1..=65535",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn invalid(capability: Capability, entry: usize, reason: &'static str) -> PermissionError {
+    PermissionError {
+        capability,
+        entry: Some(entry),
+        reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(values: Vec<(Capability, Vec<String>)>) -> Permissions {
+        Permissions::from_entries(values).unwrap()
+    }
+
+    #[test]
+    fn canonicalization_preserves_nonempty_requests() {
+        let permissions = entries(vec![(
+            Capability::Network,
+            vec![
+                "https://b.example".to_owned(),
+                "https://a.example".to_owned(),
+                "https://a.example".to_owned(),
+            ],
+        )]);
+
+        assert!(permissions.requested(Capability::Network));
+        assert_eq!(
+            permissions.values(Capability::Network),
+            ["https://a.example", "https://b.example"]
+        );
+        assert!(!permissions.requested(Capability::Env));
+    }
+
+    #[test]
+    fn empty_lists_request_nothing() {
+        let permissions = entries(vec![(Capability::Process, Vec::new())]);
+
+        assert!(!permissions.requested(Capability::Process));
+        assert!(permissions.values(Capability::Process).is_empty());
+    }
+
+    #[test]
+    fn malformed_resource_values_are_rejected() {
+        let cases = [
+            (Capability::Network, "api.example.com"),
+            (Capability::Network, "https://?query"),
+            (Capability::Network, "https://user:secret@example.com"),
+            (Capability::Network, "https://example.com:0"),
+            (Capability::Network, "https://example.com/a b"),
+            (Capability::FileRead, "../secret"),
+            (Capability::FileRead, "data\\secret"),
+            (Capability::FileWrite, "/tmp/out"),
+            (Capability::Env, "app_mode"),
+            (Capability::Process, "./ok\0bad"),
+        ];
+
+        for (capability, value) in cases {
+            assert!(
+                Permissions::from_entries(vec![(capability, vec![value.to_owned()])]).is_err(),
+                "{capability:?} accepted {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn permission_errors_do_not_echo_resource_values() {
+        let error = Permissions::from_entries(vec![(
+            Capability::Network,
+            vec!["https://user:secret@example.com".to_owned()],
+        )])
+        .unwrap_err();
+
+        let message = error.to_string();
+        assert!(message.contains("permissions.network entry 1"));
+        assert!(!message.contains("secret"));
+    }
+}

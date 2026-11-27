@@ -65,7 +65,8 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M2.5 | VERIFIED | Commits `8259e2d` and `9cf2cf3`; checked `std.num` helpers, fixed `NumericError` prelude, verified MIR/native lowering, CLI execution, B0/B1 harness and measured baseline. ADR 0014 and ADR 0015 remain provisional. |
 | M3.1 | VERIFIED | Commit `ded3f04`; non-moving managed heap, precise shadow roots, descriptor validation, String/Bytes, initial `std.text`, GC-stress/native tests and HIR/type fixtures under provisional ADR 0016. |
 | M3.2 | VERIFIED | Commit `dcf489e`; persistent immutable Array/Map, runtime ABI `0.4.0`, fixed `IndexError`, Hash-key validation, managed element/key/value GC scanning, MIR verifier coverage, conformance fixtures, native CLI tests and a quick benchmark smoke under provisional ADR 0017. |
-| M3.3-M7.4 | PLANNED | Not started. |
+| M3.3 | VERIFIED | Closed twelve-effect vocabulary, canonical/transitive/recursive checking, non-blocking unused-effect warnings, documented manifest requests, explicit operator grants and deny-by-default `run`/test preflight under provisional ADR 0018. |
+| M3.4-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
 
@@ -90,7 +91,7 @@ full acceptance criteria and safety boundaries live in
 | X3.3 | M3.5 + M4.2 + M4.5 | PLANNED | Framed process bridge and generated Go SDK. |
 | X3.4 | X3.3 + M6 | PLANNED | Go orchestrator recipes with explicit retry semantics. |
 | X3.5 | M6.3 + X3.2 | PLANNED | PostgreSQL/Redis typed interfaces; other bindings require ADR. |
-| X4.1 | M3.3-M4.5 | PLANNED | Sandbox planning, restricted mode and capability reporting. |
+| X4.1 | M3.3-M4.5 | IN PROGRESS | M3.3 supplies restricted class preflight; sandbox planning, adapter resource enforcement and capability reporting remain open. No isolation label before verification. |
 | X4.2 | M4.5 + X4.1 | PLANNED | Linux OS-isolated backend and adversarial tests. |
 | X4.3 | X4.2 | PLANNED | macOS isolation provider research; no unsupported claim. |
 | X5.1 | M7.1 | PLANNED | Advisory snapshots, SBOM and security review. |

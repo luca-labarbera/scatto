@@ -166,3 +166,49 @@ All 20 cases reported `ok`.
 Raw and generated evidence are `raw/m3.1-quick.json` and
 `raw/m3.1-quick.md`. Release artifacts measured after the run are 8,149,296
 bytes for the compiler and 7,165,632 bytes for the runtime archive.
+
+## M3.2 post-milestone quick smoke
+
+Recorded 2026-11-27 from `dcf489e-dirty`, after immutable Array/Map landed.
+This is the same quick regression profile and is not a new B0/B1 baseline.
+All 20 cases reported `ok`; raw and generated evidence are
+`raw/m3.2-quick.json` and `raw/m3.2-quick.md`.
+
+| Case | Median wall | p95 | Notes |
+|---|---:|---:|---|
+| Startup | 7.802 ms | 13.423 ms | five samples |
+| W0 check | 8.001 ms | 13.522 ms | five samples |
+| W0 cold build | 72.104 ms | 80.999 ms | cache cleared |
+| W0 warm cache build | 22.769 ms | 27.895 ms | cache hit |
+| W1 10k check | 28.332 ms | 30.307 ms | five samples |
+| W1 10k cold build | 110.821 ms | 147.602 ms | linker included |
+| W1 100k check | 196.840 ms | 196.840 ms | one sample; no p95 claim |
+| W2 leaf edit | 82.703 ms | 86.397 ms | whole-package check |
+| W2 interface edit | 88.573 ms | 93.275 ms | whole-package check |
+| W3 generic run | 94.329 ms | 133.689 ms | build plus execution |
+
+Release artifacts measured after the run are 8,196,672 bytes for the compiler
+and 7,165,632 bytes for the runtime archive.
+
+## M3.3 post-milestone quick smoke
+
+Recorded 2026-11-27 from `cb4d203-dirty`, after closed effects and restricted
+permission preflight landed. This is the same quick regression profile, not a
+new B0/B1 baseline. All 20 cases reported `ok`; raw and generated evidence are
+`raw/m3.3-quick.json` and `raw/m3.3-quick.md`.
+
+| Case | Median wall | p95 | Notes |
+|---|---:|---:|---|
+| Startup | 7.788 ms | 7.882 ms | five samples |
+| W0 check | 7.947 ms | 13.148 ms | five samples |
+| W0 cold build | 82.390 ms | 84.170 ms | cache cleared |
+| W0 warm cache build | 26.005 ms | 27.974 ms | cache hit |
+| W1 10k check | 28.856 ms | 30.647 ms | five samples |
+| W1 10k cold build | 111.939 ms | 115.129 ms | linker included |
+| W1 100k check | 194.799 ms | 194.799 ms | one sample; no p95 claim |
+| W2 leaf edit | 86.527 ms | 93.345 ms | whole-package check |
+| W2 interface edit | 86.210 ms | 89.420 ms | whole-package check |
+| W3 generic run | 96.894 ms | 179.957 ms | build plus execution |
+
+Release artifacts measured after the run are 8,324,368 bytes for the compiler
+and 7,165,632 bytes for the runtime archive.

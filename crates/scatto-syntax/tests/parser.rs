@@ -186,11 +186,6 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
         ),
         ("fn main(value: Task) -> Unit {}", "Task", "staged type"),
         (
-            "fn main() -> Unit effects [Network] {}",
-            "Network",
-            "staged effect",
-        ),
-        (
             "fn main() -> Unit { let x = [1, 2] }",
             "[1, 2]",
             "array expression",
@@ -401,10 +396,12 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
 }
 
 #[test]
-fn effect_sets_accept_console_and_empty_but_reject_other_names() {
+fn effect_sets_accept_the_closed_m3_names_and_reject_unknown_names() {
     for source in [
         "fn main() -> Unit effects [] {}",
         "fn main() -> Unit effects [Console] {}",
+        "fn main() -> Unit effects [Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task] {}",
+        "fn main() -> Unit effects [Network] {}",
     ] {
         let parsed = parse(source);
         assert!(
@@ -414,7 +411,7 @@ fn effect_sets_accept_console_and_empty_but_reject_other_names() {
         );
     }
 
-    let unsupported = parse("fn main() -> Unit effects [FileRead] {}");
+    let unsupported = parse("fn main() -> Unit effects [Telepathy] {}");
     assert!(
         unsupported
             .diagnostics

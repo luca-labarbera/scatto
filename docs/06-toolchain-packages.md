@@ -24,10 +24,11 @@ The M1.6 bootstrap implementation (ADR 0008 and provisional ADR 0009) exposes
 `check [--json]`, `build [--release]`, `run`, `fmt [--check]`, `test` and
 `new NAME`. It treats the current directory as the project root and requires
 `scatto.toml` with exactly `[package] name`, `version`, `edition = "2026"`,
-`kind = "bin"` and optional `[test] timeout_ms` in `100..=600_000`. There is no
-ancestor search, dependency table, lockfile, package resolution, cache,
-network, build script, offline/locked mode, target flag, run arguments or
-restricted mode; unknown tables, fields and options are errors.
+`kind = "bin"`, optional `[test] timeout_ms` in `100..=600_000` and, since
+M3.3, optional `[permissions]` (provisional ADR 0018). There is no ancestor
+search, dependency table, lockfile, package resolution, network, build script,
+offline/locked mode or target flag; unknown tables, fields and options are
+errors.
 
 M2.3 adds a verified executable cache without adding dependency or lockfile
 commands. `SCATTO_HOME` selects `<home>/cache`; otherwise the default is
@@ -48,6 +49,15 @@ limited to initialize/initialized/shutdown/exit, open/change/close,
 Completion, references, rename, code actions, formatting, semantic tokens,
 pull diagnostics, listeners and multiple workspace roots are not available
 yet.
+
+M3.3 adds full closed effect syntax and restricted-run preflight. `scatto run`
+accepts `--restricted`, repeated `--allow CAPABILITY` and program arguments
+after `--`. The capability tokens are `network`, `filesystem_read`,
+`filesystem_write`, `env` and `process`. Run is deny-by-default for mapped
+external effects; a manifest request and an operator grant are both required.
+The test runner applies the same class policy without a grant flag. Child
+processes inherit no ambient environment except `SCATTO_GC_STRESS`. This is not
+an OS sandbox and does not yet enforce the resource strings at an adapter.
 
 Production analysis loads every regular `.scatto` file below `src/` in sorted
 order and requires `src/main.scatto`. Test analysis adds regular files below
@@ -85,6 +95,13 @@ filesystem_write = ["./output"]
 env = ["APP_MODE"]
 process = []
 ```
+
+M3.3 implements the `[permissions]` table above with the five exact keys and
+array-of-string values. Unknown keys, malformed environment names, non-absolute
+HTTP(S) network endpoints, and absolute or `..` filesystem/process paths are
+rejected. Network endpoint paths remain adapter data, not a completed URL
+policy. Empty arrays request no capability. The dependency section remains
+planned.
 
 No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
 

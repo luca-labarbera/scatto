@@ -57,8 +57,8 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M3.2 is verified. Continue with
-   M3.3 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
+2. Follow the ledger in `docs/12-roadmap.md`: M3.3 is verified. Continue with
+   M3.4 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
    remain available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
@@ -106,7 +106,11 @@ text is exercised under per-allocation GC stress across locals, aggregates,
 recursion and early returns. M3.2 adds immutable persistent-semantics
 `Array<T>` and `Map<K,V>`, checked bounds, fixed `IndexError`, narrowed hash
 capabilities, deterministic insertion order and precise GC scanning of managed
-elements, keys and values. ADR 0016 and ADR 0017 remain provisional.
+elements, keys and values. M3.3 adds the complete closed effect vocabulary,
+canonical transitive/recursive effect checking, non-blocking unused-effect
+warnings, validated manifest permission requests and deny-by-default
+restricted-run/test preflight with explicit operator grants. ADR 0016-ADR 0018
+remain provisional.
 
 ```sh
 ./scripts/cargo build --locked
@@ -133,8 +137,10 @@ places `libscatto_runtime.a` beside the compiler and supports:
 ```
 
 Current projects use the current directory as the project root. Ancestor manifest
-discovery, package resolution, lockfiles, `--offline`/`--locked`, run arguments
-and dependency-aware partial checking are not yet implemented.
+discovery, package resolution, lockfiles, `--offline`/`--locked`, a source-level
+argument/environment API and dependency-aware partial checking are not yet
+implemented. `scatto run -- ...` forwards native arguments, but M3.3 exposes no
+Scatto API to inspect them.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

@@ -1113,6 +1113,7 @@ dependencies = [
  "scatto-cache",
  "scatto-cranelift",
  "scatto-diagnostics",
+ "scatto-effects",
  "scatto-fmt",
  "scatto-hir",
  "scatto-interface",
@@ -1142,6 +1143,7 @@ dependencies = [
  "scatto-abi",
  "scatto-build",
  "scatto-diagnostics",
+ "scatto-effects",
  "scatto-lsp",
  "serde_json",
 ]
@@ -1198,6 +1200,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-effects"
+version = "0.1.0"
+
+[[package]]
 name = "scatto-fmt"
 version = "0.1.0"
 dependencies = [
@@ -1209,6 +1215,7 @@ name = "scatto-hir"
 version = "0.1.0"
 dependencies = [
  "scatto-diagnostics",
+ "scatto-effects",
  "scatto-syntax",
 ]
 
@@ -1264,6 +1271,7 @@ version = "0.1.0"
 dependencies = [
  "rowan",
  "scatto-diagnostics",
+ "scatto-effects",
 ]
 
 [[package]]

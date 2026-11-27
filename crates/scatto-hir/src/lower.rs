@@ -532,7 +532,7 @@ fn lower_function(
 
     let return_type_node = direct_child(function_node, SyntaxKind::TYPE_REF);
     let effects = direct_child(function_node, SyntaxKind::EFFECT_SET)
-        .map(|effect_set| resolve_effects(&module.source_path, &effect_set))
+        .map(|effect_set| resolve_effects(&module.source_path, &effect_set, diagnostics))
         .unwrap_or_default();
     let visibility = if direct_token(function_node, SyntaxKind::PUB).is_some() {
         Visibility::Public
@@ -560,8 +560,12 @@ fn lower_function(
     });
 }
 
-fn resolve_effects(module_path: &str, effect_set: &SyntaxNode) -> Vec<Effect> {
-    let mut effects = Vec::new();
+fn resolve_effects(
+    module_path: &str,
+    effect_set: &SyntaxNode,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<Effect> {
+    let mut effects = BTreeMap::<Effect, Span>::new();
     for path in effect_set
         .children()
         .filter(|node| node.kind() == SyntaxKind::PATH)
@@ -569,13 +573,22 @@ fn resolve_effects(module_path: &str, effect_set: &SyntaxNode) -> Vec<Effect> {
         let Some(parts) = path_parts(module_path, &path) else {
             continue;
         };
-        if parts.text() == "Console" {
-            effects.push(Effect::Console);
+        let name = parts.text();
+        let Some(effect) = Effect::from_name(&name) else {
+            continue;
+        };
+        let span = span_for_node(module_path, &path);
+        if let Some(first_span) = effects.get(&effect) {
+            diagnostics.push(duplicate_declaration(
+                format!("duplicate effect `{name}`"),
+                span,
+                first_span.clone(),
+            ));
+        } else {
+            effects.insert(effect, span);
         }
     }
-    effects.sort_unstable();
-    effects.dedup();
-    effects
+    effects.into_keys().collect()
 }
 
 fn is_builtin_type_name(name: &str) -> bool {
