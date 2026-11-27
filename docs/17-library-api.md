@@ -36,8 +36,14 @@ implemented. M3.1 adds `std.io.print` and the four `std.text` signatures shown
 above as compiler/runtime builtins with the fixed `TextError` type under ADR
 0016. The M3.1 surface has no constructor for arbitrary invalid Bytes, so a
 Scatto program cannot yet produce `TextError.InvalidUtf8` from source; the
-runtime conversion path is tested directly. All remaining signatures in this
-document remain design contracts.
+runtime conversion path is tested directly. M3.2 adds the five `std.array` and
+three `std.map` signatures shown above as compiler/runtime builtins under
+provisional ADR 0017. `IndexError` is a fixed prelude enum with the sole variant
+`OutOfBounds`; Array/Map updates return new immutable values. Hash keys are
+limited to `Bool`, fixed-width integers, `String` and `Bytes`. Map insertion
+order is preserved internally, but no public iteration signature is enabled in
+this milestone. All remaining signatures in this document remain design
+contracts.
 
 ## std I/O and data
 

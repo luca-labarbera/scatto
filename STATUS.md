@@ -2,9 +2,9 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M3.1 verified. M0-M2.5, B0/B1 and the initial managed text
-runtime are complete. ADR 0014, ADR 0015 and ADR 0016 remain provisional
-pending owner review.
+Current phase: M3.2 verified. M0-M2.5, B0/B1 and the managed text/container
+runtime are complete. ADR 0014-ADR 0017 remain provisional pending owner
+review.
 
 ## M0.1 Bootstrap
 
@@ -953,6 +953,101 @@ Medians: startup 6.731 ms; W0 cold build 72.163 ms; W0 warm-cache build
 compiler and 7,165,632 bytes for the runtime archive; these are measurements,
 not target claims.
 
+## M3.2 immutable Array/Map
+
+Status: verified. ADR 0017 remains provisional pending owner review.
+
+- Implementation commit: `dcf489e` (`feat: implement M3.2 immutable
+  containers`).
+- Type surface: built-in `Array<T>` and `Map<K,V>`, fixed prelude enum
+  `IndexError` with sole variant `OutOfBounds` at tag 0, and all eight
+  documented `std.array`/`std.map` builtins.
+- Runtime ABI: `0.4.0`. The compiler metadata and runtime bundle share the new
+  ABI identity because M3.2 adds stable container symbols and descriptor kinds.
+- Persistence: `array.push` and `array.set` copy into a new object; `map.insert`
+  copies entries into a new object, replacing an existing value at the original
+  insertion position. Source values are unchanged.
+- Bounds: negative and `>= len` array indices return `None` from `get` and
+  `Err(IndexError.OutOfBounds)` from `set`.
+- Map keys: closed built-in Hash capability over Bool, fixed-width integers,
+  String and Bytes; Float and non-primitive keys report `E2021`. Ambiguous empty
+  constructors report `E2002`; complete explicit type arguments or expected
+  result/value arguments infer the concrete element/value types.
+- Map representation: insertion-ordered entries plus a validated `u32`
+  open-addressed index, randomized per-object seed and linear probing.
+  Duplicate insertion preserves order; corrupted table/entry geometry fails
+  deterministically.
+- GC: object kinds Array/Map and relative descriptor kinds Array/Map. Arrays
+  scan every element by concrete child layout; Maps mark String/Bytes keys and
+  scan every value. Cycles, managed text elements and map keys/values are
+  covered under per-allocation stress.
+- Compiler path: checked types flow through HIR, explicit MIR instructions and
+  verifier cases, Cranelift runtime imports, concrete managed descriptors and
+  native execution. The parser now accepts Array/Map in type positions while
+  `Task` and `ReadFile` remain staged.
+- Known scope limit: no container equality, public Map iteration, mutable
+  aliases, index/map literal syntax or structural aggregate hashing. Map updates
+  rebuild the index and are O(n); array updates copy their elements.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Type and inference surface | HIR/checked fixture `m3_2_containers`; E2002 ambiguous-empty, E2021 Float-key and E2001 wrong-`IndexError` fixtures | pass |
+| Persistent Array semantics | Runtime bounds/persistence tests and native CLI program asserting the original array after push/set | pass |
+| Deterministic Map semantics | Runtime duplicate/replacement/insertion-order test and deterministic forced-collision probing test | pass |
+| Managed container GC | Stress tests scan Array<String>, Map<Int,Int>, Map<String,String>; native CLI runs the full container program with `SCATTO_GC_STRESS=1` | pass |
+| MIR and verifier | Dedicated `m3_2` tests require every new instruction and reject wrong array index/value and non-Hash Map key/value cases | pass |
+| Native ABI path | Release CLI test builds, runs and matches exact output under normal and stress GC; release native MIR suite passes | pass |
+| Runtime defects fixed during verification | Restored generic descriptor scanning for cycle objects, corrected test descriptor alignment, fixed Map table base-address bug and complete Map geometry validation | pass |
+| Conformance discipline | Positive HIR/checked snapshots and three negative diagnostic fixtures; parser staged-gate tests updated rather than bypassed | pass |
+| Workspace health | fmt, Clippy `-D warnings`, 323 executed tests plus 6 ignored helper children, 0 failed | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked --offline
+329 tests listed; 323 passed, 6 ignored helper children, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli --locked --offline
+24 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked --offline
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+16 passed, 0 failed
+
+./scripts/cargo run -q -p scatto-bench --offline -- run --profile quick \
+  --scatto target/release/scatto --output benches/raw/m3.2-quick.json
+20 cases, all status ok
+
+./scripts/cargo run -q -p scatto-bench --offline -- report \
+  --input benches/raw/m3.2-quick.json --format markdown \
+  --output benches/raw/m3.2-quick.md
+exit 0
+
+target/release/scatto --version --json
+{"abi":"0.4.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+The quick smoke used code revision `dcf489e` with documentation edits still
+uncommitted (`dcf489e-dirty`) and five samples except W1-100k (one). Medians:
+startup 7.802 ms; W0 check 8.001 ms; W0 cold build 72.104 ms;
+W0 warm-cache build 22.769 ms; 10k check 28.332 ms; 10k cold build 110.821 ms;
+100k check 196.840 ms; W2 leaf edit 82.703 ms; W2 interface edit 88.573 ms;
+generic run 94.329 ms. Raw JSON and generated Markdown are under
+`benches/raw/m3.2-quick.*`. Release artifacts measure 8,196,672 bytes for the
+compiler and 7,165,632 bytes for the runtime archive; these are local
+measurements, not target claims. The quick profile is a regression smoke, not a
+new full B0/B1 baseline.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -979,9 +1074,12 @@ not target claims.
 - ADR 0016 is provisional and requires owner review before the managed heap,
   root descriptor ABI, String/Bytes representation or text ABI are called
   stable.
-- The `std` value in version metadata remains a contract identifier. Only
-  `std.io.print_int`, the testing-only `std.test` assertions and the five
-  `std.num` helpers are implemented.
+- ADR 0017 is provisional and requires owner review before the container ABI,
+  fixed `IndexError`, Hash-key policy or Map representation are called stable.
+- The `std` value in version metadata remains a contract identifier. Implemented
+  source APIs are `std.io.print`/`print_int`, the testing-only `std.test`
+  assertions, the five `std.num` helpers, the four initial `std.text` helpers
+  and the eight documented `std.array`/`std.map` functions.
 - The public project subset is current-directory-only and has no package
   resolution, lockfile, network, build script or application arguments.
 - Test executables are rebuilt individually without caching, as selected by
@@ -1015,8 +1113,8 @@ not target claims.
   pull diagnostics or preemption of an already-running check.
 - The semantic database and LSP overlays are session-local; there is no
   persistent query cache.
-- M3.1 manages only String and Bytes objects. Arrays, maps, managed containers,
-  native retained handles, tasks and concurrent collection remain gated.
+- M3.2 manages String, Bytes, Array and Map objects. Native retained handles,
+  tasks, managed task frames and concurrent collection remain gated.
 - M3.1 keeps roots live until function exit; liveness-based early clearing is a
   later optimization and is not claimed.
 - M3.1 has no source-level invalid-Bytes constructor. `TextError.InvalidUtf8`
@@ -1025,9 +1123,17 @@ not target claims.
 - The heap is single-threaded by contract. The runtime mutex prevents concurrent
   Rust calls from corrupting state, but shared managed objects and thread-safe
   collection are not provided.
+- Array/Map equality, a public Map iteration API, array index syntax, array/map
+  literals, mutable aliases and structural hashing of aggregate keys remain
+  unavailable.
+- Map insertion order is preserved internally but has no public iterator yet.
+  `map.insert` copies every entry and rebuilds the index, so updates are O(n).
+- Container allocation obeys the 64 MiB managed-object limit; oversized lengths
+  and capacities fail deterministically rather than wrapping or truncating.
 
 ## Next ticket
 
-M3.2: immutable `Array`/`Map` and the remaining text/collection surface.
-X0.1 and X0.2 remain available as smaller extension slices. M3.1 managed
-heap/text tests, release CLI tests and the B0/B1 harness must remain green.
+M3.3: full finite effects and permission requests.
+X0.1 and X0.2 remain available as smaller extension slices. M3.2 container,
+managed heap/text tests, release CLI tests and the B0/B1 harness must remain
+green.

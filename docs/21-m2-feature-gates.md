@@ -1,7 +1,8 @@
 # M2 feature gates
 
-Status: M2.2 implementation verified 2026-11-27; the matrix remains provisional
-under ADR 0010 and ADR 0011 pending owner review.
+Status: M2.2 implementation verified 2026-11-27. The M3.1/M3.2 rows record the
+later managed text and container gates; their matrices remain provisional under
+ADR 0010, ADR 0011, ADR 0016 and ADR 0017 pending owner review.
 
 | Construct | M2.1 lexes/parses | M2.1 availability | Later gate |
 |---|---:|---:|---|
@@ -18,10 +19,11 @@ under ADR 0010 and ADR 0011 pending owner review.
 | Generic functions/structs/enums and complete type-argument lists | yes | yes | bounded by ADR 0011 |
 | Capability bounds and `where` clauses | yes | E0003 | later ADR |
 | Type aliases/constants | yes | E0003 | later |
-| `String`, `Bytes`, `Array`, `Map` | yes | E0003 | M3 |
+| `String`, `Bytes` | yes | M3.1 managed values and text builtins | - |
+| `Array<T>`, `Map<K,V>` | yes | M3.2 managed values and container builtins | no equality or public Map iteration |
 | Struct patterns and match guards | no grammar | not claimed | later ADR |
 | Distinct, refinement, `where` | yes | E0003 | M5 |
-| Managed references and allocation | no grammar | not claimed | M3 |
+| Managed references and allocation | yes | M3.1/M3.2 descriptors, roots and container payloads | tasks/threads remain later |
 
 `Int` and `Float` are aliases, not distinct types. Generic semantics and limits
 are defined by ADR 0011; aggregate semantics remain defined by ADR 0010.

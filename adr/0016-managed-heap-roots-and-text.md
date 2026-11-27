@@ -132,7 +132,8 @@ and descriptor registration; M3.1 deliberately does not optimize root
 liveness. Heap objects are not moved, so a live address remains valid until
 collection proves it unreachable.
 
-The text subset is intentionally small. Arrays, maps, closures, resources,
+The text subset is intentionally small. M3.2 and ADR 0017 later extend the
+same heap and descriptor model to Array/Map objects. Closures, resources,
 concurrent GC, weak references and native retained handles remain gated.
 
 ## Tests and migration

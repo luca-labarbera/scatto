@@ -57,8 +57,8 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M3.1 is verified. Continue with
-   M3.2 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
+2. Follow the ledger in `docs/12-roadmap.md`: M3.2 is verified. Continue with
+   M3.3 in the base M3 dependency chain; the small X0.1/X0.2 extension slices
    remain available separately.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
@@ -103,7 +103,10 @@ root frames with relative descriptor blobs, immutable `String`/`Bytes` values,
 content equality and the initial `std.text` surface (`char_count`,
 `slice_bytes`, `from_utf8`, `to_utf8`) together with `std.io.print`. Managed
 text is exercised under per-allocation GC stress across locals, aggregates,
-recursion and early returns. ADR 0016 remains provisional.
+recursion and early returns. M3.2 adds immutable persistent-semantics
+`Array<T>` and `Map<K,V>`, checked bounds, fixed `IndexError`, narrowed hash
+capabilities, deterministic insertion order and precise GC scanning of managed
+elements, keys and values. ADR 0016 and ADR 0017 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked

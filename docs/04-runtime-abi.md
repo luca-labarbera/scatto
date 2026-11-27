@@ -74,8 +74,27 @@ implied. The implemented text ABI is `std.io.print`, `std.text.char_count`,
 half-open byte ranges with `InvalidUtf8`, `InvalidBoundary` and `OutOfRange`
 failures. A collection starts at 4 MiB or every allocation under
 `SCATTO_GC_STRESS=1`; after collection the next threshold is at least twice the
-live set and never below 4 MiB. Arrays, maps, managed task frames, native
-handles and concurrent collection remain later work.
+live set and never below 4 MiB.
+
+M3.2 concretization (ADR 0017): runtime ABI `0.4.0` adds the container symbols,
+object kinds and descriptor kinds described below. `Array<T>` and `Map<K,V>` are
+immutable managed objects whose public update operations allocate a new object.
+Array payloads
+contain a length and aligned contiguous elements. Map payloads contain a length,
+insertion-ordered entries, a per-object hash seed and a `u32` open-addressed
+index; duplicate insertion replaces a value in place. The runtime validates
+container descriptors, value/element layout, entry stride, table bounds and key
+kinds before access.
+
+Object kind `Array` uses root descriptor kind `Array`, and object kind `Map`
+uses root descriptor kind `Map`. Both reference one child descriptor compiled
+for the concrete element or value layout. GC scans every array element and
+every map value through that child; managed `String`/`Bytes` map keys are marked
+as pointer slots before their bytes are hashed or compared. Reserved
+`IndexError.OutOfBounds` uses tag `0`. Container equality remains unavailable,
+as does a public Map iteration API; insertion order is retained for the future
+iteration contract. Managed task frames, native retained handles and concurrent
+collection remain later work.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
