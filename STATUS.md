@@ -1496,7 +1496,11 @@ Limitations:
 - `std.random.secure_bytes` copies the native fill buffer into managed `Bytes`;
   peak transient memory can approach twice the requested size, bounded by the
   64 MiB allocation limit.
-- JSON and the remaining CLI/testkit subset remain open M3.5 work.
+- JSON is blocked by G024: the specification conflicts between typed codecs
+  with no dynamic object type and a recursive dynamic `Value`, and omits exact
+  error, path and limit contracts.
+- The `std.cli`/testkit subset is blocked by G025 because neither concrete
+  public signatures nor a deterministic adapter configuration contract exist.
 
 ## X0.1 Read-only doctor
 
@@ -1603,8 +1607,9 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` and
-`std.random.secure_bytes` are complete; JSON and the CLI/testkit subset remain.
-`std.env.args` waits on G020.
+M3.5 has no remaining implementation-ready item. `std.env.get` and
+`std.random.secure_bytes` are complete. JSON (G024), the CLI/testkit subset
+(G025), `std.path` (G019) and `std.env.args` (G020) require owner contracts
+before implementation. Do not start M3.6 automatically while M3.5 remains open.
 M3.4 resource and permission tests, container/managed-runtime tests, release
 CLI tests and the B0/B1 harness must remain green.

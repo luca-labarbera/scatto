@@ -58,6 +58,14 @@ in this document remain staged contracts.
 
 ## JSON design
 
+`std.json` is not implemented. The module table above specifies explicit typed
+codec descriptors with "no dynamic object type", while the design below and
+the signature list in 17 expose a recursive dynamic `Value` and runtime field
+access. Exact `JsonError` payloads, path grammar, number semantics and limits
+are also unspecified. This conflict is tracked as G024; no JSON API is claimed
+available until the owner chooses one representation and completes the
+contract.
+
 No `Any`. `Value` is recursive enum `Null`, `Bool(Bool)`, `Number(JsonNumber)`, `String(String)`, `Array(Array<Value>)`, `Object(Map<String,Value>)`; JSON null is a variant, not language null. Number stores original lexical token or validated decimal representation, avoid silently converting huge integers to Float. Duplicate object keys reject by default; strict UTF-8, max depth/size configurable. Decoding validates required/missing/unknown keys per explicit schema policy, returns path-aware error. M3 start explicit per-type decoder functions, no imaginary reflection/derive macro; M5 compiler intrinsic `json.decode<T>` may use compiler-generated static codec only for supported types with explicit versioned field policy. Until then use Value and explicit decoder; no generic API promised earlier. Serialization stable order insertion by default, canonical sorted mode explicit. Do not roundtrip native memory. Never log entire JSON error containing credentials.
 
 ## Networking design

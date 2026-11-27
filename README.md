@@ -60,8 +60,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
    progress on canonical read/write roots, bounded `std.fs.read`, atomic
    `std.fs.write_atomic`, clock intrinsics, restricted `std.env.get` and
-   secure-random bytes. Continue the remaining M3.5 adapters; `std.path` is
-   blocked on missing signatures, while X0.1 and X0.2 are verified.
+   secure-random bytes. The remaining M3.5 adapters are contract-blocked:
+   `std.path` (G019), `std.env.args` (G020), JSON (G024) and CLI/testkit
+   (G025). X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.

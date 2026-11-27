@@ -85,6 +85,8 @@ The following gaps are material and are tracked before their dependent ticket:
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 | G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
 | G023 | `std.random.secure_bytes` is normative, but `RandomError` variants and the CSPRNG failure policy are unspecified. | M3.5 random | Resolved provisionally by ADR 0027 with `Limit`/`Unavailable`, a 64 MiB pre-allocation bound and no fallback PRNG. |
+| G024 | `std.json` is described as using explicit typed codec descriptors with "no dynamic object type", while the JSON design and library signatures expose a recursive dynamic `Value`, `JsonNumber`, `field` access and `JsonError` path/kind. Exact variants, payloads, path grammar, number semantics, default limits and the canonical-sort option are unspecified. | M3.5 JSON | Blocked pending an owner contract. Choose one representation and specify exact `Value`/`JsonError`/limit APIs before implementation; do not invent an opaque type or half-usable dynamic tree. |
+| G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M3.5 CLI/testkit | Blocked pending exact public signatures and an explicit test adapter configuration contract; no hidden environment hooks. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -482,8 +484,10 @@ runtime and native CLI tests cover the success and closed error paths.
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
 M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
-G020), JSON and the CLI/testkit subset. The milestone stays IN PROGRESS until
-those acceptance items and their tests exist.
+G020), JSON (blocked by G024) and the CLI/testkit subset (blocked by G025). The
+milestone stays IN PROGRESS until those contracts are resolved and their tests
+exist. M3.6 must not start until the M3.5 gate is closed or the owner explicitly
+reorders the roadmap.
 
 ### X0.1 Read-only doctor
 
