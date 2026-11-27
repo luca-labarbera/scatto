@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M0.2 verified. M0.3 is the next dependency.
+Current phase: M0.3 verified. M1.1 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -109,21 +109,78 @@ generation, 35.718 ms for link and 163.507 ms for process execution. These are
 test-harness measurements, not release compiler claims. The methodology,
 hardware, flags and cold/warm CLI startup samples are in `benches/README.md`.
 
+## M0.3 Source and diagnostics
+
+Status: verified.
+
+- Implementation commit: `b706fe2` (`feat: add bounded source and diagnostic
+  foundations`).
+- VFS policy: ADR 0003, UTF-8 without BOM, 16 MiB default limit, relative
+  normalized paths, rejected symlink components and canonical root containment.
+- CRLF source is LF-normalized for parsing and retains an original-range map.
+- Source snapshots are cached, sorted by path and identified by BLAKE3 revision.
+- Diagnostics match schema version 1 and are validated with the `jsonschema`
+  development dependency against the checked-in schema.
+- Conformance now provides isolated test workspaces, cleared inherited
+  environment, output capture and process-group timeout termination.
+- Added dependencies declare permissive license alternatives; no package has
+  missing license metadata.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| UTF-8 and CRLF spans | Invalid UTF-8 offset, BOM rejection, CRLF range expansion | pass |
+| Path containment | Absolute, `..`, backslash, empty segment and symlink tests | pass |
+| Bounded resources | Oversized file and bounded-read path | pass |
+| Deterministic VFS | Sorted path iteration, cached snapshots and stable revision | pass |
+| Diagnostic ordering | Global-first then path/start/end/code order | pass |
+| JSON contract | Positive schema validation and negative extra-property check | pass |
+| Subprocess isolation | SCATTO_HOME, TMPDIR, cleared env, stdout/stderr capture | pass |
+| Timeout | Process group terminated and partial output retained | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+31 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+9 passed, 0 failed
+
+./scripts/cargo build --release --workspace --locked
+exit 0; warm local rebuild: 3.45 s (not a benchmark)
+```
+
+The M0.3 release CLI remains 914,576 bytes. It still does not link the parser
+or Cranelift backend.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
 - ADR 0002 is provisional and requires owner review before the 0.1 release.
+- ADR 0003 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- The conformance crate currently provides CLI contract tests. It becomes the
-  fixture runner in M0.3.
+- The conformance crate has the isolated subprocess foundation, but the
+  declarative pass/fail fixture schema must be fixed with M1.1 stage semantics.
 - No source file is parsed, checked, compiled or executed.
 - The native backend spike is not connected to the public CLI; M1.4 owns MIR
   and general scalar lowering.
 - M0.2 timings use an unoptimized test harness and do not measure a release
   compiler.
+- VFS symlink rejection prevents traversal in a stable tree but is not claimed
+  as race-free OS sandboxing.
+- Human diagnostics currently show byte ranges, not source excerpts or
+  line/column labels.
 
 ## Next ticket
 
-M0.3: bounded VFS, byte spans, CRLF/UTF-8 mapping, deterministic diagnostics,
-JSON schema rendering and the fixture runner.
+M1.1: fix the M1 feature-gate matrix, then implement the lexer, lossless CST,
+Pratt parser and malformed-input recovery with exact diagnostic spans.
