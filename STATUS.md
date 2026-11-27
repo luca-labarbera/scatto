@@ -662,8 +662,8 @@ exit 0
 
 Status: verified. ADR 0012 remains provisional pending owner review.
 
-- Implementation commit: recorded by the `feat: implement M2.3 interface hashes
-  and cache` commit after this evidence update.
+- Implementation commit: `ebe8713` (`feat: implement M2.3 interface hashes and
+  cache`).
 - Interface identity: `scatto-interface` emits deterministic BLAKE3 hashes for
   public surfaces, all type-layout inputs, private function bodies and generic
   bodies. A body-only edit preserves the public hash; signature, layout and
