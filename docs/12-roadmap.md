@@ -67,7 +67,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.2 | VERIFIED | Commit `dcf489e`; persistent immutable Array/Map, runtime ABI `0.4.0`, fixed `IndexError`, Hash-key validation, managed element/key/value GC scanning, MIR verifier coverage, conformance fixtures, native CLI tests and a quick benchmark smoke under provisional ADR 0017. |
 | M3.3 | VERIFIED | Commit `75afc8f`; closed twelve-effect vocabulary, canonical/transitive/recursive checking, non-blocking unused-effect warnings, documented manifest requests, explicit operator grants and deny-by-default `run`/test preflight under provisional ADR 0018. |
 | M3.4 | VERIFIED | Commit `1bc7db5`; affine `ReadFile`, `using` cleanup, generation-safe runtime ABI `0.5.0`, type/MIR/runtime/CLI tests and the first permission-gated `std.fs` subset under provisional ADR 0019. |
-| M3.5 | IN PROGRESS | Commits `197e4ff`, `e8cfd73` and `1e2aace`; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read`, ADR 0022 atomic write, ADR 0023 clock intrinsics and ADR 0024 `std.env.get` are implemented and tested; random, JSON and CLI/testkit remain. `std.path` is blocked by G019 and `std.env.args` by G020. |
+| M3.5 | IN PROGRESS | Commits `197e4ff`, `e8cfd73`, `1e2aace` and `387f567`; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read`, ADR 0022 atomic write, ADR 0023 clock intrinsics and ADR 0024 `std.env.get` are implemented and tested; random, JSON and CLI/testkit remain. `std.path` is blocked by G019 and `std.env.args` by G020. |
 | M3.6-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger

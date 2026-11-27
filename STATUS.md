@@ -1,12 +1,12 @@
 # Implementation status
 
-Last updated: 2026-11-27.
+Last updated: 2026-11-28.
 
 Current phase: M3.5 in progress. M0-M2.5, B0/B1, the managed text/container
 runtime, closed effects, restricted permission preflight, affine file
 resources, canonical read/write roots, bounded whole-file reads and atomic
-writes plus clock intrinsics are implemented. ADR 0014-ADR 0023 remain
-provisional pending owner review.
+writes, clock intrinsics and restricted environment lookup are implemented.
+ADR 0014-ADR 0024 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1333,12 +1333,13 @@ Limitations:
   process termination can leave external state unrecovered.
 - M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
 
-## M3.5 Canonical filesystem and clock adapters
+## M3.5 Canonical filesystem, clock and environment adapters
 
 Status: in progress. Implementation commits: `197e4ff`
 (`feat: add canonical roots and bounded file reads`) and `e8cfd73`
 (`feat: add restricted atomic writes`), plus `1e2aace`
-(`feat: add monotonic and wall clock intrinsics`).
+(`feat: add monotonic and wall clock intrinsics`) and `387f567`
+(`feat: add restricted environment lookup`).
 
 ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
 canonicalizes `filesystem_read` manifest values and passes them through bounded
@@ -1375,6 +1376,21 @@ epoch, including pre-epoch values. Both require `Clock`; the closed manifest
 capability set has no clock token. Deterministic clock injection remains
 testkit work.
 
+ADR 0024 adds `std.env.get(name)` and runtime ABI `0.9.0`. `scatto run`
+validates `[permissions] env` names, then copies only present values into the
+bounded internal `SCATTO_ENV_ACCESS_*` channel after the operator grant. The
+runtime performs exact name matching and returns `Ok(Some(value))`,
+`Ok(None)` or `Err(EnvError.Denied)` without exposing the cleared child
+environment. Non-UTF-8 authorized values fail before launch. Malformed or
+absent policy denies all lookups. `EnvError` is a fixed prelude type with the
+sole variant `Denied`.
+
+`std.env.args` is not implemented. Its documented `Env` effect needs the same
+request-and-grant preflight, but `[permissions] env` contains variable names
+and an empty list requests nothing. There is no documented arguments-only
+authorization form without exposing an unrelated variable. This is recorded as
+G020 rather than hidden behind a reserved name or an implicit permit.
+
 `std.path` is not implemented because the normative documents name the module
 but provide no signatures, separator/normalization policy or error variants.
 This is recorded as G019 rather than filled with invented API.
@@ -1390,20 +1406,23 @@ Acceptance evidence:
 | Bounds and allocation | Runtime tests cover content, zero limit, negative/oversized limit and managed `Bytes` allocation | pass |
 | Match coverage | `Result<Unit, FsError>` with wildcard payload patterns is exhaustive | pass |
 | Clock surface | HIR/type tests cover zero-argument signatures, `Clock` and missing-effect rejection; native CLI prints monotonic ordering and wall validity | pass |
+| Environment surface | HIR/type/MIR tests cover the exact signature, `Env`, result variants, wrong name type, wrong arity and missing effect | pass |
+| Environment policy | Runner/runtime tests cover request+grant gating, exact names, absent value, empty value, denied lookup, malformed policy and non-UTF-8 launch rejection | pass |
+| Environment rooting | Runtime layout/GC tests and a GC-stressed native CLI program preserve the returned managed `String` | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
-| ABI consistency | Version JSON reports `0.8.0`; conformance and workspace suites remain green | pass |
+| ABI consistency | Version JSON reports `0.9.0`; conformance and workspace suites remain green | pass |
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -p scatto-runtime --lib --locked
-30 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+33 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
 
 ./scripts/cargo test -p scatto-types --test m3_5 --locked
-11 passed, 0 failed
+14 passed, 0 failed
 
 ./scripts/cargo test -p scatto-mir --test mir --locked
-18 passed, 0 failed
+19 passed, 0 failed
 
 ./scripts/cargo test -p scatto-cli --test cli native_whole_file_reads_are_bounded_and_enforce_manifest_roots --locked -- --nocapture
 1 passed, 0 failed
@@ -1414,8 +1433,14 @@ Commands and actual outcomes:
 ./scripts/cargo test -p scatto-build --lib write_roots --locked
 1 passed, 0 failed
 
+./scripts/cargo test -p scatto-cli --test cli native_environment_lookup_is_exactly_allowlisted --locked -- --nocapture
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli non_utf8_authorized_environment_value_fails_before_launch --locked -- --nocapture
+1 passed, 0 failed
+
 ./scripts/cargo test --workspace --all-targets --locked
-exit 0; CLI 33, HIR 31, runtime 30 plus 6 ignored, and every other suite green
+exit 0; CLI 35, HIR 32, runtime 33 plus 6 ignored, and every other suite green
 
 ./scripts/cargo test -p scatto-conformance --locked
 17 passed, 0 failed across unit and integration targets
@@ -1427,7 +1452,7 @@ exit 0
 exit 0
 
 target/debug/scatto --version --json
-{"abi":"0.8.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.9.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 Limitations:
@@ -1444,13 +1469,15 @@ Limitations:
 - Write roots are directories only; an exact pre-existing output file is not a
   root.
 - `std.path` is blocked on missing normative signatures (G019).
+- `std.env.args` is blocked on the missing arguments-only permission contract
+  (G020).
 - Deterministic clock injection and the broader testkit remain open.
-- Environment, random, JSON and the remaining CLI/testkit subset remain open
-  M3.5 work.
+- Random, JSON and the remaining CLI/testkit subset remain open M3.5 work.
 
 ## Next ticket
 
-M3.5: FS/path/env/time/random/JSON/CLI/testkit subset.
+M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` is complete;
+`std.env.args` waits on G020.
 X0.1 and X0.2 remain available as smaller extension slices. M3.4 resource and
 permission tests, container/managed-runtime tests, release CLI tests and the
 B0/B1 harness must remain green.

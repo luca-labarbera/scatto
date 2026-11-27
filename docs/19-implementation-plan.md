@@ -460,7 +460,7 @@ Monotonic time uses an opaque process-local origin; Unix time is signed
 milliseconds. `Clock` has no manifest capability. Deterministic clock injection
 remains testkit work.
 
-ADR 0024 adds `std.env.get` under runtime ABI `0.9.0`. `scatto run` validates
+ADR 0024 (commit `387f567`) adds `std.env.get` under runtime ABI `0.9.0`. `scatto run` validates
 the manifest `env` name list, copies only present values into an internal
 indexed allowlist, and the runtime distinguishes authorized present, authorized
 missing and unauthorized lookup. `EnvError` has the sole variant `Denied`.
