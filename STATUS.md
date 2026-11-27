@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-27.
 
-Current phase: M1.3 verified. M1.4 is the next dependency.
+Current phase: M1.4 verified. M1.5 is the next dependency.
 
 ## M0.1 Bootstrap
 
@@ -329,6 +329,73 @@ exit 0; warm build 1.18 s (not a benchmark)
 The checked AST is a library boundary. The public CLI still exposes only the
 M0.1 identity/help contract and cannot run `check`, `build` or `run`.
 
+## M1.4 Verified MIR and native lowering
+
+Status: verified against provisional ADR 0007.
+
+- Implementation commit: `0f61f05` (`feat: implement M1.4 verified MIR and
+  native lowering`).
+- MIR: `scatto-mir` lowers checked scalar programs to deterministic functions,
+  basic blocks, typed stack locals and block-local instruction values.
+- Control flow: `if`, `while`, `break`, `continue`, short-circuit `&&`/`||`,
+  calls and expression evaluation order are explicit CFG operations.
+- Cross-block safety: when a later operand or argument introduces another CFG
+  region, the earlier value is stored in a typed temporary and reloaded in the
+  join block. A regression test covers multiple short-circuit call arguments.
+- Verifier: malformed IDs, targets, types, arity, duplicate values,
+  cross-block uses, uninitialized loads, bad returns, unreachable blocks and
+  malformed terminator forms are rejected before code generation.
+- Native backend: Cranelift 0.138.0 emits deterministic Mach-O objects for
+  `aarch64-apple-darwin`; Int is I64, Bool normalized I8, Unit void.
+- Runtime: checked add/subtract/multiply/divide/remainder/negation helpers use
+  deterministic stderr and exit 70 on failure.
+- Exports: all generated Scatto functions have local `scatto_fn_<id>` symbols.
+  One optional parameterless wrapper uses a validated C symbol and I64/I8/void
+  return ABI.
+- Linking: `scatto-link` accepts multiple ordered object inputs and still
+  replaces output only after a successful link.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Typed MIR lowering | Deterministic constants, locals, mutation, calls, branches, loops, break/continue and short-circuit fixtures | pass |
+| Malformed MIR verifier | 13 MIR integration tests reject invalid IDs, types, targets, values, initialization and calls | pass |
+| Native C ABI | External C harness calls I64, I8 and void exports; 17 executable cases pass | pass |
+| Evaluation order | Multiple CFG-producing operands/arguments pass MIR verification and native execution | pass |
+| Checked arithmetic | Add/sub/mul/neg overflow, division by zero and min/-1 divide/remainder traps verified | pass |
+| Trap contract | Exact stderr and process exit 70 asserted in the native matrix | pass |
+| Determinism | Object bytes identical across repeated emissions | pass |
+| Verification boundary | Invalid MIR returns `InvalidMir` before object generation | pass |
+| Workspace | fmt, Clippy `-D warnings`, 160 tests, conformance and release build pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+160 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --locked
+17 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --test native_mir --release --locked
+1 test passed; its 17 native cases execute in the optimized test profile
+
+./scripts/cargo build --release --workspace --locked
+exit 0
+```
+
+The 17-case native matrix is one integration test so that the runtime archive
+is built once. It covers Bool/Unit boundaries, cross-function calls, loops,
+branching, short-circuit skipping, equality, negation, remainder and all M1
+arithmetic trap classes.
+
 ## Known gaps
 
 - ADR 0001 is provisional and requires owner review before the 0.1 release.
@@ -337,13 +404,13 @@ M0.1 identity/help contract and cannot run `check`, `build` or `run`.
 - ADR 0004 is provisional and requires owner review before the 0.1 release.
 - ADR 0005 is provisional and requires owner review before the 0.1 release.
 - ADR 0006 is provisional and requires owner review before the 0.1 release.
+- ADR 0007 is provisional and requires owner review before the 0.1 release.
 - The `std` value in version metadata is a contract identifier; no std module
   is implemented.
-- The checked AST is not yet lowered to verified MIR, formatted or connected to
-  code generation.
+- The checked AST is not yet formatted or connected to the public CLI.
 - The parser is not exposed through the public CLI.
-- The native backend spike is not connected to the public CLI; M1.4 owns MIR
-  and general scalar lowering.
+- Verified MIR and scalar Cranelift lowering are internal library boundaries;
+  M1.5 owns language `main`, Console execution and public check/build/run.
 - M0.2 timings use an unoptimized test harness and do not measure a release
   compiler.
 - VFS symlink rejection prevents traversal in a stable tree but is not claimed
@@ -353,7 +420,6 @@ M0.1 identity/help contract and cannot run `check`, `build` or `run`.
 
 ## Next ticket
 
-M1.4: define a verified typed MIR with explicit basic-block terminators,
-checked scalar arithmetic, branches, loops, calls and deterministic lowering
-from the checked AST; then connect it to Cranelift without bypassing the MIR
-verifier.
+M1.5: lower the documented `std.io.print_int` intrinsic, define the public
+language `main` process contract, expose `check`/`build`/`run`, enforce Console
+effects end to end and prevent execution of stale artifacts.

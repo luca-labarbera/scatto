@@ -9,12 +9,13 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-27 after M1.3. M0.1-M0.3 and M1.1-M1.3 are verified; M1.4 is
+Updated 2026-11-27 after M1.4. M0.1-M0.3 and M1.1-M1.4 are verified; M1.5 is
 the next dependency. The workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
-resolved HIR and a fully typed scalar checked AST with CFG/usage/effect checks.
-It is still not a complete compiler and semantic analysis is not exposed by the
-public CLI.
+resolved HIR, a fully typed scalar checked AST and verified scalar MIR lowered
+to deterministic native objects. It is still not a complete compiler:
+semantic analysis and execution are not exposed by the public CLI, and the
+Console intrinsic remains staged for M1.5.
 
 The implementation order is:
 
@@ -127,6 +128,25 @@ The scalar language is delivered in dependency order:
 | M1.4 | Verified typed MIR, scalar native lowering, checked overflow and trap tests. |
 | M1.5 | Console intrinsic, end-to-end hello program, effect denial, stale-artifact safety. |
 | M1.6 | Formatter idempotence, isolated test runner, `scatto new` project that builds and runs. |
+
+### M1.4 Verified MIR and native lowering
+
+Implementation commit: `0f61f05`. ADR 0007 remains provisional.
+
+Deliverables:
+
+- `scatto-mir` lowers the checked scalar AST to deterministic basic blocks,
+  typed stack locals and block-local instruction values;
+- the verifier rejects malformed IDs, targets, operand/call/return types,
+  duplicate values, cross-block uses and definitely uninitialized loads;
+- `scatto-cranelift` verifies before object emission and supports checked
+  arithmetic, branches, loops and user calls;
+- `scatto-runtime` exposes checked add/sub/mul/div/rem/neg helpers and stable
+  exit-70 traps;
+- executable conformance covers I64/I8/void exports through a C harness,
+  short-circuit skipping and all M1 arithmetic trap classes;
+- internal functions stay local symbols and the single optional wrapper uses a
+  validated C symbol.
 
 No String value, aggregate, generic, hole, async, resource or package behavior
 is accepted in M1 outside the explicit Console and scalar subset.

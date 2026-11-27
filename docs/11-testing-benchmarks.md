@@ -24,12 +24,13 @@ source change.
 
 M1.4 adds `crates/scatto-mir/tests/mir.rs` for lowering determinism, CFG shape
 and deliberately malformed MIR, plus
-`crates/scatto-conformance/tests/native_mir.rs` for executed C-ABI exports.
-The native matrix covers Bool/Unit boundaries, cross-function calls,
-branches, loops, short-circuit skipping, arithmetic boundaries and exact
-stdout/stderr/exit-70 behavior for every checked trap. Tests are target-gated
-to `aarch64-apple-darwin`; unsupported hosts exercise the explicit backend
-error instead.
+`crates/scatto-conformance/tests/native_mir.rs` for exports called by an
+external C harness with exact I64/I8/void declarations. The native matrix
+covers Bool/Unit boundaries, cross-function calls, branches, loops,
+short-circuit skipping, arithmetic boundaries and exact stdout/stderr/exit-70
+behavior for every checked trap in debug and release test profiles. Tests are
+target-gated to `aarch64-apple-darwin`; unsupported hosts exercise the explicit
+backend error instead.
 
 ## Benchmark protocol
 

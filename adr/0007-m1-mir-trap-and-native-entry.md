@@ -164,7 +164,9 @@ code. No user source catches or suppresses a trap in M1.
   earlier values are stable across the subsequent join block.
 - Verifier rejection of wrong types, bad targets, unreachable blocks, duplicate
   definitions, cross-block uses, wrong returns/arity and uninitialized loads.
-- Native execution of arithmetic, branches, loops and cross-function calls.
+- Native execution through an external C harness that declares the exact
+  I64/I8/void wrapper ABI; arithmetic, branches, loops and cross-function calls
+  run in debug and release test profiles.
 - Boundary values, overflow, divide-by-zero and min/-1 trap messages/exit code.
 - Object determinism, unsupported target, symbol validation and the existing
   native-spike regression.

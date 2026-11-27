@@ -53,7 +53,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M1.3 is verified and M1.4 is next. Continue in dependency order.
+2. Follow the ledger in `docs/12-roadmap.md`: M1.4 is verified and M1.5 is next. Continue in dependency order.
 3. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 4. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
 
@@ -64,17 +64,18 @@ backend spike, the M0.3 source/diagnostic foundations, the M1.1 lexer and
 lossless Rowan CST, and the M1.2 parser-to-HIR path with declaration
 collection, lexical scopes, imports and visibility checks, followed by the M1.3
 checked scalar AST with exact typing, CFG reachability, mutation/usage and
-Console effect checks. It is not yet a complete compiler: verified MIR and
-native lowering are M1.4, and semantic analysis is not yet wired to the public
-CLI. The native spike proves Mach-O object generation, a Rust runtime call,
-system linker integration and execution, but it is not wired to the public CLI
-either.
+Console effect checks. M1.4 adds verified scalar MIR, an independent verifier
+for malformed MIR, checked arithmetic/trap helpers and deterministic Cranelift
+lowering exercised through a C-ABI conformance harness. It is not yet a
+complete compiler: the Console intrinsic, public `check`/`build`/`run` commands
+and executable entry contract belong to M1.5.
 
 ```sh
 ./scripts/cargo build --locked
 target/debug/scatto --version --json
 target/debug/scatto --help
 ./scripts/cargo test -p scatto-conformance --test native_spike --locked
+./scripts/cargo test -p scatto-conformance --test native_mir --locked
 ```
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
