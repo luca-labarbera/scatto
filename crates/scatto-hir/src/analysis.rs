@@ -5,6 +5,7 @@ use scatto_syntax::parse;
 
 use crate::ModulePath;
 use crate::lower::{self, ModuleBuild};
+use crate::model::AnalysisOptions;
 use crate::model::{
     Analysis, FunctionId, HirBlock, HirFunction, HirImport, HirModule, ModuleSource, ModuleTarget,
     Visibility,
@@ -34,6 +35,13 @@ pub(crate) struct FunctionInfo {
 }
 
 pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
+    analyze_with_options(sources, AnalysisOptions::default())
+}
+
+pub fn analyze_with_options(
+    sources: impl IntoIterator<Item = ModuleSource>,
+    options: AnalysisOptions,
+) -> Analysis {
     let mut diagnostics = Vec::new();
     let mut inputs: Vec<ModuleSource> = sources.into_iter().collect();
     inputs.sort_by(|left, right| left.path().cmp(right.path()));
@@ -117,7 +125,7 @@ pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
 
     for module in &mut modules {
         if module.parse_ok {
-            lower::lower_module(module, &module_map, &mut diagnostics);
+            lower::lower_module(module, &module_map, options, &mut diagnostics);
         }
     }
 

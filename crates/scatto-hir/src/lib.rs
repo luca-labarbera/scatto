@@ -6,12 +6,12 @@ mod model;
 mod path;
 mod resolver;
 
-pub use analysis::analyze;
+pub use analysis::{analyze, analyze_with_options};
 pub use model::{
-    Analysis, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Effect, ElseBranch, FunctionId,
-    FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirImport, HirModule, HirStmt,
-    LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource, ModuleTarget, Parameter, Type,
-    UnaryOp, ValueRef, Visibility,
+    Analysis, AnalysisOptions, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Effect,
+    ElseBranch, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction,
+    HirImport, HirModule, HirStmt, LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource,
+    ModuleTarget, Parameter, Type, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};

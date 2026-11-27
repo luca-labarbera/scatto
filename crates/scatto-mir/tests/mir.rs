@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use scatto_hir::{ModuleSource, Type, analyze};
+use scatto_hir::{AnalysisOptions, ModuleSource, Type, analyze, analyze_with_options};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
     Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
@@ -35,7 +35,9 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::Unary { result, .. }
                 | Inst::Binary { result, .. }
                 | Inst::Call { result, .. }
-                | Inst::ConsolePrintInt { result, .. } => ids.push(*result),
+                | Inst::ConsolePrintInt { result, .. }
+                | Inst::TestAssertEqInt { result, .. }
+                | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
             }
         }
@@ -263,6 +265,45 @@ fn main() -> Unit effects [Console] {
                 .any(|instruction| matches!(instruction, Inst::ConsolePrintInt { .. }))
         })
     }));
+}
+
+#[test]
+fn test_assertions_lower_to_explicit_mir_operations() {
+    let analysis = analyze_with_options(
+        [ModuleSource::new(
+            "tests/smoke.scatto",
+            "\
+import std.test
+
+fn test_values() -> Unit {
+    test.assert_eq_int(42, 42)
+    test.assert_bool(true)
+}
+",
+        )],
+        AnalysisOptions { test_mode: true },
+    );
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+
+    let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&program).expect("test assertion MIR");
+
+    let instructions: Vec<_> = program.functions[0]
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TestAssertEqInt { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TestAssertBool { .. }))
+    );
 }
 
 #[test]

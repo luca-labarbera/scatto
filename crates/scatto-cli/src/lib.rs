@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
-    BuildError, BuildOptions, BuildProfile, Project, ProjectError, resolve_runtime_archive,
+    BuildError, BuildOptions, BuildProfile, Project, ProjectError, TestReport, create_project,
+    resolve_runtime_archive,
 };
 
 pub use metadata::{
@@ -21,9 +22,14 @@ pub const EXIT_INTERNAL: u8 = 70;
 const ARG_VERSION: &str = "version";
 const ARG_JSON: &str = "json";
 const ARG_RELEASE: &str = "release";
+const ARG_CHECK: &str = "check";
+const ARG_NAME: &str = "name";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
+const COMMAND_NEW: &str = "new";
+const COMMAND_FMT: &str = "fmt";
+const COMMAND_TEST: &str = "test";
 
 pub fn command() -> Command {
     Command::new("scatto")
@@ -64,6 +70,26 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(Command::new(COMMAND_RUN).about("Build and execute dist/program"))
+        .subcommand(
+            Command::new(COMMAND_FMT)
+                .about("Format project Scatto sources")
+                .arg(
+                    Arg::new(ARG_CHECK)
+                        .long("check")
+                        .action(ArgAction::SetTrue)
+                        .help("Report files that differ without writing"),
+                ),
+        )
+        .subcommand(Command::new(COMMAND_TEST).about("Build and run project tests"))
+        .subcommand(
+            Command::new(COMMAND_NEW)
+                .about("Create a new Scatto project")
+                .arg(
+                    Arg::new(ARG_NAME)
+                        .required(true)
+                        .help("Lowercase project directory and package name"),
+                ),
+        )
 }
 
 pub fn run<I, T>(args: I, stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8>
@@ -88,6 +114,10 @@ where
     };
 
     if matches.get_flag(ARG_VERSION) {
+        if matches.subcommand().is_some() {
+            command().write_help(stderr)?;
+            return Ok(EXIT_USAGE);
+        }
         let info = VersionInfo::current();
         if matches.get_flag(ARG_JSON) {
             let json = info
@@ -104,6 +134,13 @@ where
         Some((COMMAND_CHECK, matches)) => run_check(matches.get_flag(ARG_JSON), stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
         Some((COMMAND_RUN, _)) => run_program(stdout, stderr),
+        Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
+        Some((COMMAND_TEST, _)) => run_tests(stdout, stderr),
+        Some((COMMAND_NEW, matches)) => run_new(
+            matches.get_one::<String>(ARG_NAME).map(String::as_str),
+            stdout,
+            stderr,
+        ),
         _ => {
             command().write_help(stderr)?;
             Ok(EXIT_USAGE)
@@ -167,6 +204,152 @@ fn run_program(_stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<
         Ok(output) => Ok(output.exit_code),
         Err(error) => write_build_error(&error, stderr),
     }
+}
+
+fn run_format(
+    check_only: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    match project.format(check_only) {
+        Ok(output) => {
+            if check_only && !output.clean() {
+                for path in output.changed {
+                    writeln!(stdout, "{path}")?;
+                }
+                Ok(EXIT_DIAGNOSTIC)
+            } else {
+                Ok(0)
+            }
+        }
+        Err(error) => write_build_error(&error, stderr),
+    }
+}
+
+fn run_tests(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let options = match build_options(false) {
+        Ok(options) => options,
+        Err(message) => {
+            writeln!(stderr, "scatto: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    match project.test(&options) {
+        Ok(report) => {
+            write_test_report(&project, &report, stdout, stderr)?;
+            if report.success() {
+                Ok(0)
+            } else {
+                Ok(EXIT_DIAGNOSTIC)
+            }
+        }
+        Err(error) => write_build_error(&error, stderr),
+    }
+}
+
+fn run_new(name: Option<&str>, stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+    let Some(name) = name else {
+        writeln!(stderr, "scatto: project name is required")?;
+        return Ok(EXIT_USAGE);
+    };
+    let parent = match env::current_dir() {
+        Ok(parent) => parent,
+        Err(error) => {
+            writeln!(
+                stderr,
+                "scatto: cannot determine current directory: {error}"
+            )?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    match create_project(&parent, name) {
+        Ok(_) => {
+            writeln!(stdout, "created {name}")?;
+            Ok(0)
+        }
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            Ok(error.exit_code())
+        }
+    }
+}
+
+fn write_test_report(
+    project: &Project,
+    report: &TestReport,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<()> {
+    if report.results.is_empty() {
+        writeln!(stdout, "no tests found")?;
+        return Ok(());
+    }
+    for result in &report.results {
+        if result.passed {
+            writeln!(stdout, "test {} ... ok", result.id)?;
+            continue;
+        }
+        if result.timed_out {
+            writeln!(
+                stderr,
+                "test {} ... FAILED (timed out after {} ms)",
+                result.id,
+                project.manifest().test_timeout_ms()
+            )?;
+        } else {
+            let exit = result.exit_code.map_or_else(
+                || "no exit status".to_owned(),
+                |code| format!("exit {code}"),
+            );
+            writeln!(stderr, "test {} ... FAILED ({exit})", result.id)?;
+        }
+        writeln!(
+            stderr,
+            "  stdout: {}{}",
+            quote_output(&result.stdout),
+            if result.stdout_truncated {
+                " (truncated)"
+            } else {
+                ""
+            }
+        )?;
+        writeln!(
+            stderr,
+            "  stderr: {}{}",
+            quote_output(&result.stderr),
+            if result.stderr_truncated {
+                " (truncated)"
+            } else {
+                ""
+            }
+        )?;
+    }
+    if report.success() {
+        writeln!(stdout, "{} tests passed", report.passed())?;
+    } else {
+        writeln!(
+            stderr,
+            "{} passed; {} failed",
+            report.passed(),
+            report.failed()
+        )?;
+    }
+    Ok(())
+}
+
+fn quote_output(text: &str) -> String {
+    let mut escaped = String::from("\"");
+    for character in text.chars() {
+        escaped.extend(character.escape_default());
+    }
+    escaped.push('"');
+    escaped
 }
 
 fn open_project(stderr: &mut impl Write) -> io::Result<Option<Project>> {

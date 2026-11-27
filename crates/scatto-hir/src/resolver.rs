@@ -473,9 +473,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 self.check_visibility(module_id, function, parts.span.clone());
                 Some(ValueRef::Function(function.id))
             }
-            ModuleTarget::Builtin(_) => {
-                if member.text == BuiltinFunction::ConsolePrintInt.name() {
-                    Some(ValueRef::Builtin(BuiltinFunction::ConsolePrintInt))
+            ModuleTarget::Builtin(module) => {
+                if let Some(function) = BuiltinFunction::from_member(module, &member.text) {
+                    Some(ValueRef::Builtin(function))
                 } else {
                     self.unresolved(&parts.text(), parts.span.clone());
                     None
@@ -502,9 +502,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 self.check_visibility(module_id, function, parts.span.clone());
                 Some(CallTarget::Function(function.id))
             }
-            ModuleTarget::Builtin(_) => {
-                if member.text == BuiltinFunction::ConsolePrintInt.name() {
-                    Some(CallTarget::Builtin(BuiltinFunction::ConsolePrintInt))
+            ModuleTarget::Builtin(module) => {
+                if let Some(function) = BuiltinFunction::from_member(module, &member.text) {
+                    Some(CallTarget::Builtin(function))
                 } else {
                     self.unresolved(&parts.text(), parts.span.clone());
                     None

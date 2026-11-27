@@ -94,6 +94,9 @@ timeout_ms = 10000
 
 - `tests/<relative>.scatto` maps to module path `tests.<relative>`. For
   example, `tests/math/scalars.scatto` is `tests.math.scalars`.
+- The `tests` first path segment is reserved for this mapping. Production
+  sources under `src/tests/` are rejected so test and production module
+  identities cannot collide.
 - Test analysis includes `src/` and `tests/`. Test modules may import public
   source modules. Production `check`/`build`/`run` continue to load only
   `src/`, so production code cannot rely on test modules.

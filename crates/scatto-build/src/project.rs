@@ -7,14 +7,14 @@ use std::process::Command;
 
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
-use scatto_hir::{ModuleSource, Type, analyze};
+use scatto_hir::{Analysis, AnalysisOptions, ModuleSource, Type, analyze, analyze_with_options};
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
 use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{CheckedProgram, check};
 
-use crate::BuildError;
 use crate::error::ProjectError;
+use crate::{BuildError, Manifest};
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
 const ENTRY_SOURCE_PATH: &str = "src/main.scatto";
@@ -66,7 +66,7 @@ impl CheckOutput {
         self.checked.as_ref()
     }
 
-    fn into_checked(self) -> Option<CheckedProgram> {
+    pub(crate) fn into_checked(self) -> Option<CheckedProgram> {
         self.checked
     }
 }
@@ -87,6 +87,7 @@ pub struct RunOutput {
 #[derive(Debug)]
 pub struct Project {
     root: PathBuf,
+    manifest: Manifest,
 }
 
 impl Project {
@@ -106,29 +107,46 @@ impl Project {
         if !root.is_dir() {
             return Err(ProjectError::RootNotDirectory(root));
         }
+        let manifest = Manifest::load(&root).map_err(ProjectError::Manifest)?;
         let source_dir = root.join("src");
         require_directory(&source_dir)?;
         require_file(&root.join(ENTRY_SOURCE_PATH))?;
-        Ok(Self { root })
+        Ok(Self { root, manifest })
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
     pub fn check(&self) -> Result<CheckOutput, ProjectError> {
+        self.check_sources(false)
+    }
+
+    pub(crate) fn check_tests(&self) -> Result<CheckOutput, ProjectError> {
+        self.check_sources(true)
+    }
+
+    fn check_sources(&self, include_tests: bool) -> Result<CheckOutput, ProjectError> {
         let mut vfs =
             Vfs::new(&self.root, SourceLimits::default()).map_err(ProjectError::Source)?;
-        let paths = discover_source_paths(&self.root.join("src"))?;
-        if paths.is_empty() {
-            return Err(ProjectError::NoSourceFiles(self.root.join("src")));
-        }
+        let paths = self.source_paths(include_tests)?;
         let mut sources = Vec::with_capacity(paths.len());
         for path in &paths {
             let file = vfs.load(path).map_err(ProjectError::Source)?;
             sources.push(ModuleSource::new(file.path(), file.text().to_owned()));
         }
-        let analysis = analyze(sources);
+        let mut analysis = if include_tests {
+            analyze_with_options(sources, AnalysisOptions { test_mode: true })
+        } else {
+            analyze(sources)
+        };
+        if include_tests {
+            validate_test_signatures(&mut analysis);
+        }
         let checked = check(&analysis);
         let report = DiagnosticReport::new(vfs.source_revision(), checked.diagnostics.clone())
             .map_err(|error| ProjectError::Io {
@@ -140,6 +158,36 @@ impl Project {
             report,
             checked: checked.program,
         })
+    }
+
+    pub(crate) fn source_paths(&self, include_tests: bool) -> Result<Vec<String>, ProjectError> {
+        let mut paths = discover_source_paths(&self.root.join("src"), "src")?;
+        if paths.is_empty() {
+            return Err(ProjectError::NoSourceFiles(self.root.join("src")));
+        }
+        if include_tests {
+            let tests = self.root.join("tests");
+            match fs::symlink_metadata(&tests) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(ProjectError::SymlinkNotAllowed(tests));
+                }
+                Ok(metadata) if metadata.is_dir() => {
+                    paths.extend(discover_source_paths(&tests, "tests")?);
+                }
+                Ok(_) => return Err(ProjectError::SourceDirectoryMissing(tests)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(ProjectError::Io {
+                        operation: "inspect tests directory",
+                        path: tests,
+                        source,
+                    });
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
     }
 
     pub fn build(&self, options: &BuildOptions) -> Result<BuildOutput, BuildError> {
@@ -224,7 +272,7 @@ impl Project {
         })
     }
 
-    fn acquire_lock(&self) -> Result<File, BuildError> {
+    pub(crate) fn acquire_lock(&self) -> Result<File, BuildError> {
         let directory = self.root.join(".scatto");
         require_or_create_directory(&directory)?;
         let path = directory.join("build.lock");
@@ -284,6 +332,32 @@ fn validate_entry(program: &CheckedProgram, revision: &str) -> Result<(), BuildE
     Ok(())
 }
 
+fn validate_test_signatures(analysis: &mut Analysis) {
+    for module in &analysis.modules {
+        if !module.source_path.starts_with("tests/") {
+            continue;
+        }
+        for function in &module.functions {
+            if !function.name.starts_with("test_") {
+                continue;
+            }
+            if function.signature.parameters.is_empty()
+                && function.signature.return_type == Some(Type::Unit)
+            {
+                continue;
+            }
+            analysis.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E6004,
+                format!(
+                    "test function `{}` must be parameterless and return Unit",
+                    function.name
+                ),
+                Some(function.name_span.clone()),
+            ));
+        }
+    }
+}
+
 fn entry_failure(revision: &str, start: usize, end: usize, message: &str) -> BuildError {
     let span = Span::new(ENTRY_SOURCE_PATH, start, end).ok();
     let diagnostic = Diagnostic::error(DiagnosticCode::E6003, message, span);
@@ -297,9 +371,12 @@ fn entry_failure(revision: &str, start: usize, end: usize, message: &str) -> Bui
     }
 }
 
-fn discover_source_paths(source_root: &Path) -> Result<Vec<String>, ProjectError> {
+fn discover_source_paths(
+    source_root: &Path,
+    logical_root: &str,
+) -> Result<Vec<String>, ProjectError> {
     let mut paths = BTreeSet::new();
-    visit_directory(source_root, "src", &mut paths)?;
+    visit_directory(source_root, logical_root, &mut paths)?;
     Ok(paths.into_iter().collect())
 }
 

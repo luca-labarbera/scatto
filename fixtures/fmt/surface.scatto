@@ -1,0 +1,36 @@
+import   std.io
+
+
+/// Adds values.
+pub fn add( a:Int,b:Int)->Int{
+let mut total:Int=0;
+total=a+b
+if total>0 && true{
+return total
+}else if total==0{
+return 0
+}else{
+return -1
+}
+}
+
+fn flags(a:Bool,b:Bool)->Bool effects []{
+let inverted=!a; let other=b||false
+return inverted&&other // result
+}
+
+fn identity(value:Int)->Int effects []{
+return (value)
+}
+
+fn main()->Unit effects [Console]{
+let value=add(20,22)
+while value>0{
+if value==42{
+break
+}
+value=value-1
+continue
+}
+io.print_int( value )
+}

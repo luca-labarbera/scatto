@@ -9,6 +9,9 @@ use scatto_link::LinkError;
 use scatto_mir::LowerError;
 use scatto_source::SourceError;
 
+use crate::manifest::ManifestError;
+use crate::process::ProcessError;
+
 #[derive(Debug)]
 pub enum ProjectError {
     RootNotFound(PathBuf),
@@ -18,6 +21,7 @@ pub enum ProjectError {
     SymlinkNotAllowed(PathBuf),
     NonUtf8Path(PathBuf),
     NoSourceFiles(PathBuf),
+    Manifest(ManifestError),
     Source(SourceError),
     Io {
         operation: &'static str,
@@ -70,6 +74,7 @@ impl fmt::Display for ProjectError {
                     path.display()
                 )
             }
+            Self::Manifest(error) => error.fmt(formatter),
             Self::Source(error) => error.fmt(formatter),
             Self::Io {
                 operation,
@@ -84,6 +89,7 @@ impl Error for ProjectError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Source(error) => Some(error),
+            Self::Manifest(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,
         }
@@ -98,6 +104,7 @@ pub enum BuildError {
     Lower(LowerError),
     Codegen(CodegenError),
     Link(LinkError),
+    Process(ProcessError),
     Io {
         operation: &'static str,
         path: PathBuf,
@@ -118,8 +125,13 @@ impl BuildError {
         match self {
             Self::Diagnostics(_) => 1,
             Self::Project(_) | Self::RuntimeArchiveMissing(_) => 2,
-            Self::Codegen(CodegenError::UnsupportedTarget(_)) | Self::Link(_) => 4,
-            Self::Lower(_) | Self::Codegen(_) | Self::Io { .. } | Self::ApplicationTerminated => 70,
+            Self::Codegen(CodegenError::UnsupportedTarget(_)) => 4,
+            Self::Lower(_)
+            | Self::Codegen(_)
+            | Self::Link(_)
+            | Self::Process(_)
+            | Self::Io { .. }
+            | Self::ApplicationTerminated => 70,
         }
     }
 }
@@ -139,6 +151,7 @@ impl fmt::Display for BuildError {
             Self::Lower(error) => write!(formatter, "MIR lowering failed: {error}"),
             Self::Codegen(error) => write!(formatter, "native code generation failed: {error}"),
             Self::Link(error) => error.fmt(formatter),
+            Self::Process(error) => error.fmt(formatter),
             Self::Io {
                 operation,
                 path,
@@ -158,6 +171,7 @@ impl Error for BuildError {
             Self::Lower(error) => Some(error),
             Self::Codegen(error) => Some(error),
             Self::Link(error) => Some(error),
+            Self::Process(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,
         }

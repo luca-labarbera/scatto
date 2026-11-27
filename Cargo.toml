@@ -6,6 +6,7 @@ members = [
     "crates/scatto-cranelift",
     "crates/scatto-build",
     "crates/scatto-diagnostics",
+    "crates/scatto-fmt",
     "crates/scatto-hir",
     "crates/scatto-link",
     "crates/scatto-mir",
@@ -31,11 +32,13 @@ cranelift-native = { version = "=0.138.0", default-features = false, features = 
 cranelift-object = { version = "=0.138.0", default-features = false }
 libc = "=0.2.191"
 rowan = "=0.16.1"
+semver = "=1.0.28"
 scatto-abi = { path = "crates/scatto-abi" }
 scatto-cli = { path = "crates/scatto-cli" }
 scatto-cranelift = { path = "crates/scatto-cranelift" }
 scatto-build = { path = "crates/scatto-build" }
 scatto-diagnostics = { path = "crates/scatto-diagnostics" }
+scatto-fmt = { path = "crates/scatto-fmt" }
 scatto-hir = { path = "crates/scatto-hir" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-mir = { path = "crates/scatto-mir" }
@@ -44,6 +47,7 @@ scatto-syntax = { path = "crates/scatto-syntax" }
 scatto-types = { path = "crates/scatto-types" }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "=1.0.154"
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [workspace.dependencies.jsonschema]
 version = "=0.63.2"

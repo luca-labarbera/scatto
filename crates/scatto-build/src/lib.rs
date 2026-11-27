@@ -1,12 +1,25 @@
 //! Project discovery, checking, native build orchestration and execution.
 
 mod error;
+mod format;
+mod manifest;
+mod process;
 mod project;
+mod runner;
 mod runtime;
+mod template;
 
 pub use error::{BuildError, ProjectError};
+pub use format::FormatOutput;
+pub use manifest::{
+    DEFAULT_TEST_TIMEOUT_MS, MANIFEST_FILE_NAME, MAX_TEST_TIMEOUT_MS, MIN_TEST_TIMEOUT_MS,
+    Manifest, ManifestError, PackageManifest, validate_name,
+};
+pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};
 pub use project::{
     ARTIFACT_RELATIVE_PATH, BuildOptions, BuildOutput, BuildProfile, CheckOutput, Project,
     RunOutput,
 };
+pub use runner::{TestReport, TestResult};
 pub use runtime::{RuntimeArchiveError, resolve_runtime_archive};
+pub use template::{MAIN_TEMPLATE, TEST_TEMPLATE, TemplateError, create_project};

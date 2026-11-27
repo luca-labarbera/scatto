@@ -468,6 +468,33 @@ impl<'a> FunctionLowerer<'a> {
                             argument: *argument,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::TestAssertEqInt) => {
+                        let [expected, actual] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "test.assert_eq_int requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TestAssertEqInt {
+                            result,
+                            expected: *expected,
+                            actual: *actual,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TestAssertBool) => {
+                        let [condition] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "test.assert_bool requires one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TestAssertBool {
+                            result,
+                            condition: *condition,
+                        })
+                    }
                 }
             }
             CheckedExprKind::Unary(operator, operand) => {
@@ -654,7 +681,9 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::Unary { result, .. }
             | Inst::Binary { result, .. }
             | Inst::Call { result, .. }
-            | Inst::ConsolePrintInt { result, .. } => *result,
+            | Inst::ConsolePrintInt { result, .. }
+            | Inst::TestAssertEqInt { result, .. }
+            | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
                 return Err(self.invalid("store instruction has no value result", None));
             }

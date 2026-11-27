@@ -413,6 +413,34 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)
         }
+        Inst::TestAssertEqInt {
+            result,
+            expected,
+            actual,
+        } => {
+            for operand in [expected, actual] {
+                let operand_type = value_type(function, block, *operand, values)?;
+                if operand_type != Type::Int {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("test assert_eq_int operand must be Int, found {operand_type:?}"),
+                    ));
+                }
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
+        Inst::TestAssertBool { result, condition } => {
+            let condition_type = value_type(function, block, *condition, values)?;
+            if condition_type != Type::Bool {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("test assert_bool condition must be Bool, found {condition_type:?}"),
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
     }
 }
 

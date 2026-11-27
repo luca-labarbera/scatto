@@ -21,7 +21,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.test` | M1+ | compiler-discovered test functions in tests directory, deterministic runner |
 | `std.sql` | M5 | driver interface and typed values, no string interpolation SQL |
 
-Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` initially recognizes functions `test_*() -> Unit` in `tests/` modules; `test.assert_eq_int`, `test.assert_bool` trap with test context, no syntax attributes. Separate subprocess for each test, deterministic order, max duration configured. Failure snapshots escaped and bounded. Test module can import public project modules; no private access magic. Later property testing external package.
+Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` recognizes parameterless `test_*() -> Unit` functions in `tests/` modules with no syntax attributes. Its M1 signatures are `assert_eq_int(expected: Int, actual: Int) -> Unit` and `assert_bool(condition: Bool) -> Unit`; both are effect-free from the language view and lower to stable runtime assertions. Failure writes `scatto test assertion failed: expected E, found A` or `scatto test assertion failed: condition is false` and exits that isolated test process with 1. Tests run sequentially by sorted source path and declaration order, with one process per test and a manifest-configured timeout. Failure snapshots are escaped and bounded. Test modules may import public project modules; no private access magic. Later property testing is an external package.
 
 ## JSON design
 

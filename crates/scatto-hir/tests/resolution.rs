@@ -1,7 +1,8 @@
 use scatto_diagnostics::DiagnosticCode;
 use scatto_hir::{
-    Analysis, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind, HirFunction,
-    HirModule, HirStmt, LocalKind, ModuleSource, Type, ValueRef, analyze,
+    Analysis, AnalysisOptions, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind,
+    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, Type, ValueRef, analyze,
+    analyze_with_options,
 };
 
 fn analyze_sources(sources: &[(&str, &str)]) -> Analysis {
@@ -331,6 +332,57 @@ fn main() -> Unit effects [Console] {
         &[Type::Int]
     );
     assert_eq!(BuiltinFunction::ConsolePrintInt.return_type(), Type::Unit);
+}
+
+#[test]
+fn std_test_assertions_are_available_only_in_test_analysis() {
+    let sources = [
+        ("src/main.scatto", "fn main() -> Unit {\n}\n"),
+        (
+            "tests/smoke.scatto",
+            "\
+import std.test
+
+fn test_values() -> Unit {
+    test.assert_eq_int(42, 42)
+    test.assert_bool(true)
+}
+",
+        ),
+    ];
+    let test_analysis = analyze_with_options(
+        sources
+            .iter()
+            .map(|(path, text)| ModuleSource::new(*path, *text)),
+        AnalysisOptions { test_mode: true },
+    );
+
+    assert!(
+        test_analysis.diagnostics.is_empty(),
+        "{:?}",
+        test_analysis.diagnostics
+    );
+    let test_function = function(&test_analysis, "tests/smoke.scatto", "test_values");
+    assert_eq!(
+        calls(test_function),
+        [
+            CallTarget::Builtin(BuiltinFunction::TestAssertEqInt),
+            CallTarget::Builtin(BuiltinFunction::TestAssertBool),
+        ]
+    );
+    assert_eq!(
+        BuiltinFunction::TestAssertEqInt.parameter_types(),
+        &[Type::Int, Type::Int]
+    );
+    assert!(BuiltinFunction::TestAssertEqInt.effects().is_empty());
+
+    let production_analysis = analyze_sources(&sources);
+    assert!(production_analysis.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == DiagnosticCode::E1001
+            && diagnostic
+                .message
+                .contains("only available through `scatto test`")
+    }));
 }
 
 #[test]

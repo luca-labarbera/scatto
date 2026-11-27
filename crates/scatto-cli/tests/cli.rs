@@ -75,25 +75,53 @@ impl TempProject {
             .join("../../target/tmp")
             .join(format!("cli-{label}-{}-{unique}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("scatto.toml"),
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+        )
+        .unwrap();
         Self { root }
     }
 
     fn source(&self, source: &str) {
-        let path = self.root.join("src/main.scatto");
+        self.write("src/main.scatto", source);
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        let path = self.root.join(relative);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
-        fs::write(path, source).unwrap();
+        fs::write(path, contents).unwrap();
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        self.command_with_runtime(args, runtime_archive())
+        self.command_at(&self.root, args, runtime_archive())
     }
 
     fn command_with_runtime(&self, args: &[&str], archive: &Path) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_scatto"))
+        self.command_at(&self.root, args, archive)
+    }
+
+    fn command_with_cc(&self, args: &[&str], cc: &Path) -> Output {
+        self.command_with_optional_cc(&self.root, args, runtime_archive(), Some(cc))
+    }
+
+    fn command_at(&self, directory: &Path, args: &[&str], archive: &Path) -> Output {
+        self.command_with_optional_cc(directory, args, archive, None)
+    }
+
+    fn command_with_optional_cc(
+        &self,
+        directory: &Path,
+        args: &[&str],
+        archive: &Path,
+        cc: Option<&Path>,
+    ) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scatto"));
+        command
             .args(args)
-            .current_dir(&self.root)
+            .current_dir(directory)
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("SCATTO_HOME", self.root.join("home"))
@@ -101,9 +129,11 @@ impl TempProject {
             .env("SCATTO_RUNTIME_ARCHIVE", archive)
             .env("TZ", "UTC")
             .env("LC_ALL", "C")
-            .env("LANG", "C")
-            .output()
-            .expect("scatto project command must start")
+            .env("LANG", "C");
+        if let Some(cc) = cc {
+            command.env("CC", cc);
+        }
+        command.output().expect("scatto project command must start")
     }
 }
 
@@ -160,6 +190,9 @@ fn plain_version_and_help_succeed() {
     let help_text = String::from_utf8(help.stdout).unwrap();
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
+    for command in ["check", "build", "run", "fmt", "test", "new"] {
+        assert!(help_text.contains(command), "help omits {command}");
+    }
 }
 
 #[test]
@@ -168,6 +201,7 @@ fn invalid_commands_exit_two() {
         vec!["unknown"],
         vec!["--json"],
         vec!["--version", "--unexpected"],
+        vec!["--version", "check"],
     ] {
         let output = scatto(&args);
         assert_eq!(
@@ -250,6 +284,21 @@ fn missing_runtime_archive_is_a_configuration_error() {
 }
 
 #[test]
+fn linker_failure_is_an_internal_error() {
+    let project = TempProject::new("linker-missing");
+    project.source(HELLO);
+    let missing = project.root.join("missing-linker");
+
+    let build = project.command_with_cc(&["build"], &missing);
+
+    assert_eq!(build.status.code(), Some(70));
+    assert!(build.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("cannot start linker"));
+    assert!(!project.root.join("dist/program").exists());
+}
+
+#[test]
 fn failed_rebuild_never_executes_the_stale_artifact() {
     let project = TempProject::new("stale");
     project.source(HELLO);
@@ -297,4 +346,178 @@ fn release_build_produces_a_runnable_artifact() {
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(run.stdout, b"42\n");
     assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn format_check_and_write_are_project_wide() {
+    let project = TempProject::new("format");
+    let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";
+    project.source(messy);
+    project.write("tests/extra.scatto", "fn test_extra()->Unit{\n}\n");
+
+    let check = project.command(&["fmt", "--check"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert_eq!(check.stdout, b"src/main.scatto\ntests/extra.scatto\n");
+    assert!(check.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(project.root.join("src/main.scatto")).unwrap(),
+        messy
+    );
+
+    let format = project.command(&["fmt"]);
+    assert_eq!(format.status.code(), Some(0));
+    assert!(format.stdout.is_empty());
+    assert!(format.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(project.root.join("src/main.scatto")).unwrap(),
+        "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.root.join("tests/extra.scatto")).unwrap(),
+        "fn test_extra() -> Unit {\n}\n"
+    );
+
+    let clean = project.command(&["fmt", "--check"]);
+    assert_eq!(clean.status.code(), Some(0));
+    assert!(clean.stdout.is_empty());
+    assert!(clean.stderr.is_empty());
+}
+
+#[test]
+fn test_command_executes_assertions_in_separate_processes() {
+    let project = TempProject::new("tests-pass");
+    project.source(HELLO);
+    project.write(
+        "src/math.scatto",
+        "pub fn answer() -> Int {\n    return 42\n}\n",
+    );
+    project.write(
+        "tests/smoke.scatto",
+        "import math\nimport std.test\n\nfn test_smoke() -> Unit {\n    test.assert_eq_int(42, math.answer())\n    test.assert_bool(true)\n}\n",
+    );
+
+    let tests = project.command(&["test"]);
+
+    assert_eq!(
+        tests.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&tests.stderr)
+    );
+    assert_eq!(
+        tests.stdout,
+        b"test tests.smoke::test_smoke ... ok\n1 tests passed\n"
+    );
+    assert!(tests.stderr.is_empty());
+    assert!(!project.root.join(".scatto/test").exists());
+}
+
+#[test]
+fn assertion_failure_is_reported_and_no_tests_is_successful() {
+    let project = TempProject::new("tests-fail");
+    project.source(HELLO);
+    project.write(
+        "tests/fail.scatto",
+        "import std.test\n\nfn test_failure() -> Unit {\n    test.assert_eq_int(42, 7)\n}\n",
+    );
+
+    let failed = project.command(&["test"]);
+
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    assert!(stderr.contains("test tests.fail::test_failure ... FAILED (exit 1)"));
+    assert!(stderr.contains("  stdout: \"\""));
+    assert!(stderr.contains("expected 42, found 7\\n"));
+    assert!(stderr.contains("0 passed; 1 failed"));
+
+    fs::remove_dir_all(project.root.join("tests")).unwrap();
+    let empty = project.command(&["test"]);
+    assert_eq!(empty.status.code(), Some(0));
+    assert_eq!(empty.stdout, b"no tests found\n");
+    assert!(empty.stderr.is_empty());
+}
+
+#[test]
+fn test_timeout_comes_from_the_manifest_and_kills_the_test() {
+    let project = TempProject::new("tests-timeout");
+    project.source(HELLO);
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 100\n",
+    );
+    project.write(
+        "tests/hang.scatto",
+        "fn test_hang() -> Unit {\n    while true {\n    }\n}\n",
+    );
+
+    let failed = project.command(&["test"]);
+
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    assert!(stderr.contains("test tests.hang::test_hang ... FAILED (timed out after 100 ms)"));
+    assert!(stderr.contains("0 passed; 1 failed"));
+}
+
+#[test]
+fn new_creates_a_project_that_checks_formats_tests_and_runs() {
+    let workspace = TempProject::new("new");
+    let created = workspace.command(&["new", "hello"]);
+    assert_eq!(created.status.code(), Some(0));
+    assert_eq!(created.stdout, b"created hello\n");
+    assert!(created.stderr.is_empty());
+
+    let project = workspace.root.join("hello");
+    for args in [&["check"][..], &["fmt", "--check"][..]] {
+        let output = workspace.command_at(&project, args, runtime_archive());
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let tests = workspace.command_at(&project, &["test"], runtime_archive());
+    assert_eq!(
+        tests.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&tests.stderr)
+    );
+    assert_eq!(
+        tests.stdout,
+        b"test tests.smoke::test_smoke ... ok\n1 tests passed\n"
+    );
+    let run = workspace.command_at(&project, &["run"], runtime_archive());
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn new_and_manifest_errors_are_actionable() {
+    let workspace = TempProject::new("new-errors");
+    let invalid = workspace.command(&["new", "Bad-Name"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("package.name"));
+
+    fs::create_dir_all(workspace.root.join("existing")).unwrap();
+    fs::write(workspace.root.join("existing/keep"), "data").unwrap();
+    let existing = workspace.command(&["new", "existing"]);
+    assert_eq!(existing.status.code(), Some(2));
+    assert_eq!(
+        fs::read_to_string(workspace.root.join("existing/keep")).unwrap(),
+        "data"
+    );
+
+    workspace.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n[dependencies]\nx = \"1\"\n",
+    );
+    let check = workspace.command(&["check"]);
+    assert_eq!(check.status.code(), Some(2));
+    assert!(check.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("unknown field"));
 }

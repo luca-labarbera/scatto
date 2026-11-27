@@ -160,6 +160,15 @@ pub enum Inst {
         result: ValueId,
         argument: ValueId,
     },
+    TestAssertEqInt {
+        result: ValueId,
+        expected: ValueId,
+        actual: ValueId,
+    },
+    TestAssertBool {
+        result: ValueId,
+        condition: ValueId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

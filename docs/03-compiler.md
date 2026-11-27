@@ -7,7 +7,8 @@ Cargo.toml                 # workspace, pinned toolchain and lock
 crates/
   scatto-cli/              # command dispatch; no semantic rules
   scatto-source/           # VFS, file IDs, line/byte maps, hashes
-  scatto-syntax/           # lexer, immutable lossless CST, parser, formatter
+  scatto-syntax/           # lexer, immutable lossless CST, parser
+  scatto-fmt/              # canonical M1 source formatter
   scatto-diagnostics/      # stable codes, spans, rendering, schema
   scatto-hir/              # declarations, symbols, type syntax, lowering
   scatto-types/            # unification, nominal types, match, CFG checks
@@ -20,7 +21,7 @@ crates/
   scatto-runtime/          # Rust staticlib, GC, roots, traps
   scatto-abi/              # shared versioned layout/bridge contract
   scatto-package/          # manifest, resolution, archive verification
-  scatto-build/            # DAG, cache, artifact orchestration
+  scatto-build/            # manifest, project DAG, artifacts, tests, generator
   scatto-lsp/              # editor adapter to same db
   scatto-agent/            # semantic index, MCP adapter
   scatto-rewrite/          # importers, migration IR, mapping, verification
@@ -48,7 +49,16 @@ sandbox.
    The parser's public result always retains all source text but is not
    compile-ready when any diagnostic exists. ADR 0004 is the provisional stage
    surface; AST wrappers and HIR begin in M1.2.
+
+   M1.6 implements the formatter in `scatto-fmt` over the lossless token
+   stream. It rejects source with syntax diagnostics, preserves explicit line
+   breaks and comment text, and canonicalizes indentation and horizontal
+   spacing. Project-wide formatting validates every `src/` and `tests/` input
+   before replacing any file, using a same-directory temporary and rename.
 3. Module graph from imports only. Resolve dependencies using manifest/lock; topological order; independent modules analyzed in parallel within resource budget. Emit full cycle trace.
+
+   M1.6 test analysis maps `tests/**/*.scatto` to the reserved `tests.*`
+   namespace while production analysis remains limited to `src/`.
 4. HIR names resolved to stable logical IDs, local scope table, public/private metadata, expressions lowered without losing source provenance. Separate declaration signatures from body queries. Type check and CFG analysis as 02; effect/affine analysis as 05. Diagnostics from pure queries; do not mutate global diagnostic vector from parallel workers.
 
    M1.2 concretizes declaration/name resolution in `scatto-hir` (ADR 0005).
@@ -79,6 +89,12 @@ sandbox.
    `run` holds that lock through child termination so a failed rebuild cannot
    execute an old artifact. The generation and linker profiles, runtime
    sidecar discovery and exit mapping are recorded in ADR 0008.
+
+   M1.6 adds the bounded `scatto.toml` subset, project-wide formatting,
+   isolated per-test native executables under `.scatto/test/`, bounded captured
+   output and `scatto new`. The test runner holds the same build lock, removes
+   artifacts after the attempt and reports linker, codegen and process
+   infrastructure failures with exit 70.
 
 ## Incremental database
 

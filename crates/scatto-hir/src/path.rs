@@ -15,7 +15,11 @@ impl ModulePath {
         {
             return Err(ModulePathError::InvalidSourcePath(path.to_owned()));
         }
-        let Some(relative) = path.strip_prefix("src/") else {
+        let (relative, test_module) = if let Some(relative) = path.strip_prefix("src/") {
+            (relative, false)
+        } else if let Some(relative) = path.strip_prefix("tests/") {
+            (relative, true)
+        } else {
             return Err(ModulePathError::InvalidSourcePath(path.to_owned()));
         };
         let Some(stem) = relative.strip_suffix(".scatto") else {
@@ -24,7 +28,20 @@ impl ModulePath {
         if stem.is_empty() {
             return Err(ModulePathError::InvalidSourcePath(path.to_owned()));
         }
-        let path = Self::from_segments(stem.split('/').map(str::to_owned))?;
+        let path = Self::from_segments(
+            test_module
+                .then_some("tests".to_owned())
+                .into_iter()
+                .chain(stem.split('/').map(str::to_owned)),
+        )?;
+        if !test_module
+            && path
+                .segments()
+                .first()
+                .is_some_and(|segment| segment == "tests")
+        {
+            return Err(ModulePathError::ReservedTestNamespace(path.to_string()));
+        }
         if path
             .segments()
             .first()
@@ -80,6 +97,7 @@ pub enum ModulePathError {
     InvalidSegment(String),
     InvalidSourcePath(String),
     ReservedStandardLibrary(String),
+    ReservedTestNamespace(String),
 }
 
 impl fmt::Display for ModulePathError {
@@ -98,6 +116,10 @@ impl fmt::Display for ModulePathError {
                     "source module cannot use reserved std path: {path}"
                 )
             }
+            Self::ReservedTestNamespace(path) => write!(
+                formatter,
+                "source module cannot use the reserved test namespace: {path}"
+            ),
         }
     }
 }
@@ -122,6 +144,12 @@ mod tests {
                 .to_string(),
             "foo.bar"
         );
+        assert_eq!(
+            ModulePath::from_source_path("tests/foo/bar.scatto")
+                .unwrap()
+                .to_string(),
+            "tests.foo.bar"
+        );
     }
 
     #[test]
@@ -133,6 +161,10 @@ mod tests {
             "src/foo/main",
             "/src/main.scatto",
             "src/std/io.scatto",
+            "src/tests/smoke.scatto",
+            "tests/",
+            "tests//main.scatto",
+            "tests/../main.scatto",
         ] {
             assert!(
                 ModulePath::from_source_path(path).is_err(),

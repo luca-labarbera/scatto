@@ -1,0 +1,9 @@
+[package]
+name = "scatto-fmt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+scatto-syntax.workspace = true

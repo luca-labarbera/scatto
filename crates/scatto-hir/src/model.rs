@@ -3,6 +3,11 @@ use scatto_syntax::SyntaxNode;
 
 use crate::ModulePath;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AnalysisOptions {
+    pub test_mode: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ModuleSource {
     path: String,
@@ -103,12 +108,22 @@ pub enum Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinModule {
     StdIo,
+    StdTest,
 }
 
 impl BuiltinModule {
     pub const fn name(self) -> &'static str {
         match self {
             Self::StdIo => "std.io",
+            Self::StdTest => "std.test",
+        }
+    }
+
+    pub fn from_import_path(path: &ModulePath) -> Option<Self> {
+        match path.to_string().as_str() {
+            "std.io" => Some(Self::StdIo),
+            "std.test" => Some(Self::StdTest),
+            _ => None,
         }
     }
 }
@@ -122,36 +137,51 @@ pub enum ModuleTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinFunction {
     ConsolePrintInt,
+    TestAssertEqInt,
+    TestAssertBool,
 }
 
 impl BuiltinFunction {
     pub const fn name(self) -> &'static str {
         match self {
             Self::ConsolePrintInt => "print_int",
+            Self::TestAssertEqInt => "assert_eq_int",
+            Self::TestAssertBool => "assert_bool",
         }
     }
 
     pub const fn module(self) -> BuiltinModule {
         match self {
             Self::ConsolePrintInt => BuiltinModule::StdIo,
+            Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
 
     pub const fn parameter_types(self) -> &'static [Type] {
         match self {
             Self::ConsolePrintInt => &[Type::Int],
+            Self::TestAssertEqInt => &[Type::Int, Type::Int],
+            Self::TestAssertBool => &[Type::Bool],
         }
     }
 
     pub const fn return_type(self) -> Type {
-        match self {
-            Self::ConsolePrintInt => Type::Unit,
-        }
+        Type::Unit
     }
 
     pub const fn effects(self) -> &'static [Effect] {
         match self {
             Self::ConsolePrintInt => &[Effect::Console],
+            Self::TestAssertEqInt | Self::TestAssertBool => &[],
+        }
+    }
+
+    pub fn from_member(module: BuiltinModule, name: &str) -> Option<Self> {
+        match (module, name) {
+            (BuiltinModule::StdIo, "print_int") => Some(Self::ConsolePrintInt),
+            (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
+            (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
+            _ => None,
         }
     }
 }

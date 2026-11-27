@@ -18,6 +18,11 @@ impl TempProject {
             .join("../../target/tmp")
             .join(format!("build-{label}-{}-{unique}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("scatto.toml"),
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+        )
+        .unwrap();
         Self { root }
     }
 
@@ -250,4 +255,92 @@ fn concurrent_builds_are_serialized_by_the_project_lock() {
 #[cfg(unix)]
 fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"))
+}
+
+#[cfg(unix)]
+#[test]
+fn test_runner_orders_tests_and_reports_failures_and_timeouts() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = TempProject::new("test-runner");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 500\n",
+    );
+    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
+    project.write(
+        "tests/alpha.scatto",
+        "import std.test\n\nfn test_first() -> Unit {\n    test.assert_bool(true)\n}\n\nfn test_second() -> Unit {\n    test.assert_eq_int(2, 2)\n}\n",
+    );
+    project.write(
+        "tests/smoke.scatto",
+        "import std.test\n\nfn test_pass() -> Unit {\n    test.assert_eq_int(1, 1)\n}\n\nfn test_fail() -> Unit {\n    test.assert_bool(false)\n}\n\nfn test_timeout() -> Unit {\n}\n",
+    );
+    let runtime = project.root.join("dummy-runtime.a");
+    fs::write(&runtime, b"archive").unwrap();
+    let linker = project.root.join("fake-test-linker");
+    let script = "#!/bin/sh\nset -eu\noutput=\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then\n    shift\n    output=$1\n  fi\n  shift\ndone\ncase \"$output\" in\n  *test-0000*) body='exit 0' ;;\n  *test-0001*) body='exit 0' ;;\n  *test-0002*) body='exit 0' ;;\n  *test-0003*) body='printf bad; printf err >&2; exit 1' ;;\n  *test-0004*) body='printf started; sleep 5' ;;\n  *) body='exit 99' ;;\nesac\nprintf '#!/bin/sh\\n%s\\n' \"$body\" > \"$output\"\nchmod +x \"$output\"\n";
+    fs::write(&linker, script).unwrap();
+    let mut permissions = fs::metadata(&linker).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&linker, permissions).unwrap();
+    let options = BuildOptions::new(&linker, &runtime);
+
+    let report = Project::open(&project.root)
+        .unwrap()
+        .test(&options)
+        .unwrap();
+
+    assert_eq!(report.passed(), 3, "{:#?}", report.results);
+    assert_eq!(report.failed(), 2);
+    assert_eq!(report.results[0].id, "tests.alpha::test_first");
+    assert!(report.results[0].passed);
+    assert_eq!(report.results[1].id, "tests.alpha::test_second");
+    assert!(report.results[1].passed);
+    assert_eq!(report.results[2].id, "tests.smoke::test_pass");
+    assert!(report.results[2].passed);
+    assert_eq!(report.results[3].id, "tests.smoke::test_fail");
+    assert!(!report.results[3].passed);
+    assert_eq!(report.results[3].exit_code, Some(1));
+    assert_eq!(report.results[3].stdout, "bad");
+    assert_eq!(report.results[3].stderr, "err");
+    assert_eq!(report.results[4].id, "tests.smoke::test_timeout");
+    assert!(report.results[4].timed_out);
+    assert_eq!(report.results[4].stdout, "started");
+    assert!(!project.root.join(".scatto/test").exists());
+}
+
+#[test]
+fn invalid_test_signatures_and_production_std_test_imports_are_rejected() {
+    let project = TempProject::new("test-contract");
+    project.write(
+        "src/main.scatto",
+        "import std.test\nfn main() -> Unit {\n}\n",
+    );
+    let checked = Project::open(&project.root).unwrap().check().unwrap();
+    assert_eq!(checked.report().diagnostics()[0].code.as_str(), "E1001");
+
+    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
+    project.write(
+        "tests/invalid.scatto",
+        "fn test_bad(_value: Int) -> Unit {\n}\n",
+    );
+    project.write(
+        "tests/return.scatto",
+        "fn test_wrong_return() -> Int {\n    return 1\n}\n",
+    );
+    let runtime = project.root.join("dummy-runtime.a");
+    fs::write(&runtime, b"archive").unwrap();
+    let error = Project::open(&project.root)
+        .unwrap()
+        .test(&BuildOptions::new("cc", runtime))
+        .unwrap_err();
+    let report = error.diagnostics().expect("E6004 diagnostics");
+    assert_eq!(report.diagnostics().len(), 2);
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_str() == "E6004")
+    );
 }

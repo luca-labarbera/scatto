@@ -8,6 +8,7 @@ const TRAP_EXIT_CODE: i32 = 70;
 const TRAP_INTEGER_OVERFLOW: u32 = 1;
 const TRAP_DIVIDE_BY_ZERO: u32 = 2;
 const TRAP_MIN_DIV_NEG_ONE: u32 = 3;
+const TEST_FAILURE_EXIT_CODE: i32 = 1;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -29,6 +30,40 @@ pub extern "C" fn scatto_rt_console_print_i64(value: i64) {
     match result {
         Ok(Ok(())) => {}
         Ok(Err(_)) | Err(_) => std::process::abort(),
+    }
+}
+
+fn assert_eq_i64(expected: i64, actual: i64) {
+    if expected != actual {
+        let message =
+            format!("scatto test assertion failed: expected {expected}, found {actual}\n");
+        let _ = io::stderr().write_all(message.as_bytes());
+        process::exit(TEST_FAILURE_EXIT_CODE);
+    }
+}
+
+fn assert_bool(value: bool) {
+    if !value {
+        let _ = io::stderr().write_all(b"scatto test assertion failed: condition is false\n");
+        process::exit(TEST_FAILURE_EXIT_CODE);
+    }
+}
+
+/// Fails the current isolated test process when two integers differ.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_test_assert_eq_i64(expected: i64, actual: i64) {
+    let result = panic::catch_unwind(AssertUnwindSafe(|| assert_eq_i64(expected, actual)));
+    if result.is_err() {
+        std::process::abort();
+    }
+}
+
+/// Fails the current isolated test process when a boolean condition is false.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_test_assert_bool(value: u8) {
+    let result = panic::catch_unwind(AssertUnwindSafe(|| assert_bool(value != 0)));
+    if result.is_err() {
+        std::process::abort();
     }
 }
 
@@ -127,6 +162,12 @@ mod tests {
         assert_eq!(scatto_rt_int_neg(41), -41);
         assert_eq!(scatto_rt_int_add(i64::MAX - 1, 1), i64::MAX);
         assert_eq!(scatto_rt_int_sub(i64::MIN + 1, 1), i64::MIN);
+    }
+
+    #[test]
+    fn passing_test_assertions_return_normally() {
+        scatto_rt_test_assert_eq_i64(42, 42);
+        scatto_rt_test_assert_bool(1);
     }
 
     #[test]

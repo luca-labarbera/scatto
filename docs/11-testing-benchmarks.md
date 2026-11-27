@@ -41,6 +41,15 @@ The runtime archive used by CLI tests is built once into SSD-local test output
 and reused until its source changes. This is functional coverage, not a
 compiler-speed benchmark.
 
+M1.6 adds manifest boundary tests, formatter unit and golden fixtures, and
+project-wide CLI coverage for `fmt`, isolated `test` and `new`. Formatter
+fixtures cover the M1 surface, comments, CRLF input, blank-line limits,
+unary/binary spacing and idempotence with a zero-diagnostic reparse. Test
+coverage asserts source/declaration ordering, public source imports, E6004
+signatures, sequential continuation after failure, bounded output capture,
+timeouts, artifact cleanup and infrastructure exit 70. The generated project is
+checked, formatter-clean, tested and run end to end without future syntax.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

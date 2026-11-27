@@ -4,8 +4,8 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity
 use scatto_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 use crate::{
-    BuiltinModule, Effect, FunctionId, FunctionSignature, HirBlock, HirImport, LocalBinding,
-    LocalId, ModuleId, ModulePath, ModuleTarget, Parameter, Type, Visibility,
+    AnalysisOptions, BuiltinModule, Effect, FunctionId, FunctionSignature, HirBlock, HirImport,
+    LocalBinding, LocalId, ModuleId, ModulePath, ModuleTarget, Parameter, Type, Visibility,
 };
 
 #[derive(Debug, Clone)]
@@ -70,6 +70,7 @@ impl PathParts {
 pub(crate) fn lower_module(
     module: &mut ModuleBuild,
     module_map: &BTreeMap<ModulePath, ModuleId>,
+    options: AnalysisOptions,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut namespace = BTreeMap::<String, Span>::new();
@@ -78,7 +79,14 @@ pub(crate) fn lower_module(
         .children()
         .filter(|node| node.kind() == SyntaxKind::IMPORT_DECL)
     {
-        lower_import(module, &import, module_map, diagnostics, &mut namespace);
+        lower_import(
+            module,
+            &import,
+            module_map,
+            options,
+            diagnostics,
+            &mut namespace,
+        );
     }
     for declaration in module
         .syntax
@@ -93,6 +101,7 @@ fn lower_import(
     module: &mut ModuleBuild,
     import_node: &SyntaxNode,
     module_map: &BTreeMap<ModulePath, ModuleId>,
+    options: AnalysisOptions,
     diagnostics: &mut Vec<Diagnostic>,
     namespace: &mut BTreeMap<String, Span>,
 ) {
@@ -135,8 +144,17 @@ fn lower_import(
         (last.text.clone(), last.span.clone())
     };
 
-    let target = if module_path.to_string() == "std.io" {
-        Some(ModuleTarget::Builtin(BuiltinModule::StdIo))
+    let target = if let Some(builtin) = BuiltinModule::from_import_path(&module_path) {
+        if builtin == BuiltinModule::StdTest && !options.test_mode {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E1001,
+                "module `std.test` is only available through `scatto test`",
+                Some(parts.span.clone()),
+            ));
+            None
+        } else {
+            Some(ModuleTarget::Builtin(builtin))
+        }
     } else if let Some(id) = module_map.get(&module_path) {
         Some(ModuleTarget::Source(*id))
     } else {

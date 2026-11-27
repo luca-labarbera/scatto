@@ -138,6 +138,8 @@ struct DeclaredFunction {
 
 struct RuntimeIds {
     console: FuncId,
+    test_assert_eq: FuncId,
+    test_assert_bool: FuncId,
     trap: FuncId,
     add: FuncId,
     sub: FuncId,
@@ -149,6 +151,8 @@ struct RuntimeIds {
 
 struct RuntimeRefs {
     console: FuncRef,
+    test_assert_eq: FuncRef,
+    test_assert_bool: FuncRef,
     trap: FuncRef,
     add: FuncRef,
     sub: FuncRef,
@@ -360,6 +364,9 @@ fn define_mir_function(
             .collect::<Vec<_>>();
         let runtime_refs = RuntimeRefs {
             console: module.declare_func_in_func(runtime_ids.console, builder.func),
+            test_assert_eq: module.declare_func_in_func(runtime_ids.test_assert_eq, builder.func),
+            test_assert_bool: module
+                .declare_func_in_func(runtime_ids.test_assert_bool, builder.func),
             trap: module.declare_func_in_func(runtime_ids.trap, builder.func),
             add: module.declare_func_in_func(runtime_ids.add, builder.func),
             sub: module.declare_func_in_func(runtime_ids.sub, builder.func),
@@ -588,6 +595,25 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.console, &[argument]);
                 self.define(*result, MachineValue::Unit)
             }
+            Inst::TestAssertEqInt {
+                result,
+                expected,
+                actual,
+            } => {
+                let expected = self.scalar(*expected)?;
+                let actual = self.scalar(*actual)?;
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.test_assert_eq, &[expected, actual]);
+                self.define(*result, MachineValue::Unit)
+            }
+            Inst::TestAssertBool { result, condition } => {
+                let condition = self.scalar(*condition)?;
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.test_assert_bool, &[condition]);
+                self.define(*result, MachineValue::Unit)
+            }
         }
     }
 
@@ -766,6 +792,20 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
             call_conv,
             &[types::I64],
+            None,
+        )?,
+        test_assert_eq: import(
+            module,
+            scatto_abi::RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        test_assert_bool: import(
+            module,
+            scatto_abi::RUNTIME_TEST_ASSERT_BOOL_SYMBOL,
+            call_conv,
+            &[types::I8],
             None,
         )?,
         trap: import(

@@ -20,15 +20,25 @@
 
 Exit conventions 0 success, 1 user diagnostic/test failure, 2 invalid CLI/config, 3 dependency/network failure, 4 unsupported target/feature, 70 compiler internal error. `run` propagates application exit code after successful build. JSON mode emits only JSON or NDJSON explicitly documented; human diagnostics stderr, executable output stdout. Ctrl-C clean cancellation and temp cleanup. `--locked` refuses lock modification; default check/build require complete matching lock if nonempty dependencies; no implicit fetch. `--offline` no network even if cache miss. Build from root discovers manifest by nearest ancestor; no accidental traversal outside workspace. `--target` explicit triple, installed target kit required. `--release` initially moderate Cranelift opt settings only, never silently slower LLVM. `--version --json` includes compiler, ABI, std, schema and target. `scatto new` targets currently supported phase and must not emit future syntax.
 
-The M1.5 bootstrap implementation (ADR 0008) exposes only
-`check [--json]`, `build [--release]` and `run`. It treats the current
-directory as the project root, requires `src/main.scatto`, loads every regular
-`.scatto` file below `src/` in sorted order and rejects symlinks. It has no
-manifest, ancestor search, package resolution, cache, network, build script,
-offline/locked mode, target flag, run arguments, restricted mode or
-`scatto new`; those documented forms remain future work and unknown options
-are usage errors. The build lock is `.scatto/build.lock`, and the only stable
-artifact is `dist/program`.
+The M1.6 bootstrap implementation (ADR 0008 and provisional ADR 0009) exposes
+`check [--json]`, `build [--release]`, `run`, `fmt [--check]`, `test` and
+`new NAME`. It treats the current directory as the project root and requires
+`scatto.toml` with exactly `[package] name`, `version`, `edition = "2026"`,
+`kind = "bin"` and optional `[test] timeout_ms` in `100..=600_000`. There is no
+ancestor search, dependency table, lockfile, package resolution, cache,
+network, build script, offline/locked mode, target flag, run arguments or
+restricted mode; unknown tables, fields and options are errors.
+
+Production analysis loads every regular `.scatto` file below `src/` in sorted
+order and requires `src/main.scatto`. Test analysis adds regular files below
+`tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.
+`fmt` validates all inputs before atomically replacing changed files; `test`
+builds one isolated native process per discovered `test_*() -> Unit`; `new`
+creates a complete M1.6 project without future syntax. The build lock is
+`.scatto/build.lock`, the stable production artifact is `dist/program`, and
+test artifacts are removed after each attempt. Diagnostics and test failures
+exit 1, project/manifest/CLI errors exit 2, unsupported targets exit 4, and
+linker, codegen, process or other infrastructure failures exit 70.
 
 For distribution, `libscatto_runtime.a` must be beside the compiler executable
 or named explicitly through `SCATTO_RUNTIME_ARCHIVE`. `CC`, when present, is a
