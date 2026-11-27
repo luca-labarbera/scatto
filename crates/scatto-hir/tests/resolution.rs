@@ -425,6 +425,49 @@ fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
 }
 
 #[test]
+fn imports_record_usage_and_assignments_keep_target_spans() {
+    let source = "\
+import std.io
+
+fn main() -> Unit {
+    let mut value = 0
+    value = 1
+    io.print_int(value)
+}
+";
+    let analysis = analyze_sources(&[("src/main.scatto", source)]);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let module = module(&analysis, "src/main.scatto");
+
+    assert!(module.imports[0].used);
+    let function = module.function("main").expect("main function");
+    let HirStmt::Assign { target_span, .. } = &function.body.statements[1] else {
+        panic!("assignment statement");
+    };
+    assert_eq!(
+        &source[target_span.start_byte()..target_span.end_byte()],
+        "value"
+    );
+}
+
+#[test]
+fn unused_imports_remain_explicitly_marked_as_unused() {
+    let source = "import std.io as unused\n\nfn main() -> Unit {\n    return\n}\n";
+    let analysis = analyze_sources(&[("src/main.scatto", source)]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert!(!module(&analysis, "src/main.scatto").imports[0].used);
+}
+
+#[test]
 fn signatures_expose_parameters_return_type_effects_and_visibility() {
     let analysis = analyze_sources(&[(
         "src/main.scatto",

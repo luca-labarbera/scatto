@@ -1,0 +1,5 @@
+import std.io
+
+fn main() -> Unit {
+    io.print_int(1)
+}

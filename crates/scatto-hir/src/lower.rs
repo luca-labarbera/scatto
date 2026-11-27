@@ -164,6 +164,7 @@ fn lower_import(
         alias_span,
         path_span: parts.span,
         target,
+        used: false,
     });
 }
 

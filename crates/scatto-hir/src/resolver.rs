@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 use scatto_syntax::{SyntaxKind, SyntaxNode};
@@ -22,6 +22,7 @@ pub(crate) fn resolve_bodies(
     for module in modules {
         let module_id = module.id;
         let module_path = module.source_path.clone();
+        let mut used_imports = BTreeSet::new();
         let inputs: Vec<FunctionInput> = module
             .functions
             .iter()
@@ -30,9 +31,13 @@ pub(crate) fn resolve_bodies(
 
         for (function_index, input) in inputs.into_iter().enumerate() {
             let resolver = Resolver::new(&module_path, module_id, lookups, diagnostics);
-            let (locals, body) = resolver.resolve_function(&input);
-            module.functions[function_index].locals = locals;
-            module.functions[function_index].body = Some(body);
+            let resolution = resolver.resolve_function(&input);
+            used_imports.extend(resolution.used_imports);
+            module.functions[function_index].locals = resolution.locals;
+            module.functions[function_index].body = Some(resolution.body);
+        }
+        for import in &mut module.imports {
+            import.used = used_imports.contains(&import.alias);
         }
     }
 }
@@ -61,6 +66,13 @@ struct Resolver<'a, 'd> {
     scopes: Vec<BTreeMap<String, LocalId>>,
     locals: Vec<LocalBinding>,
     next_local: u32,
+    used_imports: BTreeSet<String>,
+}
+
+struct FunctionResolution {
+    locals: Vec<LocalBinding>,
+    body: HirBlock,
+    used_imports: BTreeSet<String>,
 }
 
 impl<'a, 'd> Resolver<'a, 'd> {
@@ -78,10 +90,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
             scopes: Vec::new(),
             locals: Vec::new(),
             next_local: 0,
+            used_imports: BTreeSet::new(),
         }
     }
 
-    fn resolve_function(mut self, input: &FunctionInput) -> (Vec<LocalBinding>, HirBlock) {
+    fn resolve_function(mut self, input: &FunctionInput) -> FunctionResolution {
         self.push_scope();
         for parameter in &input.parameters {
             self.locals.push(LocalBinding {
@@ -106,7 +119,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
             },
             |body_node| self.resolve_block(body_node, false),
         );
-        (self.locals, body)
+        FunctionResolution {
+            locals: self.locals,
+            body,
+            used_imports: self.used_imports,
+        }
     }
 
     fn push_scope(&mut self) {
@@ -199,10 +216,13 @@ impl<'a, 'd> Resolver<'a, 'd> {
             let token = direct_token(&name_node, SyntaxKind::IDENT)?;
             let name = token.text();
             let span = span_for_token(self.path, &token);
-            self.resolve_single_value(name, span)
+            self.resolve_single_value(name, span.clone())
+                .map(|target| (target, span))
         })?;
+        let (target, target_span) = target;
         Some(HirStmt::Assign {
             target,
+            target_span,
             value,
             span: span_for_node(self.path, node),
         })
@@ -357,8 +377,13 @@ impl<'a, 'd> Resolver<'a, 'd> {
             self.field_access(parts);
             return None;
         }
-        if let Some(import) = self.current_lookup().import(&first.text) {
-            let target = import.target?;
+        if let Some(target) = self
+            .current_lookup()
+            .import(&first.text)
+            .map(|import| import.target)
+        {
+            self.used_imports.insert(first.text.clone());
+            let target = target?;
             if parts.segments.len() > 2 {
                 self.nested_member(parts);
                 return None;
@@ -394,8 +419,13 @@ impl<'a, 'd> Resolver<'a, 'd> {
             self.field_access(parts);
             return None;
         }
-        if let Some(import) = self.current_lookup().import(&first.text) {
-            let target = import.target?;
+        if let Some(target) = self
+            .current_lookup()
+            .import(&first.text)
+            .map(|import| import.target)
+        {
+            self.used_imports.insert(first.text.clone());
+            let target = target?;
             if parts.segments.len() > 2 {
                 self.nested_member(parts);
                 return None;

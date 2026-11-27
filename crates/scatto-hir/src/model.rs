@@ -269,6 +269,7 @@ pub enum HirStmt {
     },
     Assign {
         target: ValueRef,
+        target_span: Span,
         value: HirExpr,
         span: Span,
     },
@@ -309,6 +310,7 @@ pub struct HirImport {
     pub alias_span: Span,
     pub path_span: Span,
     pub target: Option<ModuleTarget>,
+    pub used: bool,
 }
 
 #[derive(Debug, Clone)]

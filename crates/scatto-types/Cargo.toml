@@ -1,0 +1,10 @@
+[package]
+name = "scatto-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+scatto-diagnostics.workspace = true
+scatto-hir.workspace = true

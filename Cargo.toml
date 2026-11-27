@@ -10,6 +10,7 @@ members = [
     "crates/scatto-runtime",
     "crates/scatto-source",
     "crates/scatto-syntax",
+    "crates/scatto-types",
 ]
 resolver = "3"
 
@@ -36,6 +37,7 @@ scatto-hir = { path = "crates/scatto-hir" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-source = { path = "crates/scatto-source" }
 scatto-syntax = { path = "crates/scatto-syntax" }
+scatto-types = { path = "crates/scatto-types" }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "=1.0.154"
 

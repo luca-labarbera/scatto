@@ -15,4 +15,5 @@ scatto-diagnostics.workspace = true
 scatto-hir.workspace = true
 scatto-link.workspace = true
 scatto-syntax.workspace = true
+scatto-types.workspace = true
 serde_json.workspace = true

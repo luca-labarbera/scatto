@@ -1,0 +1,182 @@
+use scatto_diagnostics::Diagnostic;
+use scatto_hir::{
+    BinaryOp, CallTarget, Effect, FunctionId, LocalId, LocalKind, ModuleId, ModulePath, Span, Type,
+    UnaryOp, Visibility,
+};
+
+#[derive(Debug, Clone)]
+/// Result of primitive type, control-flow and usage checking.
+pub struct CheckResult {
+    /// Present only when both HIR and checking are error-free.
+    pub program: Option<CheckedProgram>,
+    /// Frontend/checking diagnostics sorted by source location and code.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone)]
+/// Complete checked scalar program.
+pub struct CheckedProgram {
+    /// Checked modules in deterministic source-path order.
+    pub modules: Vec<CheckedModule>,
+}
+
+impl CheckedProgram {
+    pub fn module_by_source_path(&self, path: &str) -> Option<&CheckedModule> {
+        self.modules
+            .iter()
+            .find(|module| module.source_path == path)
+    }
+
+    pub fn module_by_path(&self, path: &ModulePath) -> Option<&CheckedModule> {
+        self.modules.iter().find(|module| &module.path == path)
+    }
+
+    pub fn module(&self, id: ModuleId) -> Option<&CheckedModule> {
+        self.modules.get(id.as_u32() as usize)
+    }
+
+    pub fn function(&self, id: FunctionId) -> Option<&CheckedFunction> {
+        self.module(id.module())?.functions.get(id.index() as usize)
+    }
+}
+
+#[derive(Debug, Clone)]
+/// Checked module retaining its analysis-local identity.
+pub struct CheckedModule {
+    pub id: ModuleId,
+    pub source_path: String,
+    pub path: ModulePath,
+    pub functions: Vec<CheckedFunction>,
+}
+
+impl CheckedModule {
+    pub fn function(&self, name: &str) -> Option<&CheckedFunction> {
+        self.functions.iter().find(|function| function.name == name)
+    }
+}
+
+#[derive(Debug, Clone)]
+/// Checked scalar function with finalized signature/local types.
+pub struct CheckedFunction {
+    pub id: FunctionId,
+    pub name: String,
+    pub visibility: Visibility,
+    pub signature: CheckedSignature,
+    /// Effects reached by executable calls, excluding unreachable code.
+    pub actual_effects: Vec<Effect>,
+    pub locals: Vec<CheckedLocal>,
+    pub body: CheckedBlock,
+    pub span: Span,
+    pub name_span: Span,
+}
+
+#[derive(Debug, Clone)]
+/// Fully typed function signature for the M1 subset.
+pub struct CheckedSignature {
+    pub parameters: Vec<CheckedParameter>,
+    pub return_type: Type,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Debug, Clone)]
+/// Checked immutable parameter.
+pub struct CheckedParameter {
+    pub local: LocalId,
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+/// Checked local or parameter with usage and mutability metadata.
+pub struct CheckedLocal {
+    pub id: LocalId,
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+    pub kind: LocalKind,
+    pub span: Span,
+    pub used: bool,
+}
+
+#[derive(Debug, Clone)]
+/// Fully typed expression and its exact source span.
+pub struct CheckedExpr {
+    pub kind: CheckedExprKind,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+/// Checked expression forms available in M1.
+pub enum CheckedExprKind {
+    Unit,
+    Bool(bool),
+    Int(i64),
+    Local(LocalId),
+    Group(Box<CheckedExpr>),
+    Call {
+        target: CallTarget,
+        arguments: Vec<CheckedExpr>,
+    },
+    Unary(UnaryOp, Box<CheckedExpr>),
+    Binary(BinaryOp, Box<CheckedExpr>, Box<CheckedExpr>),
+}
+
+#[derive(Debug, Clone)]
+/// Checked lexical block.
+pub struct CheckedBlock {
+    pub statements: Vec<CheckedStmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+/// Checked `else` branch.
+pub enum ElseBranch {
+    Block(CheckedBlock),
+    If(Box<CheckedStmt>),
+}
+
+#[derive(Debug, Clone)]
+/// Checked statement forms available in M1.
+pub enum CheckedStmt {
+    Let {
+        local: Option<LocalId>,
+        name: Option<String>,
+        mutable: bool,
+        ty: Type,
+        value: CheckedExpr,
+        span: Span,
+    },
+    Assign {
+        target: LocalId,
+        target_span: Span,
+        value: CheckedExpr,
+        span: Span,
+    },
+    Return {
+        value: Option<CheckedExpr>,
+        span: Span,
+    },
+    If {
+        condition: CheckedExpr,
+        then_block: CheckedBlock,
+        else_branch: Option<ElseBranch>,
+        span: Span,
+    },
+    While {
+        condition: CheckedExpr,
+        body: CheckedBlock,
+        span: Span,
+    },
+    Break {
+        span: Span,
+    },
+    Continue {
+        span: Span,
+    },
+    Expr {
+        expr: CheckedExpr,
+        span: Span,
+    },
+}

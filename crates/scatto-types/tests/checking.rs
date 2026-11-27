@@ -1,0 +1,651 @@
+use std::fmt::Write as _;
+
+use scatto_diagnostics::DiagnosticCode;
+use scatto_hir::{ModuleSource, Span, Type, analyze};
+use scatto_types::{CheckResult, CheckedProgram, check};
+
+fn analyze_one(text: &str) -> scatto_hir::Analysis {
+    analyze([ModuleSource::new("src/main.scatto", text)])
+}
+
+fn checked(text: &str) -> (CheckResult, CheckedProgram) {
+    let result = check(&analyze_one(text));
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let program = result.program.clone().expect("typed program");
+    (result, program)
+}
+
+fn span_text<'a>(source: &'a str, span: &Span) -> &'a str {
+    &source[span.start_byte()..span.end_byte()]
+}
+
+fn diagnostics<'a>(source: &'a str, result: &CheckResult) -> Vec<(DiagnosticCode, &'a str)> {
+    result
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let span = diagnostic.primary.as_ref().expect("primary span");
+            (diagnostic.code, span_text(source, span))
+        })
+        .collect()
+}
+
+#[test]
+fn check_accepts_typed_arithmetic_and_infers_let_types() {
+    let analysis = analyze_one(
+        "fn main() -> Int {\n    let left = 20\n    let right = 22\n    return left + right\n}\n",
+    );
+    let result = check(&analysis);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let program = result.program.as_ref().expect("typed program");
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("main module")
+        .function("main")
+        .expect("main function");
+
+    assert_eq!(main.signature.return_type, Type::Int);
+    assert_eq!(
+        main.locals
+            .iter()
+            .map(|local| (local.name.as_str(), local.ty))
+            .collect::<Vec<_>>(),
+        [("left", Type::Int), ("right", Type::Int)]
+    );
+}
+
+#[test]
+fn annotation_type_mismatch_is_reported_at_the_initializer() {
+    let source = "fn main() -> Int {\n    let _bad: Bool = 1\n    return 0\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(diagnostics(source, &result), [(DiagnosticCode::E2001, "1")]);
+    assert!(result.program.is_none());
+}
+
+#[test]
+fn non_bool_if_condition_is_reported_at_the_condition() {
+    let source = "fn main() -> Int {\n    if 1 {\n        return 1\n    }\n    return 0\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(diagnostics(source, &result), [(DiagnosticCode::E2003, "1")]);
+}
+
+#[test]
+fn wrong_call_arity_is_reported_at_the_call() {
+    let source = "fn add(a: Int, b: Int) -> Int {\n    return a + b\n}\nfn main() -> Int {\n    return add(1)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2006, "add(1)")]
+    );
+}
+
+#[test]
+fn argument_type_mismatch_is_reported_at_the_argument() {
+    let source = "fn id(value: Int) -> Int {\n    return value\n}\nfn main() -> Int {\n    return id(true)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "true")]
+    );
+}
+
+#[test]
+fn immutable_assignment_is_reported_at_the_target() {
+    let source = "fn main() -> Int {\n    let value = 1\n    value = 2\n    return value\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2008, "value")]
+    );
+}
+
+#[test]
+fn mutable_assignment_preserves_the_exact_local_type() {
+    let source =
+        "fn main() -> Int {\n    let mut value: Int = 1\n    value = 2\n    return value\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("main module")
+        .function("main")
+        .expect("main function");
+
+    assert!(main.locals[0].mutable);
+    assert!(main.locals[0].used);
+}
+
+#[test]
+fn return_type_mismatch_is_reported_at_the_return_value() {
+    let source = "fn main() -> Bool {\n    return 1\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(diagnostics(source, &result), [(DiagnosticCode::E2001, "1")]);
+}
+
+#[test]
+fn missing_return_is_reported_at_the_function_name() {
+    let source = "fn classify(value: Bool) -> Int {\n    if value {\n        return 1\n    }\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2012, "classify")]
+    );
+}
+
+#[test]
+fn both_returning_branches_satisfy_a_non_unit_function() {
+    let source = "fn choose(value: Bool) -> Int {\n    if value {\n        return 1\n    } else {\n        return 2\n    }\n}\n";
+    let (_, program) = checked(source);
+
+    assert_eq!(
+        program
+            .module_by_source_path("src/main.scatto")
+            .expect("module")
+            .function("choose")
+            .expect("function")
+            .signature
+            .return_type,
+        Type::Int
+    );
+}
+
+#[test]
+fn out_of_range_integer_literal_is_reported() {
+    let source = "fn main() -> Int {\n    return 9223372036854775808\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2004, "9223372036854775808")]
+    );
+}
+
+#[test]
+fn min_int_literal_is_accepted() {
+    let source = "fn main() -> Int {\n    return -9223372036854775808\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+    let scatto_types::CheckedStmt::Return {
+        value: Some(value), ..
+    } = &main.body.statements[0]
+    else {
+        panic!("return statement");
+    };
+
+    assert!(matches!(
+        value.kind,
+        scatto_types::CheckedExprKind::Int(i64::MIN)
+    ));
+}
+
+#[test]
+fn unused_parameter_and_import_are_reported_but_underscore_names_are_exempt() {
+    let source = "import std.io as _io\n\nfn main(used: Int, unused: Int, _ignored: Int) -> Int {\n    return used\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2013, "unused")]
+    );
+}
+
+#[test]
+fn unused_import_alias_is_reported_at_its_binding() {
+    let source = "import std.io\n\nfn main() -> Unit {\n    return\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2013, "io")]
+    );
+}
+
+#[test]
+fn aliases_to_the_same_module_have_independent_usage() {
+    let source = "import std.io\nimport std.io as io2\n\nfn main() -> Unit effects [Console] {\n    io2.print_int(1)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2013, "io")]
+    );
+}
+
+#[test]
+fn discarded_non_unit_call_is_reported() {
+    let source = "fn value() -> Int {\n    return 1\n}\nfn main() -> Unit {\n    value()\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2014, "value()")]
+    );
+}
+
+#[test]
+fn break_and_continue_outside_a_loop_are_rejected() {
+    let source = "fn main() -> Unit {\n    break\n}\n\nfn other() -> Unit {\n    continue\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [
+            (DiagnosticCode::E2016, "break"),
+            (DiagnosticCode::E2016, "continue")
+        ]
+    );
+}
+
+#[test]
+fn missing_console_effect_is_reported_at_the_call() {
+    let source = "import std.io\n\nfn main() -> Unit {\n    io.print_int(1)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E3001, "io.print_int(1)")]
+    );
+}
+
+#[test]
+fn declared_console_effect_is_recorded_as_an_actual_effect() {
+    let source = "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(1)\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert_eq!(main.actual_effects, [scatto_hir::Effect::Console]);
+}
+
+#[test]
+fn unreachable_effectful_call_does_not_require_the_effect() {
+    let source = "import std.io\n\nfn main() -> Unit {\n    if false {\n        io.print_int(1)\n    }\n    return\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::E2015]
+    );
+}
+
+#[test]
+fn infinite_loop_returning_on_every_path_satisfies_a_non_unit_function() {
+    let source = "fn main() -> Int {\n    while true {\n        return 1\n    }\n}\n";
+    let (_, program) = checked(source);
+
+    assert_eq!(
+        program
+            .module_by_source_path("src/main.scatto")
+            .expect("module")
+            .function("main")
+            .expect("function")
+            .signature
+            .return_type,
+        Type::Int
+    );
+}
+
+#[test]
+fn while_true_with_break_can_fall_through() {
+    let source = "fn main() -> Int {\n    while true {\n        break\n    }\n    return 1\n}\n";
+    let (_, program) = checked(source);
+
+    assert_eq!(
+        program
+            .module_by_source_path("src/main.scatto")
+            .expect("module")
+            .function("main")
+            .expect("function")
+            .signature
+            .return_type,
+        Type::Int
+    );
+}
+
+#[test]
+fn frontend_diagnostics_prevent_a_checked_program() {
+    let source = "fn main() -> Int {\n    return missing\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert!(result.program.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001)
+    );
+}
+
+#[test]
+fn arithmetic_operand_mismatch_is_reported_at_the_bad_operand() {
+    let source = "fn main() -> Int {\n    return 1 + true\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "true")]
+    );
+}
+
+#[test]
+fn equality_requires_the_same_primitive_type() {
+    let source = "fn main() -> Bool {\n    return 1 == true\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "true")]
+    );
+}
+
+#[test]
+fn bool_logic_and_unit_equality_are_typed() {
+    let source =
+        "fn main() -> Bool {\n    let same = () == ()\n    return !false && true || same\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert_eq!(main.locals[0].ty, Type::Bool);
+}
+
+#[test]
+fn statement_after_return_is_unreachable() {
+    let source = "fn main() -> Int {\n    return 1\n    return 2\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::E2015]
+    );
+}
+
+#[test]
+fn statement_after_both_branches_return_is_unreachable() {
+    let source = "fn main(flag: Bool) -> Int {\n    if flag {\n        return 1\n    } else {\n        return 2\n    }\n    return 3\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2015, "return 3")]
+    );
+}
+
+#[test]
+fn constant_false_while_body_is_unreachable_but_the_loop_falls_through() {
+    let source =
+        "fn main() -> Int {\n    while false {\n        return 1\n    }\n    return 2\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::E2015]
+    );
+}
+
+#[test]
+fn nested_break_only_exits_the_nearest_loop() {
+    let source = "fn main() -> Int {\n    while true {\n        while true {\n            break\n        }\n        break\n    }\n    return 1\n}\n";
+    let (_, program) = checked(source);
+
+    assert_eq!(
+        program
+            .module_by_source_path("src/main.scatto")
+            .expect("module")
+            .function("main")
+            .expect("function")
+            .signature
+            .return_type,
+        Type::Int
+    );
+}
+
+#[test]
+fn write_only_local_is_still_unused() {
+    let source = "fn main() -> Int {\n    let mut value = 0\n    value = 1\n    return 0\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2013, "value")]
+    );
+}
+
+#[test]
+fn declared_effects_propagate_through_user_calls() {
+    let source = "import std.io\n\nfn print() -> Unit effects [Console] {\n    io.print_int(1)\n}\n\nfn main() -> Unit effects [Console] {\n    print()\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert_eq!(main.actual_effects, [scatto_hir::Effect::Console]);
+}
+
+#[test]
+fn pure_caller_of_effectful_function_receives_one_effect_error() {
+    let source = "fn work() -> Unit effects [Console] {\n    return\n}\n\nfn main() -> Unit {\n    work()\n}\n";
+    let result = check(&analyze_one(source));
+    let effect_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == DiagnosticCode::E3001)
+        .collect();
+
+    assert_eq!(effect_errors.len(), 1);
+    assert_eq!(
+        span_text(source, effect_errors[0].primary.as_ref().unwrap()),
+        "work()"
+    );
+    assert_eq!(effect_errors[0].related.len(), 1);
+}
+
+#[test]
+fn recursive_effect_contract_is_bounded_and_accepted() {
+    let source = "fn again() -> Unit effects [Console] {\n    again()\n}\n";
+    let (_, program) = checked(source);
+    let function = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("again")
+        .expect("function");
+
+    assert_eq!(function.actual_effects, [scatto_hir::Effect::Console]);
+}
+
+#[test]
+fn checked_diagnostics_can_be_rendered_as_a_schema_report() {
+    let source = "fn main() -> Int {\n    return true\n}\n";
+    let result = check(&analyze_one(source));
+    let report = result
+        .diagnostic_report("revision-1")
+        .expect("diagnostic report");
+
+    assert_eq!(report.schema_version(), 1);
+    assert!(!report.success());
+}
+
+#[test]
+fn short_circuited_effectful_rhs_does_not_require_its_effect() {
+    let source = "fn effectful() -> Bool effects [Console] {\n    return true\n}\n\nfn main() -> Bool {\n    return false && effectful()\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert!(main.actual_effects.is_empty());
+}
+
+#[test]
+fn short_circuited_or_rhs_does_not_require_its_effect() {
+    let source = "fn effectful() -> Bool effects [Console] {\n    return true\n}\n\nfn main() -> Bool {\n    return true || effectful()\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert!(main.actual_effects.is_empty());
+}
+
+#[test]
+fn short_circuiting_remaining_possible_rhs_keeps_the_effect() {
+    let source = "fn effectful() -> Bool effects [Console] {\n    return true\n}\n\nfn main(flag: Bool) -> Bool {\n    return flag && effectful()\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E3001, "effectful()")]
+    );
+}
+
+#[test]
+fn assignment_value_type_mismatch_is_reported_at_the_value() {
+    let source =
+        "fn main() -> Int {\n    let mut value = 0\n    value = true\n    return value\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "true")]
+    );
+}
+
+#[test]
+fn return_forms_must_match_the_declared_type() {
+    let source = "fn missing() -> Int {\n    return\n}\n\nfn extra() -> Unit {\n    return 1\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == DiagnosticCode::E2001)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn non_bool_while_condition_is_reported_at_the_condition() {
+    let source = "fn main() -> Unit {\n    while 1 {\n        return\n    }\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(diagnostics(source, &result), [(DiagnosticCode::E2003, "1")]);
+}
+
+#[test]
+fn function_value_is_rejected_explicitly() {
+    let source = "fn value() -> Int {\n    return 1\n}\n\nfn main() -> Int {\n    let alias = value\n    return alias()\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
+    );
+    assert!(result.program.is_none());
+}
+
+#[test]
+fn wildcard_let_discards_an_ordinary_value_without_an_unused_local() {
+    let source = "fn value() -> Int {\n    return 1\n}\n\nfn main() -> Unit {\n    let _ = value()\n    return\n}\n";
+    let (_, program) = checked(source);
+    let main = program
+        .module_by_source_path("src/main.scatto")
+        .expect("module")
+        .function("main")
+        .expect("function");
+
+    assert!(main.locals.is_empty());
+}
+
+#[test]
+fn diagnostics_are_sorted_across_modules() {
+    let analysis = scatto_hir::analyze([
+        ModuleSource::new("src/z.scatto", "fn z() -> Int {\n    return true\n}\n"),
+        ModuleSource::new("src/a.scatto", "fn a() -> Int {\n    return false\n}\n"),
+    ]);
+    let result = check(&analysis);
+
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.primary.as_ref().unwrap().path())
+            .collect::<Vec<_>>(),
+        ["src/a.scatto", "src/z.scatto"]
+    );
+}
+
+#[test]
+fn cross_module_signatures_are_checked_from_resolved_hir() {
+    let analysis = scatto_hir::analyze([
+        ModuleSource::new(
+            "src/app/math.scatto",
+            "pub fn add(a: Int, b: Int) -> Int {\n    return a + b\n}\n",
+        ),
+        ModuleSource::new(
+            "src/main.scatto",
+            "import app.math as math\n\nfn main() -> Int {\n    return math.add(20, 22)\n}\n",
+        ),
+    ]);
+    let result = check(&analysis);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn checker_diagnostic_limit_is_bounded() {
+    let mut source = String::from("fn main() -> Int {\n");
+    for index in 0..1_005 {
+        writeln!(source, "    let value_{index} = 0").unwrap();
+    }
+    source.push_str("    return 0\n}\n");
+
+    let result = check(&analyze_one(&source));
+
+    assert_eq!(result.diagnostics.len(), 1_001);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0004)
+    );
+}

@@ -925,6 +925,7 @@ dependencies = [
  "scatto-hir",
  "scatto-link",
  "scatto-syntax",
+ "scatto-types",
  "serde_json",
 ]
 
@@ -978,6 +979,14 @@ version = "0.1.0"
 dependencies = [
  "rowan",
  "scatto-diagnostics",
+]
+
+[[package]]
+name = "scatto-types"
+version = "0.1.0"
+dependencies = [
+ "scatto-diagnostics",
+ "scatto-hir",
 ]
 
 [[package]]

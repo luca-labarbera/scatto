@@ -1,0 +1,13 @@
+import std.io
+
+fn count(flag: Bool) -> Int effects [Console] {
+    let mut total = 0
+    while flag {
+        total = total + 1
+        if total > 2 {
+            break
+        }
+    }
+    io.print_int(total)
+    return total
+}

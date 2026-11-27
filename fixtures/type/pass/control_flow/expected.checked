@@ -1,0 +1,12 @@
+module src/main.scatto => main
+  fn count(flag: Bool) -> Int declared [Console] actual [Console]
+    local flag: Bool parameter used
+    local total: Int let mut used
+    let local total mut : Int = Int(0):Int
+    while Local(flag):Bool
+      assign total = (Local(total):Int + Int(1):Int):Int
+      if (Local(total):Int > Int(2):Int):Bool
+        then
+          break
+    expr call builtin std.io.print_int(Local(total):Int):Unit
+    return Local(total):Int

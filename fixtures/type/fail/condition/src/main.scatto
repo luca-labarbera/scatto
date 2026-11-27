@@ -1,0 +1,6 @@
+fn main(flag: Int) -> Int {
+    if flag {
+        return 1
+    }
+    return 0
+}

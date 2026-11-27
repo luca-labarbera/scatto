@@ -1,0 +1,9 @@
+fn choose(flag: Bool) -> Int {
+    let left = 20
+    let right = 22
+    if flag && !false {
+        return left + right
+    } else {
+        return left * right
+    }
+}
