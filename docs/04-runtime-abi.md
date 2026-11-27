@@ -10,6 +10,17 @@ Symbols and ABI version are owned by `scatto-abi`. This proves the native
 boundary without defining aggregate layout, GC or general Scatto entry-point
 semantics.
 
+M1.4 concretization (ADR 0007): generated local functions use Bool as
+normalized I8, Int as I64 and Unit as no payload. Checked `+`, `-`, `*`, `/`,
+`%` and unary negation call the stable helpers `scatto_rt_int_add`,
+`scatto_rt_int_sub`, `scatto_rt_int_mul`, `scatto_rt_int_div`,
+`scatto_rt_int_rem` and `scatto_rt_int_neg`. Failures call
+`scatto_rt_trap(u32)`, which writes one deterministic stderr message and exits
+70. Codes 1-3 are source-level arithmetic traps; code 0 and unknown codes are
+reported as internal runtime failures. The optional M1.4 export is a
+parameterless C-ABI wrapper returning I64, I8 or void; it does not define the
+M1.5 public `main` process contract.
+
 ## Representation
 
 Target initially 64-bit little endian. Unit no payload (FFI represented void), Bool 8-bit storage normalized 0/1, integers/floats fixed width natural alignment. Tuples/struct fields declaration order with ABI alignment/padding; zero padding before exposing bytes to trusted adapters; do not serialize native memory as wire format. Enum layout = u32 tag (declaration-order numbering) plus aligned largest payload; validate tags at boundary. Option and Result use same tagged representation initially, no niche optimization. Distinct/refined layout identical to base but type identity kept in metadata. Strings/Bytes/Array/Map hold managed reference; object header contains kind/layout descriptor ID, size, mark bit; payload includes length, immutable content/element storage. Strings valid UTF-8 checked at creation, not NUL terminated by contract. No stable identity for value types. GC pointer = opaque managed address on nonmoving heap, only runtime/compiler manipulate it. A descriptor contains size, alignment, pointer field map or typed scanning routine for variable-sized arrays, enum tag-dependent scan; generated descriptors deterministic and validated. Aggregate return via hidden result pointer for non-scalar values initially, generated caller supplies rooted storage; scalars by platform ABI. Use one internal calling convention documented in `scatto-abi`, C bridge wrappers for native; never infer layout from Rust repr defaults.

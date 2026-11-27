@@ -1,0 +1,530 @@
+use std::collections::BTreeSet;
+
+use scatto_hir::{ModuleSource, Type, analyze};
+use scatto_mir::{
+    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
+    LowerError, Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
+};
+use scatto_types::check;
+
+fn lower_source(source: &str) -> Program {
+    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let program = checked.program.expect("checked program");
+    let mir = lower(&program).expect("MIR lowering");
+    verify(&mir).expect("verified MIR");
+    mir
+}
+
+fn function<'a>(program: &'a Program, name: &str) -> &'a Function {
+    program
+        .functions
+        .iter()
+        .find(|function| function.name == name)
+        .expect("named MIR function")
+}
+
+fn function_result_ids(function: &Function) -> Vec<ValueId> {
+    let mut ids = Vec::new();
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                Inst::Const { result, .. }
+                | Inst::LoadLocal { result, .. }
+                | Inst::Unary { result, .. }
+                | Inst::Binary { result, .. }
+                | Inst::Call { result, .. } => ids.push(*result),
+                Inst::StoreLocal { .. } => {}
+            }
+        }
+    }
+    ids
+}
+
+fn has_contiguous_function_values(function: &Function) -> bool {
+    let ids = function_result_ids(function);
+    ids.iter()
+        .enumerate()
+        .all(|(index, id)| id.as_u32() == index as u32)
+}
+
+fn single_function(
+    signature: Signature,
+    locals: Vec<Local>,
+    instructions: Vec<Inst>,
+    terminator: Terminator,
+) -> Program {
+    Program {
+        functions: vec![Function {
+            id: FunctionId::new(0),
+            source_path: "src/main.scatto".to_owned(),
+            module_path: "main".to_owned(),
+            name: "main".to_owned(),
+            signature,
+            params: Vec::new(),
+            locals,
+            entry: BlockId::new(0),
+            blocks: vec![Block {
+                id: BlockId::new(0),
+                instructions,
+                terminator,
+            }],
+        }],
+    }
+}
+
+fn int_program() -> Program {
+    single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Int,
+        },
+        Vec::new(),
+        vec![Inst::Const {
+            result: ValueId::new(0),
+            value: Constant::Int(42),
+        }],
+        Terminator::Return(Some(ValueId::new(0))),
+    )
+}
+
+#[test]
+fn lowering_is_deterministic_and_preserves_calls() {
+    let source = "\
+fn add(left: Int, right: Int) -> Int {
+    return left + right
+}
+
+fn main() -> Int {
+    return add(20, 22)
+}
+";
+
+    let first = lower_source(source);
+    let second = lower_source(source);
+
+    assert_eq!(first, second);
+    assert_eq!(
+        first
+            .functions
+            .iter()
+            .map(|function| (function.id, function.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(FunctionId::new(0), "add"), (FunctionId::new(1), "main"),]
+    );
+    assert_eq!(
+        first
+            .functions
+            .iter()
+            .map(|function| function.entry)
+            .collect::<Vec<_>>(),
+        [BlockId::new(0), BlockId::new(0)]
+    );
+    assert!(first.functions.iter().all(has_contiguous_function_values));
+}
+
+#[test]
+fn loops_mutation_and_branch_edges_form_a_verified_cfg() {
+    let program = lower_source(
+        "\
+fn main() -> Int {
+    let mut total = 0
+    let mut index = 0
+    while index < 3 {
+        index = index + 1
+        if index == 2 {
+            continue
+        }
+        total = total + index
+    }
+    return total
+}
+",
+    );
+    let main = function(&program, "main");
+
+    assert!(main.blocks.len() >= 6);
+    assert!(
+        main.blocks
+            .iter()
+            .any(|block| matches!(block.terminator, Terminator::Branch { .. }))
+    );
+    assert!(
+        main.blocks
+            .iter()
+            .any(|block| matches!(block.terminator, Terminator::Goto(_)))
+    );
+    verify(&program).expect("control-flow MIR");
+}
+
+#[test]
+fn short_circuit_logic_has_a_join_with_a_stored_temporary() {
+    let program = lower_source(
+        "\
+fn choose(flag: Bool) -> Int {
+    if flag && !false {
+        return 1
+    } else {
+        return 2
+    }
+}
+",
+    );
+    let choose = function(&program, "choose");
+
+    assert!(
+        choose
+            .locals
+            .iter()
+            .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+    );
+    assert!(
+        choose
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.terminator, Terminator::Branch { .. }))
+            .count()
+            >= 2
+    );
+    assert!(choose.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::StoreLocal { .. }))
+    }));
+}
+
+#[test]
+fn non_short_circuit_operators_keep_their_mir_operation() {
+    let program = lower_source(
+        "\
+fn compare(left: Int, right: Int) -> Bool {
+    return left <= right
+}
+",
+    );
+    let compare = function(&program, "compare");
+    let operators: Vec<_> = compare
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            Inst::Binary { operator, .. } => Some(*operator),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(operators, [BinaryOp::LessEqual]);
+}
+
+#[test]
+fn multiple_short_circuit_arguments_preserve_block_local_values() {
+    let program = lower_source(
+        "\
+fn select(left: Bool, right: Bool) -> Int {
+    if left && right {
+        return 1
+    } else {
+        return 0
+    }
+}
+fn main() -> Int {
+    return select(true && true, false || true)
+}
+",
+    );
+
+    verify(&program).expect("short-circuit call arguments stay block-local");
+}
+
+#[test]
+fn console_builtin_lowering_is_explicitly_unsupported_until_m1_5() {
+    let source = "\
+import std.io
+
+fn main() -> Unit effects [Console] {
+    io.print_int(1)
+}
+";
+    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+
+    let error = lower(&checked.program.expect("checked program")).unwrap_err();
+
+    assert!(matches!(
+        error,
+        LowerError::UnsupportedBuiltin { ref name, .. } if name == "std.io.print_int"
+    ));
+}
+
+#[test]
+fn verifier_rejects_invalid_function_and_block_ids() {
+    let mut bad_function_id = int_program();
+    bad_function_id.functions[0].id = FunctionId::new(1);
+    assert!(
+        verify(&bad_function_id)
+            .unwrap_err()
+            .to_string()
+            .contains("function IDs must be contiguous")
+    );
+
+    let mut bad_block_id = int_program();
+    bad_block_id.functions[0].blocks[0].id = BlockId::new(1);
+    assert!(
+        verify(&bad_block_id)
+            .unwrap_err()
+            .to_string()
+            .contains("block IDs must be contiguous")
+    );
+}
+
+#[test]
+fn verifier_rejects_duplicate_values_and_uninitialized_loads() {
+    let duplicate = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Int,
+        },
+        Vec::new(),
+        vec![
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Int(1),
+            },
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Int(2),
+            },
+        ],
+        Terminator::Return(Some(ValueId::new(0))),
+    );
+    assert!(
+        verify(&duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("defined more than once")
+    );
+
+    let local = Local {
+        id: LocalId::new(0),
+        name: Some("value".to_owned()),
+        ty: Type::Int,
+        kind: LocalKind::Let,
+    };
+    let uninitialized = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Int,
+        },
+        vec![local],
+        vec![Inst::LoadLocal {
+            result: ValueId::new(0),
+            local: LocalId::new(0),
+        }],
+        Terminator::Return(Some(ValueId::new(0))),
+    );
+    assert!(
+        verify(&uninitialized)
+            .unwrap_err()
+            .to_string()
+            .contains("uninitialized local")
+    );
+}
+
+#[test]
+fn verifier_rejects_values_crossing_block_edges() {
+    let program = Program {
+        functions: vec![Function {
+            id: FunctionId::new(0),
+            source_path: "src/main.scatto".to_owned(),
+            module_path: "main".to_owned(),
+            name: "main".to_owned(),
+            signature: Signature {
+                parameters: Vec::new(),
+                return_type: Type::Bool,
+            },
+            params: Vec::new(),
+            locals: Vec::new(),
+            entry: BlockId::new(0),
+            blocks: vec![
+                Block {
+                    id: BlockId::new(0),
+                    instructions: vec![Inst::Const {
+                        result: ValueId::new(0),
+                        value: Constant::Bool(true),
+                    }],
+                    terminator: Terminator::Branch {
+                        condition: ValueId::new(0),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                },
+                Block {
+                    id: BlockId::new(1),
+                    instructions: Vec::new(),
+                    terminator: Terminator::Return(Some(ValueId::new(0))),
+                },
+                Block {
+                    id: BlockId::new(2),
+                    instructions: vec![Inst::Const {
+                        result: ValueId::new(1),
+                        value: Constant::Bool(false),
+                    }],
+                    terminator: Terminator::Return(Some(ValueId::new(1))),
+                },
+            ],
+        }],
+    };
+
+    assert!(
+        verify(&program)
+            .unwrap_err()
+            .to_string()
+            .contains("used before definition in this block")
+    );
+}
+
+#[test]
+fn verifier_rejects_wrong_types_returns_branches_and_targets() {
+    let mut wrong_return = int_program();
+    wrong_return.functions[0].signature.return_type = Type::Bool;
+    assert!(
+        verify(&wrong_return)
+            .unwrap_err()
+            .to_string()
+            .contains("return type mismatch")
+    );
+
+    let wrong_branch = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::Const {
+            result: ValueId::new(0),
+            value: Constant::Int(1),
+        }],
+        Terminator::Branch {
+            condition: ValueId::new(0),
+            then_block: BlockId::new(0),
+            else_block: BlockId::new(0),
+        },
+    );
+    assert!(
+        verify(&wrong_branch)
+            .unwrap_err()
+            .to_string()
+            .contains("branch condition is not Bool")
+    );
+
+    let mut bad_target = int_program();
+    bad_target.functions[0].blocks[0].terminator = Terminator::Goto(BlockId::new(1));
+    assert!(
+        verify(&bad_target)
+            .unwrap_err()
+            .to_string()
+            .contains("missing block 1")
+    );
+}
+
+#[test]
+fn verifier_rejects_unreachable_blocks() {
+    let mut program = int_program();
+    program.functions[0].blocks.push(Block {
+        id: BlockId::new(1),
+        instructions: Vec::new(),
+        terminator: Terminator::Trap(TrapCode::InternalUnreachable),
+    });
+
+    assert!(
+        verify(&program)
+            .unwrap_err()
+            .to_string()
+            .contains("unreachable MIR block")
+    );
+}
+
+#[test]
+fn verifier_rejects_wrong_call_arity() {
+    let callee = Function {
+        id: FunctionId::new(0),
+        source_path: "src/main.scatto".to_owned(),
+        module_path: "main".to_owned(),
+        name: "id".to_owned(),
+        signature: Signature {
+            parameters: vec![Type::Int],
+            return_type: Type::Int,
+        },
+        params: vec![LocalId::new(0)],
+        locals: vec![Local {
+            id: LocalId::new(0),
+            name: Some("value".to_owned()),
+            ty: Type::Int,
+            kind: LocalKind::Parameter,
+        }],
+        entry: BlockId::new(0),
+        blocks: vec![Block {
+            id: BlockId::new(0),
+            instructions: vec![Inst::LoadLocal {
+                result: ValueId::new(0),
+                local: LocalId::new(0),
+            }],
+            terminator: Terminator::Return(Some(ValueId::new(0))),
+        }],
+    };
+    let caller = Function {
+        id: FunctionId::new(1),
+        source_path: "src/main.scatto".to_owned(),
+        module_path: "main".to_owned(),
+        name: "main".to_owned(),
+        signature: Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        params: Vec::new(),
+        locals: Vec::new(),
+        entry: BlockId::new(0),
+        blocks: vec![Block {
+            id: BlockId::new(0),
+            instructions: vec![Inst::Call {
+                result: ValueId::new(0),
+                function: FunctionId::new(0),
+                arguments: Vec::new(),
+            }],
+            terminator: Terminator::Return(None),
+        }],
+    };
+    let program = Program {
+        functions: vec![callee, caller],
+    };
+
+    assert!(
+        verify(&program)
+            .unwrap_err()
+            .to_string()
+            .contains("argument count")
+    );
+}
+
+#[test]
+fn verified_programs_define_each_block_once() {
+    let program = lower_source(
+        "\
+fn choose(flag: Bool) -> Int {
+    if flag || false {
+        return 1
+    } else {
+        return 2
+    }
+}
+",
+    );
+    let choose = function(&program, "choose");
+    let ids: BTreeSet<_> = choose.blocks.iter().map(|block| block.id).collect();
+
+    assert_eq!(ids.len(), choose.blocks.len());
+    verify(&program).expect("verified branch program");
+}

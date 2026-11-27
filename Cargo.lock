@@ -924,6 +924,7 @@ dependencies = [
  "scatto-diagnostics",
  "scatto-hir",
  "scatto-link",
+ "scatto-mir",
  "scatto-syntax",
  "scatto-types",
  "serde_json",
@@ -939,6 +940,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "scatto-abi",
+ "scatto-mir",
 ]
 
 [[package]]
@@ -961,6 +963,14 @@ dependencies = [
 [[package]]
 name = "scatto-link"
 version = "0.1.0"
+
+[[package]]
+name = "scatto-mir"
+version = "0.1.0"
+dependencies = [
+ "scatto-hir",
+ "scatto-types",
+]
 
 [[package]]
 name = "scatto-runtime"

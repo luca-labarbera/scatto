@@ -7,6 +7,7 @@ members = [
     "crates/scatto-diagnostics",
     "crates/scatto-hir",
     "crates/scatto-link",
+    "crates/scatto-mir",
     "crates/scatto-runtime",
     "crates/scatto-source",
     "crates/scatto-syntax",
@@ -35,6 +36,7 @@ scatto-cranelift = { path = "crates/scatto-cranelift" }
 scatto-diagnostics = { path = "crates/scatto-diagnostics" }
 scatto-hir = { path = "crates/scatto-hir" }
 scatto-link = { path = "crates/scatto-link" }
+scatto-mir = { path = "crates/scatto-mir" }
 scatto-source = { path = "crates/scatto-source" }
 scatto-syntax = { path = "crates/scatto-syntax" }
 scatto-types = { path = "crates/scatto-types" }

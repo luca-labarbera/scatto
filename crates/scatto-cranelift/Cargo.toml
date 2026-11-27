@@ -12,3 +12,4 @@ cranelift-module.workspace = true
 cranelift-native.workspace = true
 cranelift-object.workspace = true
 scatto-abi.workspace = true
+scatto-mir.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "scatto-mir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+scatto-hir.workspace = true
+scatto-types.workspace = true

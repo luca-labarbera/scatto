@@ -167,6 +167,7 @@ pub enum CheckedStmt {
     While {
         condition: CheckedExpr,
         body: CheckedBlock,
+        can_fall_through: bool,
         span: Span,
     },
     Break {

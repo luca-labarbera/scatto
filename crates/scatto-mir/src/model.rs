@@ -1,0 +1,190 @@
+use scatto_hir::Type;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FunctionId(u32);
+
+impl FunctionId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlockId(u32);
+
+impl BlockId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ValueId(u32);
+
+impl ValueId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LocalId(u32);
+
+impl LocalId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalKind {
+    Parameter,
+    Let,
+    Temporary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Local {
+    pub id: LocalId,
+    pub name: Option<String>,
+    pub ty: Type,
+    pub kind: LocalKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub parameters: Vec<Type>,
+    pub return_type: Type,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub functions: Vec<Function>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Function {
+    pub id: FunctionId,
+    pub source_path: String,
+    pub module_path: String,
+    pub name: String,
+    pub signature: Signature,
+    pub params: Vec<LocalId>,
+    pub locals: Vec<Local>,
+    pub entry: BlockId,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub id: BlockId,
+    pub instructions: Vec<Inst>,
+    pub terminator: Terminator,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Constant {
+    Unit,
+    Bool(bool),
+    Int(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Negate,
+    Not,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    Equal,
+    NotEqual,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inst {
+    Const {
+        result: ValueId,
+        value: Constant,
+    },
+    LoadLocal {
+        result: ValueId,
+        local: LocalId,
+    },
+    StoreLocal {
+        local: LocalId,
+        value: ValueId,
+    },
+    Unary {
+        result: ValueId,
+        operator: UnaryOp,
+        operand: ValueId,
+    },
+    Binary {
+        result: ValueId,
+        operator: BinaryOp,
+        left: ValueId,
+        right: ValueId,
+    },
+    Call {
+        result: ValueId,
+        function: FunctionId,
+        arguments: Vec<ValueId>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrapCode {
+    InternalUnreachable,
+    IntegerOverflow,
+    DivideByZero,
+    IntegerMinDivNegOne,
+}
+
+impl TrapCode {
+    pub const fn abi_code(self) -> u32 {
+        match self {
+            Self::InternalUnreachable => 0,
+            Self::IntegerOverflow => 1,
+            Self::DivideByZero => 2,
+            Self::IntegerMinDivNegOne => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Terminator {
+    Goto(BlockId),
+    Branch {
+        condition: ValueId,
+        then_block: BlockId,
+        else_block: BlockId,
+    },
+    Return(Option<ValueId>),
+    Trap(TrapCode),
+}

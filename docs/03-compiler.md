@@ -54,8 +54,21 @@ sandbox.
    M1.2 concretizes declaration/name resolution in `scatto-hir` (ADR 0005).
    M1.3 emits a separate fully typed scalar AST from clean HIR in
    `scatto-types`; no recovery type escapes to later phases (ADR 0006).
+   M1.4 concretizes the scalar MIR boundary in `scatto-mir`: deterministic
+   function/block/value IDs, typed stack locals, explicit CFG terminators,
+   mandatory verification and block-local values. CFG-producing operands or
+   arguments spill earlier values through typed temporaries before reloading
+   them in the join block.
 5. MIR: typed control-flow graph with basic blocks; parameters and temporaries; explicit terminators `Goto`, `Branch`, `SwitchTag`, `Return`, `Trap`; instructions `Const`, `Move`, `Call`, checked arithmetic, `MakeRecord`, `MakeVariant`, `GetField`, root operations, allocation, resource cleanup. Convert locals to SSA via block parameters or explicit stack locals then promote. Lower `?` to tag switch and error edge; `match` to tag/literal branches. Preserve evaluation order. No runtime generic reflection in M2. Verifier checks SSA dominance, operand type, terminator presence, valid tag, layout, root liveness, cleanup obligations; reject invalid MIR even in release.
 6. Cranelift lowering: target ISA, calling convention, object module, local/imported/exported symbols and data, checked arithmetic trap branches, stack alignment, relocations, function/data definitions; deterministic emission order. M1 only scalar functions then structured values; no dynamic JIT of user code. Runtime helper names/version from `scatto-abi`; never invent imports per backend. Cranelift is a code generator, not a linker/GC/runtime. Debug info and source trap mapping incrementally introduced. Initially no whole-program optimization, aggressive inlining, or LTO. Optional LLVM backend remains experiment after equivalence test suite and measured need; bytecode optional after native semantics stable.
+
+   M1.4 implements this boundary in `scatto-cranelift` (ADR 0007). Every
+   `emit_program_object` call verifies MIR before creating object bytes. Unit
+   has no machine payload, Bool uses normalized I8, Int uses I64, arithmetic
+   calls the checked runtime helpers and all internal functions have local
+   symbols. An optional parameterless export is the only exported wrapper.
+   Console intrinsic lowering and the public run/build CLI still belong to
+   M1.5.
 7. Link target objects and exact runtime/stdlib archives; macOS native linker via documented system tool (requires installed Apple CLI tools in dev until bundled approach evaluated), Linux target linker via system or validated LLD. Link driver discovers SDK/sysroot; explicit E-link when missing. Do not promise universal cross-compile without target sysroots. Use separate debug symbols when supported. Atomic output to `dist/`; preserve old executable on failed link but mark it stale in machine result; `run` must not execute it.
 
 ## Incremental database

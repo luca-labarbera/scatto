@@ -1,3 +1,5 @@
+mod backend;
+
 use std::error::Error;
 use std::fmt;
 
@@ -9,6 +11,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+pub use backend::{NativeExport, NativeExportError, emit_program_object};
+
 const SUPPORTED_TRIPLE: &str = "aarch64-apple-darwin";
 const OBJECT_NAME: &str = "scatto_bootstrap";
 const PRINTED_VALUE: i64 = 42;
@@ -17,8 +21,11 @@ const EXIT_VALUE: i32 = 42;
 #[derive(Debug)]
 pub enum CodegenError {
     UnsupportedTarget(String),
+    InvalidExport(String),
+    InvalidMir(scatto_mir::VerifyError),
     Module(String),
     Emit(String),
+    Internal(String),
 }
 
 impl fmt::Display for CodegenError {
@@ -28,13 +35,27 @@ impl fmt::Display for CodegenError {
                 formatter,
                 "native backend supports only {SUPPORTED_TRIPLE}; host target is {triple}"
             ),
+            Self::InvalidExport(message) => {
+                write!(formatter, "invalid native export: {message}")
+            }
+            Self::InvalidMir(error) => write!(formatter, "MIR verification failed: {error}"),
             Self::Module(message) => write!(formatter, "Cranelift module error: {message}"),
             Self::Emit(message) => write!(formatter, "cannot emit native object: {message}"),
+            Self::Internal(message) => {
+                write!(formatter, "native backend invariant failed: {message}")
+            }
         }
     }
 }
 
-impl Error for CodegenError {}
+impl Error for CodegenError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidMir(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Emits the deterministic M0.2 bootstrap Mach-O object.
 ///

@@ -687,6 +687,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             statement: StmtDraft::While {
                 condition,
                 body: body_result.block,
+                can_fall_through: falls_through,
                 span: span.clone(),
             },
             flow: Flow {
@@ -1155,6 +1156,7 @@ enum StmtDraft {
     While {
         condition: ExprDraft,
         body: BlockDraft,
+        can_fall_through: bool,
         span: Span,
     },
     Break {
@@ -1385,10 +1387,12 @@ impl StmtDraft {
             StmtDraft::While {
                 condition,
                 body,
+                can_fall_through,
                 span,
             } => Ok(CheckedStmt::While {
                 condition: condition.into_public()?,
                 body: body.into_public()?,
+                can_fall_through,
                 span,
             }),
             StmtDraft::Break { span } => Ok(CheckedStmt::Break { span }),

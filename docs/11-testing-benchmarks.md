@@ -22,6 +22,15 @@ M1.2 adds resolved-HIR snapshots under `fixtures/hir/`. M1.3 adds
 no-auto-update rule applies; a golden change is reviewed with its semantic
 source change.
 
+M1.4 adds `crates/scatto-mir/tests/mir.rs` for lowering determinism, CFG shape
+and deliberately malformed MIR, plus
+`crates/scatto-conformance/tests/native_mir.rs` for executed C-ABI exports.
+The native matrix covers Bool/Unit boundaries, cross-function calls,
+branches, loops, short-circuit skipping, arithmetic boundaries and exact
+stdout/stderr/exit-70 behavior for every checked trap. Tests are target-gated
+to `aarch64-apple-darwin`; unsupported hosts exercise the explicit backend
+error instead.
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

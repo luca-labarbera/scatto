@@ -25,6 +25,7 @@ impl fmt::Display for LinkInputKind {
 
 #[derive(Debug)]
 pub enum LinkError {
+    EmptyObjects,
     MissingInput {
         kind: LinkInputKind,
         path: PathBuf,
@@ -49,6 +50,7 @@ pub enum LinkError {
 impl fmt::Display for LinkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::EmptyObjects => formatter.write_str("link requires at least one object input"),
             Self::MissingInput { kind, path } => {
                 write!(formatter, "missing {kind} input: {}", path.display())
             }
@@ -112,7 +114,23 @@ impl SystemLinker {
         runtime_archive: &Path,
         output: &Path,
     ) -> Result<(), LinkError> {
-        require_file(LinkInputKind::Object, object)?;
+        self.link_objects(&[object], runtime_archive, output)
+    }
+
+    /// Links ordered object inputs and one runtime archive, replacing the
+    /// output only on success.
+    pub fn link_objects(
+        &self,
+        objects: &[&Path],
+        runtime_archive: &Path,
+        output: &Path,
+    ) -> Result<(), LinkError> {
+        if objects.is_empty() {
+            return Err(LinkError::EmptyObjects);
+        }
+        for object in objects {
+            require_file(LinkInputKind::Object, object)?;
+        }
         require_file(LinkInputKind::RuntimeArchive, runtime_archive)?;
 
         let parent = output
@@ -131,17 +149,17 @@ impl SystemLinker {
         let temporary_output = parent.join(temporary_name);
 
         let _ = fs::remove_file(&temporary_output);
-        let result = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        command
             .arg("-Wl,-dead_strip")
             .arg("-o")
             .arg(&temporary_output)
-            .arg(object)
-            .arg(runtime_archive)
-            .output()
-            .map_err(|source| LinkError::CannotStart {
-                linker: self.executable.clone(),
-                source,
-            })?;
+            .args(objects)
+            .arg(runtime_archive);
+        let result = command.output().map_err(|source| LinkError::CannotStart {
+            linker: self.executable.clone(),
+            source,
+        })?;
 
         if !result.status.success() {
             let _ = fs::remove_file(&temporary_output);
@@ -226,6 +244,23 @@ mod tests {
         assert!(message.contains("Xcode Command Line Tools"));
         assert_eq!(fs::read(&output).unwrap(), b"old-output");
 
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn empty_object_list_is_rejected_without_touching_output() {
+        let directory = test_dir("empty-objects");
+        let archive = directory.join("libscatto_runtime.a");
+        let output = directory.join("program");
+        fs::write(&archive, b"archive").unwrap();
+        fs::write(&output, b"old-output").unwrap();
+
+        let error = SystemLinker::new("cc")
+            .link_objects(&[], &archive, &output)
+            .unwrap_err();
+
+        assert!(matches!(error, LinkError::EmptyObjects));
+        assert_eq!(fs::read(&output).unwrap(), b"old-output");
         fs::remove_dir_all(directory).unwrap();
     }
 

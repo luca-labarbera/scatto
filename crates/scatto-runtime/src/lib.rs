@@ -1,5 +1,13 @@
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
+use std::process;
+
+// These values are mirrored in `scatto-abi`; native trap fixtures verify the
+// stable symbol and code contract end to end.
+const TRAP_EXIT_CODE: i32 = 70;
+const TRAP_INTEGER_OVERFLOW: u32 = 1;
+const TRAP_DIVIDE_BY_ZERO: u32 = 2;
+const TRAP_MIN_DIV_NEG_ONE: u32 = 3;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -24,6 +32,79 @@ pub extern "C" fn scatto_rt_console_print_i64(value: i64) {
     }
 }
 
+fn trap_message(code: u32) -> &'static str {
+    match code {
+        TRAP_INTEGER_OVERFLOW | TRAP_MIN_DIV_NEG_ONE => "scatto trap: integer overflow\n",
+        TRAP_DIVIDE_BY_ZERO => "scatto trap: integer division by zero\n",
+        _ => "scatto trap: internal runtime failure\n",
+    }
+}
+
+fn trap(code: u32) -> ! {
+    let message = trap_message(code);
+    let _ = io::stderr().write_all(message.as_bytes());
+    process::exit(TRAP_EXIT_CODE);
+}
+
+/// Terminates the process with the stable M1 trap code contract.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_trap(code: u32) -> ! {
+    trap(code)
+}
+
+/// Checked signed integer addition for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_add(left: i64, right: i64) -> i64 {
+    left.checked_add(right)
+        .unwrap_or_else(|| trap(TRAP_INTEGER_OVERFLOW))
+}
+
+/// Checked signed integer subtraction for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_sub(left: i64, right: i64) -> i64 {
+    left.checked_sub(right)
+        .unwrap_or_else(|| trap(TRAP_INTEGER_OVERFLOW))
+}
+
+/// Checked signed integer multiplication for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_mul(left: i64, right: i64) -> i64 {
+    left.checked_mul(right)
+        .unwrap_or_else(|| trap(TRAP_INTEGER_OVERFLOW))
+}
+
+/// Checked signed integer division for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_div(left: i64, right: i64) -> i64 {
+    if right == 0 {
+        trap(TRAP_DIVIDE_BY_ZERO);
+    }
+    if left == i64::MIN && right == -1 {
+        trap(TRAP_MIN_DIV_NEG_ONE);
+    }
+    left / right
+}
+
+/// Checked signed integer remainder for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_rem(left: i64, right: i64) -> i64 {
+    if right == 0 {
+        trap(TRAP_DIVIDE_BY_ZERO);
+    }
+    if left == i64::MIN && right == -1 {
+        trap(TRAP_MIN_DIV_NEG_ONE);
+    }
+    left % right
+}
+
+/// Checked signed integer negation for generated M1 code.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_int_neg(value: i64) -> i64 {
+    value
+        .checked_neg()
+        .unwrap_or_else(|| trap(TRAP_INTEGER_OVERFLOW))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +115,37 @@ mod tests {
         assert_eq!(format_i64_line(-42), "-42\n");
         assert_eq!(format_i64_line(i64::MIN), "-9223372036854775808\n");
         assert_eq!(format_i64_line(i64::MAX), "9223372036854775807\n");
+    }
+
+    #[test]
+    fn checked_helpers_return_valid_values() {
+        assert_eq!(scatto_rt_int_add(20, 22), 42);
+        assert_eq!(scatto_rt_int_sub(20, 22), -2);
+        assert_eq!(scatto_rt_int_mul(-6, 7), -42);
+        assert_eq!(scatto_rt_int_div(-7, 2), -3);
+        assert_eq!(scatto_rt_int_rem(-7, 2), -1);
+        assert_eq!(scatto_rt_int_neg(41), -41);
+        assert_eq!(scatto_rt_int_add(i64::MAX - 1, 1), i64::MAX);
+        assert_eq!(scatto_rt_int_sub(i64::MIN + 1, 1), i64::MIN);
+    }
+
+    #[test]
+    fn trap_codes_have_stable_bounded_messages() {
+        assert_eq!(
+            trap_message(TRAP_INTEGER_OVERFLOW),
+            "scatto trap: integer overflow\n"
+        );
+        assert_eq!(
+            trap_message(TRAP_DIVIDE_BY_ZERO),
+            "scatto trap: integer division by zero\n"
+        );
+        assert_eq!(
+            trap_message(TRAP_MIN_DIV_NEG_ONE),
+            "scatto trap: integer overflow\n"
+        );
+        assert_eq!(
+            trap_message(u32::MAX),
+            "scatto trap: internal runtime failure\n"
+        );
     }
 }

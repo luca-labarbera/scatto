@@ -47,7 +47,6 @@ The following gaps are material and are tracked before their dependent ticket:
 | G001 | The exact shape and field names of `scatto --version --json` are not specified. | M0.1 | Provisional bootstrap contract in ADR 0001. |
 | G002 | `AGENTS.md` requires `cargo test -p scatto-conformance`, but the roadmap only says "test harness" for M0.1 and does not define that crate's boundary. | M0.1 | Provisional conformance/test boundary in ADR 0001. |
 | G003 | M1 enables only `Int`, `Bool`, `Unit` and `Console`, while the grammar also parses staged declarations and expressions. The exact parse-versus-E0003 boundary is not tabulated. | M1.1 | Resolved provisionally by ADR 0004 and `20-m1-feature-gates.md`. |
-| G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Add an ABI/runtime ADR before scalar lowering. |
 | G005 | Internal runtime helper names, entry-point convention and object symbol policy are not yet concrete. | M0.2 | Resolved provisionally by ADR 0002; remains open until owner review. |
 | G006 | The generated project structure and exact manifest subset for `scatto new` are not specified. | M1.6 | Add a project-template ADR after the M1 language subset is fixed. |
 | G007 | Canonical formatter layout rules are incomplete. | M1.6 | Add a formatter style ADR and golden fixtures before claiming `scatto fmt`. |
@@ -57,6 +56,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G011 | `a.b` is syntactically ambiguous between a qualified path and field access; the EBNF does not define a call production or argument trailing-comma rule. | M1.1 | ADR 0004 defines path-attached calls without trailing commas and defers `a.b` disambiguation to M1.2; post-call field access is E0003. |
 | G012 | Module-path mapping, HIR ownership, import-alias namespace, built-in `std.io`, local shadowing of module names and missing-module diagnostics are unspecified. | M1.2 | Resolved provisionally by ADR 0005. |
 | G013 | The checked-AST boundary, constant-loop reachability, diagnostic ownership and M1.3-versus-M1.5 effect split are unspecified. | M1.3 | Resolved provisionally by ADR 0006; M1.3 performs semantics, M1.5 integrates the public CLI and Console path. |
+| G004 | Internal runtime trap identifiers and exact trap behavior are not assigned. | M1.4 | Resolved provisionally by ADR 0007: checked arithmetic helpers, trap codes 1-3, deterministic stderr and exit 70. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
