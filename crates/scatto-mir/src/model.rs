@@ -294,6 +294,10 @@ pub enum Inst {
     TimeUnixMs {
         result: ValueId,
     },
+    RandomSecureBytes {
+        result: ValueId,
+        length: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,

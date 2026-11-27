@@ -40,6 +40,8 @@ impl Type {
     pub const OptionString: Self = Self(26);
     pub const EnvError: Self = Self(27);
     pub const EnvGetResult: Self = Self(28);
+    pub const RandomError: Self = Self(29);
+    pub const BytesRandomResult: Self = Self(30);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -115,6 +117,7 @@ pub enum TypeKind {
     Resource(ResourceKind),
     FsError,
     EnvError,
+    RandomError,
     Array(Type),
     Map(Type, Type),
     Tuple(Vec<Type>),
@@ -264,6 +267,11 @@ impl Default for TypeTable {
                 Type::EnvGetResult,
                 TypeKind::Result(Type::OptionString, Type::EnvError),
             ),
+            (Type::RandomError, TypeKind::RandomError),
+            (
+                Type::BytesRandomResult,
+                TypeKind::Result(Type::Bytes, Type::RandomError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -345,6 +353,7 @@ impl TypeTable {
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
+            | TypeKind::RandomError
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -401,6 +410,7 @@ impl TypeTable {
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
+            | TypeKind::RandomError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -453,7 +463,10 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::IndexError => ty,
-            TypeKind::FsError | TypeKind::EnvError | TypeKind::Resource(_) => ty,
+            TypeKind::FsError
+            | TypeKind::EnvError
+            | TypeKind::RandomError
+            | TypeKind::Resource(_) => ty,
         }
     }
 
@@ -513,6 +526,7 @@ impl TypeTable {
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
+            TypeKind::RandomError => "RandomError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Map(key, value) => {
                 format!("Map<{}, {}>", self.name(*key), self.name(*value))

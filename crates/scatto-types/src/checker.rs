@@ -478,6 +478,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -601,6 +602,7 @@ impl CallInference {
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
+            | TypeKind::RandomError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -634,6 +636,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_) => true,
     }
 }
@@ -1977,6 +1980,31 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::EnvError))
             }
+            Constructor::RandomError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "RandomError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::RandomError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::RandomError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2800,6 +2828,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::RandomError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::RandomError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -3038,6 +3074,21 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     Constructor::EnvError(scatto_hir::EnvErrorVariant::Denied),
                     Vec::new(),
                 )],
+                rest,
+                budget,
+            ),
+            TypeKind::RandomError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::RandomError(scatto_hir::RandomErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::RandomError(scatto_hir::RandomErrorVariant::Unavailable),
+                        Vec::new(),
+                    ),
+                ],
                 rest,
                 budget,
             ),
@@ -4179,7 +4230,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::TextError
             | TypeKind::IndexError
             | TypeKind::FsError
-            | TypeKind::EnvError => true,
+            | TypeKind::EnvError
+            | TypeKind::RandomError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()

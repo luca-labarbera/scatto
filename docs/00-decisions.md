@@ -62,6 +62,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D056 | OPEN | M3.5 restricted `std.env.get` with exact manifest-name allowlisting, `EnvError.Denied`, indexed runner handoff and runtime ABI `0.9.0`; ADR 0024 is provisional until owner review |
 | D057 | OPEN | X0.1 read-only doctor schema version 1, initial stable check IDs, status/exit mapping and bounded hash/cache inspection; ADR 0025 is provisional until owner review |
 | D058 | OPEN | X0.2 CLI discovery schema version 1, live Clap command/flag inspection, bounded deterministic search and explicit side-effect classes; ADR 0026 is provisional until owner review |
+| D059 | OPEN | M3.5 secure random bytes with fixed `RandomError` variants `Limit`/`Unavailable`, pinned `getrandom` system entropy, no fallback and runtime ABI `0.10.0`; ADR 0027 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

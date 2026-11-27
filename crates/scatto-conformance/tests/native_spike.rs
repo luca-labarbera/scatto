@@ -9,41 +9,13 @@ use std::time::Instant;
 
 use scatto_link::SystemLinker;
 
+mod common;
+
 fn work_dir() -> PathBuf {
     let root = env::var_os("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"));
     root.join(format!("native-spike-{}", std::process::id()))
-}
-
-fn build_runtime_archive(directory: &Path) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../scatto-runtime/src/lib.rs")
-        .canonicalize()
-        .unwrap();
-    let archive = directory.join("libscatto_runtime.a");
-    let rustc = env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-
-    let output = Command::new(rustc)
-        .arg("--crate-type=staticlib")
-        .arg("--crate-name=scatto_runtime")
-        .arg("--edition=2024")
-        .arg("-C")
-        .arg("panic=abort")
-        .arg("-O")
-        .arg(source)
-        .arg("-o")
-        .arg(&archive)
-        .output()
-        .expect("rustc must start");
-
-    assert!(
-        output.status.success(),
-        "runtime staticlib build failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(archive.is_file());
-    archive
 }
 
 #[test]
@@ -53,7 +25,7 @@ fn cranelift_object_links_runtime_and_executes() {
     fs::create_dir_all(&directory).unwrap();
 
     let runtime_started = Instant::now();
-    let runtime_archive = build_runtime_archive(&directory);
+    let runtime_archive = common::build_runtime_archive(&directory);
     let runtime_build = runtime_started.elapsed();
 
     let codegen_started = Instant::now();

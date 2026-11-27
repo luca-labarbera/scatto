@@ -84,6 +84,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There is no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Blocked pending an owner-approved capability representation; do not invent a reserved variable or hidden permit. |
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 | G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
+| G023 | `std.random.secure_bytes` is normative, but `RandomError` variants and the CSPRNG failure policy are unspecified. | M3.5 random | Resolved provisionally by ADR 0027 with `Limit`/`Unavailable`, a 64 MiB pre-allocation bound and no fallback PRNG. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -471,11 +472,18 @@ variant `Denied`. Non-UTF-8 authorized values are rejected before launch.
 `std.env.args` is blocked by G020 because the manifest has no arguments-only
 authorization form.
 
+ADR 0027 adds `std.random.secure_bytes` under runtime ABI `0.10.0`. The fixed
+`RandomError` has `Limit` for a negative or over-64-MiB request and
+`Unavailable` for a complete CSPRNG failure. `getrandom` 0.4.3 supplies
+operating-system entropy; there is no fallback PRNG or partial success.
+Zero-length requests return empty managed `Bytes`. HIR, type, MIR, runtime and
+native CLI tests cover the success and closed error paths.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
 M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
-G020), random, JSON and the CLI/testkit subset. The milestone stays IN PROGRESS
-until those acceptance items and their tests exist.
+G020), JSON and the CLI/testkit subset. The milestone stays IN PROGRESS until
+those acceptance items and their tests exist.
 
 ### X0.1 Read-only doctor
 

@@ -5,8 +5,9 @@ Last updated: 2026-11-28.
 Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1/X0.2, the managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
-writes, clock intrinsics and restricted environment lookup are implemented.
-ADR 0014-ADR 0026 remain provisional pending owner review.
+writes, clock intrinsics, restricted environment lookup and bounded
+secure-random bytes are implemented. ADR 0014-ADR 0027 remain provisional
+pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1333,7 +1334,7 @@ Limitations:
   process termination can leave external state unrecovered.
 - M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
 
-## M3.5 Canonical filesystem, clock and environment adapters
+## M3.5 Canonical filesystem, clock, environment and random adapters
 
 Status: in progress. Implementation commits: `197e4ff`
 (`feat: add canonical roots and bounded file reads`) and `e8cfd73`
@@ -1385,6 +1386,16 @@ environment. Non-UTF-8 authorized values fail before launch. Malformed or
 absent policy denies all lookups. `EnvError` is a fixed prelude type with the
 sole variant `Denied`.
 
+ADR 0027 adds `std.random.secure_bytes(n)` and runtime ABI `0.10.0`.
+`RandomError` is a fixed prelude type with `Limit` and `Unavailable`. A
+negative length or one above the existing 64 MiB managed-allocation limit
+returns `Limit` before allocation. Successful bytes come from the operating
+system CSPRNG through pinned `getrandom` 0.4.3; source failure returns
+`Unavailable` and never exposes a fallback, partial or truncated value. Zero
+length returns managed empty `Bytes` without calling the host source. The
+native CLI fixture exercises success and the closed limit path under GC stress;
+forced source failure is covered at the runtime boundary.
+
 `std.env.args` is not implemented. Its documented `Env` effect needs the same
 request-and-grant preflight, but `[permissions] env` contains variable names
 and an empty list requests nothing. There is no documented arguments-only
@@ -1409,20 +1420,26 @@ Acceptance evidence:
 | Environment surface | HIR/type/MIR tests cover the exact signature, `Env`, result variants, wrong name type, wrong arity and missing effect | pass |
 | Environment policy | Runner/runtime tests cover request+grant gating, exact names, absent value, empty value, denied lookup, malformed policy and non-UTF-8 launch rejection | pass |
 | Environment rooting | Runtime layout/GC tests and a GC-stressed native CLI program preserve the returned managed `String` | pass |
+| Random surface | HIR/type/MIR tests cover the exact signature, `Random`, closed error variants, wrong length type, wrong arity and missing effect | pass |
+| Secure randomness | Runtime tests cover zero and positive length, negative/oversized limits, source failure and managed `Bytes` under GC stress | pass |
+| Native random | CLI fixture exercises `Ok` and `Limit` through the public executable; forced `Unavailable` is covered by the runtime test | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
-| ABI consistency | Version JSON reports `0.9.0`; conformance and workspace suites remain green | pass |
+| ABI consistency | Version JSON reports `0.10.0`; conformance and workspace suites remain green | pass |
 
 Commands and actual outcomes:
 
 ```text
-./scripts/cargo test -p scatto-runtime --lib --locked
-33 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+./scripts/cargo test -p scatto-runtime --lib --offline
+34 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
 
-./scripts/cargo test -p scatto-types --test m3_5 --locked
-14 passed, 0 failed
+./scripts/cargo test -p scatto-types --test m3_5 --offline
+16 passed, 0 failed
 
-./scripts/cargo test -p scatto-mir --test mir --locked
-19 passed, 0 failed
+./scripts/cargo test -p scatto-mir --test mir --offline
+20 passed, 0 failed
+
+./scripts/cargo test -p scatto-hir --test resolution --offline
+33 passed, 0 failed
 
 ./scripts/cargo test -p scatto-cli --test cli native_whole_file_reads_are_bounded_and_enforce_manifest_roots --locked -- --nocapture
 1 passed, 0 failed
@@ -1439,20 +1456,23 @@ Commands and actual outcomes:
 ./scripts/cargo test -p scatto-cli --test cli non_utf8_authorized_environment_value_fails_before_launch --locked -- --nocapture
 1 passed, 0 failed
 
-./scripts/cargo test --workspace --all-targets --locked
-exit 0; CLI 35, HIR 32, runtime 33 plus 6 ignored, and every other suite green
+./scripts/cargo test -p scatto-cli --test cli native_secure_random_returns_managed_bytes_and_closed_limits --locked --offline -- --nocapture
+1 passed, 0 failed
 
-./scripts/cargo test -p scatto-conformance --locked
-17 passed, 0 failed across unit and integration targets
+./scripts/cargo test -p scatto-cli --test cli --offline
+45 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace suites green
 
 ./scripts/cargo fmt --all -- --check
 exit 0
 
-./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 exit 0
 
 target/debug/scatto --version --json
-{"abi":"0.9.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.10.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 Limitations:
@@ -1472,7 +1492,10 @@ Limitations:
 - `std.env.args` is blocked on the missing arguments-only permission contract
   (G020).
 - Deterministic clock injection and the broader testkit remain open.
-- Random, JSON and the remaining CLI/testkit subset remain open M3.5 work.
+- `std.random.secure_bytes` copies the native fill buffer into managed `Bytes`;
+  peak transient memory can approach twice the requested size, bounded by the
+  64 MiB allocation limit.
+- JSON and the remaining CLI/testkit subset remain open M3.5 work.
 
 ## X0.1 Read-only doctor
 
@@ -1579,7 +1602,8 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` is complete;
+M3.5: FS/path/random/JSON/CLI/testkit subset. `std.env.get` and
+`std.random.secure_bytes` are complete; JSON and the CLI/testkit subset remain.
 `std.env.args` waits on G020.
 M3.4 resource and permission tests, container/managed-runtime tests, release
 CLI tests and the B0/B1 harness must remain green.

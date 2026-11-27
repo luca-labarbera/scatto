@@ -12,6 +12,8 @@ use scatto_link::SystemLinker;
 use scatto_mir::{Program, Type, TypeKind, lower, verify};
 use scatto_types::check;
 
+mod common;
+
 struct NativeCase {
     name: &'static str,
     source: &'static str,
@@ -24,35 +26,6 @@ fn work_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"));
     root.join(format!("native-mir-{}", std::process::id()))
-}
-
-fn build_runtime_archive(directory: &Path) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../scatto-runtime/src/lib.rs")
-        .canonicalize()
-        .expect("runtime source exists");
-    let archive = directory.join("libscatto_runtime.a");
-    let rustc = env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-    let output = Command::new(rustc)
-        .arg("--crate-type=staticlib")
-        .arg("--crate-name=scatto_runtime")
-        .arg("--edition=2024")
-        .arg("-C")
-        .arg("panic=abort")
-        .arg("-O")
-        .arg(source)
-        .arg("-o")
-        .arg(&archive)
-        .output()
-        .expect("rustc must start");
-
-    assert!(
-        output.status.success(),
-        "runtime staticlib build failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(archive.is_file());
-    archive
 }
 
 fn lower_source(source: &str) -> Program {
@@ -110,7 +83,7 @@ fn verified_mir_executes_with_checked_native_semantics() {
     let directory = work_dir();
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create native MIR work directory");
-    let runtime_archive = build_runtime_archive(&directory);
+    let runtime_archive = common::build_runtime_archive(&directory);
     let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
     let cases = [
         NativeCase {

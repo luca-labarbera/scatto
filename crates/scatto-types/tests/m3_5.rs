@@ -268,3 +268,62 @@ fn environment_get_rejects_a_non_string_name_and_wrong_arity() {
         [DiagnosticCode::E2006]
     );
 }
+
+#[test]
+fn secure_random_bytes_returns_closed_error_variants_under_random() {
+    let result = check_one(
+        "import std.random\n\
+         \n\
+         fn outcome() -> Int effects [Random] {\n\
+             return match random.secure_bytes(32) {\n\
+                 Ok(_) => 1,\n\
+                 Err(RandomError.Limit) => 2,\n\
+                 Err(RandomError.Unavailable) => 3,\n\
+             }\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn secure_random_bytes_requires_random_and_an_int_length() {
+    assert_eq!(
+        error_codes(
+            "import std.random\n\
+             \n\
+             fn main() -> Result<Bytes, RandomError> {\n\
+                 return random.secure_bytes(32)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.random\n\
+             \n\
+             fn main() -> Result<Bytes, RandomError> effects [Random] {\n\
+                 return random.secure_bytes(\"32\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.random\n\
+             \n\
+             fn main() -> Result<Bytes, RandomError> effects [Random] {\n\
+                 return random.secure_bytes()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}

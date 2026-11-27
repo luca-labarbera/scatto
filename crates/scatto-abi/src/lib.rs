@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.9.0";
+pub const ABI_VERSION: &str = "0.10.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -38,6 +38,7 @@ pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
 pub const RUNTIME_FS_CLOSE_READ_SYMBOL: &str = "scatto_rt_fs_close_read";
 pub const RUNTIME_FS_WRITE_ATOMIC_SYMBOL: &str = "scatto_rt_fs_write_atomic";
 pub const RUNTIME_ENV_GET_SYMBOL: &str = "scatto_rt_env_get";
+pub const RUNTIME_RANDOM_SECURE_BYTES_SYMBOL: &str = "scatto_rt_random_secure_bytes";
 pub const RUNTIME_TIME_MONOTONIC_MS_SYMBOL: &str = "scatto_rt_time_monotonic_ms";
 pub const RUNTIME_TIME_UNIX_MS_SYMBOL: &str = "scatto_rt_time_unix_ms";
 pub const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
@@ -180,6 +181,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_FS_CLOSE_READ_SYMBOL,
     RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
     RUNTIME_ENV_GET_SYMBOL,
+    RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
     RUNTIME_TIME_UNIX_MS_SYMBOL,
     RUNTIME_GC_COLLECT_SYMBOL,

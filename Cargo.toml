@@ -36,6 +36,7 @@ cranelift-frontend = { version = "=0.138.0", default-features = false, features 
 cranelift-module = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-native = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-object = { version = "=0.138.0", default-features = false }
+getrandom = "=0.4.3"
 libc = "=0.2.191"
 lsp-server = "=0.10.0"
 lsp-types = "=0.97.0"

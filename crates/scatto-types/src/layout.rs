@@ -182,6 +182,7 @@ fn type_layout(
         TypeKind::IndexError => tagged_layout(0, 1)?,
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,
+        TypeKind::RandomError => tagged_layout(0, 1)?,
         TypeKind::Resource(_) => (8, 8),
         TypeKind::Tuple(elements) => {
             let mut layouts = Vec::with_capacity(elements.len());

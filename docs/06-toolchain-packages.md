@@ -59,7 +59,9 @@ The test runner applies the same class policy without a grant flag. Child
 processes inherit no ambient environment except `SCATTO_GC_STRESS`. This is not
 an OS sandbox. M3.5 canonical root enforcement currently covers read and
 directory-rooted atomic-write adapters; environment, process and network
-resource strings remain staged.
+resource strings remain staged. `Clock` and `Random` also have no manifest
+capability token in the closed permission table; their source APIs require the
+declared effect but no operator grant.
 
 X0.1 adds read-only `scatto doctor [--json] [--verbose]`. ADR 0025 defines
 schema version 1 and the initial stable checks `compiler.identity`,

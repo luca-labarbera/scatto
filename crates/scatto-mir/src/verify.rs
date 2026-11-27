@@ -997,6 +997,23 @@ fn verify_instruction(
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => {
             define_value(function, block, *result, Type::Int, values, seen_values)
         }
+        Inst::RandomSecureBytes { result, length } => {
+            if value_type(function, block, *length, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "random.secure_bytes length must be Int",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BytesRandomResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TestAssertEqInt {
             result,
             expected,
@@ -1330,6 +1347,14 @@ fn aggregate_field_types(
                 "IndexError construction requires tag 0",
             )),
         },
+        TypeKind::RandomError => match variant {
+            Some(tag) if (tag as usize) < 2 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "RandomError construction requires tag 0..=1",
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1481,6 +1506,14 @@ fn tag_payload_types(
                 format!("EnvError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::RandomError => match tag {
+            0..=1 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("RandomError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1556,7 +1589,8 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::TextError
         | TypeKind::IndexError
         | TypeKind::FsError
-        | TypeKind::EnvError => true,
+        | TypeKind::EnvError
+        | TypeKind::RandomError => true,
         TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements

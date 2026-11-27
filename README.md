@@ -59,9 +59,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
 2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
    progress on canonical read/write roots, bounded `std.fs.read`, atomic
-   `std.fs.write_atomic` and clock intrinsics. Continue the remaining M3.5
-   adapters; `std.path` is blocked on missing signatures, while X0.1 and X0.2
-   are verified.
+   `std.fs.write_atomic`, clock intrinsics, restricted `std.env.get` and
+   secure-random bytes. Continue the remaining M3.5 adapters; `std.path` is
+   blocked on missing signatures, while X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -121,11 +121,12 @@ file/directory roots installed by the runner; missing policy, traversal and
 symlink escape fail closed. It also provides bounded whole-file
 `std.fs.read` and atomic `std.fs.write_atomic` under separate canonical read
 and write roots, opaque monotonic and signed Unix clock intrinsics, and
-restricted `std.env.get`. X0.1 adds read-only `scatto doctor` with schema-v1
-JSON checks for compiler identity, runtime archive, linker, SDK status, cache
-state and the optional project manifest. X0.2 adds deterministic
-`scatto cli search` over the actual command tree and flags. ADR 0016-ADR 0026
-remain provisional.
+restricted `std.env.get`. It also provides bounded operating-system secure
+random bytes with the closed `RandomError` failure type and no fallback PRNG.
+X0.1 adds read-only `scatto doctor` with schema-v1 JSON checks for compiler
+identity, runtime archive, linker, SDK status, cache state and the optional
+project manifest. X0.2 adds deterministic `scatto cli search` over the actual
+command tree and flags. ADR 0016-ADR 0027 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked

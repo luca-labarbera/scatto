@@ -49,9 +49,12 @@ remain staged for M3.5 because their exact API is not yet specified. ADR 0023
 adds `std.time.monotonic_ms` and `std.time.unix_ms` with the opaque monotonic
 origin and signed Unix milliseconds described in 17. ADR 0024 adds
 `std.env.get` with exact manifest-name allowlisting and `EnvError.Denied`.
-`std.env.args` is blocked by G020 because the permission schema has no
-arguments-only request. Other modules and signatures in this document remain
-staged contracts.
+ADR 0027 adds `std.random.secure_bytes` with a bounded managed `Bytes` result,
+closed `RandomError` variants `Limit` and `Unavailable`, and no non-cryptographic
+fallback. The `Random` effect is required but has no manifest capability in the
+closed permission table. `std.env.args` is blocked by G020 because the
+permission schema has no arguments-only request. Other modules and signatures
+in this document remain staged contracts.
 
 ## JSON design
 

@@ -596,6 +596,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::EnvError(variant) => {
             format!("```scatto\nEnvError.{variant:?}\n```")
         }
+        Constructor::RandomError(variant) => {
+            format!("```scatto\nRandomError.{variant:?}\n```")
+        }
     }
 }
 

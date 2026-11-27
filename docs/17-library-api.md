@@ -101,6 +101,12 @@ std.json.as_int(value: Value) -> Result<Int, JsonError>
 
 ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
 
+`RandomError` is closed: `Limit` rejects a negative or over-64-MiB length before
+allocation, while `Unavailable` reports a complete source failure. The
+operation requires `Random` but no manifest capability because the closed
+permission table has no random key. Zero length returns empty managed `Bytes`.
+No fallback PRNG, truncated buffer or partially filled success is exposed.
+
 ## std.http and advanced net
 
 ```text

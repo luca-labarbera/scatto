@@ -43,6 +43,13 @@ const ENV_RESULT_PAYLOAD_OFFSET: usize = 8;
 const ENV_OPTION_TAG_OFFSET: usize = ENV_RESULT_PAYLOAD_OFFSET;
 const ENV_OPTION_PAYLOAD_OFFSET: usize = 16;
 const ENV_RESULT_OK: u32 = 1;
+const RANDOM_RESULT_SIZE: usize = 16;
+const RANDOM_RESULT_TAG_OFFSET: usize = 0;
+const RANDOM_RESULT_PAYLOAD_OFFSET: usize = 8;
+const RANDOM_RESULT_OK: u32 = 1;
+const RANDOM_RESULT_ERR: u32 = 0;
+const RANDOM_ERROR_LIMIT: u32 = 0;
+const RANDOM_ERROR_UNAVAILABLE: u32 = 1;
 const ENV_RESULT_ERR: u32 = 0;
 const ENV_OPTION_NONE: u32 = 0;
 const ENV_OPTION_SOME: u32 = 1;
@@ -516,6 +523,69 @@ pub unsafe extern "C" fn scatto_rt_fs_write_atomic(
     }
     let result = unsafe { write_atomic_impl(path, data) };
     write_unit_fs_result(output, result);
+}
+
+/// Fills a new managed `Bytes` value with operating-system secure random data.
+///
+/// # Safety
+///
+/// `output` must be writable for the 16-byte `Result<Bytes, RandomError>`
+/// layout described by `scatto-abi`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_random_secure_bytes(length: i64, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null random result storage\n");
+    }
+    unsafe {
+        ptr::write_bytes(output, 0, RANDOM_RESULT_SIZE);
+    }
+    let result = secure_random_bytes_with(length, |bytes| getrandom::fill(bytes).map_err(|_| ()));
+    match result {
+        Ok(bytes) => {
+            let payload = alloc_text(OBJECT_KIND_BYTES, &bytes) as *mut u8;
+            write_random_result_tag(output, RANDOM_RESULT_OK);
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(RANDOM_RESULT_PAYLOAD_OFFSET) as *mut usize,
+                    payload as usize,
+                );
+            }
+        }
+        Err(error) => {
+            write_random_result_tag(output, RANDOM_RESULT_ERR);
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(RANDOM_RESULT_PAYLOAD_OFFSET) as *mut u32,
+                    error.to_le(),
+                );
+            }
+        }
+    }
+}
+
+fn secure_random_bytes_with(
+    length: i64,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), ()>,
+) -> Result<Vec<u8>, u32> {
+    let length = match usize::try_from(length) {
+        Ok(length) if length <= GC_MAX_ALLOCATION => length,
+        _ => return Err(RANDOM_ERROR_LIMIT),
+    };
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let mut bytes = vec![0_u8; length];
+    fill(&mut bytes).map_err(|_| RANDOM_ERROR_UNAVAILABLE)?;
+    Ok(bytes)
+}
+
+fn write_random_result_tag(output: *mut u8, tag: u32) {
+    unsafe {
+        ptr::write_unaligned(
+            output.add(RANDOM_RESULT_TAG_OFFSET) as *mut u32,
+            tag.to_le(),
+        );
+    }
 }
 
 const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
@@ -2926,6 +2996,49 @@ mod tests {
     }
 
     #[test]
+    fn secure_random_bytes_are_bounded_managed_and_fail_closed() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let empty = random_result(0);
+        assert_eq!(fs_result_tag(&empty), RANDOM_RESULT_OK);
+        assert!(object_bytes(empty[1] as usize).is_empty());
+
+        scatto_rt_gc_stress(1);
+        let filled = random_result(32);
+        scatto_rt_gc_stress(0);
+        assert_eq!(fs_result_tag(&filled), RANDOM_RESULT_OK);
+        assert_eq!(filled[0] >> 32, 0);
+        let pointer = filled[1] as usize;
+        let mut root = pointer;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        scatto_rt_gc_collect();
+        let bytes = object_bytes(root);
+        assert_eq!(bytes.len(), 32);
+        assert!(bytes.iter().any(|byte| *byte != 0));
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+
+        for length in [-1, (GC_MAX_ALLOCATION as i64) + 1] {
+            let rejected = random_result(length);
+            assert_eq!(fs_result_tag(&rejected), RANDOM_RESULT_ERR);
+            assert_eq!(fs_result_error(&rejected), RANDOM_ERROR_LIMIT);
+            assert_eq!(rejected[1] >> 32, 0);
+        }
+
+        assert_eq!(
+            secure_random_bytes_with(8, |_| Err(())),
+            Err(RANDOM_ERROR_UNAVAILABLE)
+        );
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
     fn environment_policy_is_exact_bounded_and_fail_closed() {
         let valid = std::collections::BTreeMap::from([
             (ENV_ACCESS_COUNT_ENV, "2"),
@@ -3409,6 +3522,14 @@ mod tests {
         let mut result = [0_u64; 2];
         unsafe {
             scatto_rt_fs_read_chunk(file, max_bytes, result.as_mut_ptr() as *mut u8);
+        }
+        result
+    }
+
+    fn random_result(length: i64) -> [u64; 2] {
+        let mut result = [u64::MAX; 2];
+        unsafe {
+            scatto_rt_random_secure_bytes(length, result.as_mut_ptr() as *mut u8);
         }
         result
     }

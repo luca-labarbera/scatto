@@ -62,6 +62,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::EnvGet { result, .. }
                 | Inst::TimeMonotonicMs { result }
                 | Inst::TimeUnixMs { result }
+                | Inst::RandomSecureBytes { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
@@ -369,6 +370,30 @@ fn main() -> Result<Option<String>, EnvError> effects [Env] {
             .instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::EnvGet { .. }))
+    }));
+}
+
+#[test]
+fn secure_random_lowers_to_verified_mir_with_closed_error_tags() {
+    let program = lower_source(
+        "\
+import std.random
+
+fn main() -> Int effects [Random] {
+    return match random.secure_bytes(32) {
+        Ok(_) => 1,
+        Err(RandomError.Limit) => 2,
+        Err(RandomError.Unavailable) => 3,
+    }
+}
+",
+    );
+    let main = function(&program, "main");
+    assert!(main.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::RandomSecureBytes { .. }))
     }));
 }
 

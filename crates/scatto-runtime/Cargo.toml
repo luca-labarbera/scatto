@@ -7,3 +7,6 @@ publish = false
 
 [lib]
 crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+getrandom.workspace = true

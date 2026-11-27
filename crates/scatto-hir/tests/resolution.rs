@@ -517,6 +517,43 @@ fn main() -> Unit effects [Clock] {
 }
 
 #[test]
+fn std_random_secure_bytes_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.random
+
+fn main() -> Result<Bytes, RandomError> effects [Random] {
+    return random.secure_bytes(32)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::RandomSecureBytes)]
+    );
+    assert_eq!(
+        BuiltinFunction::RandomSecureBytes.parameter_types(),
+        &[Type::Int]
+    );
+    assert_eq!(
+        BuiltinFunction::RandomSecureBytes.return_type(),
+        Type::BytesRandomResult
+    );
+    assert_eq!(
+        BuiltinFunction::RandomSecureBytes.effects(),
+        &[Effect::Random]
+    );
+}
+
+#[test]
 fn std_env_get_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
         "src/main.scatto",

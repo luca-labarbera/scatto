@@ -24,6 +24,13 @@ variant `Denied`. The successful type is
 `Result<Option<String>, EnvError>`; an absent authorized variable is
 `Ok(None)`, not an error.
 
+M3.5 also uses the fixed prelude type `RandomError` for
+`std.random.secure_bytes`. Its closed variants are `Limit` for a negative or
+oversized requested length and `Unavailable` when the operating-system CSPRNG
+cannot fill the complete buffer. The result is
+`Result<Bytes, RandomError>`; no fallback or weak-randomness value is
+representable.
+
 ## Affine resources (M3.4)
 
 M3.4 implements a deliberately bounded affine subset under ADR 0019. The only

@@ -94,6 +94,7 @@ pub enum Constructor {
     IndexError(IndexErrorVariant),
     FsError(FsErrorVariant),
     EnvError(EnvErrorVariant),
+    RandomError(RandomErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -248,6 +249,31 @@ impl EnvErrorVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RandomErrorVariant {
+    Limit,
+    Unavailable,
+}
+
+impl RandomErrorVariant {
+    pub const ALL: [Self; 2] = [Self::Limit, Self::Unavailable];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Limit => 0,
+            Self::Unavailable => 1,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Limit" => Some(Self::Limit),
+            "Unavailable" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+}
+
 pub use scatto_effects::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -260,6 +286,7 @@ pub enum BuiltinModule {
     StdFs,
     StdEnv,
     StdTime,
+    StdRandom,
     StdTest,
 }
 
@@ -274,6 +301,7 @@ impl BuiltinModule {
             Self::StdFs => "std.fs",
             Self::StdEnv => "std.env",
             Self::StdTime => "std.time",
+            Self::StdRandom => "std.random",
             Self::StdTest => "std.test",
         }
     }
@@ -288,6 +316,7 @@ impl BuiltinModule {
             "std.fs" => Some(Self::StdFs),
             "std.env" => Some(Self::StdEnv),
             "std.time" => Some(Self::StdTime),
+            "std.random" => Some(Self::StdRandom),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -311,6 +340,7 @@ pub enum BuiltinFunction {
     NumericToI32,
     TimeMonotonicMs,
     TimeUnixMs,
+    RandomSecureBytes,
     TextCharCount,
     TextFromUtf8,
     TextToUtf8,
@@ -345,6 +375,7 @@ impl BuiltinFunction {
             Self::NumericToI32 => "to_i32",
             Self::TimeMonotonicMs => "monotonic_ms",
             Self::TimeUnixMs => "unix_ms",
+            Self::RandomSecureBytes => "secure_bytes",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextToUtf8 => "to_utf8",
@@ -376,6 +407,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv
             | Self::NumericToI32 => BuiltinModule::StdNum,
             Self::TimeMonotonicMs | Self::TimeUnixMs => BuiltinModule::StdTime,
+            Self::RandomSecureBytes => BuiltinModule::StdRandom,
             Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
                 BuiltinModule::StdText
             }
@@ -405,6 +437,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv => &[Type::Int, Type::Int],
             Self::NumericToI32 => &[Type::Int],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
+            Self::RandomSecureBytes => &[Type::Int],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextToUtf8 => &[Type::String],
@@ -436,6 +469,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv => Type::IntNumericResult,
             Self::NumericToI32 => Type::I32NumericResult,
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
+            Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
@@ -484,6 +518,7 @@ impl BuiltinFunction {
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
+            Self::RandomSecureBytes => &[Effect::Random],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -515,6 +550,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdNum, "to_i32") => Some(Self::NumericToI32),
             (BuiltinModule::StdTime, "monotonic_ms") => Some(Self::TimeMonotonicMs),
             (BuiltinModule::StdTime, "unix_ms") => Some(Self::TimeUnixMs),
+            (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),

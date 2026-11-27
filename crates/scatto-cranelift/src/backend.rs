@@ -167,6 +167,7 @@ struct RuntimeIds {
     fs_close_read: FuncId,
     fs_write_atomic: FuncId,
     env_get: FuncId,
+    random_secure_bytes: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
 }
@@ -200,6 +201,7 @@ struct RuntimeRefs {
     fs_close_read: FuncRef,
     fs_write_atomic: FuncRef,
     env_get: FuncRef,
+    random_secure_bytes: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
 }
@@ -635,6 +637,7 @@ fn collect_container_types(
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
     }
@@ -1078,6 +1081,7 @@ fn instruction_result_type(
         Inst::ResourceClose { result, .. } => (*result, Type::Unit),
         Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
         Inst::EnvGet { result, .. } => (*result, Type::EnvGetResult),
+        Inst::RandomSecureBytes { result, .. } => (*result, Type::BytesRandomResult),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
     };
     Ok(Some(result))
@@ -1119,6 +1123,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
     }
@@ -1207,6 +1212,7 @@ fn root_descriptor_node(
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1327,6 +1333,7 @@ fn layout_descriptor_node(
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1531,6 +1538,8 @@ fn define_mir_function(
             fs_close_read: module.declare_func_in_func(runtime_ids.fs_close_read, builder.func),
             fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
             env_get: module.declare_func_in_func(runtime_ids.env_get, builder.func),
+            random_secure_bytes: module
+                .declare_func_in_func(runtime_ids.random_secure_bytes, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -2289,6 +2298,20 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.env_get, &[name, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), Type::EnvGetResult)
+            }
+            Inst::RandomSecureBytes { result, length } => {
+                let length = self.scalar(*length)?;
+                let slot = self.text_result_slot(Type::BytesRandomResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.random_secure_bytes, &[length, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::BytesRandomResult,
+                )
             }
             Inst::TimeMonotonicMs { result } => {
                 let call = self
@@ -3684,6 +3707,13 @@ fn declare_runtime_imports(
             &[types::I64, types::I64],
             None,
         )?,
+        random_secure_bytes: import(
+            module,
+            scatto_abi::RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
         time_monotonic_ms: import(
             module,
             scatto_abi::RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -3777,6 +3807,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
+        | TypeKind::RandomError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -3793,6 +3824,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
+            | TypeKind::RandomError
             | TypeKind::Nominal { .. }
     )
 }

@@ -183,6 +183,17 @@ the managed `String` pointer at offset 16. `EnvError` is a tag-only enum with
 `Denied = 0`. An authorized absent variable is `Ok(None)`; an unauthorized
 name is `Err(EnvError.Denied)`.
 
+M3.5 secure random (ADR 0027): runtime ABI `0.10.0` adds
+`scatto_rt_random_secure_bytes(length: i64, output)`. The runtime validates the
+length against the 64 MiB managed-allocation limit, obtains bytes from the
+operating-system CSPRNG through pinned `getrandom` 0.4.3, and writes
+`Result<Bytes, RandomError>` using the normal 16-byte aggregate layout. The
+outer result tag is at offset 0, the managed `Bytes` pointer at offset 8 and
+the error tag also at offset 8. `RandomError` is tag-only with
+`Limit = 0` and `Unavailable = 1`. Zero length returns empty managed `Bytes`
+without calling the source. Source failure is never replaced by a fallback,
+partial buffer or truncated result.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

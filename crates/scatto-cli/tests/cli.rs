@@ -39,6 +39,8 @@ fn runtime_archive() -> &'static Path {
         let temporary = directory.join(format!(".libscatto_runtime.{}.a", std::process::id()));
         let _ = fs::remove_file(&temporary);
         let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let dependencies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/deps");
+        let getrandom = find_getrandom_rlib(&dependencies);
         let output = Command::new(rustc)
             .arg("--crate-type=staticlib")
             .arg("--crate-name=scatto_runtime")
@@ -46,6 +48,10 @@ fn runtime_archive() -> &'static Path {
             .arg("-C")
             .arg("panic=abort")
             .arg("-O")
+            .arg("-L")
+            .arg(format!("dependency={}", dependencies.display()))
+            .arg("--extern")
+            .arg(format!("getrandom={}", getrandom.display()))
             .arg(source)
             .arg("-o")
             .arg(&temporary)
@@ -59,6 +65,45 @@ fn runtime_archive() -> &'static Path {
         fs::rename(temporary, &archive).unwrap();
         archive
     })
+}
+
+fn find_getrandom_rlib(dependencies: &Path) -> PathBuf {
+    let matches = fs::read_dir(dependencies)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("libgetrandom-")
+                && name.to_string_lossy().ends_with(".rlib")
+        })
+        .filter(|entry| {
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            let stem = name
+                .strip_prefix("lib")
+                .and_then(|name| name.strip_suffix(".rlib"))
+                .expect("getrandom rlib name");
+            let dependency_file = dependencies.join(format!("{stem}.d"));
+            fs::read_to_string(dependency_file).is_ok_and(|text| text.contains("/getrandom-0.4.3/"))
+        })
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert!(
+        !matches.is_empty(),
+        "expected a getrandom 0.4.3 rlib in {}",
+        dependencies.display()
+    );
+    // Cargo can retain several rlibs with the same package version but
+    // different metadata hashes across feature/test builds. Prefer the newest
+    // artifact so the helper follows the build that just produced the test.
+    matches
+        .into_iter()
+        .max_by_key(|path| {
+            fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        })
+        .unwrap()
 }
 
 struct TempProject {
@@ -198,7 +243,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.9.0");
+    assert_eq!(object["abi"], "0.10.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1161,6 +1206,40 @@ fn native_time_builtins_are_monotonic_and_epoch_based() {
 }
 
 #[test]
+fn native_secure_random_returns_managed_bytes_and_closed_limits() {
+    let project = TempProject::new("random");
+    project.source(
+        "import std.io\n\
+         import std.random\n\
+         \n\
+         fn outcome(length: Int) -> Int effects [Random] {\n\
+             return match random.secure_bytes(length) {\n\
+                 Ok(_) => 0,\n\
+                 Err(RandomError.Limit) => 1,\n\
+                 Err(RandomError.Unavailable) => 2,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, Random] {\n\
+             io.print_int(outcome(0))\n\
+             io.print_int(outcome(32))\n\
+             io.print_int(outcome(-1))\n\
+             io.print_int(outcome(67108865))\n\
+         }\n",
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"0\n0\n1\n1\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn native_environment_lookup_is_exactly_allowlisted() {
     let project = TempProject::new("environment");
     project.write(
@@ -1253,7 +1332,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.9.0");
+    assert_eq!(report["compiler"]["abi"], "0.10.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

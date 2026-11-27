@@ -872,6 +872,19 @@ impl<'a> FunctionLowerer<'a> {
                         let result = self.new_value();
                         self.emit_value(Inst::TimeUnixMs { result })
                     }
+                    CallTarget::Builtin(BuiltinFunction::RandomSecureBytes) => {
+                        let [length] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "random.secure_bytes requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::RandomSecureBytes {
+                            result,
+                            length: *length,
+                        })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -1342,6 +1355,10 @@ impl<'a> FunctionLowerer<'a> {
                 0 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid EnvError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::RandomError => match tag {
+                0..=1 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid RandomError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1589,6 +1606,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::EnvGet { result, .. }
             | Inst::TimeMonotonicMs { result }
             | Inst::TimeUnixMs { result }
+            | Inst::RandomSecureBytes { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -1660,6 +1678,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::IndexError(variant) => variant.index(),
         Constructor::FsError(variant) => variant.index(),
         Constructor::EnvError(variant) => variant.index(),
+        Constructor::RandomError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

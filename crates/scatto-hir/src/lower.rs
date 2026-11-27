@@ -616,6 +616,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "ReadFile"
             | "FsError"
             | "EnvError"
+            | "RandomError"
             | "Array"
             | "Map"
             | "Option"
@@ -1099,6 +1100,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "ReadFile" => Some(Type::ReadFile),
         "FsError" => Some(Type::FsError),
         "EnvError" => Some(Type::EnvError),
+        "RandomError" => Some(Type::RandomError),
         _ => None,
     }
 }
