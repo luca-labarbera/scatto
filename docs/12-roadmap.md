@@ -45,6 +45,14 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M7.3 | additional platforms/workers/advanced packages | separate CI and ADR per feature |
 | M7.4 | 1.0 stability decision | syntax/edition policy, compatibility matrix, benchmarks, governance and documented gaps |
 
+## Implementation ledger
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| M0.1 | VERIFIED | Commit `089b2e6`; commands and outcomes in `STATUS.md`. |
+| M0.2 | NEXT | Internal ABI clarification required before implementation. |
+| M0.3-M7.4 | PLANNED | Not started. |
+
 ## First coding sprint (agent checklist)
 
 1. Create only crates needed for M0.1. No GC, async, network, registry or rewrite yet. Add Cargo.lock and rust-toolchain.toml after verifying current stable. CLI version/schema tests and README quickstart for actual features only.
