@@ -22,8 +22,9 @@ P1 evidence commits:
 `6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
 `542a82b` (managed-thread affinity), `cc62022` (P1 regression evidence),
 `522af00` (bounded runnable queue core), `98ab2ec` (one-poll dispatch),
-`f4ca515`/`7aca309` (waiter handoff contracts), and `5e2099c`
-(Q-B1-Q-B3 baseline).
+`f4ca515`/`7aca309` (waiter handoff contracts), `5e2099c` and `a40cc51`
+(Q-B1/Q-B3 baseline and poll accounting), and `54e97d6` (verified async-frame
+description).
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
