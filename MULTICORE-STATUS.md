@@ -25,13 +25,13 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
 | MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
-| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Poll wrapper runs body to Ready; recursive await has no queue or resume frame |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue and wake metadata exist, but dispatch still re-polls synchronously and the poll wrapper runs the body to Ready |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
 | MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
 | MC07 | Collector interface and classified reference stores | Blocked | No store inventory or collector abstraction beyond the current heap implementation |
 | MC08 | Explicit worker configuration, limits, affinity diagnostics | Blocked | Manifest has no runtime table; CLI has no worker flag; doctor does not report worker support |
-| MC09 | Bounded admission and terminal progress at saturation | Blocked | No scheduler or channel admission accounting exists |
+| MC09 | Bounded admission and terminal progress at saturation | Blocked | Queue-full rejection and rollback are tested; scheduler admission accounting and terminal progress remain absent |
 | MC10 | Watchdog, starvation metrics, wait diagnostics, profiling | Blocked | No runtime stats, task wait graph, or profiler event schema exists |
 | MC11 | Real performance and negative testing | Blocked | Existing B0/B1/W4 evidence is single-worker only; no T-P/P-B multicore measurements exist |
 
@@ -40,7 +40,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, an immutable result-slot poll/resume boundary and the process-global N=1 owner-thread assertion are implemented; queue/wake and resumable-frame contracts are specified in `docs/24-p1-runnable-queue-contract.md` and `docs/25-p1-resumable-frame-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Queue/frame implementation, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and the bounded runnable-queue core are implemented. Resumable-frame and dispatch contracts are specified in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Queue dispatch, resumable frame, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -58,7 +58,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | `PollRequest` output is still a native stack destination | High for P1/P3 migration | The task record now keeps only an opaque binding token, but the synchronous driver still copies into the caller's native frame. Before queue-driven parking or migration, the result destination must be a rooted field of the parent task frame/payload. |
-| Queue/wake transitions are specified but not implemented | High for P1 | `docs/24-p1-runnable-queue-contract.md` defines coalescing, wake-while-running, lost-wake failure, Yield and rollback tests; `task_await` still re-polls Pending synchronously. |
+| Queue dispatch is not wired | High for P1 | Bounded FIFO, coalescing, queue-full rollback and queued cancellation are implemented and tested; `task_await` still re-polls Pending synchronously until step 4 of `docs/24-p1-runnable-queue-contract.md`. |
 | Resumable frame layout is specified but not implemented | Critical for P1/M4.2 | `docs/25-p1-resumable-frame-contract.md` fixes state slots, extended roots, resume edges and frame-owned result storage; generated polls still execute the body to Ready. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
@@ -130,13 +130,15 @@ regression baseline, not a parallel-speedup result.
 P1 partial slice: TLS N=1 `WorkerContext`, worker-owned
 LIFO root frames, collector snapshot from the worker, nested current-task
 tracking around poll callbacks, and a private `poll_once` resume boundary with
-one validated, task-bound result slot. A process-global owner-thread claim
+one validated, task-bound result request token. A bounded FIFO queue core,
+coalescing, queue-full rollback and queued cancellation are implemented. A
+process-global owner-thread claim
 rejects helper-thread GC, root and task operations. Runtime library tests pass
-(58 passed, 9 ignored), the strict affinity integration suite passes (3 passed,
+(63 passed, 9 ignored), the strict affinity integration suite passes (3 passed,
 3 ignored),
 conformance and the 52-case CLI suite pass, and
 `cargo clippy -p scatto-runtime --all-targets -- -D warnings` passes. This is
-not a complete P1: the scheduler queue, resumable frame, native transition
+not a complete P1: queue dispatch, the resumable frame, native transition
 protocol and safepoint hooks remain open, and no N>1 mode is exposed.
 
 Release checks for the same slice: native MIR 2/2 and the async/aggregate CLI

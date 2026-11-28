@@ -319,12 +319,13 @@ collector snapshots those roots, and poll callbacks maintain a nested task
 context. The first managed heap/root/task call claims a process-global owner
 thread, and helper-thread GC, root pop and task await exit 70 before touching
 managed state. Runtime, integration, conformance and CLI tests plus Clippy are
-green. The bounded queue contract is specified in
-`docs/24-p1-runnable-queue-contract.md` and the resumable frame contract in
-`docs/25-p1-resumable-frame-contract.md`; their implementations remain open.
-The remaining P1 items are the bounded runnable queue implementation,
-scheduler-neutral task transition, resumable frame implementation, safepoint
-hooks and native-boundary quiescence.
+green. The bounded FIFO runnable queue core with coalescing, rollback and
+queued cancellation is implemented under the task-table lock. The dispatch
+contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable frame
+contract in `docs/25-p1-resumable-frame-contract.md`; dispatch and frame
+implementations remain open. The remaining P1 items are scheduler-neutral task
+dispatch, resumable frame implementation, safepoint hooks and native-boundary
+quiescence.
 
 Runtime:
 

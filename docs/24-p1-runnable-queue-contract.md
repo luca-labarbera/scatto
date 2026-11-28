@@ -1,8 +1,9 @@
 # P1 runnable queue contract
 
-Status: design contract for P1. Queue behavior is not implemented yet. N>1
-remains disabled. This document does not add source syntax, a public runtime
-symbol, or a production scheduling policy beyond the bounded N=1 reference.
+Status: queue core implemented under the task-table lock and covered by unit
+tests. Dispatch and wake integration remain pending. N>1 remains disabled.
+This document does not add source syntax, a public runtime symbol, or a
+production scheduling policy beyond the bounded N=1 reference.
 
 ## Scope
 
@@ -23,16 +24,16 @@ claim parallel execution.
 
 ## Prerequisites and known debt
 
-The current synchronous `task_await` binds a result pointer to a Cranelift
-stack slot in the caller's native frame. That pointer remains valid only while
-the synchronous call keeps the frame alive. The queue may poll a child several
-times inside that call, but it must not treat the pointer as persistent task
-ownership.
+The current synchronous `task_await` creates a `PollRequest` whose output
+points to a Cranelift stack slot in the caller's native frame. That pointer
+remains valid only while the synchronous call keeps the frame alive. The
+global task record stores only the request token and range. The queue may poll
+a child several times inside that call, but it must not treat the pointer as
+persistent task ownership.
 
 Before a parent can return to a scheduler loop while its child is parked, the
-result destination must move into the parent task frame/payload and be covered
-by its root descriptor. The current raw `TaskResultSlot` must not become the
-parked-frame representation.
+result request and destination must move into the parent task frame/payload and
+be covered by its root descriptor.
 
 ## Constants and accounting
 
@@ -66,7 +67,7 @@ New --schedule--> Runnable --dispatch--> Running
 Running --Pending+wake_required--> Waiting
 Running --Yield--> Runnable
 Running --Ready--> Complete
-New|Runnable|Waiting --cancel--> Cancelled
+New|Runnable --cancel-before-start--> Cancelled
 Waiting --wake--> Runnable
 ```
 
@@ -79,13 +80,13 @@ The task record gains scheduler metadata:
 ```text
 queued: bool
 notified: bool
-cancel_requested: bool
 poll_count: u64
 ```
 
 `queued` means exactly one queue slot exists. `notified` records a wake that
 arrived while the task was `Running`. `poll_count` counts dispatches, not the
-number of source awaits.
+number of source awaits. A cooperative cancellation-request flag is P3 scope
+work; P1 keeps the existing pre-start cancellation contract.
 
 ## Queue API
 
@@ -200,14 +201,15 @@ descriptor and the raw stack pointer must disappear from `TaskRecord`.
 
 ## Cancellation
 
-Cancellation requests are recorded, not executed from an arbitrary thread:
+The P1 public cancellation contract is unchanged from M4.1: a task that has not
+started execution can be cancelled. In queue terms:
 
-- `New` or `Runnable`: transition to `Cancelled`, remove its queue slot if
-  present, and release accounting once.
-- `Waiting`: transition to `Cancelled` and remove any wake reservation.
-- `Running`: set `cancel_requested`; the task must reach an approved checkpoint
-  and run cleanup before publishing `Cancelled`.
-- `Complete`/`Cancelled`: ignore stale cancellation.
+- `New` or `Runnable` before its first poll: transition to `Cancelled`, remove
+  its queue slot if present, and release accounting once.
+- `Running` or `Waiting`: return the existing “already running” status `2` and
+  make no state change. Cooperative cancellation requests for these states
+  belong to the P3 scope protocol and require a separate checkpoint contract.
+- `Complete`/`Cancelled`: reject a stale handle.
 
 A stale wake after cancellation must not enqueue the task. Cancellation is not
 a GC rendezvous and does not imply an immediate native-stack unwind.
@@ -226,7 +228,7 @@ a GC rendezvous and does not imply an immediate native-stack unwind.
 | Q-08 | Ready and wake/cancel race | Exactly one terminal transition; stale wake ignored |
 | Q-09 | Nested await through the queue | No task-table lock in callback; GC stress passes |
 | Q-10 | Queue-full rollback | Task count, queue count and flags return to baseline |
-| Q-11 | Cancellation in every nonterminal state | State, slot and wake accounting release exactly once |
+| Q-11 | Pre-start cancellation in New and Runnable | State, slot and wake accounting release exactly once; Running/Waiting still return 2 |
 | Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
 
 The old deterministic Pending callback test must publish a wake before
@@ -258,3 +260,21 @@ Do not add public syntax, a public admission error, or N>1 configuration in
 this sequence. The P3 scheduler replaces the FIFO reference queue with the
 local deque, injector and stealing implementation while preserving these
 transitions.
+
+## Implementation evidence
+
+Steps 1 and 2 are implemented in `crates/scatto-runtime/src/task.rs`:
+
+- `TaskTable` owns a bounded FIFO `VecDeque<i64>` with `queue_capacity`,
+  `queue_high_water`, and one `queued` bit per task.
+- `enqueue_first`, `publish_wake`, `dequeue_next` and queued cancellation
+  release queue membership exactly once under the task-table lock.
+- `Runnable`, `notified`, `poll_count` and request-token binding are represented
+  in the task metadata.
+- Unit tests cover Q-01, Q-02, Q-03, the Runnable/Running coalescing subset of
+  Q-05, Q-10, Q-11 (queued) and queue rollback. Tests use a small parameterized
+  capacity; production capacity remains `MAX_TASKS`.
+
+`task_await` still uses the sequential driver. Q-04, the Waiting-wake portion
+of Q-05, Q-06 through Q-12 and the Q-B benchmarks remain open until the
+dispatch integration.

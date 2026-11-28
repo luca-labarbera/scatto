@@ -28,19 +28,19 @@ adding worker registration, epochs and rendezvous is P2 work.
   only after the callback returns. Nested await therefore has a nested LIFO
   context, and a mismatched exit is a fatal runtime failure.
 - The first poll validates the output pointer, result offset and result size
-  against the task payload and binds that exact slot to the task record. Every
-  resume must repeat the same slot; a mismatch fails the task before the
-  callback runs. The READY copy uses the bound range, never unchecked resume
-  arguments.
+  against the task payload. The task record stores only an opaque binding token
+  and range; the output pointer remains in the caller's `PollRequest`. Every
+  resume must reuse the original request object. A recreated request, changed
+  range or changed output fails the task before the callback runs.
 - The first managed heap, root or task operation claims a process-global owner
   thread with an immutable production `OnceLock`. Root push/pop, task polling
   and collection from another OS thread exit with runtime failure code 70
   before touching shared managed state.
-- The current bound output pointer points to a Cranelift stack slot in the
+- The current `PollRequest` output points to a Cranelift stack slot in the
   caller's native frame. That is valid only while the recursive sequential
-  await keeps the frame alive. It is not a migration-safe frame representation;
-  queue-driven parking must move the result destination into the parent task
-  frame/payload before any worker transition.
+  await keeps the frame alive. It is no longer retained in the global task
+  table, but queue-driven parking must move the request and result destination
+  into the parent task frame/payload before any worker transition.
 - Poll callbacks still run without the task-table lock. The worker context is
   not held across the callback.
 
@@ -51,7 +51,7 @@ adapters that do not touch the managed heap are outside this affinity claim.
 
 - worker registration and stable worker IDs beyond the single TLS context;
 - per-worker GC epochs, safepoints, parking and native-boundary quiescence;
-- a runnable queue or scheduler-neutral task transition API;
+- queue-driven `task_await` dispatch and the scheduler-neutral transition API;
 - resumable compiler frames, saved locals and Pending wake publication;
 - N>1 managed workers or any public worker configuration.
 
@@ -59,7 +59,8 @@ adapters that do not touch the managed heap are outside this affinity claim.
 
 `cargo test -p scatto-runtime` covers LIFO root frames, task-context nesting,
 root underflow, existing GC-stress roots, nested await and native process
-entry. It also covers Pending/resume and rejection of a changed result range or
-output pointer before a resumed callback runs. The integration suite verifies
+entry. It also covers Pending/resume, request-token identity and rejection of a
+changed result range or output pointer before a resumed callback runs. The
+integration suite verifies
 strict production rejection of helper-thread GC, root pop and task await with
 exit code 70. The conformance and CLI suites remain green after the refactor.
