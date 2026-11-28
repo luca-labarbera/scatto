@@ -5,7 +5,10 @@ JSON Schema Draft 2020-12, additive extension contracts. Syntax/metaschema check
 `cli-search.schema.json` is validated against real X0.2 `scatto cli search
 --json` output. `audit-report.schema.json` is validated against real X1.1
 `scatto audit --json` output, including explicit incomplete coverage and
-malicious-archive/hash findings. `benchmark-report.schema.json` retains its
-benchmark-harness validation; `search-result.schema.json` and
+malicious-archive/hash findings. `public-api.schema.json`,
+`doc-search.schema.json` and `doc-check.schema.json` are validated against
+real X1.2 `scatto doc` output, including advisory and strict check reports with
+explicit broken-reference/stale-example gaps. `benchmark-report.schema.json`
+retains its benchmark-harness validation; `search-result.schema.json` and
 `sandbox-plan.schema.json` remain draft-only until their respective tickets
 emit and test them.

@@ -201,6 +201,20 @@ pub fn command() -> Command {
                         .long("output")
                         .value_name("DIR")
                         .help("Write index and search files to a directory"),
+                )
+                .arg(
+                    Arg::new(ARG_CHECK)
+                        .long("check")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with_all([ARG_FORMAT, ARG_OUTPUT])
+                        .help("Check public documentation coverage without writing files"),
+                )
+                .arg(
+                    Arg::new(ARG_STRICT)
+                        .long("strict")
+                        .action(ArgAction::SetTrue)
+                        .requires(ARG_CHECK)
+                        .help("Fail the documentation check when public docs are missing"),
                 ),
         )
         .subcommand(
@@ -388,6 +402,15 @@ where
             let Some(project) = open_project(stderr)? else {
                 return Ok(EXIT_USAGE);
             };
+            if matches.get_flag(ARG_CHECK) {
+                return doc::check(
+                    &project,
+                    matches.get_flag(ARG_JSON),
+                    matches.get_flag(ARG_STRICT),
+                    stdout,
+                    stderr,
+                );
+            }
             let format = if matches.get_flag(ARG_JSON) {
                 doc::Format::Json
             } else if let Some(value) = matches.get_one::<String>(ARG_FORMAT) {

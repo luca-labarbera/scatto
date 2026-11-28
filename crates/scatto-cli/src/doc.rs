@@ -43,30 +43,12 @@ pub(crate) fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
-    let documentation = match project.documentation() {
-        Ok(documentation) => documentation,
-        Err(error) => return write_project_error(&error, stderr),
-    };
-    if !documentation.report().success() {
-        if format == Format::Json {
-            let value = documentation.report().to_json().map_err(|error| {
-                io::Error::other(format!("cannot serialize diagnostics: {error}"))
-            })?;
-            writeln!(stdout, "{value}")?;
-        } else {
-            stderr.write_all(documentation.report().render_human().as_bytes())?;
-        }
-        return Ok(EXIT_DIAGNOSTIC);
-    }
-    let Some(api) = documentation.api() else {
-        writeln!(
-            stderr,
-            "scatto: documentation failed without a diagnostic report"
-        )?;
-        return Ok(EXIT_DIAGNOSTIC);
+    let api = match checked_api(project, format == Format::Json, stdout, stderr)? {
+        ApiAttempt::Ready(api) => api,
+        ApiAttempt::Exit(code) => return Ok(code),
     };
 
-    let search = search_json(api);
+    let search = search_json(&api);
     if let Some(directory) = output {
         let directory = match prepare_output(directory) {
             Ok(directory) => directory,
@@ -76,9 +58,9 @@ pub(crate) fn run(
             }
         };
         let rendered = match format {
-            Format::Markdown => render_markdown(api, project.root(), Some(&directory)),
-            Format::Html => render_html(api, project.root(), Some(&directory)),
-            Format::Json => render_json(api).to_string(),
+            Format::Markdown => render_markdown(&api, project.root(), Some(&directory)),
+            Format::Html => render_html(&api, project.root(), Some(&directory)),
+            Format::Json => render_json(&api).to_string(),
         };
         let search = serde_json::to_string_pretty(&search)
             .map_err(|error| io::Error::other(format!("cannot serialize doc search: {error}")))?;
@@ -97,17 +79,97 @@ pub(crate) fn run(
 
     match format {
         Format::Markdown => {
-            stdout.write_all(render_markdown(api, project.root(), None).as_bytes())?
+            stdout.write_all(render_markdown(&api, project.root(), None).as_bytes())?
         }
-        Format::Html => stdout.write_all(render_html(api, project.root(), None).as_bytes())?,
+        Format::Html => stdout.write_all(render_html(&api, project.root(), None).as_bytes())?,
         Format::Json => {
-            let value = render_json(api);
+            let value = render_json(&api);
             let json = serde_json::to_string(&value)
                 .map_err(|error| io::Error::other(format!("cannot serialize docs: {error}")))?;
             writeln!(stdout, "{json}")?;
         }
     }
     Ok(0)
+}
+
+pub(crate) fn check(
+    project: &Project,
+    json: bool,
+    strict: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let api = match checked_api(project, json, stdout, stderr)? {
+        ApiAttempt::Ready(api) => api,
+        ApiAttempt::Exit(code) => return Ok(code),
+    };
+    let report = check_report(&api, strict);
+    if json {
+        let value = report.to_json();
+        let value = serde_json::to_string(&value)
+            .map_err(|error| io::Error::other(format!("cannot serialize doc check: {error}")))?;
+        writeln!(stdout, "{value}")?;
+    } else {
+        for item in &report.missing {
+            writeln!(
+                stdout,
+                "warning: missing documentation for {} `{}` ({}:{})",
+                item.kind, item.id, item.source_path, item.line
+            )?;
+        }
+        writeln!(
+            stdout,
+            "documentation check: {} ({} public items, {} documented, {} missing, {})",
+            report.status(),
+            report.public_items,
+            report.documented(),
+            report.missing.len(),
+            if strict { "strict" } else { "advisory" }
+        )?;
+    }
+    Ok(if report.is_failure() {
+        EXIT_DIAGNOSTIC
+    } else {
+        0
+    })
+}
+
+enum ApiAttempt {
+    Ready(PublicApi),
+    Exit(u8),
+}
+
+fn checked_api(
+    project: &Project,
+    json: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<ApiAttempt> {
+    let documentation = match project.documentation() {
+        Ok(documentation) => documentation,
+        Err(error) => {
+            return Ok(ApiAttempt::Exit(write_project_error(&error, stderr)?));
+        }
+    };
+    if !documentation.report().success() {
+        if json {
+            let value = documentation.report().to_json().map_err(|error| {
+                io::Error::other(format!("cannot serialize diagnostics: {error}"))
+            })?;
+            writeln!(stdout, "{value}")?;
+        } else {
+            stderr.write_all(documentation.report().render_human().as_bytes())?;
+        }
+        return Ok(ApiAttempt::Exit(EXIT_DIAGNOSTIC));
+    }
+    let Some(api) = documentation.api() else {
+        writeln!(
+            stderr,
+            "scatto: documentation failed without a diagnostic report"
+        )?;
+        return Ok(ApiAttempt::Exit(EXIT_DIAGNOSTIC));
+    };
+    Ok(ApiAttempt::Ready(api.clone()))
 }
 
 fn prepare_output(path: &Path) -> Result<PathBuf, String> {
@@ -163,6 +225,136 @@ fn write_output(
             search_path.display()
         )
     })
+}
+
+struct CheckReport<'a> {
+    api: &'a PublicApi,
+    strict: bool,
+    public_items: usize,
+    missing: Vec<MissingDocumentation>,
+}
+
+struct MissingDocumentation {
+    id: String,
+    kind: String,
+    module: String,
+    name: String,
+    source_path: String,
+    line: usize,
+}
+
+impl CheckReport<'_> {
+    fn documented(&self) -> usize {
+        self.public_items.saturating_sub(self.missing.len())
+    }
+
+    fn status(&self) -> &'static str {
+        if self.missing.is_empty() {
+            "pass"
+        } else if self.strict {
+            "fail"
+        } else {
+            "warning"
+        }
+    }
+
+    fn is_failure(&self) -> bool {
+        self.strict && !self.missing.is_empty()
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "schema_version": 1,
+            "package": self.api.package,
+            "revision": self.api.revision,
+            "strict": self.strict,
+            "status": self.status(),
+            "public_items": self.public_items,
+            "documented": self.documented(),
+            "missing": self.missing.iter().map(|item| json!({
+                "id": item.id,
+                "kind": item.kind,
+                "module": item.module,
+                "name": item.name,
+                "source_path": item.source_path,
+                "line": item.line,
+            })).collect::<Vec<_>>(),
+            "coverage": {
+                "missing_docs": "complete",
+                "broken_references": "not_implemented",
+                "stale_examples": "not_implemented",
+            },
+        })
+    }
+}
+
+fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
+    let mut public_items = 0;
+    let mut missing = Vec::new();
+    for module in &api.modules {
+        for function in &module.functions {
+            public_items += 1;
+            if missing_docs(function.docs.as_deref()) {
+                missing.push(MissingDocumentation {
+                    id: function.id.clone(),
+                    kind: "function".to_owned(),
+                    module: module.path.clone(),
+                    name: function.name.clone(),
+                    source_path: function.source_path.clone(),
+                    line: function.line,
+                });
+            }
+        }
+        for declaration in &module.types {
+            public_items += 1;
+            if missing_docs(declaration.docs.as_deref()) {
+                missing.push(MissingDocumentation {
+                    id: declaration.id.clone(),
+                    kind: declaration.kind.clone(),
+                    module: module.path.clone(),
+                    name: declaration.name.clone(),
+                    source_path: declaration.source_path.clone(),
+                    line: declaration.line,
+                });
+            }
+            for field in &declaration.fields {
+                public_items += 1;
+                if missing_docs(field.docs.as_deref()) {
+                    missing.push(MissingDocumentation {
+                        id: format!("{}::field::{}", declaration.id, field.name),
+                        kind: "field".to_owned(),
+                        module: module.path.clone(),
+                        name: field.name.clone(),
+                        source_path: declaration.source_path.clone(),
+                        line: declaration.line,
+                    });
+                }
+            }
+            for variant in &declaration.variants {
+                public_items += 1;
+                if missing_docs(variant.docs.as_deref()) {
+                    missing.push(MissingDocumentation {
+                        id: format!("{}::variant::{}", declaration.id, variant.name),
+                        kind: "variant".to_owned(),
+                        module: module.path.clone(),
+                        name: variant.name.clone(),
+                        source_path: declaration.source_path.clone(),
+                        line: declaration.line,
+                    });
+                }
+            }
+        }
+    }
+    CheckReport {
+        api,
+        strict,
+        public_items,
+        missing,
+    }
+}
+
+fn missing_docs(docs: Option<&str>) -> bool {
+    docs.is_none_or(|docs| docs.trim().is_empty())
 }
 
 fn render_json(api: &PublicApi) -> Value {

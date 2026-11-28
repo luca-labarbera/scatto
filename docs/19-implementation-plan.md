@@ -707,7 +707,13 @@ render user-derived content without trusting it as raw HTML.
 
 Tests cover filtering private declarations, generics, effects, resources,
 fields, variants, HTML escaping, symlink rejection, schema validity and
-byte-identical repeated generation. `doc --check`, doctest execution,
+byte-identical repeated generation.
+
+ADR 0050 adds `scatto doc --check [--json] [--strict]`. The read-only check
+counts public functions, structs, enums, public fields and variants whose
+attached docs are empty. Advisory mode exits 0; strict mode exits 1. The
+schema-v1 report in `schemas/extensions/doc-check.schema.json` marks broken
+references and stale examples as `not_implemented`. Doctest execution,
 `doc diff`, deprecation/platform metadata and tested-example extraction remain
 deferred because their source contracts do not exist.
 

@@ -265,7 +265,9 @@ pub struct Greeting {
 
 /// Status values.
 pub enum Status {
+    /// Ready to proceed.
     Ready,
+    /// Failed with a code.
     Failed(Int),
 }
 
@@ -281,6 +283,35 @@ pub fn identity<T>(value: T) -> T {
 
 fn hidden() -> Int {
     return 1
+}
+";
+
+const DOC_CHECK_LIBRARY: &str = "\
+/// Documented function.
+pub fn documented() -> Int {
+    return 1
+}
+
+pub fn missing_function() -> Int {
+    return 2
+}
+
+/// Partly documented.
+pub struct Item {
+    /// Known field.
+    pub known: Int,
+    pub unknown: Int,
+}
+
+/// Choice values.
+pub enum Choice {
+    /// Accepted.
+    Good,
+    Bad,
+}
+
+fn hidden() -> Int {
+    return 3
 }
 ";
 
@@ -2403,6 +2434,71 @@ fn doc_output_rejects_a_symlink_without_writing_through_it() {
 }
 
 #[test]
+fn doc_check_reports_missing_public_documentation_advisories() {
+    let project = TempProject::new("doc-check");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_CHECK_LIBRARY);
+
+    let human = project.command(&["doc", "--check"]);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(human.stderr.is_empty());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("missing documentation for function"));
+    assert!(text.contains("missing_function"));
+    assert!(text.contains("::field::unknown"));
+    assert!(text.contains("::variant::Bad"));
+    assert!(!text.contains("hidden"));
+    assert!(text.contains("8 public items, 5 documented, 3 missing, advisory"));
+    assert!(text.contains("documentation check: warning"));
+
+    let json = project.command(&["doc", "--check", "--json"]);
+    assert_eq!(json.status.code(), Some(0));
+    assert!(json.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(report["status"], "warning");
+    assert_eq!(report["strict"], false);
+    assert_eq!(report["public_items"], 8);
+    assert_eq!(report["documented"], 5);
+    assert_eq!(report["missing"].as_array().unwrap().len(), 3);
+    assert_eq!(report["coverage"]["broken_references"], "not_implemented");
+
+    let repeated = project.command(&["doc", "--check", "--json"]);
+    assert_eq!(json.stdout, repeated.stdout);
+}
+
+#[test]
+fn doc_check_strict_fails_for_missing_docs_and_passes_when_clean() {
+    let project = TempProject::new("doc-check-strict");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_CHECK_LIBRARY);
+
+    let strict = project.command(&["doc", "--check", "--strict", "--json"]);
+    assert_eq!(strict.status.code(), Some(1));
+    assert!(strict.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(report["status"], "fail");
+    assert_eq!(report["strict"], true);
+
+    project.write("src/lib.sctt", DOC_LIBRARY);
+    let clean = project.command(&["doc", "--check", "--strict", "--json"]);
+    assert_eq!(clean.status.code(), Some(0));
+    assert!(clean.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&clean.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["missing"].as_array().unwrap().len(), 0);
+    assert_eq!(report["public_items"], report["documented"]);
+}
+
+#[test]
 fn doc_rejects_conflicting_or_invalid_options() {
     let project = TempProject::new("doc-invalid");
     project.write(
@@ -2415,6 +2511,9 @@ fn doc_rejects_conflicting_or_invalid_options() {
         vec!["doc", "--json", "--format", "markdown"],
         vec!["doc", "--format", "pdf"],
         vec!["doc", "--output"],
+        vec!["doc", "--check", "--format", "json"],
+        vec!["doc", "--check", "--output", "docs"],
+        vec!["doc", "--strict"],
     ] {
         let output = project.command(&args);
         assert_eq!(output.status.code(), Some(2), "args {args:?}");
@@ -2432,13 +2531,18 @@ fn doc_json_reports_checked_source_errors_as_diagnostics() {
     );
     project.write("src/lib.sctt", "pub fn broken() -> Int {\n}\n");
 
-    let doc = project.command(&["doc", "--json"]);
+    for args in [&["doc", "--json"][..], &["doc", "--check", "--json"][..]] {
+        let doc = project.command(args);
 
-    assert_eq!(doc.status.code(), Some(1));
-    assert!(doc.stderr.is_empty());
-    let report: Value = serde_json::from_slice(&doc.stdout).unwrap();
-    assert_eq!(report["success"], false);
-    assert!(!report["diagnostics"].as_array().unwrap().is_empty());
+        assert_eq!(doc.status.code(), Some(1), "args {args:?}");
+        assert!(doc.stderr.is_empty(), "args {args:?}");
+        let report: Value = serde_json::from_slice(&doc.stdout).unwrap();
+        assert_eq!(report["success"], false, "args {args:?}");
+        assert!(
+            !report["diagnostics"].as_array().unwrap().is_empty(),
+            "args {args:?}"
+        );
+    }
 }
 
 #[test]
@@ -2585,6 +2689,17 @@ fn validate_doc_search_schema(value: &Value) {
     assert!(
         validator.is_valid(value),
         "documentation search index does not match schema: {value:#}"
+    );
+}
+
+fn validate_doc_check_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/doc-check.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "documentation check report does not match schema: {value:#}"
     );
 }
 

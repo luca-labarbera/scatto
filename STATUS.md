@@ -19,7 +19,8 @@ a real concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
 observation is added under ADR 0049. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
-documentation with versioned API/search indexes. ADR 0014-ADR 0048 remain
+documentation with versioned API/search indexes plus the advisory/strict
+missing-doc check. ADR 0014-ADR 0050 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -1994,6 +1995,43 @@ GitHub Actions Linux x86_64 run `46169775848` completed with success for
 commit `d65888e`: pinned Rust 1.97.1, format, Clippy, serial runtime tests,
 all-target workspace tests, native conformance and release workspace build.
 
+### X1.2 Public documentation check
+
+Status: IMPLEMENTED for the missing-documentation slice under provisional ADR
+0050. No documentation file is written and no source contract is invented for
+broken references or examples.
+
+- CLI: `scatto doc --check [--json] [--strict]`.
+- Counted public items: functions, structs, enums, public fields and enum
+  variants. Docs containing only whitespace count as missing; private
+  declarations are excluded.
+- Advisory is the default: missing docs produce deterministic warnings and exit
+  0. `--strict` requires `--check` and exits 1 while any item is undocumented.
+- `--check` conflicts with `--format` and `--output`. Source/type errors keep
+  the standard diagnostic report and exit 1.
+- Schema version 1 is `schemas/extensions/doc-check.schema.json`. Status maps
+  to `pass`, `warning` or `fail`; coverage marks broken references and stale
+  examples as `not_implemented`.
+
+Targeted evidence:
+
+```text
+cargo test -p scatto-cli --test cli doc_ --locked
+8 passed, 0 failed
+
+cargo test -p scatto-cli --lib discovery --locked
+3 passed, 0 failed
+
+cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --all-targets --locked
+exit 0; CLI integration 68 passed
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+```
+
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
@@ -2663,7 +2701,8 @@ scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and
 release packaging. X1.1 is verified under ADR 0047. The X1.2 deterministic
-public documentation core is verified under ADR 0048, while doc check/test/diff
-and richer metadata remain deferred. X2.1 is still gated by M5.2.
+public documentation core is verified under ADR 0048 and its missing-doc check
+under ADR 0050, while doctests, doc diff and richer metadata remain deferred.
+X2.1 is still gated by M5.2.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

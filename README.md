@@ -76,8 +76,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    compiler frames, a single-worker queue driver, an internal timer reactor and
    generated per-worker budget checkpoints. X0.1, X0.2 and the X1.1 offline
    local audit are verified. The X1.2 deterministic public documentation core
-   is implemented under provisional ADR 0048; doc check/test/diff and
-   deprecation metadata remain deferred.
+   is implemented under provisional ADR 0048. ADR 0050 adds advisory and strict
+   missing-doc checking; doctests, doc diff and deprecation metadata remain
+   deferred.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -162,11 +163,14 @@ local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0048 remain provisional except the locked source-extension decision
+0016-ADR 0050 remain provisional except the locked source-extension decision
 in ADR 0040. X1.2 adds isolated `scatto doc` generation from checked HIR:
 deterministic Markdown, HTML and schema-v1 JSON/search outputs, public-field
 and variant filtering, adjacent `///` documentation, effect/resource facts,
-HTML escaping, relative source links and atomic writes. M4.1 adds lazy
+HTML escaping, relative source links and atomic writes. ADR 0050 adds
+`scatto doc --check [--json] [--strict]` for missing public documentation,
+while marking broken references and stale examples explicitly unsupported.
+M4.1 adds lazy
 `Task<T>` and `async fn`/
 `await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
 `0.14.0`, a generation-safe task table, cancellation, precise pending-frame

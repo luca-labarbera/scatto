@@ -25,9 +25,15 @@ X1.2 implements the deterministic generator core under ADR 0048:
 public index from checked HIR and adjacent lexer trivia, emits schema-v1 API
 and search indexes, escapes rendered user content and writes atomically. The
 generator covers public functions, generics, effects, resource flags, public
-fields and enum variants. `--check`, doctest execution, `doc diff`, deprecation,
-platform constraints and tested-example metadata remain unimplemented and must
-not be described as available.
+fields and enum variants. Doctest execution, `doc diff`, deprecation, platform
+constraints and tested-example metadata remain unimplemented and must not be
+described as available.
+
+ADR 0050 adds the narrow `scatto doc --check [--json] [--strict]` coverage
+slice. It reports public functions, structs, enums, public fields and enum
+variants with empty attached docs, with advisory exit 0 and strict exit 1.
+Broken references and stale examples are explicitly `not_implemented` in the
+schema-v1 report; no doctest or link-resolution claim is made.
 
 ## Agent-oriented diagnostics and safe repair
 
