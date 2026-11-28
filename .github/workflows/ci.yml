@@ -41,6 +41,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Runtime tests serial
+        run: cargo test -p scatto-runtime --lib --locked -- --test-threads=1 --nocapture
       - name: Workspace tests
         run: cargo test --workspace --all-targets --locked
       - name: Native conformance
