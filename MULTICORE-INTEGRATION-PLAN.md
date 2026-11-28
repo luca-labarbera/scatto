@@ -320,10 +320,11 @@ context. The first managed heap/root/task call claims a process-global owner
 thread, and helper-thread GC, root pop and task await exit 70 before touching
 managed state. Runtime, integration, conformance and CLI tests plus Clippy are
 green. The bounded queue contract is specified in
-`docs/24-p1-runnable-queue-contract.md`; its implementation remains open. The
-remaining P1 items are the bounded runnable queue implementation,
-scheduler-neutral task transition, resumable frame layout, safepoint hooks and
-native-boundary quiescence.
+`docs/24-p1-runnable-queue-contract.md` and the resumable frame contract in
+`docs/25-p1-resumable-frame-contract.md`; their implementations remain open.
+The remaining P1 items are the bounded runnable queue implementation,
+scheduler-neutral task transition, resumable frame implementation, safepoint
+hooks and native-boundary quiescence.
 
 Runtime:
 

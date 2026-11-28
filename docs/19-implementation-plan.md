@@ -644,9 +644,10 @@ owner-thread assertion at N=1. Helper-thread GC, root and task operations fail
 closed before touching managed state. The context, result-slot binding and
 affinity rule are documented in `docs/23-one-worker-context.md`. The bounded
 queue, wake, Yield and lost-wake contract is in
-`docs/24-p1-runnable-queue-contract.md`; its implementation, the resumable
-frame, safepoint hooks and native-boundary quiescence remain open, so P1 is
-not verified.
+`docs/24-p1-runnable-queue-contract.md`; the frame state, root and exact-resume
+contract is in `docs/25-p1-resumable-frame-contract.md`. Their implementations,
+safepoint hooks and native-boundary quiescence remain open, so P1 is not
+verified.
 
 The existing W0-W3, W4 and B0/B1 measurements remain the single-worker
 baseline. They are not multicore speedup evidence. P-B0 through P-B9 and
