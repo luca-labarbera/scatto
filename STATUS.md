@@ -1999,7 +1999,7 @@ all-target workspace tests, native conformance and release workspace build.
 
 Status: IMPLEMENTED for the missing-documentation slice under provisional ADR
 0050. No documentation file is written and no source contract is invented for
-broken references or examples.
+broken references or examples. Implementation commit: `3943faf`.
 
 - CLI: `scatto doc --check [--json] [--strict]`.
 - Counted public items: functions, structs, enums, public fields and enum
