@@ -1,10 +1,13 @@
-#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#![cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
 
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use scatto_cranelift::{NativeExport, emit_program_object};
 use scatto_hir::{ModuleSource, analyze};
@@ -1036,14 +1039,11 @@ fn async_process_entry_passes_zeroed_verified_frame() {
     );
 
     let executable = directory.join("async-frame-probe");
-    let link = Command::new(&linker)
-        .arg("-Wl,-dead_strip")
-        .arg("-o")
-        .arg(&executable)
-        .arg(&object_path)
-        .arg(&probe_object)
-        .output()
-        .expect("link async frame probe");
+    let link = link_probe(
+        &linker,
+        &executable,
+        &[object_path.as_path(), probe_object.as_path()],
+    );
     assert!(
         link.status.success(),
         "probe link failed: {}",
@@ -1108,14 +1108,11 @@ async fn main() -> Unit {
     );
 
     let executable = directory.join("async-checkpoint-probe");
-    let link = Command::new(&linker)
-        .arg("-Wl,-dead_strip")
-        .arg("-o")
-        .arg(&executable)
-        .arg(&object_path)
-        .arg(&probe_object)
-        .output()
-        .expect("link async checkpoint probe");
+    let link = link_probe(
+        &linker,
+        &executable,
+        &[object_path.as_path(), probe_object.as_path()],
+    );
     assert!(
         link.status.success(),
         "probe link failed: {}",
@@ -1134,6 +1131,20 @@ async fn main() -> Unit {
     assert!(run.stdout.is_empty());
     assert!(run.stderr.is_empty());
     fs::remove_dir_all(directory).expect("remove async checkpoint probe directory");
+}
+
+fn link_probe(linker: &std::ffi::OsStr, executable: &Path, objects: &[&Path]) -> Output {
+    let mut command = Command::new(linker);
+    #[cfg(target_os = "macos")]
+    command.arg("-Wl,-dead_strip");
+    #[cfg(target_os = "linux")]
+    command.arg("-Wl,--gc-sections");
+    command
+        .arg("-o")
+        .arg(executable)
+        .args(objects)
+        .output()
+        .expect("link native probe")
 }
 
 #[test]

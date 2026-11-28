@@ -16,10 +16,14 @@ pub use backend::{
     emit_program_object_with_profile,
 };
 
-const SUPPORTED_TRIPLE: &str = "aarch64-apple-darwin";
+const SUPPORTED_TRIPLES: &[&str] = &["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
 const OBJECT_NAME: &str = "scatto_bootstrap";
 const PRINTED_VALUE: i64 = 42;
 const EXIT_VALUE: i32 = 42;
+
+pub(crate) fn is_supported_target(triple: &str) -> bool {
+    SUPPORTED_TRIPLES.contains(&triple)
+}
 
 #[derive(Debug)]
 pub enum CodegenError {
@@ -36,7 +40,8 @@ impl fmt::Display for CodegenError {
         match self {
             Self::UnsupportedTarget(triple) => write!(
                 formatter,
-                "native backend supports only {SUPPORTED_TRIPLE}; host target is {triple}"
+                "native backend supports only {}; host target is {triple}",
+                SUPPORTED_TRIPLES.join(", ")
             ),
             Self::InvalidExport(message) => {
                 write!(formatter, "invalid native export: {message}")
@@ -60,7 +65,7 @@ impl Error for CodegenError {
     }
 }
 
-/// Emits the deterministic M0.2 bootstrap Mach-O object.
+/// Emits the deterministic M0.2 bootstrap native object.
 ///
 /// Generated code calls the real runtime helper declared in `scatto-abi`, then
 /// exits with 42. Language lowering and MIR integration are intentionally not
@@ -76,7 +81,7 @@ pub fn emit_bootstrap_object() -> Result<Vec<u8>, CodegenError> {
         .finish(settings::Flags::new(flag_builder))
         .map_err(|error| CodegenError::Module(error.to_string()))?;
     let triple = isa.triple().to_string();
-    if triple != SUPPORTED_TRIPLE {
+    if !is_supported_target(&triple) {
         return Err(CodegenError::UnsupportedTarget(triple));
     }
 
@@ -140,7 +145,10 @@ pub fn emit_bootstrap_object() -> Result<Vec<u8>, CodegenError> {
 mod tests {
     use super::*;
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn bootstrap_object_is_nonempty_and_deterministic() {
         let first = emit_bootstrap_object().unwrap();
@@ -148,10 +156,18 @@ mod tests {
 
         assert!(!first.is_empty());
         assert_eq!(first, second);
-        assert_eq!(&first[..4], &[0xcf, 0xfa, 0xed, 0xfe]);
+        let expected_magic = if cfg!(target_os = "macos") {
+            &[0xcf, 0xfa, 0xed, 0xfe]
+        } else {
+            &[0x7f, b'E', b'L', b'F']
+        };
+        assert_eq!(&first[..4], expected_magic);
     }
 
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )))]
     #[test]
     fn unsupported_target_is_explicit() {
         match emit_bootstrap_object() {

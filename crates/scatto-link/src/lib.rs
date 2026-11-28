@@ -61,8 +61,9 @@ impl fmt::Display for LinkError {
             ),
             Self::CannotStart { linker, source } => write!(
                 formatter,
-                "cannot start linker {}: {source}; install Xcode Command Line Tools or configure a linker",
-                linker.display()
+                "cannot start linker {}: {source}; {}",
+                linker.display(),
+                linker_install_hint()
             ),
             Self::Failed {
                 linker,
@@ -150,12 +151,7 @@ impl SystemLinker {
 
         let _ = fs::remove_file(&temporary_output);
         let mut command = Command::new(&self.executable);
-        command
-            .arg("-Wl,-dead_strip")
-            .arg("-o")
-            .arg(&temporary_output)
-            .args(objects)
-            .arg(runtime_archive);
+        configure_linker_command(&mut command, objects, runtime_archive, &temporary_output);
         let result = command.output().map_err(|source| LinkError::CannotStart {
             linker: self.executable.clone(),
             source,
@@ -178,6 +174,50 @@ impl SystemLinker {
                 source,
             }
         })
+    }
+}
+
+fn configure_linker_command(
+    command: &mut Command,
+    objects: &[&Path],
+    runtime_archive: &Path,
+    output: &Path,
+) {
+    #[cfg(target_os = "macos")]
+    command.arg("-Wl,-dead_strip");
+    #[cfg(target_os = "linux")]
+    command.arg("-Wl,--gc-sections");
+
+    command
+        .arg("-o")
+        .arg(output)
+        .args(objects)
+        .arg(runtime_archive);
+
+    #[cfg(target_os = "linux")]
+    command.args([
+        "-lgcc_s",
+        "-lutil",
+        "-lrt",
+        "-lpthread",
+        "-lm",
+        "-ldl",
+        "-lc",
+    ]);
+}
+
+fn linker_install_hint() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "install Xcode Command Line Tools or configure a linker with CC"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "install a C toolchain such as clang or gcc, or configure a linker with CC"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        "install a supported C toolchain or configure a linker with CC"
     }
 }
 
@@ -241,7 +281,7 @@ mod tests {
         let message = error.to_string();
 
         assert!(message.contains("cannot start linker"));
-        assert!(message.contains("Xcode Command Line Tools"));
+        assert!(message.contains("configure a linker with CC"));
         assert_eq!(fs::read(&output).unwrap(), b"old-output");
 
         fs::remove_dir_all(directory).unwrap();

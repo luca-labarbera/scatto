@@ -22,7 +22,7 @@ use scatto_mir::{
     ValueId,
 };
 
-use super::{CodegenError, SUPPORTED_TRIPLE};
+use super::{CodegenError, is_supported_target};
 
 const OBJECT_NAME: &str = "scatto_program";
 const INTERNAL_SYMBOL_PREFIX: &str = "scatto_fn_";
@@ -274,7 +274,7 @@ pub fn emit_program_object_with_profile(
         .finish(settings::Flags::new(flag_builder))
         .map_err(|error| CodegenError::Module(error.to_string()))?;
     let triple = isa.triple().to_string();
-    if triple != SUPPORTED_TRIPLE {
+    if !is_supported_target(&triple) {
         return Err(CodegenError::UnsupportedTarget(triple));
     }
     let call_conv = isa.default_call_conv();
@@ -5296,7 +5296,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn verified_program_object_is_nonempty_and_deterministic() {
         let program = scalar_program(42);
@@ -5306,10 +5309,18 @@ mod tests {
 
         assert!(!first.is_empty());
         assert_eq!(first, second);
-        assert_eq!(&first[..4], &[0xcf, 0xfa, 0xed, 0xfe]);
+        let expected_magic = if cfg!(target_os = "macos") {
+            &[0xcf, 0xfa, 0xed, 0xfe]
+        } else {
+            &[0x7f, b'E', b'L', b'F']
+        };
+        assert_eq!(&first[..4], expected_magic);
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn unit_export_wrapper_has_a_void_c_abi() {
         let program = unit_program();
@@ -5320,7 +5331,10 @@ mod tests {
         assert!(!object.is_empty());
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn invalid_mir_is_rejected_before_object_emission() {
         let mut program = scalar_program(42);
@@ -5332,7 +5346,10 @@ mod tests {
         ));
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn export_requires_an_existing_parameterless_function() {
         let program = scalar_program(42);
@@ -5362,7 +5379,10 @@ mod tests {
         ));
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
     #[test]
     fn trap_terminator_has_a_non_fallthrough_native_path() {
         let mut program = scalar_program(0);
@@ -5373,7 +5393,10 @@ mod tests {
         assert!(!object.is_empty());
     }
 
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )))]
     #[test]
     fn program_emission_reports_the_unsupported_target() {
         assert!(matches!(
