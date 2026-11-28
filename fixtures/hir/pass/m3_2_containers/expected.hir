@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   import std.array as array -> std.array
   import std.map as map -> std.map
   fn private keep(value: Option<I64>, fallback: I64) -> I64 effects []

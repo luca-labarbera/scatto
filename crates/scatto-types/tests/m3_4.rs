@@ -3,7 +3,7 @@ use scatto_hir::{ModuleSource, analyze};
 use scatto_types::check;
 
 fn check_one(source: &str) -> scatto_types::CheckResult {
-    check(&analyze([ModuleSource::new("src/main.scatto", source)]))
+    check(&analyze([ModuleSource::new("src/main.sctt", source)]))
 }
 
 fn assert_ok(source: &str) {

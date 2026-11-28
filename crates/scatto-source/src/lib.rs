@@ -581,9 +581,9 @@ mod tests {
     #[test]
     fn crlf_is_normalized_and_maps_back_to_original_ranges() {
         let directory = test_dir("crlf");
-        fs::write(directory.join("main.scatto"), "a\r\nb\r\n").unwrap();
+        fs::write(directory.join("main.sctt"), "a\r\nb\r\n").unwrap();
         let mut vfs = Vfs::new(&directory, SourceLimits::default()).unwrap();
-        let source = vfs.load("main.scatto").unwrap();
+        let source = vfs.load("main.sctt").unwrap();
 
         assert_eq!(source.original_text(), "a\r\nb\r\n");
         assert_eq!(source.text(), "a\nb\n");
@@ -612,9 +612,9 @@ mod tests {
     #[test]
     fn unicode_columns_count_scalars_and_hashes_are_stable() {
         let directory = test_dir("unicode");
-        fs::write(directory.join("main.scatto"), "ok\nciao \u{1f600}\n").unwrap();
+        fs::write(directory.join("main.sctt"), "ok\nciao \u{1f600}\n").unwrap();
         let mut vfs = Vfs::new(&directory, SourceLimits::default()).unwrap();
-        let source = vfs.load("./main.scatto").unwrap();
+        let source = vfs.load("./main.sctt").unwrap();
         let offset = source.text().find('\u{1f600}').unwrap() + '\u{1f600}'.len_utf8();
 
         assert_eq!(
@@ -634,7 +634,7 @@ mod tests {
     fn invalid_utf8_bom_and_limits_are_rejected() {
         let invalid = SourceFile::from_bytes(
             FileId::from_raw(0),
-            "bad.scatto".to_owned(),
+            "bad.sctt".to_owned(),
             &[b'a', 0xFF],
             SourceLimits::default(),
         )
@@ -643,7 +643,7 @@ mod tests {
 
         let bom = SourceFile::from_bytes(
             FileId::from_raw(0),
-            "bom.scatto".to_owned(),
+            "bom.sctt".to_owned(),
             b"\xEF\xBB\xBFfn",
             SourceLimits::default(),
         )
@@ -652,7 +652,7 @@ mod tests {
 
         let limit = SourceFile::from_bytes(
             FileId::from_raw(0),
-            "large.scatto".to_owned(),
+            "large.sctt".to_owned(),
             b"12345",
             SourceLimits { max_file_bytes: 4 },
         )
@@ -664,23 +664,20 @@ mod tests {
     fn traversal_absolute_and_symlink_paths_are_rejected() {
         let directory = test_dir("paths");
         let outside = test_dir("outside");
-        fs::write(directory.join("main.scatto"), "ok").unwrap();
-        fs::write(outside.join("secret.scatto"), "secret").unwrap();
+        fs::write(directory.join("main.sctt"), "ok").unwrap();
+        fs::write(outside.join("secret.sctt"), "secret").unwrap();
 
         let mut vfs = Vfs::new(&directory, SourceLimits::default()).unwrap();
-        for path in ["../secret.scatto", "/etc/passwd", "src\\main.scatto", ""] {
+        for path in ["../secret.sctt", "/etc/passwd", "src\\main.sctt", ""] {
             assert!(matches!(vfs.load(path), Err(SourceError::InvalidPath(_))));
         }
 
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(
-                outside.join("secret.scatto"),
-                directory.join("linked.scatto"),
-            )
-            .unwrap();
+            std::os::unix::fs::symlink(outside.join("secret.sctt"), directory.join("linked.sctt"))
+                .unwrap();
             assert!(matches!(
-                vfs.load("linked.scatto"),
+                vfs.load("linked.sctt"),
                 Err(SourceError::SymlinkNotAllowed(_))
             ));
         }
@@ -692,22 +689,22 @@ mod tests {
     #[test]
     fn snapshot_is_cached_sorted_and_has_a_deterministic_revision() {
         let directory = test_dir("revision");
-        fs::write(directory.join("b.scatto"), "b").unwrap();
-        fs::write(directory.join("a.scatto"), "a").unwrap();
+        fs::write(directory.join("b.sctt"), "b").unwrap();
+        fs::write(directory.join("a.sctt"), "a").unwrap();
         let mut vfs = Vfs::new(&directory, SourceLimits::default()).unwrap();
-        let b = vfs.load("b.scatto").unwrap();
-        let a = vfs.load("a.scatto").unwrap();
+        let b = vfs.load("b.sctt").unwrap();
+        let a = vfs.load("a.sctt").unwrap();
         let revision = vfs.source_revision();
 
         assert_eq!(b.id(), FileId::from_raw(0));
         assert_eq!(a.id(), FileId::from_raw(1));
         assert_eq!(
             vfs.files().map(SourceFile::path).collect::<Vec<_>>(),
-            ["a.scatto", "b.scatto"]
+            ["a.sctt", "b.sctt"]
         );
 
-        fs::write(directory.join("a.scatto"), "changed").unwrap();
-        let cached = vfs.load("a.scatto").unwrap();
+        fs::write(directory.join("a.sctt"), "changed").unwrap();
+        let cached = vfs.load("a.sctt").unwrap();
         assert_eq!(cached.text(), "a");
         assert_eq!(vfs.source_revision(), revision);
 

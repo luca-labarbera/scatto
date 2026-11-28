@@ -60,7 +60,7 @@ timeout_ms = 10000
 
 - The formatter accepts only source with zero syntax diagnostics. Any malformed
   file aborts the entire invocation before a write.
-- Project formatter inputs are all regular `.scatto` files below `src/` and,
+- Project formatter inputs are all regular `.sctt` files below `src/` and,
   when present, `tests/`. Paths are processed in bytewise sorted relative-path
   order and symlinks remain rejected.
 - Output uses LF, UTF-8, four-space indentation, no tabs, no trailing
@@ -92,8 +92,8 @@ timeout_ms = 10000
 
 ### Test modules and built-ins
 
-- `tests/<relative>.scatto` maps to module path `tests.<relative>`. For
-  example, `tests/math/scalars.scatto` is `tests.math.scalars`.
+- `tests/<relative>.sctt` maps to module path `tests.<relative>`. For
+  example, `tests/math/scalars.sctt` is `tests.math.scalars`.
 - The `tests` first path segment is reserved for this mapping. Production
   sources under `src/tests/` are rejected so test and production module
   identities cannot collide.
@@ -178,15 +178,15 @@ test tests.smoke::test_answer ... FAILED (exit 1)
 
 ```text
 scatto.toml
-src/main.scatto
-tests/smoke.scatto
+src/main.sctt
+tests/smoke.sctt
 README.md
 ```
 
 - The manifest uses version `0.1.0`, edition `2026`, kind `bin` and
   `timeout_ms = 10000`.
-- `src/main.scatto` prints `42` with the declared Console effect.
-- `tests/smoke.scatto` imports `std.test` and contains one passing,
+- `src/main.sctt` prints `42` with the declared Console effect.
+- `tests/smoke.sctt` imports `std.test` and contains one passing,
   parameterless Unit test.
 - README contains only commands supported by M1.6: `check`, `run`, `test` and
   `fmt`. It does not imply packages, flags or syntax that are not implemented.

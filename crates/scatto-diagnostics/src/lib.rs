@@ -404,14 +404,14 @@ mod tests {
 
     #[test]
     fn spans_reject_invalid_paths_and_reversed_ranges() {
-        for path in ["", "/abs.scatto", "../main.scatto", "src\\main.scatto"] {
+        for path in ["", "/abs.sctt", "../main.sctt", "src\\main.sctt"] {
             assert!(matches!(
                 Span::new(path, 0, 0),
                 Err(DiagnosticError::InvalidPath(_))
             ));
         }
         assert!(matches!(
-            Span::new("src/main.scatto", 2, 1),
+            Span::new("src/main.sctt", 2, 1),
             Err(DiagnosticError::ReversedSpan { start: 2, end: 1 })
         ));
     }
@@ -423,17 +423,17 @@ mod tests {
                 DiagnosticCode::E2010,
                 Severity::Warning,
                 "later",
-                Some(span("src/z.scatto", 0, 1)),
+                Some(span("src/z.sctt", 0, 1)),
             ),
             Diagnostic::error(
                 DiagnosticCode::E1001,
                 "first",
-                Some(span("src/a.scatto", 4, 5)),
+                Some(span("src/a.sctt", 4, 5)),
             ),
             Diagnostic::error(
                 DiagnosticCode::E0001,
                 "same location",
-                Some(span("src/a.scatto", 4, 5)),
+                Some(span("src/a.sctt", 4, 5)),
             ),
             Diagnostic::new(DiagnosticCode::E9001, Severity::Warning, "global", None),
         ];
@@ -456,7 +456,7 @@ mod tests {
             .join("../../schemas/diagnostics.schema.json");
         let schema: Value = serde_json::from_slice(&std::fs::read(schema_path).unwrap()).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
-        let primary_span = span("src/main.scatto", 0, 3);
+        let primary_span = span("src/main.sctt", 0, 3);
         let diagnostic = Diagnostic {
             code: DiagnosticCode::E0002,
             severity: Severity::Error,
@@ -465,13 +465,13 @@ mod tests {
             expected: Some("{".to_owned()),
             actual: Some("end of file".to_owned()),
             related: vec![RelatedDiagnostic {
-                span: span("src/main.scatto", 2, 3),
+                span: span("src/main.sctt", 2, 3),
                 message: "while parsing this block".to_owned(),
             }],
             fixes: vec![Fix {
                 applicability: FixApplicability::Safe,
                 edits: vec![TextEdit {
-                    span: span("src/main.scatto", 3, 3),
+                    span: span("src/main.sctt", 3, 3),
                     source_hash: "0123456789abcdef".to_owned(),
                     replacement: "{".to_owned(),
                 }],
@@ -494,14 +494,14 @@ mod tests {
             vec![Diagnostic::error(
                 DiagnosticCode::E0001,
                 "invalid UTF-8",
-                Some(span("src/main.scatto", 1, 1)),
+                Some(span("src/main.sctt", 1, 1)),
             )],
         )
         .unwrap();
 
         assert_eq!(
             report.render_human(),
-            "error[E0001]: invalid UTF-8\n  --> src/main.scatto:bytes 1..1\n"
+            "error[E0001]: invalid UTF-8\n  --> src/main.sctt:bytes 1..1\n"
         );
     }
 

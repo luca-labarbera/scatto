@@ -3,7 +3,7 @@ use scatto_hir::{ModuleSource, Type, analyze};
 use scatto_types::{CheckedExprKind, CheckedStmt, check};
 
 fn check_one(source: &str) -> scatto_types::CheckResult {
-    check(&analyze([ModuleSource::new("src/main.scatto", source)]))
+    check(&analyze([ModuleSource::new("src/main.sctt", source)]))
 }
 
 fn assert_ok(source: &str) -> scatto_types::CheckedProgram {
@@ -26,7 +26,7 @@ fn explicit_generic_call_is_monomorphized() {
         "fn identity<T>(value: T) -> T {\n    return value\n}\nfn main() -> Int {\n    return identity<Int>(42)\n}\n",
     );
     let module = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module");
     let main = module.function("main").expect("main function");
     let scatto_types::CheckedStmt::Return {
@@ -62,7 +62,7 @@ fn generic_arguments_are_inferred_from_concrete_arguments() {
         "fn identity<T>(value: T) -> T {\n    return value\n}\nfn main() -> U8 {\n    return identity(7)\n}\n",
     );
     let module = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module");
     let main = module.function("main").expect("main function");
     let CheckedStmt::Return {
@@ -90,7 +90,7 @@ fn generic_bodies_propagate_instantiation_requests() {
         "fn identity<T>(value: T) -> T {\n    return value\n}\nfn forward<T>(value: T) -> T {\n    return identity(value)\n}\nfn main() -> Int {\n    return forward(42)\n}\n",
     );
     let module = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module");
     assert!(module.functions.iter().any(|function| {
         function.name == "forward<I64>"
@@ -121,7 +121,7 @@ fn generic_struct_literals_infer_from_the_expected_type() {
         "struct Box<T> {\n    value: T,\n}\nfn main() -> Box<U8> {\n    return Box { value: 7 }\n}\n",
     );
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("main")
         .expect("main function");
@@ -137,7 +137,7 @@ fn generic_field_access_substitutes_declaration_parameters() {
         "struct Box<T> {\n    value: T,\n}\nfn unwrap<T>(box: Box<T>) -> T {\n    return box.value\n}\nfn main() -> U8 {\n    return unwrap(Box { value: 7 })\n}\n",
     );
     let module = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module");
     assert!(module.functions.iter().any(|function| {
         function.name == "unwrap<U8>" && function.signature.return_type == Type::U8
@@ -150,7 +150,7 @@ fn generic_enum_constructors_and_patterns_specialize() {
         "enum Maybe<T> {\n    None,\n    Some(T),\n}\nfn first<T>(value: Maybe<T>, fallback: T) -> T {\n    return match value {\n        Maybe.Some(item) => item,\n        Maybe.None => fallback,\n    }\n}\nfn main() -> U8 {\n    return first(Maybe.Some(7), 0)\n}\n",
     );
     let module = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module");
     assert!(
         module

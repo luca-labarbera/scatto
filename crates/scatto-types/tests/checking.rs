@@ -5,7 +5,7 @@ use scatto_hir::{ModuleSource, Span, Type, analyze};
 use scatto_types::{CheckResult, CheckedProgram, check};
 
 fn analyze_one(text: &str) -> scatto_hir::Analysis {
-    analyze([ModuleSource::new("src/main.scatto", text)])
+    analyze([ModuleSource::new("src/main.sctt", text)])
 }
 
 fn checked(text: &str) -> (CheckResult, CheckedProgram) {
@@ -48,7 +48,7 @@ fn check_accepts_typed_arithmetic_and_infers_let_types() {
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     let program = result.program.as_ref().expect("typed program");
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("main")
         .expect("main function");
@@ -119,7 +119,7 @@ fn mutable_assignment_preserves_the_exact_local_type() {
         "fn main() -> Int {\n    let mut value: Int = 1\n    value = 2\n    return value\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("main")
         .expect("main function");
@@ -154,7 +154,7 @@ fn both_returning_branches_satisfy_a_non_unit_function() {
 
     assert_eq!(
         program
-            .module_by_source_path("src/main.scatto")
+            .module_by_source_path("src/main.sctt")
             .expect("module")
             .function("choose")
             .expect("function")
@@ -180,7 +180,7 @@ fn min_int_literal_is_accepted() {
     let source = "fn main() -> Int {\n    return -9223372036854775808\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -286,7 +286,7 @@ fn declared_console_effect_is_recorded_as_an_actual_effect() {
     let source = "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(1)\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -316,7 +316,7 @@ fn infinite_loop_returning_on_every_path_satisfies_a_non_unit_function() {
 
     assert_eq!(
         program
-            .module_by_source_path("src/main.scatto")
+            .module_by_source_path("src/main.sctt")
             .expect("module")
             .function("main")
             .expect("function")
@@ -333,7 +333,7 @@ fn while_true_with_break_can_fall_through() {
 
     assert_eq!(
         program
-            .module_by_source_path("src/main.scatto")
+            .module_by_source_path("src/main.sctt")
             .expect("module")
             .function("main")
             .expect("function")
@@ -385,7 +385,7 @@ fn bool_logic_and_unit_equality_are_typed() {
         "fn main() -> Bool {\n    let same = () == ()\n    return !false && true || same\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -442,7 +442,7 @@ fn nested_break_only_exits_the_nearest_loop() {
 
     assert_eq!(
         program
-            .module_by_source_path("src/main.scatto")
+            .module_by_source_path("src/main.sctt")
             .expect("module")
             .function("main")
             .expect("function")
@@ -468,7 +468,7 @@ fn declared_effects_propagate_through_user_calls() {
     let source = "import std.io\n\nfn print() -> Unit effects [Console] {\n    io.print_int(1)\n}\n\nfn main() -> Unit effects [Console] {\n    print()\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -501,7 +501,7 @@ fn recursive_effect_contract_is_bounded_and_accepted() {
     let source = "fn again() -> Unit effects [Console] {\n    again()\n}\n";
     let (_, program) = checked(source);
     let function = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("again")
         .expect("function");
@@ -534,7 +534,7 @@ fn canonical_effect_sets_record_their_actual_union() {
     let source = "fn io() -> Unit effects [FileWrite, Console, Network] {\n    return\n}\n\nfn main() -> Unit effects [Network, Console, FileWrite] {\n    io()\n}\n";
     let (result, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -621,7 +621,7 @@ fn short_circuited_effectful_rhs_does_not_require_its_effect() {
     let source = "fn effectful() -> Bool effects [Console] {\n    return true\n}\n\nfn main() -> Bool {\n    return false && effectful()\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -634,7 +634,7 @@ fn short_circuited_or_rhs_does_not_require_its_effect() {
     let source = "fn effectful() -> Bool effects [Console] {\n    return true\n}\n\nfn main() -> Bool {\n    return true || effectful()\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -707,7 +707,7 @@ fn wildcard_let_discards_an_ordinary_value_without_an_unused_local() {
     let source = "fn value() -> Int {\n    return 1\n}\n\nfn main() -> Unit {\n    let _ = value()\n    return\n}\n";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("module")
         .function("main")
         .expect("function");
@@ -718,8 +718,8 @@ fn wildcard_let_discards_an_ordinary_value_without_an_unused_local() {
 #[test]
 fn diagnostics_are_sorted_across_modules() {
     let analysis = scatto_hir::analyze([
-        ModuleSource::new("src/z.scatto", "fn z() -> Int {\n    return true\n}\n"),
-        ModuleSource::new("src/a.scatto", "fn a() -> Int {\n    return false\n}\n"),
+        ModuleSource::new("src/z.sctt", "fn z() -> Int {\n    return true\n}\n"),
+        ModuleSource::new("src/a.sctt", "fn a() -> Int {\n    return false\n}\n"),
     ]);
     let result = check(&analysis);
 
@@ -729,7 +729,7 @@ fn diagnostics_are_sorted_across_modules() {
             .iter()
             .map(|diagnostic| diagnostic.primary.as_ref().unwrap().path())
             .collect::<Vec<_>>(),
-        ["src/a.scatto", "src/z.scatto"]
+        ["src/a.sctt", "src/z.sctt"]
     );
 }
 
@@ -737,11 +737,11 @@ fn diagnostics_are_sorted_across_modules() {
 fn cross_module_signatures_are_checked_from_resolved_hir() {
     let analysis = scatto_hir::analyze([
         ModuleSource::new(
-            "src/app/math.scatto",
+            "src/app/math.sctt",
             "pub fn add(a: Int, b: Int) -> Int {\n    return a + b\n}\n",
         ),
         ModuleSource::new(
-            "src/main.scatto",
+            "src/main.sctt",
             "import app.math as math\n\nfn main() -> Int {\n    return math.add(20, 22)\n}\n",
         ),
     ]);
@@ -775,7 +775,7 @@ fn main() -> Int {
 ";
     let (_, program) = checked(source);
     let compute = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("compute")
         .expect("compute function");
@@ -842,7 +842,7 @@ fn main() -> Unit {
 ";
     let (_, program) = checked(source);
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("main")
         .expect("main function");

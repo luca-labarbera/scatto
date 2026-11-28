@@ -3,7 +3,7 @@ use scatto_mir::{Inst, Program, lower, verify};
 use scatto_types::check;
 
 fn lower_source(source: &str) -> Program {
-    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = checked.program.expect("checked program");

@@ -456,7 +456,7 @@ mod tests {
                 "[package]\nname = \"math\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n".as_bytes(),
             ),
             (
-                "src/lib.scatto",
+                "src/lib.sctt",
                 "pub fn answer() -> Int { return 42 }\n".as_bytes(),
             ),
         ] {
@@ -508,7 +508,7 @@ mod tests {
         let cache = PackageCache::open(root.join("cache")).unwrap();
         let installed = cache.install(&registry, package).unwrap();
         assert_eq!(
-            fs::read_to_string(installed.root().join("src/lib.scatto")).unwrap(),
+            fs::read_to_string(installed.root().join("src/lib.sctt")).unwrap(),
             "pub fn answer() -> Int { return 42 }\n"
         );
         let lock = Lockfile::new(vec![locked("scope/math", "0.1.0", &hash)]).unwrap();
@@ -530,7 +530,7 @@ mod tests {
         let cache = PackageCache::open(root.join("cache")).unwrap();
         let installed = cache.install(&registry, package).unwrap();
         fs::write(
-            installed.root().join("src/lib.scatto"),
+            installed.root().join("src/lib.sctt"),
             "pub fn answer() -> Int { return 0 }\n",
         )
         .unwrap();

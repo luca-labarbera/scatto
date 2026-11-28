@@ -3,7 +3,7 @@ use scatto_mir::{AsyncFrameFieldKind, Inst, Layouts, Terminator, Type, TypeKind,
 use scatto_types::check;
 
 fn program(source: &str) -> scatto_mir::Program {
-    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");

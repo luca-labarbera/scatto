@@ -146,7 +146,7 @@ impl TempProject {
     }
 
     fn source(&self, source: &str) {
-        self.write("src/main.scatto", source);
+        self.write("src/main.sctt", source);
     }
 
     fn write(&self, relative: &str, contents: &str) {
@@ -254,7 +254,7 @@ fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) ->
     );
     for (path, bytes) in [
         ("scatto.toml", manifest.as_bytes()),
-        ("src/lib.scatto", source.as_bytes()),
+        ("src/lib.sctt", source.as_bytes()),
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
@@ -2076,6 +2076,19 @@ fn missing_main_reports_e6003() {
 }
 
 #[test]
+fn legacy_source_extension_is_not_a_cli_entry_point() {
+    let project = TempProject::new("legacy-extension");
+    project.write("src/main.scatto", HELLO);
+
+    let check = project.command(&["check"]);
+
+    assert_eq!(check.status.code(), Some(2));
+    assert!(check.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("src/main.sctt"), "{stderr}");
+}
+
+#[test]
 fn release_build_produces_a_runnable_artifact() {
     let project = TempProject::new("release");
     project.source(HELLO);
@@ -2101,14 +2114,14 @@ fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";
     project.source(messy);
-    project.write("tests/extra.scatto", "fn test_extra()->Unit{\n}\n");
+    project.write("tests/extra.sctt", "fn test_extra()->Unit{\n}\n");
 
     let check = project.command(&["fmt", "--check"]);
     assert_eq!(check.status.code(), Some(1));
-    assert_eq!(check.stdout, b"src/main.scatto\ntests/extra.scatto\n");
+    assert_eq!(check.stdout, b"src/main.sctt\ntests/extra.sctt\n");
     assert!(check.stderr.is_empty());
     assert_eq!(
-        fs::read_to_string(project.root.join("src/main.scatto")).unwrap(),
+        fs::read_to_string(project.root.join("src/main.sctt")).unwrap(),
         messy
     );
 
@@ -2117,11 +2130,11 @@ fn format_check_and_write_are_project_wide() {
     assert!(format.stdout.is_empty());
     assert!(format.stderr.is_empty());
     assert_eq!(
-        fs::read_to_string(project.root.join("src/main.scatto")).unwrap(),
+        fs::read_to_string(project.root.join("src/main.sctt")).unwrap(),
         "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n"
     );
     assert_eq!(
-        fs::read_to_string(project.root.join("tests/extra.scatto")).unwrap(),
+        fs::read_to_string(project.root.join("tests/extra.sctt")).unwrap(),
         "fn test_extra() -> Unit {\n}\n"
     );
 
@@ -2136,11 +2149,11 @@ fn test_command_executes_assertions_in_separate_processes() {
     let project = TempProject::new("tests-pass");
     project.source(HELLO);
     project.write(
-        "src/math.scatto",
+        "src/math.sctt",
         "pub fn answer() -> Int {\n    return 42\n}\n",
     );
     project.write(
-        "tests/smoke.scatto",
+        "tests/smoke.sctt",
         "import math\nimport std.test\n\nfn test_smoke() -> Unit {\n    test.assert_eq_int(42, math.answer())\n    test.assert_bool(true)\n}\n",
     );
 
@@ -2169,7 +2182,7 @@ fn test_runner_denies_external_effects_without_an_operator_grant() {
         "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://api.example.com:443\"]\n",
     );
     project.write(
-        "tests/network.scatto",
+        "tests/network.sctt",
         "fn network_effect() -> Unit effects [Network] {\n    return\n}\n\nfn test_denied() -> Unit effects [Network] {\n    network_effect()\n}\n",
     );
 
@@ -2191,7 +2204,7 @@ fn assertion_failure_is_reported_and_no_tests_is_successful() {
     let project = TempProject::new("tests-fail");
     project.source(HELLO);
     project.write(
-        "tests/fail.scatto",
+        "tests/fail.sctt",
         "import std.test\n\nfn test_failure() -> Unit {\n    test.assert_eq_int(42, 7)\n}\n",
     );
 
@@ -2221,7 +2234,7 @@ fn test_timeout_comes_from_the_manifest_and_kills_the_test() {
         "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 100\n",
     );
     project.write(
-        "tests/hang.scatto",
+        "tests/hang.sctt",
         "fn test_hang() -> Unit {\n    while true {\n    }\n}\n",
     );
 

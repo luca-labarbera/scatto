@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn private all() -> Unit effects [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task]
     call function main.all
   fn private main() -> Unit effects [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task]

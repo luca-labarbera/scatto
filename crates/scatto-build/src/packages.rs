@@ -91,7 +91,7 @@ pub(crate) fn prepare_dependencies(
         )?;
         if package_files.is_empty() {
             return Err(PackageError::InvalidLock(format!(
-                "package `{}` has no .scatto sources",
+                "package `{}` has no .sctt sources",
                 package.package()
             )));
         }
@@ -311,7 +311,7 @@ fn collect_sources(
             collect_sources(&path, &child_relative, alias, output, total_bytes)?;
             continue;
         }
-        if !metadata.is_file() || !child_relative.ends_with(".scatto") {
+        if !metadata.is_file() || !child_relative.ends_with(".sctt") {
             continue;
         }
         if metadata.len() > MAX_PACKAGE_SOURCE_BYTES {

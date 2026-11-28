@@ -330,11 +330,11 @@ mod tests {
     #[test]
     fn body_edit_keeps_the_public_surface_hash() {
         let before = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub fn answer() -> Int {\n    return 42\n}\nfn main() -> Unit {\n    let value = answer()\n}\n",
         )]);
         let after = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub fn answer() -> Int {\n    return 43\n}\nfn main() -> Unit {\n    let value = answer()\n}\n",
         )]);
         assert_eq!(
@@ -350,11 +350,11 @@ mod tests {
     #[test]
     fn signature_edit_changes_the_public_surface_hash() {
         let before = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub fn answer() -> Int {\n    return 42\n}\nfn main() -> Unit {\n}\n",
         )]);
         let after = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub fn answer() -> U8 {\n    return 42\n}\nfn main() -> Unit {\n}\n",
         )]);
         assert_ne!(
@@ -366,11 +366,11 @@ mod tests {
     #[test]
     fn layout_and_generic_body_changes_are_visible() {
         let before = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub struct Box<T> {\n    value: T,\n}\npub fn identity<T>(value: T) -> T {\n    return value\n}\nfn main() -> Unit {\n}\n",
         )]);
         let layout = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub struct Box<T> {\n    value: T,\n    extra: T,\n}\npub fn identity<T>(value: T) -> T {\n    return value\n}\nfn main() -> Unit {\n}\n",
         )]);
         assert_ne!(before.modules[0].layout_hash, layout.modules[0].layout_hash);
@@ -380,7 +380,7 @@ mod tests {
         );
 
         let generic = interface(&[(
-            "src/main.scatto",
+            "src/main.sctt",
             "pub struct Box<T> {\n    value: T,\n}\npub fn identity<T>(value: T) -> T {\n    let copy = value\n    return copy\n}\nfn main() -> Unit {\n}\n",
         )]);
         assert_eq!(

@@ -100,8 +100,8 @@ pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf, TemplateErro
         }
     })?;
     for (path, source) in [
-        ("src/main.scatto", MAIN_TEMPLATE),
-        ("tests/smoke.scatto", TEST_TEMPLATE),
+        ("src/main.sctt", MAIN_TEMPLATE),
+        ("tests/smoke.sctt", TEST_TEMPLATE),
     ] {
         scatto_fmt::format(source).map_err(|error| TemplateError::InvalidTemplate {
             path,
@@ -154,8 +154,8 @@ pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf, TemplateErro
 
     let files = [
         (MANIFEST_FILE_NAME, manifest.as_str()),
-        ("src/main.scatto", MAIN_TEMPLATE),
-        ("tests/smoke.scatto", TEST_TEMPLATE),
+        ("src/main.sctt", MAIN_TEMPLATE),
+        ("tests/smoke.sctt", TEST_TEMPLATE),
         ("README.md", README_TEMPLATE),
     ];
     let mut created_files = Vec::new();
@@ -257,11 +257,13 @@ mod tests {
         let target = create_project(&parent, "hello").unwrap();
 
         assert_eq!(
-            fs::read_to_string(target.join("src/main.scatto")).unwrap(),
+            fs::read_to_string(target.join("src/main.sctt")).unwrap(),
             MAIN_TEMPLATE
         );
+        assert!(!target.join("src/main.scatto").exists());
+        assert!(!target.join("tests/smoke.scatto").exists());
         assert_eq!(
-            fs::read_to_string(target.join("tests/smoke.scatto")).unwrap(),
+            fs::read_to_string(target.join("tests/smoke.sctt")).unwrap(),
             TEST_TEMPLATE
         );
         assert_eq!(

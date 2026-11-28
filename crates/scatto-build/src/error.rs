@@ -76,7 +76,7 @@ impl fmt::Display for ProjectError {
             Self::NoSourceFiles(path) => {
                 write!(
                     formatter,
-                    "no .scatto source files found under {}",
+                    "no .sctt source files found under {}",
                     path.display()
                 )
             }

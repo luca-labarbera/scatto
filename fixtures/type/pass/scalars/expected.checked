@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn choose(flag: Bool) -> I64 declared [] actual []
     local flag: Bool parameter used
     local left: I64 let used

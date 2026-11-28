@@ -201,11 +201,11 @@ Deliverables:
 
 - resolved `std.io.print_int` lowers to `Inst::ConsolePrintInt`, verifies its
   Int/Unit contract and calls the runtime helper;
-- `src/main.scatto` exposes a parameterless `main() -> Unit` through an
+- `src/main.sctt` exposes a parameterless `main() -> Unit` through an
   `int32_t main(void)` native wrapper returning 0 after the generated function;
 - `scatto check [--json]`, `scatto build [--release]` and `scatto run` are
   public commands over the current-directory project subset;
-- project discovery sorts `src/**/*.scatto`, rejects symlinks and requires the
+- project discovery sorts `src/**/*.sctt`, rejects symlinks and requires the
   entry source without introducing a manifest or network behavior;
 - runtime resolution prefers `SCATTO_RUNTIME_ARCHIVE`, otherwise requires the
   sidecar archive beside the compiler;
@@ -233,7 +233,7 @@ Deliverables:
 - `scatto.toml` accepts only the bounded M1.6 package/test schema and reports
   unknown, duplicate, oversized, non-UTF-8, symlinked or invalid values as
   configuration errors;
-- `tests/**/*.scatto` maps to the reserved `tests.*` namespace and production
+- `tests/**/*.sctt` maps to the reserved `tests.*` namespace and production
   commands never load it;
 - `scatto test` discovers sorted parameterless `test_*() -> Unit` functions,
   builds one native executable per test, runs them sequentially under the

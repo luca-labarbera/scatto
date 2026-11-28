@@ -140,7 +140,7 @@ fn range_of(source: &str, needle: &str) -> (usize, usize) {
 #[test]
 fn forward_function_calls_resolve_before_their_declaration() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     return add(20, 22)
@@ -157,7 +157,7 @@ fn add(a: Int, b: Int) -> Int {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     let main_calls = calls(main);
     let [CallTarget::Function(target)] = main_calls.as_slice() else {
         panic!("expected one module call, got {main_calls:?}");
@@ -168,7 +168,7 @@ fn add(a: Int, b: Int) -> Int {
 #[test]
 fn let_bindings_are_visible_only_after_initialization() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     let value = missing
@@ -186,7 +186,7 @@ fn main() -> Int {
 #[test]
 fn active_outer_bindings_cannot_be_shadowed_but_sibling_scopes_can_reuse_names() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     let outer = 1
@@ -217,7 +217,7 @@ fn main() -> Int {
 #[test]
 fn duplicate_functions_and_parameters_are_rejected() {
     let duplicate_functions = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn duplicate() -> Unit {}
 fn duplicate() -> Unit {}
@@ -231,7 +231,7 @@ fn duplicate() -> Unit {}
     );
 
     let duplicate_parameters = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "fn main(value: Int, value: Int) -> Unit {}",
     )]);
     assert!(
@@ -246,7 +246,7 @@ fn duplicate() -> Unit {}
 fn imported_public_functions_resolve_and_private_ones_do_not() {
     let public = analyze_sources(&[
         (
-            "src/app/math.scatto",
+            "src/app/math.sctt",
             "\
 pub fn add(a: Int, b: Int) -> Int {
     return a + b
@@ -254,7 +254,7 @@ pub fn add(a: Int, b: Int) -> Int {
 ",
         ),
         (
-            "src/main.scatto",
+            "src/main.sctt",
             "\
 import app.math as math
 
@@ -265,7 +265,7 @@ fn main() -> Int {
         ),
     ]);
     assert!(public.diagnostics.is_empty(), "{:?}", public.diagnostics);
-    let main = function(&public, "src/main.scatto", "main");
+    let main = function(&public, "src/main.sctt", "main");
     let main_calls = calls(main);
     let [CallTarget::Function(target)] = main_calls.as_slice() else {
         panic!("expected one imported call, got {main_calls:?}");
@@ -281,14 +281,14 @@ fn main() -> Int {
 ";
     let expected_reference = range_of(private_source, "math.hidden");
     let private = analyze_sources(&[
-        ("src/app/math.scatto", "fn hidden() -> Int { return 1 }"),
-        ("src/main.scatto", private_source),
+        ("src/app/math.sctt", "fn hidden() -> Int { return 1 }"),
+        ("src/main.sctt", private_source),
     ]);
     assert!(
         private.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == DiagnosticCode::E1003
                 && diagnostic.primary.as_ref().is_some_and(|span| {
-                    span.path() == "src/main.scatto"
+                    span.path() == "src/main.sctt"
                         && span.start_byte() == expected_reference.0
                         && span.end_byte() == expected_reference.1
                 })
@@ -300,10 +300,7 @@ fn main() -> Int {
 
 #[test]
 fn missing_imports_and_cycles_have_distinct_diagnostics() {
-    let missing = analyze_sources(&[(
-        "src/main.scatto",
-        "import app.missing\nfn main() -> Unit {}",
-    )]);
+    let missing = analyze_sources(&[("src/main.sctt", "import app.missing\nfn main() -> Unit {}")]);
     assert!(
         missing
             .diagnostics
@@ -312,8 +309,8 @@ fn missing_imports_and_cycles_have_distinct_diagnostics() {
     );
 
     let cycle = analyze_sources(&[
-        ("src/a.scatto", "import b\nfn a() -> Unit {}"),
-        ("src/b.scatto", "import a\nfn b() -> Unit {}"),
+        ("src/a.sctt", "import b\nfn a() -> Unit {}"),
+        ("src/b.sctt", "import a\nfn b() -> Unit {}"),
     ]);
     let cycle_diagnostics: Vec<_> = cycle
         .diagnostics
@@ -324,19 +321,19 @@ fn missing_imports_and_cycles_have_distinct_diagnostics() {
     assert!(
         cycle_diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/a.scatto")
+            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/a.sctt")
     );
     assert!(
         cycle_diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/b.scatto")
+            .any(|diagnostic| diagnostic.primary.as_ref().unwrap().path() == "src/b.sctt")
     );
 }
 
 #[test]
 fn std_io_print_int_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.io
 
@@ -351,7 +348,7 @@ fn main() -> Unit effects [Console] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::ConsolePrintInt)]
@@ -366,7 +363,7 @@ fn main() -> Unit effects [Console] {
 #[test]
 fn std_num_resolves_all_documented_builtin_signatures() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.num
 
@@ -386,7 +383,7 @@ fn main() -> Result<Int, NumericError> {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [
@@ -424,7 +421,7 @@ fn main() -> Result<Int, NumericError> {
 #[test]
 fn std_fs_read_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.fs
 
@@ -439,7 +436,7 @@ fn main() -> Result<Bytes, FsError> effects [FileRead] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::FsRead)]);
     assert_eq!(
         BuiltinFunction::FsRead.parameter_types(),
@@ -452,7 +449,7 @@ fn main() -> Result<Bytes, FsError> effects [FileRead] {
 #[test]
 fn std_fs_write_atomic_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.fs
 
@@ -467,7 +464,7 @@ fn main(data: Bytes) -> Result<Unit, FsError> effects [FileWrite] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::FsWriteAtomic)]
@@ -489,7 +486,7 @@ fn main(data: Bytes) -> Result<Unit, FsError> effects [FileWrite] {
 #[test]
 fn std_time_resolves_to_the_documented_builtin_signatures() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.time
 
@@ -505,7 +502,7 @@ fn main() -> Unit effects [Clock] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [
@@ -521,7 +518,7 @@ fn main() -> Unit effects [Clock] {
 #[test]
 fn std_random_secure_bytes_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.random
 
@@ -536,7 +533,7 @@ fn main() -> Result<Bytes, RandomError> effects [Random] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::RandomSecureBytes)]
@@ -558,7 +555,7 @@ fn main() -> Result<Bytes, RandomError> effects [Random] {
 #[test]
 fn std_json_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.json
 
@@ -573,7 +570,7 @@ fn main() -> Result<Value, JsonError> {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::JsonParse)]
@@ -604,7 +601,7 @@ fn main() -> Result<Value, JsonError> {
 #[test]
 fn std_env_get_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.env
 
@@ -619,7 +616,7 @@ fn main() -> Result<Option<String>, EnvError> effects [Env] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::EnvGet)]);
     assert_eq!(BuiltinFunction::EnvGet.parameter_types(), &[Type::String]);
     assert_eq!(BuiltinFunction::EnvGet.return_type(), Type::EnvGetResult);
@@ -629,7 +626,7 @@ fn main() -> Result<Option<String>, EnvError> effects [Env] {
 #[test]
 fn std_env_args_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.env
 
@@ -644,7 +641,7 @@ fn main() -> Array<String> effects [Env] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::EnvArgs)]);
     assert!(BuiltinFunction::EnvArgs.parameter_types().is_empty());
     assert_eq!(BuiltinFunction::EnvArgs.return_type(), Type::StringArray);
@@ -654,9 +651,9 @@ fn main() -> Array<String> effects [Env] {
 #[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
-        ("src/main.scatto", "fn main() -> Unit {\n}\n"),
+        ("src/main.sctt", "fn main() -> Unit {\n}\n"),
         (
-            "tests/smoke.scatto",
+            "tests/smoke.sctt",
             "\
 import std.test
 
@@ -679,7 +676,7 @@ fn test_values() -> Unit {
         "{:?}",
         test_analysis.diagnostics
     );
-    let test_function = function(&test_analysis, "tests/smoke.scatto", "test_values");
+    let test_function = function(&test_analysis, "tests/smoke.sctt", "test_values");
     assert_eq!(
         calls(test_function),
         [
@@ -705,7 +702,7 @@ fn test_values() -> Unit {
 #[test]
 fn unknown_types_and_module_values_are_rejected_but_field_access_resolves() {
     let unknown_type =
-        analyze_sources(&[("src/main.scatto", "fn main(value: LocalType) -> Unit {}")]);
+        analyze_sources(&[("src/main.sctt", "fn main(value: LocalType) -> Unit {}")]);
     assert!(
         unknown_type
             .diagnostics
@@ -714,7 +711,7 @@ fn unknown_types_and_module_values_are_rejected_but_field_access_resolves() {
     );
 
     let module_value = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "import std.io\nfn main() -> Unit { let value = io }",
     )]);
     assert!(
@@ -725,7 +722,7 @@ fn unknown_types_and_module_values_are_rejected_but_field_access_resolves() {
     );
 
     let field_access = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     let value = 1
@@ -739,7 +736,7 @@ fn main() -> Int {
             .iter()
             .all(|diagnostic| diagnostic.code != DiagnosticCode::E1001)
     );
-    let main = function(&field_access, "src/main.scatto", "main");
+    let main = function(&field_access, "src/main.sctt", "main");
     let HirStmt::Return {
         value: Some(expression),
         ..
@@ -756,7 +753,7 @@ fn main() -> Int {
 #[test]
 fn local_binding_can_shadow_a_module_function_for_lexical_resolution() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn value() -> Int {
     return 1
@@ -774,7 +771,7 @@ fn main() -> Int {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     let HirStmt::Return {
         value: Some(expression),
         ..
@@ -791,7 +788,7 @@ fn main() -> Int {
 
 #[test]
 fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
-    let analysis = analyze_sources(&[("src/main.scatto", "fn main() -> Unit { spawn 1 }")]);
+    let analysis = analyze_sources(&[("src/main.sctt", "fn main() -> Unit { spawn 1 }")]);
 
     assert!(
         analysis
@@ -799,7 +796,7 @@ fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
             .iter()
             .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003)
     );
-    assert!(module(&analysis, "src/main.scatto").functions.is_empty());
+    assert!(module(&analysis, "src/main.sctt").functions.is_empty());
 }
 
 #[test]
@@ -813,13 +810,13 @@ fn main() -> Unit {
     io.print_int(value)
 }
 ";
-    let analysis = analyze_sources(&[("src/main.scatto", source)]);
+    let analysis = analyze_sources(&[("src/main.sctt", source)]);
     assert!(
         analysis.diagnostics.is_empty(),
         "{:?}",
         analysis.diagnostics
     );
-    let module = module(&analysis, "src/main.scatto");
+    let module = module(&analysis, "src/main.sctt");
 
     assert!(module.imports[0].used);
     let function = module.function("main").expect("main function");
@@ -835,20 +832,20 @@ fn main() -> Unit {
 #[test]
 fn unused_imports_remain_explicitly_marked_as_unused() {
     let source = "import std.io as unused\n\nfn main() -> Unit {\n    return\n}\n";
-    let analysis = analyze_sources(&[("src/main.scatto", source)]);
+    let analysis = analyze_sources(&[("src/main.sctt", source)]);
 
     assert!(
         analysis.diagnostics.is_empty(),
         "{:?}",
         analysis.diagnostics
     );
-    assert!(!module(&analysis, "src/main.scatto").imports[0].used);
+    assert!(!module(&analysis, "src/main.sctt").imports[0].used);
 }
 
 #[test]
 fn signatures_expose_parameters_return_type_effects_and_visibility() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "pub fn report(value: Int, enabled: Bool) -> Unit effects [Console] {}",
     )]);
 
@@ -857,7 +854,7 @@ fn signatures_expose_parameters_return_type_effects_and_visibility() {
         "{:?}",
         analysis.diagnostics
     );
-    let function = function(&analysis, "src/main.scatto", "report");
+    let function = function(&analysis, "src/main.sctt", "report");
     assert_eq!(
         function
             .signature
@@ -875,7 +872,7 @@ fn signatures_expose_parameters_return_type_effects_and_visibility() {
 #[test]
 fn effect_sets_are_resolved_in_canonical_finite_order() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "fn main() -> Unit effects [Task, Native, Trap, Env, Random, Clock, Process, Database, FileWrite, FileRead, Network, Console] {}",
     )]);
 
@@ -884,7 +881,7 @@ fn effect_sets_are_resolved_in_canonical_finite_order() {
         "{:?}",
         analysis.diagnostics
     );
-    let function = function(&analysis, "src/main.scatto", "main");
+    let function = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         function.signature.effects,
         [
@@ -907,7 +904,7 @@ fn effect_sets_are_resolved_in_canonical_finite_order() {
 #[test]
 fn duplicate_effects_are_rejected_with_the_first_occurrence_related() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "fn main() -> Unit effects [Network, Console, Network] {}",
     )]);
 
@@ -919,7 +916,7 @@ fn duplicate_effects_are_rejected_with_the_first_occurrence_related() {
 #[test]
 fn control_flow_mutations_and_loop_edges_lower_to_local_targets() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     let mut total: Int = 0
@@ -942,7 +939,7 @@ fn main() -> Int {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     let total = main
         .locals
         .iter()
@@ -977,7 +974,7 @@ fn main() -> Int {
 #[test]
 fn else_if_and_sibling_branch_scopes_are_independent() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Unit {
     if true {
@@ -996,7 +993,7 @@ fn main() -> Unit {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     let HirStmt::If { else_branch, .. } = &main.body.statements[0] else {
         panic!("expected if statement");
     };
@@ -1006,7 +1003,7 @@ fn main() -> Unit {
 #[test]
 fn branch_locals_do_not_escape_and_parameters_cannot_be_shadowed() {
     let leaked = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Int {
     if true {
@@ -1024,7 +1021,7 @@ fn main() -> Int {
     );
 
     let parameter_shadow = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main(value: Int) -> Int {
     let value = 1
@@ -1043,7 +1040,7 @@ fn main(value: Int) -> Int {
 #[test]
 fn import_aliases_missing_members_and_local_calls_fail_without_cascades() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.io
 
@@ -1072,7 +1069,7 @@ fn main() -> Unit {
     );
 
     let failed_import = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import app.missing
 
@@ -1094,10 +1091,10 @@ fn main() -> Unit {
 #[test]
 fn import_and_declaration_namespace_collisions_are_rejected() {
     let analysis = analyze_sources(&[
-        ("src/app/math.scatto", "pub fn add() -> Unit {}"),
-        ("src/app/other.scatto", "pub fn add() -> Unit {}"),
+        ("src/app/math.sctt", "pub fn add() -> Unit {}"),
+        ("src/app/other.sctt", "pub fn add() -> Unit {}"),
         (
-            "src/main.scatto",
+            "src/main.sctt",
             "\
 import app.math as shared
 import app.other as shared
@@ -1120,7 +1117,7 @@ fn value() -> Unit {}
 
 #[test]
 fn self_import_and_three_module_cycles_report_every_member() {
-    let self_cycle = analyze_sources(&[("src/a.scatto", "import a\nfn a() -> Unit {}")]);
+    let self_cycle = analyze_sources(&[("src/a.sctt", "import a\nfn a() -> Unit {}")]);
     assert_eq!(
         self_cycle
             .diagnostics
@@ -1131,9 +1128,9 @@ fn self_import_and_three_module_cycles_report_every_member() {
     );
 
     let cycle = analyze_sources(&[
-        ("src/a.scatto", "import b\nfn a() -> Unit {}"),
-        ("src/b.scatto", "import c\nfn b() -> Unit {}"),
-        ("src/c.scatto", "import a\nfn c() -> Unit {}"),
+        ("src/a.sctt", "import b\nfn a() -> Unit {}"),
+        ("src/b.sctt", "import c\nfn b() -> Unit {}"),
+        ("src/c.sctt", "import a\nfn c() -> Unit {}"),
     ]);
     assert_eq!(
         cycle
@@ -1148,7 +1145,7 @@ fn self_import_and_three_module_cycles_report_every_member() {
 #[test]
 fn private_functions_remain_callable_inside_their_own_module() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn hidden() -> Int {
     return 1
@@ -1170,7 +1167,7 @@ fn main() -> Int {
 #[test]
 fn diagnostics_are_sorted_and_can_be_rendered_as_the_schema_report() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 fn main() -> Unit {
     missing_one()
@@ -1200,8 +1197,8 @@ fn main() -> Unit {
 #[test]
 fn duplicate_source_paths_and_invalid_source_paths_are_reported() {
     let duplicate = analyze_sources(&[
-        ("src/main.scatto", "fn main() -> Unit {}"),
-        ("src/main.scatto", "fn main() -> Unit {}"),
+        ("src/main.sctt", "fn main() -> Unit {}"),
+        ("src/main.sctt", "fn main() -> Unit {}"),
     ]);
     assert_eq!(duplicate.modules.len(), 1);
     assert!(
@@ -1211,7 +1208,7 @@ fn duplicate_source_paths_and_invalid_source_paths_are_reported() {
             .any(|diagnostic| diagnostic.code == DiagnosticCode::E1002)
     );
 
-    let invalid = analyze_sources(&[("main.scatto", "fn main() -> Unit {}")]);
+    let invalid = analyze_sources(&[("main.sctt", "fn main() -> Unit {}")]);
     assert!(invalid.modules.is_empty());
     assert!(
         invalid
@@ -1224,9 +1221,9 @@ fn duplicate_source_paths_and_invalid_source_paths_are_reported() {
 #[test]
 fn modules_are_sorted_and_builtin_import_aliases_work() {
     let analysis = analyze_sources(&[
-        ("src/z.scatto", "pub fn z() -> Unit {}"),
+        ("src/z.sctt", "pub fn z() -> Unit {}"),
         (
-            "src/main.scatto",
+            "src/main.sctt",
             "\
 import std.io as console
 
@@ -1248,9 +1245,9 @@ fn main() -> Unit effects [Console] {
             .iter()
             .map(|module| module.source_path.as_str())
             .collect::<Vec<_>>(),
-        ["src/main.scatto", "src/z.scatto"]
+        ["src/main.sctt", "src/z.sctt"]
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     assert_eq!(
         calls(main),
         [CallTarget::Builtin(BuiltinFunction::ConsolePrintInt)]
@@ -1260,7 +1257,7 @@ fn main() -> Unit effects [Console] {
 #[test]
 fn string_literals_and_text_builtins_are_resolved_as_m3_values() {
     let analysis = analyze_sources(&[(
-        "src/main.scatto",
+        "src/main.sctt",
         "\
 import std.io as console
 import std.text as text
@@ -1279,7 +1276,7 @@ fn main() -> Unit effects [Console] {
         "{:?}",
         analysis.diagnostics
     );
-    let main = function(&analysis, "src/main.scatto", "main");
+    let main = function(&analysis, "src/main.sctt", "main");
     let HirStmt::Let { value: message, .. } = &main.body.statements[0] else {
         panic!("expected string binding");
     };

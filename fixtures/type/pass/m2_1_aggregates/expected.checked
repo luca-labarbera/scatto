@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn pick(input: Option<main.Point>, choice: main.Choice) -> Result<I32, U8> declared [] actual []
     local input: Option<main.Point> parameter used
     local choice: main.Choice parameter used

@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn keep(value: Option<I64>, fallback: I64) -> I64 declared [] actual []
     local value: Option<I64> parameter used
     local fallback: I64 parameter used

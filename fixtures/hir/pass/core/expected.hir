@@ -1,8 +1,8 @@
-module src/app/math.scatto => app.math
+module src/app/math.sctt => app.math
   fn public add(a: I64, b: I64) -> I64 effects []
     local a: I64 parameter
     local b: I64 parameter
-module src/main.scatto => main
+module src/main.sctt => main
   import app.math as math -> app.math
   fn private main() -> I64 effects []
     local value: ? let

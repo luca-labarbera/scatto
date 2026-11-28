@@ -22,7 +22,7 @@ impl ModulePath {
         } else {
             return Err(ModulePathError::InvalidSourcePath(path.to_owned()));
         };
-        let Some(stem) = relative.strip_suffix(".scatto") else {
+        let Some(stem) = relative.strip_suffix(".sctt") else {
             return Err(ModulePathError::InvalidSourcePath(path.to_owned()));
         };
         if stem.is_empty() {
@@ -133,19 +133,19 @@ mod tests {
     #[test]
     fn source_paths_map_to_canonical_module_paths() {
         assert_eq!(
-            ModulePath::from_source_path("src/main.scatto")
+            ModulePath::from_source_path("src/main.sctt")
                 .unwrap()
                 .to_string(),
             "main"
         );
         assert_eq!(
-            ModulePath::from_source_path("src/foo/bar.scatto")
+            ModulePath::from_source_path("src/foo/bar.sctt")
                 .unwrap()
                 .to_string(),
             "foo.bar"
         );
         assert_eq!(
-            ModulePath::from_source_path("tests/foo/bar.scatto")
+            ModulePath::from_source_path("tests/foo/bar.sctt")
                 .unwrap()
                 .to_string(),
             "tests.foo.bar"
@@ -155,16 +155,19 @@ mod tests {
     #[test]
     fn invalid_and_standard_library_source_paths_are_rejected() {
         for path in [
+            "main.sctt",
             "main.scatto",
-            "src//main.scatto",
-            "src/../main.scatto",
+            "src//main.sctt",
+            "src/../main.sctt",
             "src/foo/main",
-            "/src/main.scatto",
-            "src/std/io.scatto",
-            "src/tests/smoke.scatto",
+            "src/main.scatto",
+            "/src/main.sctt",
+            "src/std/io.sctt",
+            "src/tests/smoke.sctt",
+            "tests/main.scatto",
             "tests/",
-            "tests//main.scatto",
-            "tests/../main.scatto",
+            "tests//main.sctt",
+            "tests/../main.sctt",
         ] {
             assert!(
                 ModulePath::from_source_path(path).is_err(),

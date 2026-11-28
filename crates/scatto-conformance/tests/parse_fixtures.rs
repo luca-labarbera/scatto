@@ -14,7 +14,7 @@ fn sources(directory: &Path) -> Vec<PathBuf> {
         .map(|entry| entry.expect("fixture entry is readable").path())
         .filter(|path| {
             path.extension()
-                .is_some_and(|extension| extension == "scatto")
+                .is_some_and(|extension| extension == "sctt")
         })
         .collect();
     paths.sort();
@@ -131,7 +131,7 @@ fn design_examples_are_lossless_and_only_use_explicit_stage_gates() {
             parsed.diagnostics
         );
         let implemented_example = source_path.file_name().is_some_and(|name| {
-            name == "hello.scatto" || name == "result.scatto" || name == "http.scatto"
+            name == "hello.sctt" || name == "result.sctt" || name == "http.sctt"
         });
         if implemented_example {
             assert!(

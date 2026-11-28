@@ -8,7 +8,7 @@ use scatto_mir::{
 use scatto_types::check;
 
 fn lower_source(source: &str) -> Program {
-    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = checked.program.expect("checked program");
@@ -119,7 +119,7 @@ fn single_function(
         type_declarations: Vec::new(),
         functions: vec![Function {
             id: FunctionId::new(0),
-            source_path: "src/main.scatto".to_owned(),
+            source_path: "src/main.sctt".to_owned(),
             module_path: "main".to_owned(),
             name: "main".to_owned(),
             is_async: false,
@@ -313,7 +313,7 @@ fn main() -> Unit effects [Console] {
     io.print_int(1)
 }
 ";
-    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 
@@ -482,7 +482,7 @@ fn parse(text: String) -> Result<Value, JsonError> {
 fn test_assertions_lower_to_explicit_mir_operations() {
     let analysis = analyze_with_options(
         [ModuleSource::new(
-            "tests/smoke.scatto",
+            "tests/smoke.sctt",
             "\
 import std.test
 
@@ -604,7 +604,7 @@ fn verifier_rejects_values_crossing_block_edges() {
         type_declarations: Vec::new(),
         functions: vec![Function {
             id: FunctionId::new(0),
-            source_path: "src/main.scatto".to_owned(),
+            source_path: "src/main.sctt".to_owned(),
             module_path: "main".to_owned(),
             name: "main".to_owned(),
             is_async: false,
@@ -854,7 +854,7 @@ fn verifier_rejects_unreachable_blocks() {
 fn verifier_rejects_wrong_call_arity() {
     let callee = Function {
         id: FunctionId::new(0),
-        source_path: "src/main.scatto".to_owned(),
+        source_path: "src/main.sctt".to_owned(),
         module_path: "main".to_owned(),
         name: "id".to_owned(),
         is_async: false,
@@ -882,7 +882,7 @@ fn verifier_rejects_wrong_call_arity() {
     };
     let caller = Function {
         id: FunctionId::new(1),
-        source_path: "src/main.scatto".to_owned(),
+        source_path: "src/main.sctt".to_owned(),
         module_path: "main".to_owned(),
         name: "main".to_owned(),
         is_async: false,

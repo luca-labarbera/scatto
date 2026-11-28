@@ -29,7 +29,7 @@ fn work_dir_for(name: &str) -> PathBuf {
 }
 
 fn lower_source(source: &str) -> Program {
-    let analysis = analyze([ModuleSource::new("src/main.scatto", source)]);
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");

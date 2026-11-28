@@ -136,7 +136,7 @@ Predicates restricted to conjunction of comparisons against integer/finite Float
 | E5003 | `await` outside async function | make the enclosing function `async fn` |
 | E6001 | missing/invalid package | resolve explicitly |
 | E6002 | lock mismatch/hash failure | update or restore |
-| E6003 | missing/invalid executable entry | define one parameterless `fn main() -> Unit` in `src/main.scatto` |
+| E6003 | missing/invalid executable entry | define one parameterless `fn main() -> Unit` in `src/main.sctt` |
 | E6004 | invalid test function | use a parameterless `test_*() -> Unit` function in `tests/` |
 | E7001 | unsafe migration gap | review source semantics |
 | E8001 | value is not transferable to another managed worker | use a transferable value or keep it on the current worker |

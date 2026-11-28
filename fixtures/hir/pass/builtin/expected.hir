@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   import std.io as io -> std.io
   fn private main() -> Unit effects [Console]
     local value: ? let

@@ -30,12 +30,12 @@ The specification does not assign four bootstrap details:
 
 ### Language main and process entry
 
-- In the entry module `src/main.scatto`, `main` must be a local function with no
+- In the entry module `src/main.sctt`, `main` must be a local function with no
   parameters and return type `Unit`. Its declared effects remain an upper bound
   checked by M1.3.
 - Missing or invalid `main` is diagnostic E6003. A wrong signature is reported
   at the function name; a missing function uses a zero-length span at the start
-  of `src/main.scatto`.
+  of `src/main.sctt`.
 - `NativeExport` gains an explicit process-entry mode. Its wrapper has C
   signature `int32_t main(void)`, calls the parameterless Unit MIR function and
   returns 0. A runtime trap still terminates with exit code 70.
@@ -46,8 +46,8 @@ The specification does not assign four bootstrap details:
 
 - Until M1.6 defines a manifest subset, `check`, `build` and `run` operate only
   on the process current directory. They do not search parent directories.
-- The current directory must contain `src/main.scatto`. All regular files
-  ending in `.scatto` below `src/` are loaded recursively in sorted relative
+- The current directory must contain `src/main.sctt`. All regular files
+  ending in `.sctt` below `src/` are loaded recursively in sorted relative
   path order. Symlink directories/files are rejected by the source VFS policy.
 - No manifest, package resolution, lockfile, cache, network or build script is
   introduced in M1.5. An empty source set or missing entry source is a project

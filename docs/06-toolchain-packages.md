@@ -70,8 +70,8 @@ atomically rewrite the manifest and lock; `fetch` only verifies locked
 archives. The commands never run package scripts. `check` and `build` accept
 `--offline`/`--locked`, never fetch or rewrite, require a complete matching
 lock for non-empty dependencies and read only verified package trees from
-`SCATTO_HOME/packages`. Dependency source `src/x.scatto` is exposed to the
-compiler as `src/<alias>/x.scatto`, so `import alias.x` resolves. The explicit
+`SCATTO_HOME/packages`. Dependency source `src/x.sctt` is exposed to the
+compiler as `src/<alias>/x.sctt`, so `import alias.x` resolves. The explicit
 alias must currently equal the package's default alias; renaming is deferred.
 The local registry root is `SCATTO_HOME/registry`, or the absolute path in
 `SCATTO_REGISTRY` when set. `scatto lsp` is not yet package-aware and exposes
@@ -107,8 +107,8 @@ Search is local and read-only, never executes the returned command and accepts
 only the flags implemented by this slice. The versioned output is validated
 against `schemas/extensions/cli-search.schema.json`.
 
-Production analysis loads every regular `.scatto` file below `src/` in sorted
-order and requires `src/main.scatto`. Test analysis adds regular files below
+Production analysis loads every regular `.sctt` file below `src/` in sorted
+order and requires `src/main.sctt`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.
 `fmt` validates all inputs before atomically replacing changed files; `test`
 builds one isolated native process per discovered `test_*() -> Unit`; `new`

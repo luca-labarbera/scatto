@@ -4765,7 +4765,7 @@ mod tests {
             type_declarations: Vec::new(),
             functions: vec![Function {
                 id: FunctionId::new(0),
-                source_path: "src/main.scatto".to_owned(),
+                source_path: "src/main.sctt".to_owned(),
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
                 is_async: false,
@@ -4798,7 +4798,7 @@ mod tests {
             type_declarations: Vec::new(),
             functions: vec![Function {
                 id: FunctionId::new(0),
-                source_path: "src/main.scatto".to_owned(),
+                source_path: "src/main.sctt".to_owned(),
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
                 is_async: false,

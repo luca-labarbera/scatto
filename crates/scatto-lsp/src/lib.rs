@@ -414,7 +414,7 @@ impl Server {
         let path = uri_to_path(uri)?;
         let path = canonicalize_existing_or_parent(&path);
         let relative = source_relative_path(root, &path)?;
-        if !relative.ends_with(".scatto") || !relative.starts_with("src/") {
+        if !relative.ends_with(".sctt") || !relative.starts_with("src/") {
             return Err(ServerError::InvalidPath(relative));
         }
         Ok(relative)
@@ -768,6 +768,8 @@ fn path_to_uri(path: &Path) -> Result<Uri, ServerError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::*;
 
     #[test]
@@ -828,9 +830,34 @@ mod tests {
 
     #[test]
     fn file_uris_round_trip_spaces_and_unicode() {
-        let path = Path::new("/tmp/Scatto test/é.scatto");
+        let path = Path::new("/tmp/Scatto test/é.sctt");
         let uri = path_to_uri(path).unwrap();
         assert!(uri.as_str().contains("%20"));
         assert_eq!(uri_to_path(&uri).unwrap(), path);
+    }
+
+    #[test]
+    fn legacy_source_extension_is_rejected() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "scatto-lsp-extension-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let uri = path_to_uri(&root.join("src/main.scatto")).unwrap();
+        let (connection, _client) = Connection::memory();
+        let mut server = Server::new(connection);
+        server.root = Some(root.clone());
+
+        assert!(matches!(
+            server.source_path(&uri),
+            Err(ServerError::InvalidPath(path)) if path.ends_with("src/main.scatto")
+        ));
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

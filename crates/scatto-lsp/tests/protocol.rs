@@ -60,7 +60,7 @@ fn lsp_serves_incremental_diagnostics_and_navigation() {
     let (parent, root) = temporary_project();
     let (server, client) = Connection::memory();
     let server_thread = thread::spawn(move || scatto_lsp::run_connection(server));
-    let source_uri = uri(&root.join("src/main.scatto"));
+    let source_uri = uri(&root.join("src/main.sctt"));
     let root_uri = uri(&root);
 
     send(
@@ -205,7 +205,7 @@ fn lsp_serves_incremental_diagnostics_and_navigation() {
     assert_eq!(diagnostics[0]["severity"], 1);
     assert_eq!(diagnostics[0]["source"], "scatto");
 
-    fs::write(root.join("src/main.scatto"), text).expect("save valid source to disk");
+    fs::write(root.join("src/main.sctt"), text).expect("save valid source to disk");
     send(
         &client,
         Message::Notification(notification(

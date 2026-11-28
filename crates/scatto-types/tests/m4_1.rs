@@ -3,7 +3,7 @@ use scatto_hir::{ModuleSource, analyze};
 use scatto_types::{CheckResult, check};
 
 fn check_one(source: &str) -> CheckResult {
-    check(&analyze([ModuleSource::new("src/main.scatto", source)]))
+    check(&analyze([ModuleSource::new("src/main.sctt", source)]))
 }
 
 fn assert_ok(source: &str) -> CheckResult {
@@ -49,7 +49,7 @@ fn async_call_is_lazy_at_the_type_level_and_await_consumes_the_task() {
     );
     let program = result.program.expect("typed program");
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .expect("main module")
         .function("main")
         .expect("main function");

@@ -188,7 +188,7 @@ mod tests {
     fn check_reports_and_write_formats_all_sources() {
         let root = project("project");
         fs::write(
-            root.join("src/main.scatto"),
+            root.join("src/main.sctt"),
             "import   std.io\nfn main()->Unit effects [Console]{\nio.print_int( 1 )\n}\n",
         )
         .unwrap();
@@ -197,15 +197,15 @@ mod tests {
 
         let project = Project::open(&root).unwrap();
         let checked = project.format(true).unwrap();
-        assert_eq!(checked.changed, ["src/main.scatto"]);
+        assert_eq!(checked.changed, ["src/main.sctt"]);
         assert_eq!(
-            fs::read_to_string(root.join("src/main.scatto")).unwrap(),
+            fs::read_to_string(root.join("src/main.sctt")).unwrap(),
             original
         );
 
         let written = project.format(false).unwrap();
-        assert_eq!(written.changed, ["src/main.scatto"]);
-        let text = fs::read_to_string(root.join("src/main.scatto")).unwrap();
+        assert_eq!(written.changed, ["src/main.sctt"]);
+        let text = fs::read_to_string(root.join("src/main.sctt")).unwrap();
         assert_eq!(
             text,
             "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(1)\n}\n"
@@ -218,20 +218,20 @@ mod tests {
     fn any_syntax_error_aborts_every_write() {
         let root = project("invalid");
         let messy = "fn main()->Unit{\n}\n";
-        fs::write(root.join("src/main.scatto"), messy).unwrap();
+        fs::write(root.join("src/main.sctt"), messy).unwrap();
         fs::create_dir_all(root.join("tests")).unwrap();
         let invalid = "fn test_broken( {\n";
-        fs::write(root.join("tests/broken.scatto"), invalid).unwrap();
+        fs::write(root.join("tests/broken.sctt"), invalid).unwrap();
 
         let error = Project::open(&root).unwrap().format(false).unwrap_err();
 
         assert!(matches!(error, BuildError::Diagnostics(_)));
         assert_eq!(
-            fs::read_to_string(root.join("src/main.scatto")).unwrap(),
+            fs::read_to_string(root.join("src/main.sctt")).unwrap(),
             messy
         );
         assert_eq!(
-            fs::read_to_string(root.join("tests/broken.scatto")).unwrap(),
+            fs::read_to_string(root.join("tests/broken.sctt")).unwrap(),
             invalid
         );
         fs::remove_dir_all(root).unwrap();
@@ -243,7 +243,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let root = project("permissions");
-        let path = root.join("src/main.scatto");
+        let path = root.join("src/main.sctt");
         fs::write(&path, "fn main()->Unit{\n}\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 

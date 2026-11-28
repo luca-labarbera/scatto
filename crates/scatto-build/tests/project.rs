@@ -62,11 +62,11 @@ fn write_exit_zero_linker(path: &Path) {
 fn check_collects_sorted_sources_and_returns_a_json_report() {
     let project = TempProject::new("check");
     project.write(
-        "src/main.scatto",
+        "src/main.sctt",
         "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
     );
     project.write(
-        "src/util/math.scatto",
+        "src/util/math.sctt",
         "pub fn answer() -> Int {\n    return 42\n}\n",
     );
 
@@ -83,7 +83,7 @@ fn check_collects_sorted_sources_and_returns_a_json_report() {
 fn effect_violation_is_a_check_diagnostic() {
     let project = TempProject::new("effect");
     project.write(
-        "src/main.scatto",
+        "src/main.sctt",
         "import std.io\nfn main() -> Unit {\n    io.print_int(1)\n}\n",
     );
 
@@ -109,6 +109,24 @@ fn missing_entry_or_source_directory_is_a_project_error() {
 }
 
 #[test]
+fn legacy_source_extension_is_neither_an_entry_nor_a_module() {
+    let project = TempProject::new("legacy-extension");
+    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
+
+    assert!(matches!(
+        Project::open(&project.root),
+        Err(ProjectError::EntrySourceMissing(path))
+            if path.ends_with("src/main.sctt")
+    ));
+
+    project.write("src/main.sctt", "fn main() -> Unit {\n}\n");
+    project.write("src/legacy.scatto", "pub fn legacy() -> Unit {\n}\n");
+    project.write("tests/legacy.scatto", "fn test_legacy() -> Unit {\n}\n");
+    let opened = Project::open(&project.root).unwrap();
+    assert_eq!(opened.source_paths(true).unwrap(), ["src/main.sctt"]);
+}
+
+#[test]
 fn invalid_main_signatures_report_e6003_before_codegen() {
     for (label, source, expected_message) in [
         (
@@ -128,7 +146,7 @@ fn invalid_main_signatures_report_e6003_before_codegen() {
         ),
     ] {
         let project = TempProject::new(label);
-        project.write("src/main.scatto", source);
+        project.write("src/main.sctt", source);
         let options = options(&project);
         let error = Project::open(&project.root)
             .unwrap()
@@ -149,7 +167,7 @@ fn invalid_main_signatures_report_e6003_before_codegen() {
 #[test]
 fn failed_build_never_creates_or_replaces_the_artifact() {
     let project = TempProject::new("stale");
-    project.write("src/main.scatto", "fn main() -> Int {\n    return 1\n}\n");
+    project.write("src/main.sctt", "fn main() -> Int {\n    return 1\n}\n");
     let artifact = project.root.join("dist/program");
     fs::create_dir_all(artifact.parent().unwrap()).unwrap();
     fs::write(&artifact, b"old").unwrap();
@@ -170,8 +188,8 @@ fn identical_projects_reuse_and_recover_the_content_addressed_cache() {
     let first = TempProject::new("cache-first");
     let second = TempProject::new("cache-second");
     let source = "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n";
-    first.write("src/main.scatto", source);
-    second.write("src/main.scatto", source);
+    first.write("src/main.sctt", source);
+    second.write("src/main.sctt", source);
 
     let runtime = first.root.join("dummy-runtime.a");
     fs::write(&runtime, b"archive").unwrap();
@@ -224,7 +242,7 @@ fn identical_projects_reuse_and_recover_the_content_addressed_cache() {
 fn cache_keys_separate_profile_and_runtime_identity() {
     let project = TempProject::new("cache-identity");
     project.write(
-        "src/main.scatto",
+        "src/main.sctt",
         "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
     );
     let runtime = project.root.join("dummy-runtime.a");
@@ -253,10 +271,10 @@ fn source_symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
 
     let project = TempProject::new("symlink");
-    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
-    let outside = project.root.join("outside.scatto");
+    project.write("src/main.sctt", "fn main() -> Unit {\n}\n");
+    let outside = project.root.join("outside.sctt");
     fs::write(&outside, "fn leaked() -> Unit {\n}\n").unwrap();
-    symlink(&outside, project.root.join("src/linked.scatto")).unwrap();
+    symlink(&outside, project.root.join("src/linked.sctt")).unwrap();
 
     let error = Project::open(&project.root).unwrap().check().unwrap_err();
 
@@ -272,7 +290,7 @@ fn concurrent_builds_are_serialized_by_the_project_lock() {
 
     let project = TempProject::new("concurrent");
     project.write(
-        "src/main.scatto",
+        "src/main.sctt",
         "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
     );
     let runtime = project.root.join("dummy-runtime.a");
@@ -362,13 +380,13 @@ fn test_runner_orders_tests_and_reports_failures_and_timeouts() {
         "scatto.toml",
         "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 500\n",
     );
-    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
+    project.write("src/main.sctt", "fn main() -> Unit {\n}\n");
     project.write(
-        "tests/alpha.scatto",
+        "tests/alpha.sctt",
         "import std.test\n\nfn test_first() -> Unit {\n    test.assert_bool(true)\n}\n\nfn test_second() -> Unit {\n    test.assert_eq_int(2, 2)\n}\n",
     );
     project.write(
-        "tests/smoke.scatto",
+        "tests/smoke.sctt",
         "import std.test\n\nfn test_pass() -> Unit {\n    test.assert_eq_int(1, 1)\n}\n\nfn test_fail() -> Unit {\n    test.assert_bool(false)\n}\n\nfn test_timeout() -> Unit {\n}\n",
     );
     let runtime = project.root.join("dummy-runtime.a");
@@ -408,20 +426,17 @@ fn test_runner_orders_tests_and_reports_failures_and_timeouts() {
 #[test]
 fn invalid_test_signatures_and_production_std_test_imports_are_rejected() {
     let project = TempProject::new("test-contract");
-    project.write(
-        "src/main.scatto",
-        "import std.test\nfn main() -> Unit {\n}\n",
-    );
+    project.write("src/main.sctt", "import std.test\nfn main() -> Unit {\n}\n");
     let checked = Project::open(&project.root).unwrap().check().unwrap();
     assert_eq!(checked.report().diagnostics()[0].code.as_str(), "E1001");
 
-    project.write("src/main.scatto", "fn main() -> Unit {\n}\n");
+    project.write("src/main.sctt", "fn main() -> Unit {\n}\n");
     project.write(
-        "tests/invalid.scatto",
+        "tests/invalid.sctt",
         "fn test_bad(_value: Int) -> Unit {\n}\n",
     );
     project.write(
-        "tests/return.scatto",
+        "tests/return.sctt",
         "fn test_wrong_return() -> Int {\n    return 1\n}\n",
     );
     let runtime = project.root.join("dummy-runtime.a");

@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn main() -> Unit declared [Console] actual [Console]
     local message: String let used
     local bytes: Bytes let used

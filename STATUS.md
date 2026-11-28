@@ -230,7 +230,7 @@ Status: verified against provisional ADR 0005.
 
 - Implementation commit: `dfcc0a5` (`feat: implement M1.2 HIR and name
   resolution`).
-- Module graph: canonical logical `src/**/*.scatto` paths, stable analysis-local
+- Module graph: canonical logical `src/**/*.sctt` paths, stable analysis-local
   module/function/local IDs, the `std.io` built-in and deterministic ordering.
 - Name resolution: declaration-first module lookup, lexical scopes, forward
   calls, local-first shadowing of module functions, deliberate outer-shadowing
@@ -412,10 +412,10 @@ Status: verified against provisional ADR 0008.
 - Console: resolved `std.io.print_int` lowers to explicit
   `Inst::ConsolePrintInt`; MIR verifies an Int argument and Unit result, and
   Cranelift calls `scatto_rt_console_print_i64(i64) -> void`.
-- Process entry: `src/main.scatto` must define a local parameterless
+- Process entry: `src/main.sctt` must define a local parameterless
   `main() -> Unit`. Signature failures are E6003; the generated C `main`
   returns 0 and retains the stable exit-70 runtime trap contract.
-- Projects: the current directory is the bootstrap root. `src/**/*.scatto` is
+- Projects: the current directory is the bootstrap root. `src/**/*.sctt` is
   discovered in deterministic order, with symlink rejection and no manifest,
   ancestor search, cache, network, script or argument forwarding.
 - Commands: `check [--json]`, `build [--release]` and `run` are public.
@@ -486,7 +486,7 @@ Status: verified against provisional ADR 0009.
 - Formatting transaction: every `src/` and `tests/` input is validated before
   replacement. Changed files use a same-directory temporary and rename while
   preserving permissions.
-- Test mapping: `tests/**/*.scatto` maps to the reserved `tests.*` namespace;
+- Test mapping: `tests/**/*.sctt` maps to the reserved `tests.*` namespace;
   production sources under `src/tests/` are rejected. Test modules can import
   public production modules, but production commands never load `tests/`.
 - Test runner: tests are discovered by sorted source path and declaration
@@ -496,8 +496,8 @@ Status: verified against provisional ADR 0009.
 - Assertions: `std.test.assert_eq_int` and `std.test.assert_bool` lower to
   explicit MIR/runtime operations, fail only the current test process with
   exit 1 and emit deterministic stderr.
-- Project generator: `scatto new NAME` creates `scatto.toml`, `src/main.scatto`,
-  `tests/smoke.scatto` and a README containing only implemented commands. It
+- Project generator: `scatto new NAME` creates `scatto.toml`, `src/main.sctt`,
+  `tests/smoke.sctt` and a README containing only implemented commands. It
   refuses invalid names, symlinks and nonempty targets without changing them.
 - Exit contract: diagnostics and test failures exit 1; project, manifest and
   CLI errors exit 2; unsupported targets exit 4; linker, codegen, spawn,
@@ -1619,8 +1619,8 @@ Status: verified against provisional ADR 0030.
   canonical schema-v1 lock and verified gzip-tar source archives.
 - Manifest/build integration: optional `[dependencies]` and library kind;
   check/build consume only a matching lock plus installed package trees and
-  never fetch or write the lock. Dependency `src/x.scatto` is presented as
-  `src/<alias>/x.scatto`.
+  never fetch or write the lock. Dependency `src/x.sctt` is presented as
+  `src/<alias>/x.sctt`.
 - CLI: `add`, `remove`, `update`, `fetch`, `cache stats [--json]`, `cache
   limit` and `cache prune [--dry-run]`; check/build accept `--offline` and
   `--locked`.

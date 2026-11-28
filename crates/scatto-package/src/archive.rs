@@ -222,7 +222,7 @@ pub(crate) fn extract_archive(
             path: target,
             source,
         })?;
-        if key.ends_with(".scatto") && key.starts_with("src/") {
+        if key.ends_with(".sctt") && key.starts_with("src/") {
             source_count += 1;
         }
     }
@@ -233,7 +233,7 @@ pub(crate) fn extract_archive(
     }
     if source_count == 0 {
         return Err(PackageError::UnsafeArchive(
-            "archive has no source below src/".to_owned(),
+            "archive has no .sctt source below src/".to_owned(),
         ));
     }
     Ok(())
@@ -512,7 +512,7 @@ mod tests {
             "valid",
             &[
                 regular("scatto.toml", b"manifest", 0o644),
-                regular("src/lib.scatto", b"fn answer() -> Int { return 42 }", 0o644),
+                regular("src/lib.sctt", b"fn answer() -> Int { return 42 }", 0o644),
             ],
         );
         let hash = sha256_file(&path).unwrap();
@@ -522,8 +522,30 @@ mod tests {
         let second = tree_digest(&destination).unwrap();
         assert_eq!(first, second);
         assert_eq!(
-            fs::read_to_string(destination.join("src/lib.scatto")).unwrap(),
+            fs::read_to_string(destination.join("src/lib.sctt")).unwrap(),
             "fn answer() -> Int { return 42 }"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_extension_is_not_a_package_source() {
+        let root = temp_root("legacy-extension");
+        let path = archive(
+            &root,
+            "legacy-extension",
+            &[
+                regular("scatto.toml", b"manifest", 0o644),
+                regular("src/lib.scatto", b"fn legacy() -> Unit {}", 0o644),
+            ],
+        );
+        let hash = sha256_file(&path).unwrap();
+        let error = extract_archive(&path, &hash, &root.join("tree")).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("archive has no .sctt source below src/"),
+            "{error}"
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -535,14 +557,14 @@ mod tests {
                 "traversal",
                 vec![
                     regular("scatto.toml", b"manifest", 0o644),
-                    regular("../escape.scatto", b"", 0o644),
+                    regular("../escape.sctt", b"", 0o644),
                 ],
             ),
             (
                 "executable",
                 vec![
                     regular("scatto.toml", b"manifest", 0o644),
-                    regular("src/run.scatto", b"", 0o755),
+                    regular("src/run.sctt", b"", 0o755),
                 ],
             ),
             (
@@ -550,7 +572,7 @@ mod tests {
                 vec![
                     regular("scatto.toml", b"manifest", 0o644),
                     ArchiveEntry {
-                        path: "src/link.scatto",
+                        path: "src/link.sctt",
                         bytes: b"",
                         mode: 0o644,
                         kind: EntryType::Symlink,
@@ -562,8 +584,8 @@ mod tests {
                 "case",
                 vec![
                     regular("scatto.toml", b"manifest", 0o644),
-                    regular("src/Main.scatto", b"", 0o644),
-                    regular("src/main.scatto", b"", 0o644),
+                    regular("src/Main.sctt", b"", 0o644),
+                    regular("src/main.sctt", b"", 0o644),
                 ],
             ),
         ] {
@@ -584,7 +606,7 @@ mod tests {
             "checksum",
             &[
                 regular("scatto.toml", b"manifest", 0o644),
-                regular("src/lib.scatto", b"", 0o644),
+                regular("src/lib.sctt", b"", 0o644),
             ],
         );
         let error = extract_archive(&path, &"0".repeat(64), &root.join("tree")).unwrap_err();

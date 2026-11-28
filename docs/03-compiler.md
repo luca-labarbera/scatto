@@ -59,7 +59,7 @@ sandbox.
    before replacing any file, using a same-directory temporary and rename.
 3. Module graph from imports only. Resolve dependencies using manifest/lock; topological order; independent modules analyzed in parallel within resource budget. Emit full cycle trace.
 
-   M1.6 test analysis maps `tests/**/*.scatto` to the reserved `tests.*`
+   M1.6 test analysis maps `tests/**/*.sctt` to the reserved `tests.*`
    namespace while production analysis remains limited to `src/`.
 4. HIR names resolved to stable logical IDs, local scope table, public/private metadata, expressions lowered without losing source provenance. Separate declaration signatures from body queries. Type check and CFG analysis as 02; effect/affine analysis as 05. Diagnostics from pure queries; do not mutate global diagnostic vector from parallel workers.
 

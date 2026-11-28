@@ -55,14 +55,14 @@ pub fn edit_leaf(project: &GeneratedProject, variant: u64) -> std::io::Result<()
     let source = format!(
         "pub struct Payload {{\n    pub value: Int,\n}}\n\npub fn payload() -> Payload {{\n    return Payload {{ value: 1 }}\n}}\n\npub fn base() -> Int {{\n    return {variant}\n}}\n"
     );
-    write_source(project, "src/node_000.scatto", &source)
+    write_source(project, "src/node_000.sctt", &source)
 }
 
 pub fn edit_interface(project: &GeneratedProject, variant: u64) -> std::io::Result<()> {
     let source = format!(
         "pub struct Payload {{\n    pub value: Int,\n    pub extra_{variant}: Int,\n}}\n\npub fn payload() -> Payload {{\n    return Payload {{ value: 1, extra_{variant}: 2 }}\n}}\n\npub fn base() -> Int {{\n    return 1\n}}\n"
     );
-    write_source(project, "src/node_000.scatto", &source)
+    write_source(project, "src/node_000.sctt", &source)
 }
 
 pub fn source_hash(project: &GeneratedProject) -> String {
@@ -93,7 +93,7 @@ fn manifest() -> String {
 fn hello() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>) {
     let mut sources = BTreeMap::new();
     sources.insert(
-        PathBuf::from("src/main.scatto"),
+        PathBuf::from("src/main.sctt"),
         "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n"
             .to_owned(),
     );
@@ -111,10 +111,10 @@ fn module_lines(target: usize) -> (BTreeMap<PathBuf, String>, String, Option<&'s
             source.push_str(&format!("    let _v{line:03} = {line}\n"));
         }
         source.push_str("    return 0\n}\n");
-        sources.insert(PathBuf::from(format!("src/m{module:04}.scatto")), source);
+        sources.insert(PathBuf::from(format!("src/m{module:04}.sctt")), source);
     }
     sources.insert(
-        PathBuf::from("src/main.scatto"),
+        PathBuf::from("src/main.sctt"),
         "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n"
             .to_owned(),
     );
@@ -124,7 +124,7 @@ fn module_lines(target: usize) -> (BTreeMap<PathBuf, String>, String, Option<&'s
 fn dag() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>) {
     let mut sources = BTreeMap::new();
     sources.insert(
-        PathBuf::from("src/node_000.scatto"),
+        PathBuf::from("src/node_000.sctt"),
         "\
 pub struct Payload {
     pub value: Int,
@@ -150,13 +150,10 @@ pub fn base() -> Int {
         let source = format!(
             "{imports}\npub fn base() -> Int {{\n    return node_{previous:03}.base()\n}}\n\npub fn value() -> Int {{\n    let item = node_000.payload()\n    return item.value + node_{previous:03}.base()\n}}\n"
         );
-        sources.insert(
-            PathBuf::from(format!("src/node_{module:03}.scatto")),
-            source,
-        );
+        sources.insert(PathBuf::from(format!("src/node_{module:03}.sctt")), source);
     }
     sources.insert(
-        PathBuf::from("src/main.scatto"),
+        PathBuf::from("src/main.sctt"),
         "import std.io\nimport node_099\n\nfn main() -> Unit effects [Console] {\n    io.print_int(node_099.value())\n}\n"
             .to_owned(),
     );
@@ -178,15 +175,15 @@ fn generic() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>) {
     }
     main.push_str("    io.print_int(total)\n}\n");
     let mut sources = BTreeMap::new();
-    sources.insert(PathBuf::from("src/generics.scatto"), generic);
-    sources.insert(PathBuf::from("src/main.scatto"), main);
+    sources.insert(PathBuf::from("src/generics.sctt"), generic);
+    sources.insert(PathBuf::from("src/main.sctt"), main);
     (sources, "50\n".to_owned(), None)
 }
 
 fn generic_budget() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>) {
     let mut sources = BTreeMap::new();
     sources.insert(
-        PathBuf::from("src/main.scatto"),
+        PathBuf::from("src/main.sctt"),
         "fn expand<T>(value: T) -> Unit {\n    expand(Some(value))\n}\n\nfn main() -> Unit {\n    expand(1)\n}\n"
             .to_owned(),
     );
@@ -289,7 +286,7 @@ fn main() -> Unit effects [Console] {
 }
 "#;
     let mut sources = BTreeMap::new();
-    sources.insert(PathBuf::from("src/main.scatto"), source.to_owned());
+    sources.insert(PathBuf::from("src/main.sctt"), source.to_owned());
     (sources, "33856\n5\n1146880\n".to_owned(), None)
 }
 
@@ -314,7 +311,7 @@ mod tests {
         let project = Workload::ModuleLines(1_000).generate(&root).unwrap();
         assert!(project.sources.len() >= 20);
         assert_eq!(source_hash(&project), source_hash(&project));
-        assert!(project.sources[Path::new("src/main.scatto")].contains("print_int(42)"));
+        assert!(project.sources[Path::new("src/main.sctt")].contains("print_int(42)"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -323,10 +320,10 @@ mod tests {
         let root = temporary_root("shapes");
         let dag = Workload::Dag.generate(&root.join("dag")).unwrap();
         assert_eq!(dag.sources.len(), 101);
-        assert!(dag.sources[Path::new("src/node_099.scatto")].contains("node_098.base()"));
+        assert!(dag.sources[Path::new("src/node_099.sctt")].contains("node_098.base()"));
         let generic = Workload::Generic.generate(&root.join("generic")).unwrap();
         assert_eq!(generic.expected_stdout, "50\n");
-        assert!(generic.sources[Path::new("src/generics.scatto")].contains("id49<T>"));
+        assert!(generic.sources[Path::new("src/generics.sctt")].contains("id49<T>"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -337,7 +334,7 @@ mod tests {
         let second = Workload::DataJson.generate(&root).unwrap();
         assert_eq!(source_hash(&first), source_hash(&second));
         assert_eq!(first.expected_stdout, "33856\n5\n1146880\n");
-        let source = &first.sources[Path::new("src/main.scatto")];
+        let source = &first.sources[Path::new("src/main.sctt")];
         assert!(source.contains("array.empty<Record>()"));
         assert!(source.contains("map.empty<String, String>()"));
         assert!(source.contains("json.parse(input)"));

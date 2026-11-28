@@ -5748,7 +5748,7 @@ mod instantiation_tests {
     use scatto_hir::ModuleSource;
 
     fn fixture() -> (Analysis, FunctionId) {
-        let analysis = scatto_hir::analyze([ModuleSource::new("src/main.scatto", "")]);
+        let analysis = scatto_hir::analyze([ModuleSource::new("src/main.sctt", "")]);
         let template = FunctionId::new(analysis.modules[0].id, 0);
         (analysis, template)
     }
@@ -5759,7 +5759,7 @@ mod instantiation_tests {
         let mut instantiations = Instantiations::new(&analysis);
         instantiations.total = MAX_TOTAL_INSTANCES;
         let mut diagnostics = DiagnosticSink::default();
-        let span = Span::new("src/main.scatto", 0, 0).expect("valid fixture span");
+        let span = Span::new("src/main.sctt", 0, 0).expect("valid fixture span");
 
         assert!(
             instantiations
@@ -5785,11 +5785,11 @@ mod instantiation_tests {
             .map(|index| InstantiationFrame {
                 template: FunctionId::new(template.module(), index as u32 + 1),
                 arguments: vec![Type::U8],
-                span: Span::new("src/main.scatto", 0, 0).expect("valid fixture span"),
+                span: Span::new("src/main.sctt", 0, 0).expect("valid fixture span"),
             })
             .collect::<Vec<_>>();
         let mut diagnostics = DiagnosticSink::default();
-        let span = Span::new("src/main.scatto", 0, 0).expect("valid fixture span");
+        let span = Span::new("src/main.sctt", 0, 0).expect("valid fixture span");
 
         assert!(
             instantiations

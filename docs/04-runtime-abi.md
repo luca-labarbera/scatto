@@ -24,7 +24,7 @@ public process contract.
 M1.5 concretization (ADR 0008): `std.io.print_int` lowers to
 `Inst::ConsolePrintInt` and calls `scatto_rt_console_print_i64(i64) -> void`,
 which writes one decimal line. The executable entry is a local parameterless
-`main() -> Unit` in `src/main.scatto`; its exported C wrapper has signature
+`main() -> Unit` in `src/main.sctt`; its exported C wrapper has signature
 `int32_t main(void)`, calls the generated function and returns 0. Source-level
 arithmetic traps still terminate with exit 70 and deterministic stderr. The
 runtime archive is a trusted distribution sidecar named

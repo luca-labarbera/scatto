@@ -4,9 +4,9 @@ Normative baseline; individual features are enabled only by roadmap phase. A com
 
 ## Files and visibility
 
-UTF-8 without BOM; LF or CRLF normalized for parsing, original byte spans preserved. A source file belongs to the module indicated by its relative path under `src/`: `src/foo/bar.scatto` is `foo.bar`; `src/main.scatto` is entry module. One source file per module initially. No wildcard imports or implicit re-exports. `import std.io` binds `io`; `import foo.bar as baz` binds `baz`. A qualified reference uses dots. Public declarations have `pub`; private visibility is module-local. Imports must precede other declarations. No cyclic module imports; dependency graph reports all members of cycle. Source ordering of functions/types within a module is irrelevant; all declarations are collected first. Local binding declaration order matters. No global mutable variables; constants limited to primitive compile-time literal expressions. No implicit package initialization or side effects from imports.
+UTF-8 without BOM; LF or CRLF normalized for parsing, original byte spans preserved. A source file belongs to the module indicated by its relative path under `src/`: `src/foo/bar.sctt` is `foo.bar`; `src/main.sctt` is entry module. One source file per module initially. No wildcard imports or implicit re-exports. `import std.io` binds `io`; `import foo.bar as baz` binds `baz`. A qualified reference uses dots. Public declarations have `pub`; private visibility is module-local. Imports must precede other declarations. No cyclic module imports; dependency graph reports all members of cycle. Source ordering of functions/types within a module is irrelevant; all declarations are collected first. Local binding declaration order matters. No global mutable variables; constants limited to primitive compile-time literal expressions. No implicit package initialization or side effects from imports.
 
-During `scatto test` analysis, `tests/<relative>.scatto` maps to
+During `scatto test` analysis, `tests/<relative>.sctt` maps to
 `tests.<relative>`. The top-level `tests` segment is reserved; production
 sources under `src/tests/` are rejected. Test modules may import public
 production modules, but production `check`, `build` and `run` never load test

@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn count(flag: Bool) -> I64 declared [Console] actual [Console]
     local flag: Bool parameter used
     local total: I64 let mut used

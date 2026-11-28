@@ -3,7 +3,7 @@ use scatto_hir::{ModuleSource, Type, analyze};
 use scatto_types::{CheckedExprKind, check};
 
 fn check_one(source: &str) -> scatto_types::CheckResult {
-    check(&analyze([ModuleSource::new("src/main.scatto", source)]))
+    check(&analyze([ModuleSource::new("src/main.sctt", source)]))
 }
 
 fn assert_ok(source: &str) -> scatto_types::CheckedProgram {
@@ -25,7 +25,7 @@ fn fixed_width_literals_specialize_and_report_their_own_range() {
     let program = assert_ok("fn main() -> U8 {\n    let value: U8 = 255\n    return value\n}\n");
     assert_eq!(
         program
-            .module_by_source_path("src/main.scatto")
+            .module_by_source_path("src/main.sctt")
             .unwrap()
             .function("main")
             .unwrap()
@@ -54,7 +54,7 @@ fn unary_minus_preserves_an_inferred_fixed_width_type() {
     let program = assert_ok(
         "fn negate(value: I8) -> I8 {\n    let signed = -value\n    return signed\n}\nfn zero(value: U8) -> U8 {\n    let unsigned = -value\n    return unsigned\n}\nfn main() -> Unit {\n}\n",
     );
-    let module = program.module_by_source_path("src/main.scatto").unwrap();
+    let module = program.module_by_source_path("src/main.sctt").unwrap();
     let negate = module.function("negate").unwrap();
     assert_eq!(
         negate
@@ -82,7 +82,7 @@ fn tuple_struct_field_access_is_typed_and_read_only() {
         "struct Point {\n    x: I32,\n    y: I32,\n}\n\nfn main(point: Point) -> I32 {\n    let pair = (point.x, point.y)\n    return pair.0\n}\n",
     );
     let main = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .unwrap()
         .function("main")
         .unwrap();
@@ -175,7 +175,7 @@ fn float_arithmetic_preserves_the_fixed_width_type() {
         "fn interpolate(left: F32, right: F32) -> F32 {\n    return left * 0.5 + right * 0.5\n}\nfn main() -> Unit {\n}\n",
     );
     let function = program
-        .module_by_source_path("src/main.scatto")
+        .module_by_source_path("src/main.sctt")
         .unwrap()
         .function("interpolate")
         .unwrap();

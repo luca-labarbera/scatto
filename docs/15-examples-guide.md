@@ -4,10 +4,10 @@ All files in `examples/` are design fixtures, not tested executable code. The ev
 
 | Example | Minimum phase | Purpose |
 |---|---|---|
-| `hello.scatto` | M1 | Console effect and integer result |
-| `result.scatto` | M2 | Tagged errors, exact propagation, exhaustive match |
-| `refinement.scatto` | M5 | Distinct/refined values and validation |
-| `http.scatto` | M4/M6 | Async HTTP API using versioned planned library |
-| `hole.scatto` | M5 | Negative fixture, E5001 |
+| `hello.sctt` | M1 | Console effect and integer result |
+| `result.sctt` | M2 | Tagged errors, exact propagation, exhaustive match |
+| `refinement.sctt` | M5 | Distinct/refined values and validation |
+| `http.sctt` | M4/M6 | Async HTTP API using versioned planned library |
+| `hole.sctt` | M5 | Negative fixture, E5001 |
 
-Each example uses explicit return types, comma-delimited fields and variants, newline statements, prelude Option/Result. Public symbols explicit. `http.scatto` is an API design target, not a guarantee of implementation. If source and docs disagree, resolve through ADR rather than making compiler permissive. Negative examples must stay negative. No example requires live production network access; HTTP integration fixtures use localhost with explicit permission in test environment.
+Each example uses explicit return types, comma-delimited fields and variants, newline statements, prelude Option/Result. Public symbols explicit. `http.sctt` is an API design target, not a guarantee of implementation. If source and docs disagree, resolve through ADR rather than making compiler permissive. Negative examples must stay negative. No example requires live production network access; HTTP integration fixtures use localhost with explicit permission in test environment.

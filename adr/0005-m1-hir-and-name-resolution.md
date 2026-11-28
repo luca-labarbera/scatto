@@ -16,10 +16,10 @@ as a path until name resolution can distinguish an import alias from a value.
 
 ### Module identity
 
-- Source paths are relative logical paths under `src/`, end in `.scatto`, use
+- Source paths are relative logical paths under `src/`, end in `.sctt`, use
   `/`, and contain no empty, `.` or `..` segment.
-- `src/main.scatto` maps to module `main`; `src/foo/bar.scatto` maps to
-  `foo.bar`. A `mod.scatto` special case is not introduced.
+- `src/main.sctt` maps to module `main`; `src/foo/bar.sctt` maps to
+  `foo.bar`. A `mod.sctt` special case is not introduced.
 - Module and function IDs are local numeric IDs scoped to one analysis result.
   They are not persistent across source renames or process runs.
 - Analysis accepts logical source snapshots, not filesystem access. VFS and

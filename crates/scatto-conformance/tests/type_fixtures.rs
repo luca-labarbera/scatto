@@ -32,7 +32,7 @@ fn scatto_files(root: &Path) -> Vec<PathBuf> {
                 pending.push(path);
             } else if path
                 .extension()
-                .is_some_and(|extension| extension == "scatto")
+                .is_some_and(|extension| extension == "sctt")
             {
                 files.push(path);
             }

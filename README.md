@@ -95,7 +95,7 @@ checked scalar AST with exact typing, CFG reachability, mutation/usage and
 Console effect checks. M1.4 adds verified scalar MIR, an independent verifier
 for malformed MIR, checked arithmetic/trap helpers and deterministic Cranelift
 lowering exercised through a C-ABI conformance harness. M1.5 completes the
-first executable path: lowered `std.io.print_int`, the `src/main.scatto`
+first executable path: lowered `std.io.print_int`, the `src/main.sctt`
 process entry, public `check`/`build`/`run`, release selection, runtime sidecar
 discovery, project locking and stale-artifact protection. M1.6 completes the
 formatter, bounded manifest, isolated test runner and `scatto new`. The first
@@ -182,8 +182,8 @@ cd ..
 ./scripts/cargo test -p scatto-conformance --test native_mir --locked
 ```
 
-The generated M1 project contains `scatto.toml`, `src/main.scatto`,
-`tests/smoke.scatto` and a README. From inside the project, the debug build
+The generated M1 project contains `scatto.toml`, `src/main.sctt`,
+`tests/smoke.sctt` and a README. From inside the project, the debug build
 places `libscatto_runtime.a` beside the compiler and supports:
 
 ```sh

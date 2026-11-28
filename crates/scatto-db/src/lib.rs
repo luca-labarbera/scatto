@@ -322,11 +322,11 @@ mod tests {
     fn state() -> WorkspaceState {
         WorkspaceState::from_sources([
             (
-                "src/main.scatto".to_owned(),
+                "src/main.sctt".to_owned(),
                 "import util\nfn main() -> Unit {\n    let _value = util.answer()\n}\n".to_owned(),
             ),
             (
-                "src/util.scatto".to_owned(),
+                "src/util.sctt".to_owned(),
                 "pub fn answer() -> Int {\n    return 42\n}\n".to_owned(),
             ),
         ])
@@ -338,8 +338,8 @@ mod tests {
         let state = state();
         let first = state.checked();
         let second = state.checked();
-        let first_parse = state.parse("src/main.scatto").expect("main parse");
-        let second_parse = state.parse("src/main.scatto").expect("main parse");
+        let first_parse = state.parse("src/main.sctt").expect("main parse");
+        let second_parse = state.parse("src/main.sctt").expect("main parse");
         assert!(Arc::ptr_eq(&first, &second));
         assert!(Arc::ptr_eq(&first_parse, &second_parse));
         assert!(first_parse.node_count > 1);
@@ -351,7 +351,7 @@ mod tests {
         let mut warm = state();
         assert!(warm.checked().program.is_some());
         warm.upsert(
-            "src/util.scatto",
+            "src/util.sctt",
             "pub fn answer() -> Int {\n    return 7\n}\n",
         )
         .expect("edit");
@@ -359,7 +359,7 @@ mod tests {
         let mut clean = state();
         clean
             .upsert(
-                "src/util.scatto",
+                "src/util.sctt",
                 "pub fn answer() -> Int {\n    return 7\n}\n",
             )
             .expect("clean edit");
@@ -378,16 +378,16 @@ mod tests {
     #[test]
     fn editing_one_source_keeps_unrelated_file_queries_memoized() {
         let mut state = state();
-        let main_before = state.parse("src/main.scatto").expect("main parse");
-        let util_before = state.parse("src/util.scatto").expect("util parse");
+        let main_before = state.parse("src/main.sctt").expect("main parse");
+        let util_before = state.parse("src/util.sctt").expect("util parse");
         state
             .upsert(
-                "src/util.scatto",
+                "src/util.sctt",
                 "pub fn answer() -> Int {\n    return 7\n}\n",
             )
             .expect("edit util");
-        let main_after = state.parse("src/main.scatto").expect("main parse");
-        let util_after = state.parse("src/util.scatto").expect("util parse");
+        let main_after = state.parse("src/main.sctt").expect("main parse");
+        let util_after = state.parse("src/util.sctt").expect("util parse");
         assert!(Arc::ptr_eq(&main_before, &main_after));
         assert!(!Arc::ptr_eq(&util_before, &util_after));
     }
@@ -401,7 +401,7 @@ mod tests {
         assert!(snapshot.checked.program.is_some());
         state
             .upsert(
-                "src/util.scatto",
+                "src/util.sctt",
                 "pub fn answer() -> Int {\n    return 8\n}\n",
             )
             .expect("edit");
@@ -416,7 +416,7 @@ mod tests {
         let before = state.interface().expect("base interface");
         state
             .upsert(
-                "src/util.scatto",
+                "src/util.sctt",
                 "pub fn answer() -> Int {\n    return 7\n}\n",
             )
             .expect("body edit");
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn path_validation_rejects_escape_and_noncanonical_paths() {
         let mut state = WorkspaceState::new();
-        for path in ["", "../x.scatto", "/tmp/x.scatto", "src//x.scatto"] {
+        for path in ["", "../x.sctt", "/tmp/x.sctt", "src//x.sctt"] {
             assert!(state.upsert(path, "fn main() -> Unit {\n}\n").is_err());
         }
     }

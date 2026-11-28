@@ -670,8 +670,8 @@ fn main() -> Unit {
 }
 ";
         let analysis = analyze([
-            scatto_hir::ModuleSource::new("src/main.scatto", main),
-            scatto_hir::ModuleSource::new("src/util.scatto", util),
+            scatto_hir::ModuleSource::new("src/main.sctt", main),
+            scatto_hir::ModuleSource::new("src/util.sctt", util),
         ]);
         assert!(
             analysis.diagnostics.is_empty(),
@@ -687,16 +687,15 @@ fn main() -> Unit {
     fn hover_and_definition_resolve_a_cross_module_call() {
         let (analysis, checked, main, util) = workspace();
         let offset = main.find("answer").unwrap() + 2;
-        let hover =
-            hover(&analysis, Some(&checked), "src/main.scatto", main, offset).expect("hover");
+        let hover = hover(&analysis, Some(&checked), "src/main.sctt", main, offset).expect("hover");
         assert!(
             hover.markdown.contains("fn answer() -> I64"),
             "{}",
             hover.markdown
         );
-        let definition = definition(&analysis, Some(&checked), "src/main.scatto", main, offset)
+        let definition = definition(&analysis, Some(&checked), "src/main.sctt", main, offset)
             .expect("definition");
-        assert_eq!(definition.source_path, "src/util.scatto");
+        assert_eq!(definition.source_path, "src/util.sctt");
         assert_eq!(&util[definition.start_byte..definition.end_byte], "answer");
     }
 
@@ -704,12 +703,11 @@ fn main() -> Unit {
     fn local_hover_and_definition_use_the_binding() {
         let (analysis, checked, main, _) = workspace();
         let offset = main.find("_value").unwrap() + 1;
-        let hover =
-            hover(&analysis, Some(&checked), "src/main.scatto", main, offset).expect("hover");
+        let hover = hover(&analysis, Some(&checked), "src/main.sctt", main, offset).expect("hover");
         assert!(hover.markdown.contains("let _value: I64"));
-        let definition = definition(&analysis, Some(&checked), "src/main.scatto", main, offset)
+        let definition = definition(&analysis, Some(&checked), "src/main.sctt", main, offset)
             .expect("definition");
-        assert_eq!(definition.source_path, "src/main.scatto");
+        assert_eq!(definition.source_path, "src/main.sctt");
         assert_eq!(&main[definition.start_byte..definition.end_byte], "_value");
     }
 }

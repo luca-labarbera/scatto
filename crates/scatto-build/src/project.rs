@@ -22,7 +22,7 @@ use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
 use crate::{BuildError, Manifest, RunPolicy};
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
-pub(crate) const ENTRY_SOURCE_PATH: &str = "src/main.scatto";
+pub(crate) const ENTRY_SOURCE_PATH: &str = "src/main.sctt";
 pub(crate) const ENTRY_FUNCTION_NAME: &str = "main";
 const CACHE_NAMESPACE: &str = "executables";
 const CACHE_ARTIFACT_KIND: &str = "native-executable";
@@ -476,7 +476,7 @@ impl Project {
 fn validate_entry(program: &CheckedProgram, revision: &str) -> Result<(), BuildError> {
     let module = program
         .module_by_source_path(ENTRY_SOURCE_PATH)
-        .ok_or_else(|| entry_failure(revision, 0, 0, "entry module src/main.scatto is missing"))?;
+        .ok_or_else(|| entry_failure(revision, 0, 0, "entry module src/main.sctt is missing"))?;
     let Some(function) = module.function(ENTRY_FUNCTION_NAME) else {
         return Err(entry_failure(
             revision,
@@ -784,7 +784,7 @@ fn visit_directory(
         let child_relative = format!("{relative}/{name}");
         if file_type.is_dir() {
             visit_directory(&path, &child_relative, paths)?;
-        } else if file_type.is_file() && name.ends_with(".scatto") {
+        } else if file_type.is_file() && name.ends_with(".sctt") {
             paths.insert(child_relative);
         }
     }

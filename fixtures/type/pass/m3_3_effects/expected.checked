@@ -1,4 +1,4 @@
-module src/main.scatto => main
+module src/main.sctt => main
   fn all() -> Unit declared [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task] actual [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task]
     expr call function main.all():Unit
   fn main() -> Unit declared [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task] actual [Console, Network, FileRead, FileWrite, Database, Process, Clock, Random, Env, Trap, Native, Task]

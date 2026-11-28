@@ -651,8 +651,8 @@ mod tests {
     fn paths_are_redacted_relative_to_project_or_home() {
         let cwd = Path::new("/tmp/scatto-project");
         assert_eq!(
-            display_path(Path::new("/tmp/scatto-project/src/main.scatto"), Some(cwd)),
-            "src/main.scatto"
+            display_path(Path::new("/tmp/scatto-project/src/main.sctt"), Some(cwd)),
+            "src/main.sctt"
         );
     }
 }

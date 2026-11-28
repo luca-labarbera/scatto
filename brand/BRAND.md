@@ -6,7 +6,7 @@ Secondary line: A native programming language for humans and AI agents.
 
 ## Mark and wordmark
 
-The lightning geometry is exactly the SVG path from the previous chat proposal, with original 70×70 viewBox and orange #F97316. Lowercase `scatto.` including final period is the brand wordmark; plain `Scatto` in prose, lowercase `scatto` for CLI and `.scatto` for source files. No claim of trademark registration. The original chat's rendered font cannot be identified reliably from its component markup; the downloadable visual identity uses the close, deliberate replacement **Inter Display Bold** (700), with Inter Regular/Medium for text and JetBrains Mono for code. Wordmark logos are outlined so they look identical without installed fonts. The typography is a design choice, not a claim that the chat used this exact font.
+The lightning geometry is exactly the SVG path from the previous chat proposal, with original 70×70 viewBox and orange #F97316. Lowercase `scatto.` including final period is the brand wordmark; plain `Scatto` in prose, lowercase `scatto` for CLI and `.sctt` for source files. No claim of trademark registration. The original chat's rendered font cannot be identified reliably from its component markup; the downloadable visual identity uses the close, deliberate replacement **Inter Display Bold** (700), with Inter Regular/Medium for text and JetBrains Mono for code. Wordmark logos are outlined so they look identical without installed fonts. The typography is a design choice, not a claim that the chat used this exact font.
 
 | Role | Value |
 |---|---|
