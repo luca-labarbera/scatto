@@ -162,7 +162,10 @@ P1 uses a bounded nonblocking loop:
 4. Apply the outcome under the task-table lock.
 5. If the target is terminal, return its result.
 6. If no runnable task exists and the target is not terminal, fail with a
-   lost-wake diagnostic. At N=1 there is no reactor or OS wait to invent.
+   lost-wake diagnostic unless the target has an armed monotonic timer. In
+   that case sleep until the deadline without holding the task-table lock,
+   then re-check. This is a timer wait, not an I/O reactor, a scheduler park,
+   or a claim of low-latency concurrency.
 
 The loop must not recursively invoke `task_await` on the child's native stack.
 It may poll a nested child through the same queue while the parent's synchronous
