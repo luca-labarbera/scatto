@@ -178,12 +178,17 @@ regression gate. They are not an isolated claim-overhead measurement and not a
 multicore benchmark; the dedicated managed hot-path microcase remains P1 work.
 
 The ABI `0.14.0` full-frame activation A/B used the same four B0/B1 cases in
-two full profiles with reversed order and 20 samples per run. Pooled 40-sample
-median deltas versus `fe4ee75` were -0.70% for `w0-check`, +1.33% for
-`w0-run`, +3.43% for `w1-10k-check` and +0.59% for `w1-10k-build`, all within
-the provisional 10% gate. Evidence:
-`benches/raw/p1-frame-activation-full.md` and the four raw JSON reports beside
-it. This remains a regression check, not a release baseline or
+two full profiles with reversed order and 20 samples per run, twice: a
+pre-commit round recorded in `d380c9c` and a post-commit confirmation round.
+Pooled 40-sample median deltas versus `fe4ee75` (prior ABI `0.13.0`, sha256
+`046fcca7...`, versus ABI `0.14.0`, sha256 `d064326b...`) were -0.70%/+0.16%
+for `w0-check`, +1.33%/+0.07% for `w0-run`, +3.43%/-10.77% for
+`w1-10k-check` and +0.59%/+2.44% for `w1-10k-build`. The compile-speed case
+stays within +2.5% in both rounds; the check case is noise-dominated and must
+not drive fine-grained decisions. Everything stays within the one-sided
+provisional 10% regression gate. Evidence:
+`benches/raw/p1-frame-activation-full.md` and the eight raw JSON reports
+beside it. This remains a regression check, not a release baseline or
 parallel-speedup claim.
 
 ## Integrated revision-1.0 files

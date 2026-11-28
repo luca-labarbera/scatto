@@ -364,8 +364,11 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   16 bytes, zero hidden header, struct descriptor with exact size/alignment and
   a Ready poll result.
 - Runtime ABI `0.14.0` records the extended payload layout under ADR 0037.
-- Two full-profile W0/W1 A/B runs with pooled 40-sample medians stayed within
-  the provisional 10% gate; raw and summarized evidence is under `benches/raw/`.
+- Two rounds of two full-profile W0/W1 A/B runs (pre-commit and post-commit
+  confirmation) with pooled 40-sample medians stayed within the provisional
+  10% gate. The cold-build case stayed within +2.5%; the check case is
+  noise-dominated and is not used for fine-grained decisions. Raw and
+  summarized evidence, including both compiler hashes, is under `benches/raw/`.
 - Current poll code still executes the synchronous body once and returns Ready.
   Hidden-header state dispatch, Pending suspension, exact local liveness and
   executable resume remain the next step.

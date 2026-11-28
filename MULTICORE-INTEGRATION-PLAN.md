@@ -334,6 +334,54 @@ frame contract in `docs/25-p1-resumable-frame-contract.md`. The remaining P1
 items are Yield and multi-task scheduling, resumable frame implementation,
 safepoint hooks and native-boundary quiescence.
 
+#### P1 next-slice review gate (state dispatch and parking)
+
+Review of `crates/scatto-runtime/src/task.rs` at `d380c9c`. Each item below
+must be closed before the hidden-header poll entry is enabled; they are ordered
+by dependency.
+
+1. Poll status set is incomplete. `scatto-abi` defines
+   `TASK_STATUS_READY = 0` and `TASK_STATUS_PENDING = 1` but no
+   `TASK_STATUS_YIELD` and no done/terminal resume-state constant. Adding the
+   yield status and the `u32::MAX` done header state is an ABI change; bump to
+   `0.15.0` with its own ADR entry and update every exhaustive status match in
+   runtime, codegen and conformance.
+2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
+   only safe because `task_await` never crosses the ABI with an ambiguous
+   value. The native poll callback must keep using the distinct
+   `TASK_STATUS_*` constants, and no new caller may read the collapsed
+   `task_await` status as a poll result.
+3. `scatto_rt_task_await` still copies into the caller's native `output` and
+   `poll_running` removes the record on `Ready`. The resumable path needs a
+   separate entry that never takes a worker-stack destination and never frees
+   a `Complete` record: completion must retain the payload until the single
+   waiter consumes it (F-11).
+4. There is no waiter edge. `poll_running` marks a parent `Waiting` and then
+   restores `Running`, and the only wake bookkeeping is the per-record
+   `notified` bit. Registration must be atomic with completion under the
+   task-table lock, reject self-await and cycles, and publish exactly one wake
+   (F-11/F-12/F-13). Keep `notified` for the Wake-during-Running race, but do
+   not let it stand in for a waiter edge.
+5. Multi-target dispatch is still forbidden by construction:
+   `task_await` calls `runtime_failure` when `dequeue_next()` returns a handle
+   other than its target, and the queue comment states a one-slot-per-live-task
+   invariant. Yield and `Pending` on a second task cannot be added until that
+   invariant is replaced by real scheduler ownership of the deque, not by
+   loosening the assert.
+6. Codegen still enters the synchronous body at state 0 and runs to `Ready`
+   (`crates/scatto-cranelift/src/backend.rs`). The emitted hidden header and
+   root descriptor are unused by the poll entry. The dispatch table, the
+   pre-suspension state store and frame-relative local loads are the actual
+   remaining work; do not treat the descriptor emission as resume support.
+7. Poll budget currently lives only in `MAX_POLLS_PER_AWAIT`. A per-worker
+   budget must be separate state in `WorkerContext`, must not reset on a
+   self-yield, and must not be conflated with the await guard.
+8. Benchmark provenance: `scatto-bench` records the harness checkout revision
+   in `revision`, which is not the compiler under test. Until the harness
+   records compiler ABI plus sha256 inside the JSON, every report must state
+   both binary hashes in its Markdown summary, as
+   `benches/raw/p1-frame-activation-full.md` now does.
+
 Runtime:
 
 - Add a TLS `WorkerContext` with stable worker ID, state, current task ID,
