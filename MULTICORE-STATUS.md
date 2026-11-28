@@ -395,6 +395,9 @@ Implementation commit `559a8e0`; ADR 0049, runtime ABI remains `0.17.0`:
 - `checkpoint_without_dispatch_is_rejected` exits 70 before mutating managed
   state outside a dispatch.
 - Targeted runtime checkpoint tests: 3 passed, 1 ignored child-process test.
+- GitHub Actions Linux x86_64 run `46170585861` passed for commit `919e322`,
+  including serial runtime tests, all-target workspace tests, native
+  conformance and the release build.
 
 ## Integrated revision-1.0 files
 

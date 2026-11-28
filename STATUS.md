@@ -1990,6 +1990,10 @@ cargo test --workspace --all-targets --locked
 exit 0; all workspace test binaries passed
 ```
 
+GitHub Actions Linux x86_64 run `46169775848` completed with success for
+commit `d65888e`: pinned Rust 1.97.1, format, Clippy, serial runtime tests,
+all-target workspace tests, native conformance and release workspace build.
+
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
@@ -2354,10 +2358,21 @@ Current targeted evidence:
 ```text
 cargo test -p scatto-runtime --lib checkpoint --locked -- --test-threads=1
 3 passed, 0 failed, 1 ignored
+
+cargo test -p scatto-conformance --locked
+all conformance binaries passed
+
+cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
 ```
 
 The pass covers a real collection followed by epoch observation, one-unit
 budget charging, dispatch reset and foreign/undispatched checkpoint rejection.
+GitHub Actions Linux x86_64 run `46170585861` completed with success for commit
+`919e322`; the release build and native conformance also passed.
 
 ## P0 Multicore Decision Package
 
