@@ -1014,6 +1014,102 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonParse { result, input } => {
+            if value_type(function, block, *input, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.parse input must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::JsonValueResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonStringify { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.stringify value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringJsonResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonField {
+            result,
+            value,
+            name,
+        } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.field value must be Value",
+                ));
+            }
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.field name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::JsonValueResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonAsString { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.as_string value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringJsonResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonAsInt { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.as_int value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::IntJsonResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TestAssertEqInt {
             result,
             expected,
@@ -1355,6 +1451,14 @@ fn aggregate_field_types(
                 "RandomError construction requires tag 0..=1",
             )),
         },
+        TypeKind::JsonError => match variant {
+            Some(tag) if (tag as usize) < 6 => Ok(vec![Type::String]),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "JsonError construction requires tag 0..=5",
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1514,6 +1618,14 @@ fn tag_payload_types(
                 format!("RandomError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::JsonError => match tag {
+            0..=5 => Ok(vec![Type::String]),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("JsonError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -1590,8 +1702,11 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
-        | TypeKind::RandomError => true,
-        TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
+        | TypeKind::RandomError
+        | TypeKind::JsonError => true,
+        TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::JsonValue | TypeKind::Resource(_) => {
+            false
+        }
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

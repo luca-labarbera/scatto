@@ -6,8 +6,8 @@ Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1/X0.2, the managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
-secure-random bytes are implemented. ADR 0014-ADR 0027 remain provisional
-pending owner review.
+secure-random bytes, plus the bounded five-function JSON adapter, are
+implemented. ADR 0014-ADR 0028 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1334,7 +1334,7 @@ Limitations:
   process termination can leave external state unrecovered.
 - M3.4 is not an OS sandbox and makes no filesystem-isolation claim.
 
-## M3.5 Canonical filesystem, clock, environment and random adapters
+## M3.5 Canonical filesystem, clock, environment, random and JSON adapters
 
 Status: in progress. Implementation commits: `197e4ff`
 (`feat: add canonical roots and bounded file reads`) and `e8cfd73`
@@ -1397,6 +1397,14 @@ length returns managed empty `Bytes` without calling the host source. The
 native CLI fixture exercises success and the closed limit path under GC stress;
 forced source failure is covered at the runtime boundary.
 
+ADR 0028 adds `std.json.parse`, `stringify`, `field`, `as_string` and `as_int`
+and runtime ABI `0.11.0`. `Value` is an opaque 16-byte managed value backed by
+one immutable flat document. `JsonError` is a 16-byte enum with six variants,
+each carrying a managed RFC 6901 path. The parser preserves number tokens,
+rejects duplicate decoded keys and enforces 64 MiB input/document, 128
+container, 1,000,000-node and 1 MiB path bounds. `stringify` preserves object
+insertion order and escapes control characters. The five calls are pure.
+
 `std.env.args` is not implemented. Its documented `Env` effect needs the same
 request-and-grant preflight, but `[permissions] env` contains variable names
 and an empty list requests nothing. There is no documented arguments-only
@@ -1424,23 +1432,32 @@ Acceptance evidence:
 | Random surface | HIR/type/MIR tests cover the exact signature, `Random`, closed error variants, wrong length type, wrong arity and missing effect | pass |
 | Secure randomness | Runtime tests cover zero and positive length, negative/oversized limits, source failure and managed `Bytes` under GC stress | pass |
 | Native random | CLI fixture exercises `Ok` and `Limit` through the public executable; forced `Unavailable` is covered by the runtime test | pass |
+| JSON surface | HIR/type tests cover all five signatures, pure effects, wrong argument types and arity, and exhaustive `JsonError` matching | pass |
+| JSON parser | Runtime tests cover every tag, Unicode escapes and surrogate pairs, malformed syntax, duplicate keys, number-token preservation, depth, node, document, path and control-character bounds | pass |
+| JSON access and serializer | Runtime tests cover field lookup, missing/wrong-type paths, string copies, exact integer conversion, range errors, insertion order and compact escaping | pass |
+| JSON layout and roots | MIR layout tests assert 16-byte `Value`/`JsonError` ABI; GC-stress runtime and nested root tests preserve the flat document | pass |
+| JSON verification | MIR verifier rejection tests cover every JSON instruction operand/result contract; Cranelift imports all five runtime symbols | pass |
+| Native JSON | CLI fixture parses, reads, reports a syntax path and serializes through the public executable in normal and GC-stress modes | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
-| ABI consistency | Version JSON reports `0.10.0`; conformance and workspace suites remain green | pass |
+| ABI consistency | Version JSON reports `0.11.0`; conformance and workspace suites remain green | pass |
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -p scatto-runtime --lib --offline
-34 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+39 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
 
 ./scripts/cargo test -p scatto-types --test m3_5 --offline
-16 passed, 0 failed
+19 passed, 0 failed
 
 ./scripts/cargo test -p scatto-mir --test mir --offline
-20 passed, 0 failed
+22 passed, 0 failed
+
+./scripts/cargo test -p scatto-mir --test layout --offline
+4 passed, 0 failed
 
 ./scripts/cargo test -p scatto-hir --test resolution --offline
-33 passed, 0 failed
+34 passed, 0 failed
 
 ./scripts/cargo test -p scatto-cli --test cli native_whole_file_reads_are_bounded_and_enforce_manifest_roots --locked -- --nocapture
 1 passed, 0 failed
@@ -1461,7 +1478,7 @@ Commands and actual outcomes:
 1 passed, 0 failed
 
 ./scripts/cargo test -p scatto-cli --test cli --offline
-45 passed, 0 failed
+46 passed, 0 failed
 
 ./scripts/cargo test --workspace --all-targets --locked --offline
 exit 0; all workspace suites green
@@ -1473,7 +1490,7 @@ exit 0
 exit 0
 
 target/debug/scatto --version --json
-{"abi":"0.10.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.11.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 Limitations:
@@ -1496,9 +1513,9 @@ Limitations:
 - `std.random.secure_bytes` copies the native fill buffer into managed `Bytes`;
   peak transient memory can approach twice the requested size, bounded by the
   64 MiB allocation limit.
-- JSON is blocked by G024: the specification conflicts between typed codecs
-  with no dynamic object type and a recursive dynamic `Value`, and omits exact
-  error, path and limit contracts.
+- JSON `Value` is opaque and cannot be constructed or pattern-matched at the
+  source boundary. Typed codecs, object iteration and generic `decode<T>`
+  remain deferred under ADR 0028.
 - The `std.cli`/testkit subset is blocked by G025 because neither concrete
   public signatures nor a deterministic adapter configuration contract exist.
 
@@ -1607,9 +1624,9 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-M3.5 has no remaining implementation-ready item. `std.env.get` and
-`std.random.secure_bytes` are complete. JSON (G024), the CLI/testkit subset
-(G025), `std.path` (G019) and `std.env.args` (G020) require owner contracts
-before implementation. Do not start M3.6 automatically while M3.5 remains open.
+The JSON adapter is complete under provisional ADR 0028. M3.5 still has no
+remaining implementation-ready item: the CLI/testkit subset (G025),
+`std.path` (G019) and `std.env.args` (G020) require owner contracts before
+implementation. Do not start M3.6 automatically while M3.5 remains open.
 M3.4 resource and permission tests, container/managed-runtime tests, release
 CLI tests and the B0/B1 harness must remain green.

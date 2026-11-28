@@ -1,0 +1,1234 @@
+use std::collections::BTreeSet;
+use std::ptr;
+use std::str;
+
+use crate::{
+    GC_MAX_ALLOCATION, OBJECT_DESCRIPTOR_MAGIC, OBJECT_DESCRIPTOR_VERSION, OBJECT_KIND_JSON,
+    OBJECT_KIND_STRING, ObjectDescriptor, alloc_raw, alloc_text, object_header,
+    object_payload_size, runtime_failure, validate_text_object,
+};
+
+const JSON_MAX_DEPTH: usize = 128;
+const JSON_MAX_NODES: usize = 1_000_000;
+const JSON_MAX_PATH_BYTES: usize = 1_048_576;
+const JSON_RESULT_SIZE: usize = 24;
+const JSON_RESULT_TAG_OFFSET: usize = 0;
+const JSON_RESULT_PAYLOAD_OFFSET: usize = 8;
+const JSON_RESULT_OK: u32 = 1;
+const JSON_RESULT_ERR: u32 = 0;
+
+const JSON_HEADER_SIZE: usize = 16;
+const JSON_NODE_SIZE: usize = 24;
+const JSON_NODE_NULL: u32 = 0;
+const JSON_NODE_BOOL: u32 = 1;
+const JSON_NODE_NUMBER: u32 = 2;
+const JSON_NODE_STRING: u32 = 3;
+const JSON_NODE_ARRAY: u32 = 4;
+const JSON_NODE_OBJECT: u32 = 5;
+const JSON_NO_PARENT: u32 = u32::MAX;
+
+static JSON_DESCRIPTOR: ObjectDescriptor = ObjectDescriptor {
+    magic: OBJECT_DESCRIPTOR_MAGIC,
+    version: OBJECT_DESCRIPTOR_VERSION,
+    kind: OBJECT_KIND_JSON,
+    align: 8,
+    payload_align: 8,
+    root_blob: 0,
+    root_offset: 0,
+    reserved: 0,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ErrorKind {
+    Syntax,
+    MissingField,
+    WrongType,
+    Range,
+    Limit,
+    DuplicateKey,
+}
+
+impl ErrorKind {
+    fn tag(self) -> u32 {
+        match self {
+            Self::Syntax => 0,
+            Self::MissingField => 1,
+            Self::WrongType => 2,
+            Self::Range => 3,
+            Self::Limit => 4,
+            Self::DuplicateKey => 5,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct JsonFailure {
+    kind: ErrorKind,
+    path: String,
+}
+
+impl JsonFailure {
+    fn new(kind: ErrorKind, path: impl Into<String>) -> Self {
+        Self {
+            kind,
+            path: path.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum ParsedValue {
+    Null,
+    Bool(bool),
+    Number(String),
+    String(String),
+    Array(Vec<ParsedValue>),
+    Object(Vec<(String, ParsedValue)>),
+}
+
+struct Parser<'a> {
+    input: &'a [u8],
+    position: usize,
+    path: String,
+    nodes: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(input: &'a [u8]) -> Self {
+        Self {
+            input,
+            position: 0,
+            path: String::new(),
+            nodes: 0,
+        }
+    }
+
+    fn parse(mut self) -> Result<ParsedValue, JsonFailure> {
+        self.skip_whitespace();
+        let value = self.parse_value(0)?;
+        self.skip_whitespace();
+        if self.position != self.input.len() {
+            return Err(self.failure(ErrorKind::Syntax));
+        }
+        Ok(value)
+    }
+
+    fn failure(&self, kind: ErrorKind) -> JsonFailure {
+        JsonFailure::new(kind, self.path.clone())
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.input.get(self.position).copied()
+    }
+
+    fn bump(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.position += 1;
+        Some(byte)
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.position += 1;
+        }
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+        self.nodes = self
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| self.failure(ErrorKind::Limit))?;
+        if self.nodes > JSON_MAX_NODES {
+            return Err(self.failure(ErrorKind::Limit));
+        }
+        match self.peek() {
+            Some(b'n') => {
+                self.literal(b"null")?;
+                Ok(ParsedValue::Null)
+            }
+            Some(b't') => {
+                self.literal(b"true")?;
+                Ok(ParsedValue::Bool(true))
+            }
+            Some(b'f') => {
+                self.literal(b"false")?;
+                Ok(ParsedValue::Bool(false))
+            }
+            Some(b'"') => self.parse_string().map(ParsedValue::String),
+            Some(b'[') => self.parse_array(depth),
+            Some(b'{') => self.parse_object(depth),
+            Some(b'-' | b'0'..=b'9') => self.parse_number().map(ParsedValue::Number),
+            _ => Err(self.failure(ErrorKind::Syntax)),
+        }
+    }
+
+    fn literal(&mut self, literal: &[u8]) -> Result<(), JsonFailure> {
+        if self.input.get(self.position..self.position + literal.len()) == Some(literal) {
+            self.position += literal.len();
+            Ok(())
+        } else {
+            Err(self.failure(ErrorKind::Syntax))
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, JsonFailure> {
+        if self.bump() != Some(b'"') {
+            return Err(self.failure(ErrorKind::Syntax));
+        }
+        let mut output = String::new();
+        let mut chunk_start = self.position;
+        loop {
+            let Some(byte) = self.peek() else {
+                return Err(self.failure(ErrorKind::Syntax));
+            };
+            match byte {
+                b'"' => {
+                    self.append_chunk(&mut output, chunk_start, self.position)?;
+                    self.position += 1;
+                    return Ok(output);
+                }
+                b'\\' => {
+                    self.append_chunk(&mut output, chunk_start, self.position)?;
+                    self.position += 1;
+                    self.parse_escape(&mut output)?;
+                    chunk_start = self.position;
+                }
+                0x00..=0x1f => return Err(self.failure(ErrorKind::Syntax)),
+                _ => self.position += 1,
+            }
+        }
+    }
+
+    fn append_chunk(
+        &self,
+        output: &mut String,
+        start: usize,
+        end: usize,
+    ) -> Result<(), JsonFailure> {
+        let chunk = self
+            .input
+            .get(start..end)
+            .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
+        let chunk = str::from_utf8(chunk).map_err(|_| self.failure(ErrorKind::Syntax))?;
+        output.push_str(chunk);
+        Ok(())
+    }
+
+    fn parse_escape(&mut self, output: &mut String) -> Result<(), JsonFailure> {
+        match self.bump() {
+            Some(b'"') => output.push('"'),
+            Some(b'\\') => output.push('\\'),
+            Some(b'/') => output.push('/'),
+            Some(b'b') => output.push('\u{0008}'),
+            Some(b'f') => output.push('\u{000c}'),
+            Some(b'n') => output.push('\n'),
+            Some(b'r') => output.push('\r'),
+            Some(b't') => output.push('\t'),
+            Some(b'u') => {
+                let first = self.parse_hex4()?;
+                let scalar = if (0xd800..=0xdbff).contains(&first) {
+                    if self.bump() != Some(b'\\') || self.bump() != Some(b'u') {
+                        return Err(self.failure(ErrorKind::Syntax));
+                    }
+                    let second = self.parse_hex4()?;
+                    if !(0xdc00..=0xdfff).contains(&second) {
+                        return Err(self.failure(ErrorKind::Syntax));
+                    }
+                    0x10000 + ((u32::from(first) - 0xd800) << 10) + (u32::from(second) - 0xdc00)
+                } else if (0xdc00..=0xdfff).contains(&first) {
+                    return Err(self.failure(ErrorKind::Syntax));
+                } else {
+                    u32::from(first)
+                };
+                let character =
+                    char::from_u32(scalar).ok_or_else(|| self.failure(ErrorKind::Syntax))?;
+                output.push(character);
+            }
+            _ => return Err(self.failure(ErrorKind::Syntax)),
+        }
+        Ok(())
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, JsonFailure> {
+        let mut value = 0u16;
+        for _ in 0..4 {
+            let digit = match self.bump() {
+                Some(b'0'..=b'9') => self.input[self.position - 1] - b'0',
+                Some(b'a'..=b'f') => self.input[self.position - 1] - b'a' + 10,
+                Some(b'A'..=b'F') => self.input[self.position - 1] - b'A' + 10,
+                _ => return Err(self.failure(ErrorKind::Syntax)),
+            };
+            value = (value << 4) | u16::from(digit);
+        }
+        Ok(value)
+    }
+
+    fn parse_number(&mut self) -> Result<String, JsonFailure> {
+        let start = self.position;
+        if self.peek() == Some(b'-') {
+            self.position += 1;
+        }
+        match self.peek() {
+            Some(b'0') => {
+                self.position += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(self.failure(ErrorKind::Syntax));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.position += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.position += 1;
+                }
+            }
+            _ => return Err(self.failure(ErrorKind::Syntax)),
+        }
+        if self.peek() == Some(b'.') {
+            self.position += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(self.failure(ErrorKind::Syntax));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.position += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.position += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.position += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(self.failure(ErrorKind::Syntax));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.position += 1;
+            }
+        }
+        let token = self
+            .input
+            .get(start..self.position)
+            .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
+        let token = str::from_utf8(token).map_err(|_| self.failure(ErrorKind::Syntax))?;
+        Ok(token.to_owned())
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+        if depth >= JSON_MAX_DEPTH {
+            return Err(self.failure(ErrorKind::Limit));
+        }
+        self.position += 1;
+        self.skip_whitespace();
+        let mut elements = Vec::new();
+        if self.peek() == Some(b']') {
+            self.position += 1;
+            return Ok(ParsedValue::Array(elements));
+        }
+        let mut index = 0usize;
+        loop {
+            let saved = self.path.len();
+            push_index(&mut self.path, index);
+            let value = self.parse_value(depth + 1)?;
+            self.path.truncate(saved);
+            elements.push(value);
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b',') => {
+                    self.position += 1;
+                    self.skip_whitespace();
+                    index = index
+                        .checked_add(1)
+                        .ok_or_else(|| self.failure(ErrorKind::Limit))?;
+                }
+                Some(b']') => {
+                    self.position += 1;
+                    return Ok(ParsedValue::Array(elements));
+                }
+                _ => return Err(self.failure(ErrorKind::Syntax)),
+            }
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+        if depth >= JSON_MAX_DEPTH {
+            return Err(self.failure(ErrorKind::Limit));
+        }
+        self.position += 1;
+        self.skip_whitespace();
+        let mut entries = Vec::new();
+        let mut keys = BTreeSet::new();
+        if self.peek() == Some(b'}') {
+            self.position += 1;
+            return Ok(ParsedValue::Object(entries));
+        }
+        loop {
+            if self.peek() != Some(b'"') {
+                return Err(self.failure(ErrorKind::Syntax));
+            }
+            let key = self.parse_string()?;
+            let key_start = self.path.len();
+            push_key(&mut self.path, key.as_bytes());
+            if !keys.insert(key.clone()) {
+                return Err(self.failure(ErrorKind::DuplicateKey));
+            }
+            self.skip_whitespace();
+            if self.bump() != Some(b':') {
+                let failure = self.failure(ErrorKind::Syntax);
+                self.path.truncate(key_start);
+                return Err(failure);
+            }
+            self.skip_whitespace();
+            let value = self.parse_value(depth + 1)?;
+            self.path.truncate(key_start);
+            entries.push((key, value));
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b',') => {
+                    self.position += 1;
+                    self.skip_whitespace();
+                }
+                Some(b'}') => {
+                    self.position += 1;
+                    return Ok(ParsedValue::Object(entries));
+                }
+                _ => return Err(self.failure(ErrorKind::Syntax)),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FlatNode {
+    tag: u32,
+    parent: u32,
+    data_start: u32,
+    data_len: u32,
+    ref_start: u32,
+    ref_count: u32,
+}
+
+struct DocumentBuilder {
+    nodes: Vec<FlatNode>,
+    data: Vec<u8>,
+    refs: Vec<u32>,
+    next: usize,
+}
+
+impl DocumentBuilder {
+    fn fill(&mut self, index: usize, value: &ParsedValue, parent: u32) -> Result<(), JsonFailure> {
+        let mut node = FlatNode {
+            parent,
+            ..FlatNode::default()
+        };
+        match value {
+            ParsedValue::Null => node.tag = JSON_NODE_NULL,
+            ParsedValue::Bool(value) => {
+                node.tag = JSON_NODE_BOOL;
+                node.data_start = u32::from(*value);
+            }
+            ParsedValue::Number(value) => {
+                node.tag = JSON_NODE_NUMBER;
+                append_data(&mut self.data, &mut node, value.as_bytes())?;
+            }
+            ParsedValue::String(value) => {
+                node.tag = JSON_NODE_STRING;
+                append_data(&mut self.data, &mut node, value.as_bytes())?;
+            }
+            ParsedValue::Array(elements) => {
+                node.tag = JSON_NODE_ARRAY;
+                node.ref_start = u32::try_from(self.refs.len())
+                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                self.refs.resize(self.refs.len() + elements.len(), 0);
+                for (offset, element) in elements.iter().enumerate() {
+                    let child = self.next;
+                    self.next += 1;
+                    self.fill(
+                        child,
+                        element,
+                        u32::try_from(index).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?,
+                    )?;
+                    self.refs[node.ref_start as usize + offset] =
+                        u32::try_from(child).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                }
+                node.ref_count = u32::try_from(elements.len())
+                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+            }
+            ParsedValue::Object(entries) => {
+                node.tag = JSON_NODE_OBJECT;
+                node.ref_start = u32::try_from(self.refs.len())
+                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                self.refs.resize(self.refs.len() + entries.len() * 3, 0);
+                for (offset, (key, value)) in entries.iter().enumerate() {
+                    let key_start = u32::try_from(self.data.len())
+                        .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                    self.data.extend_from_slice(key.as_bytes());
+                    let key_len = u32::try_from(key.len())
+                        .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                    let child = self.next;
+                    self.next += 1;
+                    let child =
+                        u32::try_from(child).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+                    self.fill(
+                        child as usize,
+                        value,
+                        u32::try_from(index).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?,
+                    )?;
+                    let entry_start = node.ref_start as usize + offset * 3;
+                    self.refs[entry_start] = key_start;
+                    self.refs[entry_start + 1] = key_len;
+                    self.refs[entry_start + 2] = child;
+                }
+                node.ref_count = u32::try_from(entries.len().saturating_mul(3))
+                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+            }
+        }
+        self.nodes[index] = node;
+        Ok(())
+    }
+}
+
+fn append_data(data: &mut Vec<u8>, node: &mut FlatNode, bytes: &[u8]) -> Result<(), JsonFailure> {
+    node.data_start =
+        u32::try_from(data.len()).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+    node.data_len =
+        u32::try_from(bytes.len()).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+    data.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn count_nodes(value: &ParsedValue) -> usize {
+    match value {
+        ParsedValue::Null
+        | ParsedValue::Bool(_)
+        | ParsedValue::Number(_)
+        | ParsedValue::String(_) => 1,
+        ParsedValue::Array(elements) => 1 + elements.iter().map(count_nodes).sum::<usize>(),
+        ParsedValue::Object(entries) => {
+            1 + entries
+                .iter()
+                .map(|(_, value)| count_nodes(value))
+                .sum::<usize>()
+        }
+    }
+}
+
+fn measure(value: &ParsedValue, data: &mut usize, refs: &mut usize) {
+    match value {
+        ParsedValue::Null | ParsedValue::Bool(_) => {}
+        ParsedValue::Number(value) | ParsedValue::String(value) => {
+            *data = data.saturating_add(value.len());
+        }
+        ParsedValue::Array(elements) => {
+            *refs = refs.saturating_add(elements.len());
+            for element in elements {
+                measure(element, data, refs);
+            }
+        }
+        ParsedValue::Object(entries) => {
+            for (key, value) in entries {
+                *data = data.saturating_add(key.len());
+                *refs = refs.saturating_add(3);
+                measure(value, data, refs);
+            }
+        }
+    }
+}
+
+fn document_sizes(
+    node_count: usize,
+    data_len: usize,
+    ref_count: usize,
+) -> Result<(usize, usize), JsonFailure> {
+    if node_count > JSON_MAX_NODES {
+        return Err(JsonFailure::new(ErrorKind::Limit, ""));
+    }
+    let data_storage_len = data_len
+        .checked_add(3)
+        .map(|value| value & !3)
+        .ok_or_else(|| JsonFailure::new(ErrorKind::Limit, ""))?;
+    let payload_size = JSON_HEADER_SIZE
+        .checked_add(
+            node_count
+                .checked_mul(JSON_NODE_SIZE)
+                .ok_or_else(|| JsonFailure::new(ErrorKind::Limit, ""))?,
+        )
+        .and_then(|size| size.checked_add(data_storage_len))
+        .and_then(|size| size.checked_add(ref_count.checked_mul(std::mem::size_of::<u32>())?))
+        .ok_or_else(|| JsonFailure::new(ErrorKind::Limit, ""))?;
+    if payload_size > GC_MAX_ALLOCATION {
+        return Err(JsonFailure::new(ErrorKind::Limit, ""));
+    }
+    Ok((payload_size, data_storage_len))
+}
+
+fn build_document(value: &ParsedValue) -> Result<usize, JsonFailure> {
+    let node_count = count_nodes(value);
+    let mut data_len = 0usize;
+    let mut ref_count = 0usize;
+    measure(value, &mut data_len, &mut ref_count);
+    let (payload_size, data_storage_len) = document_sizes(node_count, data_len, ref_count)?;
+    let mut builder = DocumentBuilder {
+        nodes: vec![FlatNode::default(); node_count],
+        data: Vec::with_capacity(data_storage_len),
+        refs: Vec::with_capacity(ref_count),
+        next: 1,
+    };
+    builder.fill(0, value, JSON_NO_PARENT)?;
+    builder.data.resize(data_storage_len, 0);
+    if builder.next != node_count {
+        runtime_failure("scatto runtime: invalid JSON node count\n");
+    }
+
+    let payload = alloc_raw(
+        &JSON_DESCRIPTOR as *const ObjectDescriptor as usize,
+        payload_size,
+    );
+    unsafe {
+        ptr::write_unaligned(payload as *mut u32, node_count as u32);
+        ptr::write_unaligned((payload + 4) as *mut u32, data_storage_len as u32);
+        ptr::write_unaligned((payload + 8) as *mut u32, ref_count as u32);
+        ptr::write_unaligned((payload + 12) as *mut u32, 0);
+        let nodes_start = payload + JSON_HEADER_SIZE;
+        for (index, node) in builder.nodes.iter().enumerate() {
+            let start = nodes_start + index * JSON_NODE_SIZE;
+            ptr::write_unaligned(start as *mut u32, node.tag);
+            ptr::write_unaligned((start + 4) as *mut u32, node.parent);
+            ptr::write_unaligned((start + 8) as *mut u32, node.data_start);
+            ptr::write_unaligned((start + 12) as *mut u32, node.data_len);
+            ptr::write_unaligned((start + 16) as *mut u32, node.ref_start);
+            ptr::write_unaligned((start + 20) as *mut u32, node.ref_count);
+        }
+        let data_start = nodes_start + node_count * JSON_NODE_SIZE;
+        if !builder.data.is_empty() {
+            ptr::copy_nonoverlapping(
+                builder.data.as_ptr(),
+                data_start as *mut u8,
+                builder.data.len(),
+            );
+        }
+        let refs_start = data_start + data_storage_len;
+        for (index, value) in builder.refs.iter().enumerate() {
+            ptr::write_unaligned((refs_start + index * 4) as *mut u32, *value);
+        }
+    }
+    Ok(payload)
+}
+
+#[derive(Clone, Copy)]
+struct JsonDocument {
+    payload: usize,
+    node_count: u32,
+    data_len: u32,
+    ref_count: u32,
+    data_start: usize,
+    refs_start: usize,
+}
+
+impl JsonDocument {
+    fn open(pointer: usize) -> Self {
+        if pointer == 0 {
+            runtime_failure("scatto runtime: null JSON document\n");
+        }
+        let (_, header) = object_header(pointer);
+        if header.kind != OBJECT_KIND_JSON {
+            runtime_failure("scatto runtime: JSON document has the wrong object kind\n");
+        }
+        let payload_size = object_payload_size(pointer);
+        if payload_size < JSON_HEADER_SIZE {
+            runtime_failure("scatto runtime: truncated JSON document\n");
+        }
+        let raw_node_count = unsafe { ptr::read_unaligned(pointer as *const u32) };
+        let raw_data_len = unsafe { ptr::read_unaligned((pointer + 4) as *const u32) };
+        let raw_ref_count = unsafe { ptr::read_unaligned((pointer + 8) as *const u32) };
+        if raw_node_count == 0 || raw_node_count as usize > JSON_MAX_NODES {
+            runtime_failure("scatto runtime: invalid JSON node count\n");
+        }
+        let node_count = usize::try_from(raw_node_count)
+            .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON node count overflow\n"));
+        let data_len = usize::try_from(raw_data_len)
+            .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON data length overflow\n"));
+        let ref_count = usize::try_from(raw_ref_count)
+            .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON ref count overflow\n"));
+        let nodes_bytes = node_count
+            .checked_mul(JSON_NODE_SIZE)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON node table overflow\n"));
+        let data_start = pointer
+            .checked_add(JSON_HEADER_SIZE)
+            .and_then(|start| start.checked_add(nodes_bytes))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON data offset overflow\n"));
+        let refs_start = data_start
+            .checked_add(data_len)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON refs offset overflow\n"));
+        let refs_bytes = ref_count
+            .checked_mul(std::mem::size_of::<u32>())
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON refs size overflow\n"));
+        let expected = refs_start
+            .checked_add(refs_bytes)
+            .and_then(|end| end.checked_sub(pointer))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON document size overflow\n"));
+        if expected != payload_size {
+            runtime_failure("scatto runtime: JSON document size mismatch\n");
+        }
+        Self {
+            payload: pointer,
+            node_count: raw_node_count,
+            data_len: raw_data_len,
+            ref_count: raw_ref_count,
+            data_start,
+            refs_start,
+        }
+    }
+
+    fn node(&self, index: u32) -> FlatNode {
+        if index >= self.node_count {
+            runtime_failure("scatto runtime: JSON node index out of range\n");
+        }
+        let start = self.payload + JSON_HEADER_SIZE + index as usize * JSON_NODE_SIZE;
+        unsafe {
+            FlatNode {
+                tag: ptr::read_unaligned(start as *const u32),
+                parent: ptr::read_unaligned((start + 4) as *const u32),
+                data_start: ptr::read_unaligned((start + 8) as *const u32),
+                data_len: ptr::read_unaligned((start + 12) as *const u32),
+                ref_start: ptr::read_unaligned((start + 16) as *const u32),
+                ref_count: ptr::read_unaligned((start + 20) as *const u32),
+            }
+        }
+    }
+
+    fn data(&self, node: FlatNode) -> &'static [u8] {
+        let start = node.data_start as usize;
+        let end = start
+            .checked_add(node.data_len as usize)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON data range overflow\n"));
+        if end > self.data_len as usize {
+            runtime_failure("scatto runtime: JSON data range outside document\n");
+        }
+        unsafe {
+            std::slice::from_raw_parts(
+                (self.data_start + start) as *const u8,
+                node.data_len as usize,
+            )
+        }
+    }
+
+    fn refs(&self, node: FlatNode) -> &'static [u32] {
+        let start = node.ref_start as usize;
+        let end = start
+            .checked_add(node.ref_count as usize)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON refs range overflow\n"));
+        if end > self.ref_count as usize {
+            runtime_failure("scatto runtime: JSON refs range outside document\n");
+        }
+        unsafe {
+            std::slice::from_raw_parts(
+                (self.refs_start + start * std::mem::size_of::<u32>()) as *const u32,
+                node.ref_count as usize,
+            )
+        }
+    }
+
+    fn array_child(&self, node: FlatNode, index: usize) -> Option<u32> {
+        let refs = self.refs(node);
+        let child = *refs.get(index)?;
+        if child >= self.node_count {
+            runtime_failure("scatto runtime: JSON child index out of range\n");
+        }
+        Some(child)
+    }
+
+    fn object_entry(&self, node: FlatNode, index: usize) -> Option<(&'static [u8], u32)> {
+        if !node.ref_count.is_multiple_of(3) {
+            runtime_failure("scatto runtime: malformed JSON object entry table\n");
+        }
+        let refs = self.refs(node);
+        let start = index.checked_mul(3)?;
+        let key_start = *refs.get(start)? as usize;
+        let key_len = *refs.get(start + 1)? as usize;
+        let value = *refs.get(start + 2)?;
+        if value >= self.node_count {
+            runtime_failure("scatto runtime: JSON object value index out of range\n");
+        }
+        let end = key_start
+            .checked_add(key_len)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON key range overflow\n"));
+        if end > self.data_len as usize {
+            runtime_failure("scatto runtime: JSON key outside data pool\n");
+        }
+        let key = unsafe {
+            std::slice::from_raw_parts((self.data_start + key_start) as *const u8, key_len)
+        };
+        Some((key, value))
+    }
+
+    fn object_len(&self, node: FlatNode) -> usize {
+        if !node.ref_count.is_multiple_of(3) {
+            runtime_failure("scatto runtime: malformed JSON object entry table\n");
+        }
+        node.ref_count as usize / 3
+    }
+
+    fn path(&self, index: u32) -> Result<String, JsonFailure> {
+        let mut segments = Vec::new();
+        let mut current = index;
+        let mut steps = 0usize;
+        while current != 0 {
+            steps += 1;
+            if steps > JSON_MAX_DEPTH {
+                return Err(JsonFailure::new(ErrorKind::Limit, ""));
+            }
+            let node = self.node(current);
+            if node.parent == JSON_NO_PARENT {
+                runtime_failure("scatto runtime: JSON parent chain has no root\n");
+            }
+            let parent = self.node(node.parent);
+            match parent.tag {
+                JSON_NODE_ARRAY => {
+                    let position = self
+                        .refs(parent)
+                        .iter()
+                        .position(|child| *child == current)
+                        .unwrap_or_else(|| {
+                            runtime_failure("scatto runtime: JSON child absent from parent array\n")
+                        });
+                    segments.push(format!("/{position}"));
+                }
+                JSON_NODE_OBJECT => {
+                    let mut found = None;
+                    for entry in 0..self.object_len(parent) {
+                        let (key, child) = self.object_entry(parent, entry).unwrap_or_else(|| {
+                            runtime_failure("scatto runtime: JSON object entry missing\n")
+                        });
+                        if child == current {
+                            found = Some(key);
+                            break;
+                        }
+                    }
+                    let key = found.unwrap_or_else(|| {
+                        runtime_failure("scatto runtime: JSON child absent from parent object\n")
+                    });
+                    let mut segment = String::from("/");
+                    push_escaped(&mut segment, key);
+                    segments.push(segment);
+                }
+                _ => runtime_failure("scatto runtime: JSON parent is not a container\n"),
+            }
+            current = node.parent;
+        }
+        segments.reverse();
+        let mut path = String::new();
+        for segment in segments {
+            if path.len().saturating_add(segment.len()) > JSON_MAX_PATH_BYTES {
+                return Err(JsonFailure::new(ErrorKind::Limit, ""));
+            }
+            path.push_str(&segment);
+        }
+        Ok(path)
+    }
+}
+
+fn push_escaped(output: &mut String, bytes: &[u8]) {
+    let text = str::from_utf8(bytes)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON key is not valid UTF-8\n"));
+    for character in text.chars() {
+        match character {
+            '~' => output.push_str("~0"),
+            '/' => output.push_str("~1"),
+            _ => output.push(character),
+        }
+    }
+}
+
+fn push_key(path: &mut String, key: &[u8]) {
+    path.push('/');
+    push_escaped(path, key);
+}
+
+fn push_index(path: &mut String, index: usize) {
+    path.push('/');
+    path.push_str(&index.to_string());
+}
+
+fn write_json_value_result(output: *mut u8, document: usize, index: u32) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_OK,
+        );
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_PAYLOAD_OFFSET) as *mut usize,
+            document,
+        );
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_PAYLOAD_OFFSET + 8) as *mut u32,
+            index,
+        );
+    }
+}
+
+fn write_string_result(output: *mut u8, value: usize) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_OK,
+        );
+        ptr::write_unaligned(output.add(JSON_RESULT_PAYLOAD_OFFSET) as *mut usize, value);
+    }
+}
+
+fn write_int_result(output: *mut u8, value: i64) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_OK,
+        );
+        ptr::write_unaligned(output.add(JSON_RESULT_PAYLOAD_OFFSET) as *mut i64, value);
+    }
+}
+
+fn write_error_result(output: *mut u8, failure: JsonFailure) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    let (kind, path) = if failure.path.len() > JSON_MAX_PATH_BYTES {
+        (ErrorKind::Limit, String::new())
+    } else {
+        (failure.kind, failure.path)
+    };
+    let path = alloc_text(OBJECT_KIND_STRING, path.as_bytes());
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_ERR,
+        );
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_PAYLOAD_OFFSET) as *mut u32,
+            kind.tag(),
+        );
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_PAYLOAD_OFFSET + 8) as *mut usize,
+            path,
+        );
+    }
+}
+
+unsafe fn read_value(pointer: *const u8) -> (JsonDocument, u32) {
+    if pointer.is_null() {
+        runtime_failure("scatto runtime: null JSON value\n");
+    }
+    let document = unsafe { ptr::read_unaligned(pointer as *const usize) };
+    let index = unsafe { ptr::read_unaligned(pointer.add(8) as *const u32) };
+    let document = JsonDocument::open(document);
+    document.node(index);
+    (document, index)
+}
+
+/// Parses one bounded JSON document into managed `Value`.
+///
+/// # Safety
+///
+/// `input` must reference a live managed `String`; `output` must point to at
+/// least 24 writable bytes for `Result<Value, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_parse(input: *const u8, output: *mut u8) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    if input.is_null() {
+        runtime_failure("scatto runtime: null JSON input\n");
+    }
+    let input = validate_text_object(input as usize, OBJECT_KIND_STRING);
+    if input.len() > GC_MAX_ALLOCATION {
+        write_error_result(output, JsonFailure::new(ErrorKind::Limit, ""));
+        return;
+    }
+    let text = str::from_utf8(input)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON input is not valid UTF-8\n"));
+    match Parser::new(text.as_bytes()).parse() {
+        Ok(value) => match build_document(&value) {
+            Ok(document) => write_json_value_result(output, document, 0),
+            Err(failure) => write_error_result(output, failure),
+        },
+        Err(failure) => write_error_result(output, failure),
+    }
+}
+
+/// Serializes a managed JSON `Value` into compact managed `String`.
+///
+/// # Safety
+///
+/// `value` must reference a live 16-byte `Value` aggregate; `output` must
+/// point to at least 24 writable bytes for `Result<String, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_stringify(value: *const u8, output: *mut u8) {
+    let (document, index) = unsafe { read_value(value) };
+    let mut serialized = Vec::new();
+    match write_node(&document, index, &mut serialized, 0) {
+        Ok(()) => {
+            let text = alloc_text(OBJECT_KIND_STRING, &serialized);
+            write_string_result(output, text);
+        }
+        Err(failure) => write_error_result(output, failure),
+    }
+}
+
+/// Returns one object member by exact decoded key.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`, `name` a live managed `String`, and
+/// `output` at least 24 writable bytes for `Result<Value, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_field(value: *const u8, name: *const u8, output: *mut u8) {
+    let (document, index) = unsafe { read_value(value) };
+    if name.is_null() {
+        runtime_failure("scatto runtime: null JSON field name\n");
+    }
+    let name = validate_text_object(name as usize, OBJECT_KIND_STRING);
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_OBJECT {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    for entry in 0..document.object_len(node) {
+        let (key, child) = document
+            .object_entry(node, entry)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON object entry missing\n"));
+        if key == name {
+            write_json_value_result(output, document.payload, child);
+            return;
+        }
+    }
+    let mut missing = path;
+    push_key(&mut missing, name);
+    write_error_result(output, JsonFailure::new(ErrorKind::MissingField, missing));
+}
+
+/// Copies a JSON string value into managed `String`.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`; `output` must point to at least 24
+/// writable bytes for `Result<String, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_as_string(value: *const u8, output: *mut u8) {
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_STRING {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let text = alloc_text(OBJECT_KIND_STRING, document.data(node));
+    write_string_result(output, text);
+}
+
+/// Copies an exact JSON integer into `Int`.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`; `output` must point to at least 24
+/// writable bytes for `Result<Int, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_as_int(value: *const u8, output: *mut u8) {
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_NUMBER {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let token = document.data(node);
+    if token.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E')) {
+        write_error_result(output, JsonFailure::new(ErrorKind::Range, path));
+        return;
+    }
+    let token = str::from_utf8(token)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON number is not ASCII\n"));
+    match token.parse::<i64>() {
+        Ok(value) => write_int_result(output, value),
+        Err(_) => write_error_result(output, JsonFailure::new(ErrorKind::Range, path)),
+    }
+}
+
+fn write_node(
+    document: &JsonDocument,
+    index: u32,
+    output: &mut Vec<u8>,
+    depth: usize,
+) -> Result<(), JsonFailure> {
+    if depth > JSON_MAX_DEPTH {
+        return Err(JsonFailure::new(ErrorKind::Limit, document.path(index)?));
+    }
+    let node = document.node(index);
+    match node.tag {
+        JSON_NODE_NULL => push_bytes(output, b"null", document, index)?,
+        JSON_NODE_BOOL => {
+            let value: &[u8] = if node.data_start == 0 {
+                b"false"
+            } else {
+                b"true"
+            };
+            push_bytes(output, value, document, index)?;
+        }
+        JSON_NODE_NUMBER => push_bytes(output, document.data(node), document, index)?,
+        JSON_NODE_STRING => {
+            push_bytes(output, b"\"", document, index)?;
+            write_escaped(output, document.data(node), document, index)?;
+            push_bytes(output, b"\"", document, index)?;
+        }
+        JSON_NODE_ARRAY => {
+            push_bytes(output, b"[", document, index)?;
+            for child_index in 0..node.ref_count as usize {
+                if child_index != 0 {
+                    push_bytes(output, b",", document, index)?;
+                }
+                let child = document.array_child(node, child_index).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: JSON array child missing\n")
+                });
+                write_node(document, child, output, depth + 1)?;
+            }
+            push_bytes(output, b"]", document, index)?;
+        }
+        JSON_NODE_OBJECT => {
+            push_bytes(output, b"{", document, index)?;
+            for entry in 0..document.object_len(node) {
+                if entry != 0 {
+                    push_bytes(output, b",", document, index)?;
+                }
+                let (key, child) = document.object_entry(node, entry).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: JSON object entry missing\n")
+                });
+                push_bytes(output, b"\"", document, index)?;
+                write_escaped(output, key, document, index)?;
+                push_bytes(output, b"\":", document, index)?;
+                write_node(document, child, output, depth + 1)?;
+            }
+            push_bytes(output, b"}", document, index)?;
+        }
+        _ => runtime_failure("scatto runtime: unknown JSON node tag\n"),
+    }
+    Ok(())
+}
+
+fn push_bytes(
+    output: &mut Vec<u8>,
+    bytes: &[u8],
+    document: &JsonDocument,
+    index: u32,
+) -> Result<(), JsonFailure> {
+    if output.len().saturating_add(bytes.len()) > GC_MAX_ALLOCATION {
+        return Err(JsonFailure::new(ErrorKind::Limit, document.path(index)?));
+    }
+    output.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn write_escaped(
+    output: &mut Vec<u8>,
+    bytes: &[u8],
+    document: &JsonDocument,
+    index: u32,
+) -> Result<(), JsonFailure> {
+    for &byte in bytes {
+        match byte {
+            b'"' => push_bytes(output, b"\\\"", document, index)?,
+            b'\\' => push_bytes(output, b"\\\\", document, index)?,
+            b'\n' => push_bytes(output, b"\\n", document, index)?,
+            b'\r' => push_bytes(output, b"\\r", document, index)?,
+            b'\t' => push_bytes(output, b"\\t", document, index)?,
+            0x08 => push_bytes(output, b"\\b", document, index)?,
+            0x0c => push_bytes(output, b"\\f", document, index)?,
+            0x00..=0x1f => {
+                let escape = format!("\\u{:04x}", byte);
+                push_bytes(output, escape.as_bytes(), document, index)?;
+            }
+            _ => push_bytes(output, &[byte], document, index)?,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parser_reports_the_most_specific_bounded_error_path() {
+        for (input, kind, path) in [
+            (
+                br#"{"a/b~c":1,"a/b~c":2}"#.as_slice(),
+                ErrorKind::DuplicateKey,
+                "/a~1b~0c",
+            ),
+            (br#"[0,]"#.as_slice(), ErrorKind::Syntax, "/1"),
+            (br#""\uD800""#.as_slice(), ErrorKind::Syntax, ""),
+            (br#""unterminated"#.as_slice(), ErrorKind::Syntax, ""),
+            (&[b'"', 0xff, b'"'], ErrorKind::Syntax, ""),
+        ] {
+            let failure = Parser::new(input).parse().expect_err("invalid JSON");
+            assert_eq!(failure.kind, kind, "input: {:?}", input);
+            assert_eq!(failure.path, path, "input: {:?}", input);
+        }
+    }
+
+    #[test]
+    fn parser_and_document_limits_fail_closed_before_scaling() {
+        let mut nodes = Parser::new(b"0");
+        nodes.nodes = JSON_MAX_NODES;
+        assert_eq!(nodes.parse_value(0).unwrap_err().kind, ErrorKind::Limit);
+
+        let mut deep = vec![b'['; JSON_MAX_DEPTH + 1];
+        deep.push(b'0');
+        deep.extend(std::iter::repeat_n(b']', JSON_MAX_DEPTH + 1));
+        assert_eq!(
+            Parser::new(&deep).parse().unwrap_err().kind,
+            ErrorKind::Limit
+        );
+
+        assert_eq!(
+            document_sizes(JSON_MAX_NODES + 1, 0, 0).unwrap_err().kind,
+            ErrorKind::Limit
+        );
+        assert_eq!(
+            document_sizes(1, GC_MAX_ALLOCATION, 0).unwrap_err().kind,
+            ErrorKind::Limit
+        );
+        assert_eq!(
+            document_sizes(1, 0, usize::MAX).unwrap_err().kind,
+            ErrorKind::Limit
+        );
+        assert!(document_sizes(1, 1, 0).is_ok());
+    }
+}

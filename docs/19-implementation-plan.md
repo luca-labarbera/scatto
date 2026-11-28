@@ -23,8 +23,9 @@ initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
 preflight, affine file handles, canonical bounded file reads, atomic writes,
 clock intrinsics, restricted `std.env.get`, the read-only doctor extension and
-local CLI command discovery. `std.path` is explicitly blocked on G019. It
-remains an early compiler: HIR and
+local CLI command discovery, bounded secure random and the five-function
+`std.json` slice. `std.path` is explicitly blocked on G019. It remains an
+early compiler: HIR and
 checking are still package-wide, and there is no function-level partial
 checking, package system, lockfile or argument API.
 
@@ -85,8 +86,9 @@ The following gaps are material and are tracked before their dependent ticket:
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 | G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
 | G023 | `std.random.secure_bytes` is normative, but `RandomError` variants and the CSPRNG failure policy are unspecified. | M3.5 random | Resolved provisionally by ADR 0027 with `Limit`/`Unavailable`, a 64 MiB pre-allocation bound and no fallback PRNG. |
-| G024 | `std.json` is described as using explicit typed codec descriptors with "no dynamic object type", while the JSON design and library signatures expose a recursive dynamic `Value`, `JsonNumber`, `field` access and `JsonError` path/kind. Exact variants, payloads, path grammar, number semantics, default limits and the canonical-sort option are unspecified. | M3.5 JSON | Blocked pending an owner contract. Choose one representation and specify exact `Value`/`JsonError`/limit APIs before implementation; do not invent an opaque type or half-usable dynamic tree. |
+| G024 | `std.json` is described as using explicit typed codec descriptors with "no dynamic object type", while the JSON design and library signatures expose a recursive dynamic `Value`, `JsonNumber`, `field` access and `JsonError` path/kind. Exact variants, payloads, path grammar, number semantics, default limits and the canonical-sort option are unspecified. | M3.5 JSON | Resolved provisionally by ADR 0028 for the five documented functions: opaque managed `Value`, flat bounded document, six path-carrying errors, RFC 6901 paths, preserved number tokens and fixed limits. Typed codecs remain deferred. Owner review remains required. |
 | G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M3.5 CLI/testkit | Blocked pending exact public signatures and an explicit test adapter configuration contract; no hidden environment hooks. |
+| G026 | `01-language.md` says `main` may return `Result<Unit,E>`, while `02-types-and-checks.md`, the implementation plan and the M1.5 entry gate require `main() -> Unit`. The error-to-exit/stderr contract for a failing `Result` entry is not otherwise specified. | Process entry contract | Current implementation follows the narrower M1.5/02 gate. A future change requires an explicit entry-error contract and tests; M3.5 JSON does not alter process entry. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -425,10 +427,9 @@ under GC stress, exercises `?` error cleanup, explicit close and the manifest
 request plus operator-grant permission gate.
 
 M3.4 alone was a capability gate, not an OS sandbox. M3.5 adds canonical path
-policy and atomic write; descriptor-relative TOCTOU resistance, `std.path`,
-environment, clock, random and JSON remain M3.5/X4.1. There is no user-written
-borrow syntax, no resource generic/container/field placement and no concurrent
-resource table.
+policy and atomic write; descriptor-relative TOCTOU resistance and `std.path`
+remain M3.5/X4.1. There is no user-written borrow syntax, no resource
+generic/container/field placement and no concurrent resource table.
 
 ### M3.5 Filesystem-read path policy (in progress)
 
@@ -481,13 +482,22 @@ supplies operating-system entropy; there is no fallback PRNG or partial
 success. Zero-length requests return empty managed `Bytes`. HIR, type, MIR,
 runtime and native CLI tests cover the success and closed error paths.
 
+ADR 0028 adds the five documented `std.json` functions under runtime ABI
+`0.11.0`. `Value` is an opaque 16-byte managed value backed by one immutable
+flat document. `JsonError` is a 16-byte enum carrying an RFC 6901 path.
+Parsing preserves number tokens, rejects duplicate decoded keys and enforces
+the 64 MiB input/document, 128-container, 1,000,000-node and 1 MiB path
+bounds. `stringify` preserves insertion order. HIR, type, layout, MIR, runtime,
+Cranelift and GC-stressed native CLI tests cover the slice.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
 M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
-G020), JSON (blocked by G024) and the CLI/testkit subset (blocked by G025). The
-milestone stays IN PROGRESS until those contracts are resolved and their tests
-exist. M3.6 must not start until the M3.5 gate is closed or the owner explicitly
-reorders the roadmap.
+G020) and the CLI/testkit subset (blocked by G025). JSON is implemented under
+provisional ADR 0028 and G024 no longer blocks code, though owner review remains.
+The milestone stays IN PROGRESS until the remaining contracts are resolved and
+their tests exist. M3.6 must not start until the M3.5 gate is closed or the
+owner explicitly reorders the roadmap.
 
 ### X0.1 Read-only doctor
 

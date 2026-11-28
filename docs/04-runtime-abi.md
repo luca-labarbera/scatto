@@ -194,6 +194,23 @@ the error tag also at offset 8. `RandomError` is tag-only with
 without calling the source. Source failure is never replaced by a fallback,
 partial buffer or truncated result.
 
+M3.5 JSON (ADR 0028): runtime ABI `0.11.0` adds
+`scatto_rt_json_parse(input, output)`,
+`scatto_rt_json_stringify(value, output)`,
+`scatto_rt_json_field(value, name, output)`,
+`scatto_rt_json_as_string(value, output)` and
+`scatto_rt_json_as_int(value, output)`. `Value` occupies 16 bytes: a managed
+document pointer at offset 0 followed by a 32-bit root-node index at offset 8.
+The JSON document is one immutable managed object with a private tagged node
+table, data pool and reference table; it contains no additional managed
+pointers and is kept alive through the `Value` root descriptor. `JsonError`
+occupies 16 bytes with a 32-bit variant tag at offset 0 and a managed path
+pointer at offset 8. The function results use the normal 24-byte result
+aggregate. `parse` and `field` return `Result<Value, JsonError>`;
+`stringify` and `as_string` return `Result<String, JsonError>`; `as_int`
+returns `Result<Int, JsonError>`. All five calls are pure and declare no
+effect.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+mod json;
+
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
 // stable symbol and code contract end to end.
 const TRAP_EXIT_CODE: i32 = 70;
@@ -606,6 +608,7 @@ const OBJECT_KIND_STRING: u16 = 1;
 const OBJECT_KIND_BYTES: u16 = 2;
 const OBJECT_KIND_ARRAY: u16 = 3;
 const OBJECT_KIND_MAP: u16 = 4;
+const OBJECT_KIND_JSON: u16 = 5;
 
 const ROOT_KIND_SCALAR: u16 = 4;
 const ROOT_KIND_ARRAY: u16 = 5;
@@ -1171,7 +1174,11 @@ fn validate_object_descriptor(descriptor: usize) -> &'static ObjectDescriptor {
     }
     if !matches!(
         descriptor.kind,
-        OBJECT_KIND_STRING | OBJECT_KIND_BYTES | OBJECT_KIND_ARRAY | OBJECT_KIND_MAP
+        OBJECT_KIND_STRING
+            | OBJECT_KIND_BYTES
+            | OBJECT_KIND_ARRAY
+            | OBJECT_KIND_MAP
+            | OBJECT_KIND_JSON
     ) {
         runtime_failure("scatto runtime: invalid object kind\n");
     }
@@ -1483,6 +1490,7 @@ fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist:
             scan_array_object(payload, payload_size, descriptor, objects, worklist)
         }
         OBJECT_KIND_MAP => scan_map_object(payload, payload_size, descriptor, objects, worklist),
+        OBJECT_KIND_JSON => {}
         _ => runtime_failure("scatto runtime: unknown object kind during collection\n"),
     }
 }
@@ -2748,6 +2756,10 @@ fn test_reset_read_files() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::{
+        scatto_rt_json_as_int, scatto_rt_json_as_string, scatto_rt_json_field,
+        scatto_rt_json_parse, scatto_rt_json_stringify,
+    };
     use std::path::PathBuf;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -2808,6 +2820,50 @@ mod tests {
         variants_offset: 0,
         blob_size: ROOT_HEADER_SIZE as u32,
         reserved: [0; 8],
+    };
+
+    #[repr(C)]
+    struct JsonValueDescriptorBlob {
+        header: TestRootDescriptor,
+        field: TestFieldRecord,
+        child: TestRootDescriptor,
+    }
+
+    static JSON_VALUE_DESCRIPTOR: JsonValueDescriptorBlob = JsonValueDescriptorBlob {
+        header: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_STRUCT,
+            size: 16,
+            align: 8,
+            tag_offset: 0,
+            field_count: 1,
+            fields_offset: 48,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: 112,
+            reserved: [0; 8],
+        },
+        field: TestFieldRecord {
+            offset: 0,
+            reserved: 0,
+            nested_offset: 64,
+            reserved2: 0,
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_POINTER,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: 112,
+            reserved: [0; 8],
+        },
     };
 
     static CYCLE_DESCRIPTOR: CycleDescriptorBlob = CycleDescriptorBlob {
@@ -3035,6 +3091,200 @@ mod tests {
             secure_random_bytes_with(8, |_| Err(())),
             Err(RANDOM_ERROR_UNAVAILABLE)
         );
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn json_parse_access_and_serialize_survive_gc_stress() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let source: &[u8] =
+            br#"{"name":"Ada\nLovelace","count":42,"items":[true,null,2.5],"nested":{"a/b~c":"x"}}"#;
+        let mut input = managed_string(source) as usize;
+        let mut input_entry = RootEntry {
+            address: &mut input as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut input_entry, 1) };
+
+        scatto_rt_gc_stress(1);
+        let parsed = parse_json(input as *const u8);
+        scatto_rt_gc_stress(0);
+        assert_eq!(
+            json_result_tag(&parsed),
+            1,
+            "parse failed: {:?}",
+            json_error_path(&parsed)
+        );
+        let mut value = json_value(json_result_document(&parsed), 0);
+        let mut value_entry = RootEntry {
+            address: &mut value as *mut [u64; 2] as usize,
+            descriptor: &JSON_VALUE_DESCRIPTOR as *const JsonValueDescriptorBlob as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut value_entry, 1) };
+        scatto_rt_gc_collect();
+
+        let mut name = managed_string(b"name") as usize;
+        let mut name_entry = RootEntry {
+            address: &mut name as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut name_entry, 1) };
+
+        let field = json_field_result(&value, name as *const u8);
+        assert_eq!(json_result_tag(&field), 1);
+        let field_value = json_value(json_result_document(&field), json_result_index(&field));
+        let string = json_string_result(1, &field_value);
+        assert_eq!(json_result_tag(&string), 1);
+        assert_eq!(object_bytes(string[1] as usize), b"Ada\nLovelace");
+
+        let serialized = json_string_result(0, &value);
+        assert_eq!(json_result_tag(&serialized), 1);
+        assert_eq!(object_bytes(serialized[1] as usize), source);
+
+        let nested_name = managed_string(b"nested");
+        let nested = json_field_result(&value, nested_name);
+        assert_eq!(json_result_tag(&nested), 1);
+        let nested_value = json_value(json_result_document(&nested), json_result_index(&nested));
+        let escaped_key = managed_string(b"a/b~c");
+        let escaped = json_field_result(&nested_value, escaped_key);
+        assert_eq!(json_result_tag(&escaped), 1);
+        let escaped_value = json_value(json_result_document(&escaped), json_result_index(&escaped));
+        let escaped_string = json_string_result(1, &escaped_value);
+        assert_eq!(object_bytes(escaped_string[1] as usize), b"x");
+
+        let wrong_type = json_string_result(2, &field_value);
+        assert_eq!(json_result_tag(&wrong_type), 0);
+        assert_eq!(json_error_kind(&wrong_type), 2);
+        assert_eq!(json_error_path(&wrong_type), b"/name");
+
+        let missing_name = managed_string(b"missing");
+        let missing = json_field_result(&value, missing_name);
+        assert_eq!(json_result_tag(&missing), 0);
+        assert_eq!(json_error_kind(&missing), 1);
+        assert_eq!(json_error_path(&missing), b"/missing");
+
+        scatto_rt_roots_pop();
+        scatto_rt_roots_pop();
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn json_parser_preserves_lexemes_and_reports_bounded_errors() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let source = br#"{"n":1e3,"u":"\uD83D\uDE00","neg":-0,"a/b~c":"ok"}"#;
+        let input = managed_string(source);
+        let parsed = parse_json(input);
+        assert_eq!(json_result_tag(&parsed), 1);
+        let mut value = json_value(json_result_document(&parsed), 0);
+        let mut value_entry = RootEntry {
+            address: &mut value as *mut [u64; 2] as usize,
+            descriptor: &JSON_VALUE_DESCRIPTOR as *const JsonValueDescriptorBlob as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut value_entry, 1) };
+
+        let serialized = json_string_result(0, &value);
+        assert_eq!(json_result_tag(&serialized), 1);
+        assert_eq!(
+            object_bytes(serialized[1] as usize),
+            b"{\"n\":1e3,\"u\":\"\xF0\x9F\x98\x80\",\"neg\":-0,\"a/b~c\":\"ok\"}"
+        );
+
+        let n = managed_string(b"n");
+        let n_value = json_field_result(&value, n);
+        let n_value = json_value(json_result_document(&n_value), json_result_index(&n_value));
+        let n_int = json_string_result(2, &n_value);
+        assert_eq!(json_result_tag(&n_int), 0);
+        assert_eq!(json_error_kind(&n_int), 3);
+        assert_eq!(json_error_path(&n_int), b"/n");
+
+        let neg = managed_string(b"neg");
+        let neg_value = json_field_result(&value, neg);
+        let neg_value = json_value(
+            json_result_document(&neg_value),
+            json_result_index(&neg_value),
+        );
+        let neg_int = json_string_result(2, &neg_value);
+        assert_eq!(json_result_tag(&neg_int), 1);
+        assert_eq!(neg_int[1] as i64, 0);
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+
+        let duplicate = managed_string(br#"{"x":1,"x":2}"#);
+        let duplicate = parse_json(duplicate);
+        assert_eq!(json_result_tag(&duplicate), 0);
+        assert_eq!(json_error_kind(&duplicate), 5);
+        assert_eq!(json_error_path(&duplicate), b"/x");
+
+        let syntax = managed_string(br#"{"a":}"#);
+        let syntax = parse_json(syntax);
+        assert_eq!(json_result_tag(&syntax), 0);
+        assert_eq!(json_error_kind(&syntax), 0);
+        assert_eq!(json_error_path(&syntax), b"/a");
+
+        let range = managed_string(br#"{"n":9223372036854775808}"#);
+        let range = parse_json(range);
+        assert_eq!(json_result_tag(&range), 1);
+        let mut range_value = json_value(json_result_document(&range), 0);
+        let mut range_entry = RootEntry {
+            address: &mut range_value as *mut [u64; 2] as usize,
+            descriptor: &JSON_VALUE_DESCRIPTOR as *const JsonValueDescriptorBlob as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut range_entry, 1) };
+        let n = managed_string(b"n");
+        let n_value = json_field_result(&range_value, n);
+        let n_value = json_value(json_result_document(&n_value), json_result_index(&n_value));
+        let out_of_range = json_string_result(2, &n_value);
+        assert_eq!(json_result_tag(&out_of_range), 0);
+        assert_eq!(json_error_kind(&out_of_range), 3);
+        assert_eq!(json_error_path(&out_of_range), b"/n");
+        scatto_rt_roots_pop();
+
+        let mut deep = vec![b'['; 129];
+        deep.push(b'0');
+        deep.extend(std::iter::repeat_n(b']', 129));
+        let deep = managed_string(&deep);
+        let deep = parse_json(deep);
+        assert_eq!(json_result_tag(&deep), 0);
+        assert_eq!(json_error_kind(&deep), 4);
+
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn json_serializer_escapes_controls_and_preserves_insertion_order() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let source = br#"{"z":"\"\\\b\f\n\r\t\u0001","a":"first"}"#;
+        let input = managed_string(source);
+        let parsed = parse_json(input);
+        assert_eq!(json_result_tag(&parsed), 1);
+        let mut value = json_value(json_result_document(&parsed), 0);
+        let mut value_entry = RootEntry {
+            address: &mut value as *mut [u64; 2] as usize,
+            descriptor: &JSON_VALUE_DESCRIPTOR as *const JsonValueDescriptorBlob as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut value_entry, 1) };
+        scatto_rt_gc_stress(1);
+
+        let serialized = json_string_result(0, &value);
+        assert_eq!(json_result_tag(&serialized), 1);
+        assert_eq!(object_bytes(serialized[1] as usize), source);
+
+        scatto_rt_gc_stress(0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 
@@ -3478,6 +3728,72 @@ mod tests {
 
     fn managed_bytes(bytes: &[u8]) -> *const u8 {
         unsafe { scatto_rt_bytes_new(bytes.as_ptr(), bytes.len()) }
+    }
+
+    fn json_result_tag(result: &[u64; 3]) -> u32 {
+        unsafe { ptr::read_unaligned(result.as_ptr() as *const u32) }
+    }
+
+    fn json_result_document(result: &[u64; 3]) -> usize {
+        result[1] as usize
+    }
+
+    fn json_result_index(result: &[u64; 3]) -> u32 {
+        unsafe { ptr::read_unaligned((result.as_ptr() as *const u8).add(16) as *const u32) }
+    }
+
+    fn json_error_kind(result: &[u64; 3]) -> u32 {
+        unsafe { ptr::read_unaligned((result.as_ptr() as *const u8).add(8) as *const u32) }
+    }
+
+    fn json_error_path(result: &[u64; 3]) -> &'static [u8] {
+        let path =
+            unsafe { ptr::read_unaligned((result.as_ptr() as *const u8).add(16) as *const usize) };
+        object_bytes(path)
+    }
+
+    fn parse_json(input: *const u8) -> [u64; 3] {
+        let mut result = [u64::MAX; 3];
+        unsafe { scatto_rt_json_parse(input, result.as_mut_ptr() as *mut u8) };
+        result
+    }
+
+    fn json_value(document: usize, index: u32) -> [u64; 2] {
+        [document as u64, u64::from(index)]
+    }
+
+    fn json_field_result(value: &[u64; 2], name: *const u8) -> [u64; 3] {
+        let mut result = [u64::MAX; 3];
+        unsafe {
+            scatto_rt_json_field(
+                value.as_ptr() as *const u8,
+                name,
+                result.as_mut_ptr() as *mut u8,
+            );
+        }
+        result
+    }
+
+    fn json_string_result(kind: u8, value: &[u64; 2]) -> [u64; 3] {
+        let mut result = [u64::MAX; 3];
+        unsafe {
+            match kind {
+                0 => scatto_rt_json_stringify(
+                    value.as_ptr() as *const u8,
+                    result.as_mut_ptr() as *mut u8,
+                ),
+                1 => scatto_rt_json_as_string(
+                    value.as_ptr() as *const u8,
+                    result.as_mut_ptr() as *mut u8,
+                ),
+                2 => scatto_rt_json_as_int(
+                    value.as_ptr() as *const u8,
+                    result.as_mut_ptr() as *mut u8,
+                ),
+                _ => unreachable!("invalid JSON test operation"),
+            }
+        }
+        result
     }
 
     fn fs_result_tag(result: &[u64; 2]) -> u32 {

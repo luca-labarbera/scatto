@@ -168,6 +168,11 @@ struct RuntimeIds {
     fs_write_atomic: FuncId,
     env_get: FuncId,
     random_secure_bytes: FuncId,
+    json_parse: FuncId,
+    json_stringify: FuncId,
+    json_field: FuncId,
+    json_as_string: FuncId,
+    json_as_int: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
 }
@@ -202,6 +207,11 @@ struct RuntimeRefs {
     fs_write_atomic: FuncRef,
     env_get: FuncRef,
     random_secure_bytes: FuncRef,
+    json_parse: FuncRef,
+    json_stringify: FuncRef,
+    json_field: FuncRef,
+    json_as_string: FuncRef,
+    json_as_int: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
 }
@@ -638,6 +648,8 @@ fn collect_container_types(
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
     }
@@ -1082,6 +1094,13 @@ fn instruction_result_type(
         Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
         Inst::EnvGet { result, .. } => (*result, Type::EnvGetResult),
         Inst::RandomSecureBytes { result, .. } => (*result, Type::BytesRandomResult),
+        Inst::JsonParse { result, .. } | Inst::JsonField { result, .. } => {
+            (*result, Type::JsonValueResult)
+        }
+        Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
+            (*result, Type::StringJsonResult)
+        }
+        Inst::JsonAsInt { result, .. } => (*result, Type::IntJsonResult),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
     };
     Ok(Some(result))
@@ -1089,7 +1108,12 @@ fn instruction_result_type(
 
 fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bool, CodegenError> {
     match program.types.kind(ty) {
-        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => Ok(true),
+        TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::Array(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::JsonValue
+        | TypeKind::JsonError => Ok(true),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
@@ -1153,6 +1177,31 @@ fn root_descriptor_node(
                 align: layout.align(),
             })
         }
+        TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
+            size: layout.size(),
+            align: layout.align(),
+            fields: vec![(
+                0,
+                RootDescriptorNode::Pointer {
+                    size: std::mem::size_of::<usize>(),
+                    align: std::mem::align_of::<usize>(),
+                },
+            )],
+        }),
+        TypeKind::JsonError => Ok(RootDescriptorNode::Enum {
+            size: layout.size(),
+            align: layout.align(),
+            variants: vec![
+                vec![(
+                    8,
+                    RootDescriptorNode::Pointer {
+                        size: std::mem::size_of::<usize>(),
+                        align: std::mem::align_of::<usize>(),
+                    },
+                )];
+                6
+            ],
+        }),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
             let fields = layouts.fields(ty).unwrap_or_default();
             let mut descriptor_fields = Vec::new();
@@ -1269,6 +1318,31 @@ fn layout_descriptor_node(
                 align: layout.align(),
             })
         }
+        TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
+            size: layout.size(),
+            align: layout.align(),
+            fields: vec![(
+                0,
+                RootDescriptorNode::Pointer {
+                    size: std::mem::size_of::<usize>(),
+                    align: std::mem::align_of::<usize>(),
+                },
+            )],
+        }),
+        TypeKind::JsonError => Ok(RootDescriptorNode::Enum {
+            size: layout.size(),
+            align: layout.align(),
+            variants: vec![
+                vec![(
+                    8,
+                    RootDescriptorNode::Pointer {
+                        size: std::mem::size_of::<usize>(),
+                        align: std::mem::align_of::<usize>(),
+                    },
+                )];
+                6
+            ],
+        }),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
             let fields = layouts.fields(ty).unwrap_or_default();
             let mut descriptor_fields = Vec::new();
@@ -1540,6 +1614,11 @@ fn define_mir_function(
             env_get: module.declare_func_in_func(runtime_ids.env_get, builder.func),
             random_secure_bytes: module
                 .declare_func_in_func(runtime_ids.random_secure_bytes, builder.func),
+            json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
+            json_stringify: module.declare_func_in_func(runtime_ids.json_stringify, builder.func),
+            json_field: module.declare_func_in_func(runtime_ids.json_field, builder.func),
+            json_as_string: module.declare_func_in_func(runtime_ids.json_as_string, builder.func),
+            json_as_int: module.declare_func_in_func(runtime_ids.json_as_int, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -2312,6 +2391,77 @@ impl FunctionEmitter<'_, '_> {
                     MachineValue::Aggregate(value),
                     Type::BytesRandomResult,
                 )
+            }
+            Inst::JsonParse { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::JsonValueResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_parse, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::JsonValueResult,
+                )
+            }
+            Inst::JsonStringify { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::StringJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_stringify, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::StringJsonResult,
+                )
+            }
+            Inst::JsonField {
+                result,
+                value,
+                name,
+            } => {
+                let value = self.aggregate_address(*value)?;
+                let name = self.scalar(*name)?;
+                let slot = self.text_result_slot(Type::JsonValueResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_field, &[value, name, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::JsonValueResult,
+                )
+            }
+            Inst::JsonAsString { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::StringJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_as_string, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::StringJsonResult,
+                )
+            }
+            Inst::JsonAsInt { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::IntJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_as_int, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), Type::IntJsonResult)
             }
             Inst::TimeMonotonicMs { result } => {
                 let call = self
@@ -3714,6 +3864,41 @@ fn declare_runtime_imports(
             &[types::I64, types::I64],
             None,
         )?,
+        json_parse: import(
+            module,
+            scatto_abi::RUNTIME_JSON_PARSE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_stringify: import(
+            module,
+            scatto_abi::RUNTIME_JSON_STRINGIFY_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_field: import(
+            module,
+            scatto_abi::RUNTIME_JSON_FIELD_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        json_as_string: import(
+            module,
+            scatto_abi::RUNTIME_JSON_AS_STRING_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_as_int: import(
+            module,
+            scatto_abi::RUNTIME_JSON_AS_INT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
         time_monotonic_ms: import(
             module,
             scatto_abi::RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -3808,6 +3993,8 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -3825,6 +4012,8 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
             | TypeKind::Nominal { .. }
     )
 }

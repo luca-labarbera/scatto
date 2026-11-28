@@ -63,6 +63,8 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D057 | OPEN | X0.1 read-only doctor schema version 1, initial stable check IDs, status/exit mapping and bounded hash/cache inspection; ADR 0025 is provisional until owner review |
 | D058 | OPEN | X0.2 CLI discovery schema version 1, live Clap command/flag inspection, bounded deterministic search and explicit side-effect classes; ADR 0026 is provisional until owner review |
 | D059 | OPEN | M3.5 secure random bytes with fixed `RandomError` variants `Limit`/`Unavailable`, pinned `getrandom` system entropy, no fallback and runtime ABI `0.10.0`; ADR 0027 is provisional until owner review |
+| D060 | OPEN | M3.5 dynamic-but-opaque `Value`, six path-carrying `JsonError` variants, RFC 6901 paths, bounded flat JSON documents and runtime ABI `0.11.0`; ADR 0028 is provisional until owner review |
+| D061 | OPEN | Process-entry conflict: `01-language` allows `main() -> Result<Unit,E>`, while the M1.5 gate, `02-types-and-checks` and current code require `main() -> Unit`; the narrower contract remains until a separate error-to-exit/stderr decision is approved |
 
 ## Deliberate tradeoffs
 

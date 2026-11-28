@@ -128,3 +128,35 @@ fn main() -> Unit {
     assert_eq!(layouts.variant_field_offset(mixed, 0, 2), Some(24));
     assert_eq!(layouts.variant_field_offset(mixed, 1, 0), None);
 }
+
+#[test]
+fn json_value_and_path_errors_use_the_documented_managed_layout() {
+    let program = program(
+        "\
+fn inspect(_value: Value) -> JsonError {
+    return JsonError.Syntax(\"root\")
+}
+fn main() -> Unit {
+}
+",
+    );
+    let layouts = Layouts::new(&program).expect("layouts");
+    let value = parameter(&program, "inspect", 0);
+    let error = program
+        .functions
+        .iter()
+        .find(|function| function.name == "inspect")
+        .expect("inspect function")
+        .signature
+        .return_type;
+
+    let value_layout = layouts.layout(value).expect("Value layout");
+    assert_eq!((value_layout.size(), value_layout.align()), (16, 8));
+
+    let error_layout = layouts.layout(error).expect("JsonError layout");
+    assert_eq!((error_layout.size(), error_layout.align()), (16, 8));
+    assert_eq!(layouts.payload_offset(error), Some(8));
+    for variant in 0..6 {
+        assert_eq!(layouts.variant_field_offset(error, variant, 0), Some(8));
+    }
+}

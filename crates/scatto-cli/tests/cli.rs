@@ -21,16 +21,31 @@ fn runtime_archive() -> &'static Path {
             .join("cli-m1.5-runtime");
         fs::create_dir_all(&directory).unwrap();
         let archive = directory.join("libscatto_runtime.a");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../scatto-runtime/src/lib.rs")
+        let runtime_source_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../scatto-runtime/src")
             .canonicalize()
             .unwrap();
-        let rebuild = match (fs::metadata(&archive), fs::metadata(&source)) {
-            (Ok(archive), Ok(source)) => match (archive.modified(), source.modified()) {
-                (Ok(archive), Ok(source)) => archive < source,
-                _ => true,
+        let runtime_sources = fs::read_dir(&runtime_source_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+            .collect::<Vec<_>>();
+        assert!(
+            !runtime_sources.is_empty(),
+            "runtime source directory must contain Rust files"
+        );
+        let runtime_lib = runtime_source_dir.join("lib.rs");
+        let rebuild = match fs::metadata(&archive) {
+            Ok(archive) => match archive.modified() {
+                Ok(archive_modified) => runtime_sources.iter().any(|source| {
+                    fs::metadata(source)
+                        .and_then(|metadata| metadata.modified())
+                        .map_or(true, |source_modified| archive_modified < source_modified)
+                }),
+                Err(_) => true,
             },
-            _ => true,
+            Err(_) => true,
         };
         if !rebuild {
             return archive;
@@ -52,7 +67,7 @@ fn runtime_archive() -> &'static Path {
             .arg(format!("dependency={}", dependencies.display()))
             .arg("--extern")
             .arg(format!("getrandom={}", getrandom.display()))
-            .arg(source)
+            .arg(runtime_lib)
             .arg("-o")
             .arg(&temporary)
             .output()
@@ -243,7 +258,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.10.0");
+    assert_eq!(object["abi"], "0.11.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -535,6 +550,72 @@ fn main() -> Unit effects [Console] {
     assert!(build.stderr.is_empty());
 
     let expected = "0\n2\n42\n42\n7\n1\n1\nhéllo\nhéllo-🙂\n2\n";
+    for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
+        let run = project.command_with_env(&["run"], environment);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, expected.as_bytes());
+        assert!(run.stderr.is_empty());
+    }
+}
+
+#[test]
+fn json_program_builds_runs_and_survives_gc_stress() {
+    let project = TempProject::new("json");
+    project.source(
+        r#"import std.io
+import std.json
+
+fn exercise() -> Result<Unit, JsonError> effects [Console] {
+    let value = json.parse("{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,null,2.5]}")?
+    let name_value = json.field(value, "name")?
+    let name = json.as_string(name_value)?
+    let count_value = json.field(value, "count")?
+    let count = json.as_int(count_value)?
+    let serialized = json.stringify(value)?
+    io.print(name)
+    io.print_int(count)
+    io.print(serialized)
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let _ = match exercise() {
+        Ok(_) => (),
+        Err(JsonError.Syntax(path)) => io.print(path),
+        Err(JsonError.MissingField(_)) => io.print("missing"),
+        Err(JsonError.WrongType(_)) => io.print("wrong"),
+        Err(JsonError.Range(_)) => io.print("range"),
+        Err(JsonError.Limit(_)) => io.print("limit"),
+        Err(JsonError.DuplicateKey(_)) => io.print("duplicate"),
+    }
+    let invalid_path = match json.parse("{\"a\":}") {
+        Ok(_) => "unexpected",
+        Err(JsonError.Syntax(path)) => path,
+        Err(JsonError.MissingField(_)) => "missing",
+        Err(JsonError.WrongType(_)) => "wrong",
+        Err(JsonError.Range(_)) => "range",
+        Err(JsonError.Limit(_)) => "limit",
+        Err(JsonError.DuplicateKey(_)) => "duplicate",
+    }
+    io.print(invalid_path)
+}
+"#,
+    );
+
+    let expected = concat!(
+        "Ada\n",
+        "Lovelace\n",
+        "42\n",
+        "{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,null,2.5]}\n",
+        "/a\n",
+    );
+
     for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
         let run = project.command_with_env(&["run"], environment);
         assert_eq!(
@@ -1332,7 +1413,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.10.0");
+    assert_eq!(report["compiler"]["abi"], "0.11.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

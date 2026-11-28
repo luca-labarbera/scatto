@@ -479,6 +479,8 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -603,6 +605,8 @@ impl CallInference {
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -637,6 +641,8 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
         | TypeKind::Resource(_) => true,
     }
 }
@@ -2005,6 +2011,39 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::RandomError))
             }
+            Constructor::JsonError(_) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "JsonError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let argument_types = self.check_arguments(arguments, Some(Type::String), reachable);
+                if argument_types.len() != 1 {
+                    self.constructor_arity(1, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                self.expect_type(
+                    argument_types[0].ty,
+                    Ty::Known(Type::String),
+                    &argument_types[0].span,
+                    "JsonError path",
+                );
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::JsonError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, argument_types, Ty::Known(Type::JsonError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2836,6 +2875,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     None
                 }
             }
+            Constructor::JsonError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::JsonError) {
+                    Some(vec![Type::String])
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -2959,6 +3006,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Float { .. }
             | TypeKind::String
             | TypeKind::Bytes
+            | TypeKind::JsonValue
             | TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
@@ -3087,6 +3135,37 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     (
                         Constructor::RandomError(scatto_hir::RandomErrorVariant::Unavailable),
                         Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::JsonError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::Syntax),
+                        vec![Type::String],
+                    ),
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::MissingField),
+                        vec![Type::String],
+                    ),
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::WrongType),
+                        vec![Type::String],
+                    ),
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::Range),
+                        vec![Type::String],
+                    ),
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::Limit),
+                        vec![Type::String],
+                    ),
+                    (
+                        Constructor::JsonError(scatto_hir::JsonErrorVariant::DuplicateKey),
+                        vec![Type::String],
                     ),
                 ],
                 rest,
@@ -4231,7 +4310,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
-            | TypeKind::RandomError => true,
+            | TypeKind::RandomError
+            | TypeKind::JsonError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()
@@ -4241,7 +4321,10 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 self.is_equality_capable(ok, depth + 1)
                     && self.is_equality_capable(error, depth + 1)
             }
-            TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::Resource(_) => false,
+            TypeKind::Array(_)
+            | TypeKind::Map(_, _)
+            | TypeKind::JsonValue
+            | TypeKind::Resource(_) => false,
             TypeKind::Parameter(_) => false,
             TypeKind::Nominal {
                 declaration,

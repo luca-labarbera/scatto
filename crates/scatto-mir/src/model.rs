@@ -298,6 +298,27 @@ pub enum Inst {
         result: ValueId,
         length: ValueId,
     },
+    JsonParse {
+        result: ValueId,
+        input: ValueId,
+    },
+    JsonStringify {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonField {
+        result: ValueId,
+        value: ValueId,
+        name: ValueId,
+    },
+    JsonAsString {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonAsInt {
+        result: ValueId,
+        value: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,

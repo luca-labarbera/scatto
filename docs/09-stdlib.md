@@ -12,7 +12,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.fs`, `std.path` | M3 | typed path/handle; bounded read, atomic write, cleanup |
 | `std.env`, `std.process` | M3/4 | approved env/process, explicit args, no shell default |
 | `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
-| `std.json` | M3 | parser, encoder, explicit typed codec descriptors; no dynamic object type |
+| `std.json` | M3 | bounded parser/encoder over opaque `Value`, path-aware `JsonError`; typed codecs deferred |
 | `std.log` | M3 | structured logs, redact secrets, Console effect |
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
 | `std.crypto` | M4 | hash/HMAC/secure random; mature native implementation, no homemade crypto |
@@ -52,21 +52,40 @@ origin and signed Unix milliseconds described in 17. ADR 0024 adds
 ADR 0027 adds `std.random.secure_bytes` with a bounded managed `Bytes` result,
 closed `RandomError` variants `Limit` and `Unavailable`, and no non-cryptographic
 fallback. The `Random` effect is required but has no manifest capability in the
-closed permission table. `std.env.args` is blocked by G020 because the
-permission schema has no arguments-only request. Other modules and signatures
-in this document remain staged contracts.
+closed permission table. ADR 0028 adds the five documented `std.json`
+functions over an opaque managed `Value`, with six path-carrying `JsonError`
+variants, RFC 6901 paths and fixed parse/serialization limits. `std.env.args`
+is blocked by G020 because the permission schema has no arguments-only
+request. Other modules and signatures in this document remain staged
+contracts.
 
 ## JSON design
 
-`std.json` is not implemented. The module table above specifies explicit typed
-codec descriptors with "no dynamic object type", while the design below and
-the signature list in 17 expose a recursive dynamic `Value` and runtime field
-access. Exact `JsonError` payloads, path grammar, number semantics and limits
-are also unspecified. This conflict is tracked as G024; no JSON API is claimed
-available until the owner chooses one representation and completes the
-contract.
+ADR 0028 resolves G024 provisionally for this slice by implementing the more
+concrete five-function signature set. `Value` is a fixed built-in managed type
+and is opaque at the source boundary: source programs cannot construct it,
+inspect its variants or access its fields directly. The runtime stores one
+immutable flat document with tagged Null, Bool, Number, String, Array and
+Object nodes. `JsonNumber` is internal and the original valid JSON number
+token is preserved; parsing never narrows through floating point.
 
-No `Any`. `Value` is recursive enum `Null`, `Bool(Bool)`, `Number(JsonNumber)`, `String(String)`, `Array(Array<Value>)`, `Object(Map<String,Value>)`; JSON null is a variant, not language null. Number stores original lexical token or validated decimal representation, avoid silently converting huge integers to Float. Duplicate object keys reject by default; strict UTF-8, max depth/size configurable. Decoding validates required/missing/unknown keys per explicit schema policy, returns path-aware error. M3 start explicit per-type decoder functions, no imaginary reflection/derive macro; M5 compiler intrinsic `json.decode<T>` may use compiler-generated static codec only for supported types with explicit versioned field policy. Until then use Value and explicit decoder; no generic API promised earlier. Serialization stable order insertion by default, canonical sorted mode explicit. Do not roundtrip native memory. Never log entire JSON error containing credentials.
+`JsonError` is a fixed prelude enum with
+`Syntax(path)`, `MissingField(path)`, `WrongType(path)`, `Range(path)`,
+`Limit(path)` and `DuplicateKey(path)`. Paths use RFC 6901 JSON Pointer;
+object keys escape `~` as `~0` and `/` as `~1`. Duplicate decoded object keys
+are rejected. Input and parsed documents are bounded to 64 MiB, nesting to 128
+containers and documents to 1,000,000 nodes. Error paths are bounded to 1 MiB.
+`as_int` accepts only an exact base-10 signed 64-bit integer token; fractions,
+exponent tokens and out-of-range values return `Range`. `stringify` emits
+compact JSON, preserves object insertion order and number tokens, and escapes
+the required JSON control characters. No sorted-mode argument is added because
+no documented signature accepts one.
+
+Typed codec descriptors, source-level `Value` construction, object iteration
+and generic `json.decode<T>` remain deferred. They require a separate
+owner-approved contract and must not be inferred from this dynamic slice. No
+`Any`, raw native-memory exposure or logging of the complete input document is
+introduced.
 
 ## Networking design
 

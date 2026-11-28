@@ -617,6 +617,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "FsError"
             | "EnvError"
             | "RandomError"
+            | "Value"
+            | "JsonError"
             | "Array"
             | "Map"
             | "Option"
@@ -1101,6 +1103,8 @@ fn builtin_type(name: &str) -> Option<Type> {
         "FsError" => Some(Type::FsError),
         "EnvError" => Some(Type::EnvError),
         "RandomError" => Some(Type::RandomError),
+        "Value" => Some(Type::JsonValue),
+        "JsonError" => Some(Type::JsonError),
         _ => None,
     }
 }

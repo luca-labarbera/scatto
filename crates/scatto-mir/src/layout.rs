@@ -184,6 +184,8 @@ impl Layouts {
             TypeKind::NumericError => Some(vec![Vec::new(); 4]),
             TypeKind::TextError => Some(vec![Vec::new(); 3]),
             TypeKind::IndexError => Some(vec![Vec::new(); 1]),
+            TypeKind::RandomError => Some(vec![Vec::new(); 2]),
+            TypeKind::JsonError => Some(vec![vec![Type::String]; 6]),
             TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -270,12 +272,14 @@ impl Layouts {
             TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
                 Layout::new(8, 8)
             }
+            TypeKind::JsonValue => Layout::new(16, 8),
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TextError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::IndexError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::FsError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::EnvError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::RandomError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::JsonError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::Resource(_) => Layout::new(8, 8),
             TypeKind::Tuple(elements) => {
                 let fields = elements

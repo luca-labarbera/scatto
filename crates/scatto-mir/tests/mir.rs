@@ -63,6 +63,11 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TimeMonotonicMs { result }
                 | Inst::TimeUnixMs { result }
                 | Inst::RandomSecureBytes { result, .. }
+                | Inst::JsonParse { result, .. }
+                | Inst::JsonStringify { result, .. }
+                | Inst::JsonField { result, .. }
+                | Inst::JsonAsString { result, .. }
+                | Inst::JsonAsInt { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
@@ -398,6 +403,57 @@ fn main() -> Int effects [Random] {
 }
 
 #[test]
+fn json_builtins_lower_to_verified_mir_operations() {
+    let program = lower_source(
+        "\
+import std.json
+
+fn inspect(value: Value) -> Result<Int, JsonError> {
+    let field = json.field(value, \"n\")?
+    let _text = json.as_string(field)?
+    let _serialized = json.stringify(field)?
+    return json.as_int(field)
+}
+
+fn parse(text: String) -> Result<Value, JsonError> {
+    return json.parse(text)
+}
+",
+    );
+    let instructions = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonParse { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonStringify { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonField { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonAsString { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonAsInt { .. }))
+    );
+}
+
+#[test]
 fn test_assertions_lower_to_explicit_mir_operations() {
     let analysis = analyze_with_options(
         [ModuleSource::new(
@@ -569,6 +625,138 @@ fn verifier_rejects_values_crossing_block_edges() {
             .to_string()
             .contains("used before definition in this block")
     );
+}
+
+#[test]
+fn verifier_rejects_wrong_json_operand_types() {
+    let parse = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            },
+            Inst::JsonParse {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+            },
+        ],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&parse)
+            .unwrap_err()
+            .to_string()
+            .contains("json.parse input must be String")
+    );
+
+    let stringify = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "{}".to_owned(),
+            },
+            Inst::JsonStringify {
+                result: ValueId::new(1),
+                value: ValueId::new(0),
+            },
+        ],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&stringify)
+            .unwrap_err()
+            .to_string()
+            .contains("json.stringify value must be Value")
+    );
+
+    let field_name = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "{}".to_owned(),
+            },
+            Inst::JsonParse {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+            },
+            Inst::ExtractVariant {
+                result: ValueId::new(2),
+                base: ValueId::new(1),
+                tag: 1,
+                index: 0,
+            },
+            Inst::Const {
+                result: ValueId::new(3),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            },
+            Inst::JsonField {
+                result: ValueId::new(4),
+                value: ValueId::new(2),
+                name: ValueId::new(3),
+            },
+        ],
+        Terminator::Return(None),
+    );
+    let field_error = verify(&field_name).unwrap_err().to_string();
+    assert!(
+        field_error.contains("json.field name must be String"),
+        "{field_error}"
+    );
+
+    for (instruction, message) in [
+        (
+            Inst::JsonAsString {
+                result: ValueId::new(1),
+                value: ValueId::new(0),
+            },
+            "json.as_string value must be Value",
+        ),
+        (
+            Inst::JsonAsInt {
+                result: ValueId::new(1),
+                value: ValueId::new(0),
+            },
+            "json.as_int value must be Value",
+        ),
+    ] {
+        let program = single_function(
+            Signature {
+                parameters: Vec::new(),
+                return_type: Type::Unit,
+            },
+            Vec::new(),
+            vec![
+                Inst::StringLiteral {
+                    result: ValueId::new(0),
+                    value: "{}".to_owned(),
+                },
+                instruction,
+            ],
+            Terminator::Return(None),
+        );
+        assert!(verify(&program).unwrap_err().to_string().contains(message));
+    }
 }
 
 #[test]

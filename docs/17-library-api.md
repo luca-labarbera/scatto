@@ -101,10 +101,19 @@ std.json.as_int(value: Value) -> Result<Int, JsonError>
 
 ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
 
-The five `std.json` signatures above are staged contracts, not available
-functions. G024 records the unresolved conflict between typed codecs and a
-dynamic recursive `Value`, plus missing `JsonError`, path, number and limit
-details.
+The five `std.json` signatures above are implemented under provisional ADR
+0028. `Value` is a built-in managed type but is opaque at the source boundary:
+there are no constructors, direct variants or field operations. The runtime
+stores one immutable flat document. `JsonError` carries an RFC 6901 path and
+has the closed variants `Syntax`, `MissingField`, `WrongType`, `Range`, `Limit`
+and `DuplicateKey`. `parse` accepts one complete UTF-8 value and rejects
+duplicate decoded object keys; `field` requires an object and returns a value
+sharing the source document; `as_string` copies a JSON string; `as_int`
+accepts only exact signed 64-bit base-10 integer tokens; `stringify` emits
+compact insertion-order JSON and preserves number tokens. Input and document
+size are capped at 64 MiB, nesting at 128 containers and document size at
+1,000,000 nodes. Typed codec descriptors and generic `decode<T>` remain
+deferred until a separate contract is approved.
 
 `RandomError` is closed: `Limit` rejects a negative or over-64-MiB length before
 allocation, while `Unavailable` reports a complete source failure. The

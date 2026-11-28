@@ -554,6 +554,52 @@ fn main() -> Result<Bytes, RandomError> effects [Random] {
 }
 
 #[test]
+fn std_json_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.json
+
+fn main() -> Result<Value, JsonError> {
+    return json.parse(\"null\")
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::JsonParse)]
+    );
+    assert_eq!(
+        BuiltinFunction::JsonParse.parameter_types(),
+        &[Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::JsonParse.return_type(),
+        Type::JsonValueResult
+    );
+    assert!(BuiltinFunction::JsonParse.effects().is_empty());
+    assert_eq!(
+        BuiltinFunction::JsonField.parameter_types(),
+        &[Type::JsonValue, Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::JsonStringify.return_type(),
+        Type::StringJsonResult
+    );
+    assert_eq!(
+        BuiltinFunction::JsonAsInt.return_type(),
+        Type::IntJsonResult
+    );
+}
+
+#[test]
 fn std_env_get_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
         "src/main.scatto",

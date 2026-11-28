@@ -95,6 +95,7 @@ pub enum Constructor {
     FsError(FsErrorVariant),
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
+    JsonError(JsonErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -274,6 +275,50 @@ impl RandomErrorVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum JsonErrorVariant {
+    Syntax,
+    MissingField,
+    WrongType,
+    Range,
+    Limit,
+    DuplicateKey,
+}
+
+impl JsonErrorVariant {
+    pub const ALL: [Self; 6] = [
+        Self::Syntax,
+        Self::MissingField,
+        Self::WrongType,
+        Self::Range,
+        Self::Limit,
+        Self::DuplicateKey,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Syntax => 0,
+            Self::MissingField => 1,
+            Self::WrongType => 2,
+            Self::Range => 3,
+            Self::Limit => 4,
+            Self::DuplicateKey => 5,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Syntax" => Some(Self::Syntax),
+            "MissingField" => Some(Self::MissingField),
+            "WrongType" => Some(Self::WrongType),
+            "Range" => Some(Self::Range),
+            "Limit" => Some(Self::Limit),
+            "DuplicateKey" => Some(Self::DuplicateKey),
+            _ => None,
+        }
+    }
+}
+
 pub use scatto_effects::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -287,6 +332,7 @@ pub enum BuiltinModule {
     StdEnv,
     StdTime,
     StdRandom,
+    StdJson,
     StdTest,
 }
 
@@ -302,6 +348,7 @@ impl BuiltinModule {
             Self::StdEnv => "std.env",
             Self::StdTime => "std.time",
             Self::StdRandom => "std.random",
+            Self::StdJson => "std.json",
             Self::StdTest => "std.test",
         }
     }
@@ -317,6 +364,7 @@ impl BuiltinModule {
             "std.env" => Some(Self::StdEnv),
             "std.time" => Some(Self::StdTime),
             "std.random" => Some(Self::StdRandom),
+            "std.json" => Some(Self::StdJson),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -341,6 +389,11 @@ pub enum BuiltinFunction {
     TimeMonotonicMs,
     TimeUnixMs,
     RandomSecureBytes,
+    JsonParse,
+    JsonStringify,
+    JsonField,
+    JsonAsString,
+    JsonAsInt,
     TextCharCount,
     TextFromUtf8,
     TextToUtf8,
@@ -376,6 +429,11 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs => "monotonic_ms",
             Self::TimeUnixMs => "unix_ms",
             Self::RandomSecureBytes => "secure_bytes",
+            Self::JsonParse => "parse",
+            Self::JsonStringify => "stringify",
+            Self::JsonField => "field",
+            Self::JsonAsString => "as_string",
+            Self::JsonAsInt => "as_int",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextToUtf8 => "to_utf8",
@@ -408,6 +466,11 @@ impl BuiltinFunction {
             | Self::NumericToI32 => BuiltinModule::StdNum,
             Self::TimeMonotonicMs | Self::TimeUnixMs => BuiltinModule::StdTime,
             Self::RandomSecureBytes => BuiltinModule::StdRandom,
+            Self::JsonParse
+            | Self::JsonStringify
+            | Self::JsonField
+            | Self::JsonAsString
+            | Self::JsonAsInt => BuiltinModule::StdJson,
             Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
                 BuiltinModule::StdText
             }
@@ -438,6 +501,9 @@ impl BuiltinFunction {
             Self::NumericToI32 => &[Type::Int],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::RandomSecureBytes => &[Type::Int],
+            Self::JsonParse => &[Type::String],
+            Self::JsonStringify | Self::JsonAsString | Self::JsonAsInt => &[Type::JsonValue],
+            Self::JsonField => &[Type::JsonValue, Type::String],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextToUtf8 => &[Type::String],
@@ -470,6 +536,9 @@ impl BuiltinFunction {
             Self::NumericToI32 => Type::I32NumericResult,
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
+            Self::JsonParse | Self::JsonField => Type::JsonValueResult,
+            Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
+            Self::JsonAsInt => Type::IntJsonResult,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
@@ -519,6 +588,11 @@ impl BuiltinFunction {
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
             Self::RandomSecureBytes => &[Effect::Random],
+            Self::JsonParse
+            | Self::JsonStringify
+            | Self::JsonField
+            | Self::JsonAsString
+            | Self::JsonAsInt => &[],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -551,6 +625,11 @@ impl BuiltinFunction {
             (BuiltinModule::StdTime, "monotonic_ms") => Some(Self::TimeMonotonicMs),
             (BuiltinModule::StdTime, "unix_ms") => Some(Self::TimeUnixMs),
             (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
+            (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
+            (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
+            (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
+            (BuiltinModule::StdJson, "as_string") => Some(Self::JsonAsString),
+            (BuiltinModule::StdJson, "as_int") => Some(Self::JsonAsInt),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),

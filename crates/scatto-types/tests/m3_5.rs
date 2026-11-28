@@ -327,3 +327,114 @@ fn secure_random_bytes_requires_random_and_an_int_length() {
         [DiagnosticCode::E2006]
     );
 }
+
+#[test]
+fn json_builtins_are_pure_and_path_errors_are_exhaustive() {
+    let result = check_one(
+        "import std.json\n\
+         \n\
+         fn describe(error: JsonError) -> String {\n\
+             return match error {\n\
+                 JsonError.Syntax(path) => path,\n\
+                 JsonError.MissingField(path) => path,\n\
+                 JsonError.WrongType(path) => path,\n\
+                 JsonError.Range(path) => path,\n\
+                 JsonError.Limit(path) => path,\n\
+                 JsonError.DuplicateKey(path) => path,\n\
+             }\n\
+         }\n\
+         \n\
+         fn inspect(value: Value) -> Result<String, JsonError> {\n\
+             let name = match json.as_string(value) {\n\
+                 Ok(name) => name,\n\
+                 Err(_) => \"field\",\n\
+             }\n\
+             let field = json.field(value, name)?\n\
+             let number = match json.as_int(field) {\n\
+                 Ok(_) => 1,\n\
+                 Err(JsonError.Range(_)) => 2,\n\
+                 Err(JsonError.WrongType(_)) => 3,\n\
+                 Err(JsonError.Syntax(_)) => 4,\n\
+                 Err(JsonError.MissingField(_)) => 5,\n\
+                 Err(JsonError.Limit(_)) => 6,\n\
+                 Err(JsonError.DuplicateKey(_)) => 7,\n\
+             }\n\
+             if number > 0 {\n\
+                 return json.stringify(field)\n\
+             }\n\
+             return Ok(describe(JsonError.WrongType(\"/\")))\n\
+         }\n\
+         \n\
+         fn parse(text: String) -> Result<Value, JsonError> {\n\
+             return json.parse(text)\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn json_error_match_requires_every_variant() {
+    let result = check_one(
+        "fn describe(_error: JsonError) -> Int {\n\
+             return match _error {\n\
+                 JsonError.Syntax(_) => 1,\n\
+                 JsonError.MissingField(_) => 2,\n\
+                 JsonError.WrongType(_) => 3,\n\
+                 JsonError.Range(_) => 4,\n\
+                 JsonError.Limit(_) => 5,\n\
+             }\n\
+         }\n",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .into_iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::E2010]
+    );
+}
+
+#[test]
+fn json_builtins_reject_wrong_argument_types_and_arity() {
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main(_value: Value) -> Result<String, JsonError> {\n\
+                 return json.stringify(42)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main(_value: Value) -> Result<Value, JsonError> {\n\
+                 return json.field(_value, 42)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main() -> Result<Value, JsonError> {\n\
+                 return json.parse()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}

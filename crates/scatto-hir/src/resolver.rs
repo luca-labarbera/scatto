@@ -11,9 +11,9 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, EnvErrorVariant,
     FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, IndexErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId,
-    ModuleTarget, NumericErrorVariant, Parameter, RandomErrorVariant, TextErrorVariant, Type,
-    UnaryOp, ValueRef, Visibility,
+    HirPatternKind, HirStmt, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind,
+    ModuleId, ModuleTarget, NumericErrorVariant, Parameter, RandomErrorVariant, TextErrorVariant,
+    Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -859,6 +859,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = RandomErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::RandomError(variant));
+            }
+            if first == "JsonError"
+                && let Some(variant) = JsonErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::JsonError(variant));
             }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)

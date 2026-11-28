@@ -42,6 +42,11 @@ impl Type {
     pub const EnvGetResult: Self = Self(28);
     pub const RandomError: Self = Self(29);
     pub const BytesRandomResult: Self = Self(30);
+    pub const JsonValue: Self = Self(31);
+    pub const JsonError: Self = Self(32);
+    pub const JsonValueResult: Self = Self(33);
+    pub const StringJsonResult: Self = Self(34);
+    pub const IntJsonResult: Self = Self(35);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -118,6 +123,8 @@ pub enum TypeKind {
     FsError,
     EnvError,
     RandomError,
+    JsonValue,
+    JsonError,
     Array(Type),
     Map(Type, Type),
     Tuple(Vec<Type>),
@@ -272,6 +279,20 @@ impl Default for TypeTable {
                 Type::BytesRandomResult,
                 TypeKind::Result(Type::Bytes, Type::RandomError),
             ),
+            (Type::JsonValue, TypeKind::JsonValue),
+            (Type::JsonError, TypeKind::JsonError),
+            (
+                Type::JsonValueResult,
+                TypeKind::Result(Type::JsonValue, Type::JsonError),
+            ),
+            (
+                Type::StringJsonResult,
+                TypeKind::Result(Type::String, Type::JsonError),
+            ),
+            (
+                Type::IntJsonResult,
+                TypeKind::Result(Type::Int, Type::JsonError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -354,6 +375,8 @@ impl TypeTable {
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -411,6 +434,8 @@ impl TypeTable {
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -466,6 +491,8 @@ impl TypeTable {
             TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
             | TypeKind::Resource(_) => ty,
         }
     }
@@ -527,6 +554,8 @@ impl TypeTable {
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::RandomError => "RandomError".to_owned(),
+            TypeKind::JsonValue => "Value".to_owned(),
+            TypeKind::JsonError => "JsonError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Map(key, value) => {
                 format!("Map<{}, {}>", self.name(*key), self.name(*value))

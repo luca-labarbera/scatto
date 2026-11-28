@@ -885,6 +885,72 @@ impl<'a> FunctionLowerer<'a> {
                             length: *length,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonParse) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.parse requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonParse {
+                            result,
+                            input: *input,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonStringify) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.stringify requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonStringify {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonField) => {
+                        let [value, name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.field requires value and name arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonField {
+                            result,
+                            value: *value,
+                            name: *name,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonAsString) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.as_string requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonAsString {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonAsInt) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.as_int requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonAsInt {
+                            result,
+                            value: *value,
+                        })
+                    }
                     CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
@@ -1359,6 +1425,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=1 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid RandomError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::JsonError => match tag {
+                0..=5 => Ok(vec![Type::String]),
+                _ => Err(self.invalid("invalid JsonError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1607,6 +1677,11 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TimeMonotonicMs { result }
             | Inst::TimeUnixMs { result }
             | Inst::RandomSecureBytes { result, .. }
+            | Inst::JsonParse { result, .. }
+            | Inst::JsonStringify { result, .. }
+            | Inst::JsonField { result, .. }
+            | Inst::JsonAsString { result, .. }
+            | Inst::JsonAsInt { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -1679,6 +1754,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::FsError(variant) => variant.index(),
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
+        Constructor::JsonError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }
