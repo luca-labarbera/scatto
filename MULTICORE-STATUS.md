@@ -36,7 +36,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack and nested task-context tracking are implemented; runtime, conformance and CLI tests plus Clippy pass. Resumable frame, queue, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking and a single-task poll/resume boundary are implemented; runtime, conformance and CLI tests plus Clippy pass. The mandatory N=1 owner-thread assertion/negative test, resumable frame, runnable queue, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -52,6 +52,8 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Poll protocol distinguishes internal `Yield`, `Pending` and scheduler `Waiting`; checkpoint order is root publication, GC epoch/rendezvous, cancellation/deadline, budget, then reschedule publication | Resolved in ADR 0033 pending owner review | ADR 0033 defines the protocol; executable MC03 tests remain P3 |
 | Root frames and heap state are global | Critical for MC02 | P1 now uses a TLS root stack at N=1; the heap and epoch remain global until P2 |
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
+| TLS does not enforce one managed thread | Critical for N=1 safety | `AGENTS-MULTICORE.md` requires a runtime assertion until P2/P3. The current ABI can lazily create another empty context on a helper thread; add a process-global owner-thread claim and fail-closed negative test before marking this slice verified. |
+| `poll_once` binds a native stack result pointer in `TaskRecord` | High for P1/P3 migration | Valid only for the current recursive sequential await. Before queue-driven parking or task migration, the result destination must be a rooted field of the parent task frame/payload; never retain a worker-stack pointer across a parked poll. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
@@ -120,8 +122,10 @@ Raw and generated evidence:
 regression baseline, not a parallel-speedup result.
 
 P1 partial slice in the working tree: TLS N=1 `WorkerContext`, worker-owned
-LIFO root frames, collector snapshot from the worker, and nested current-task
-tracking around poll callbacks. Runtime tests pass (55 passed, 9 ignored),
+LIFO root frames, collector snapshot from the worker, nested current-task
+tracking around poll callbacks, and a private `poll_once` resume boundary with
+one validated, task-bound result slot. Runtime tests pass (58 passed, 9
+ignored),
 conformance and the 52-case CLI suite pass, and
 `cargo clippy -p scatto-runtime --all-targets -- -D warnings` passes. This is
 not a complete P1: the scheduler queue, resumable frame, native transition

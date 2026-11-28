@@ -66,6 +66,7 @@ struct TaskRecord {
     payload: AlignedPayload,
     payload_size: usize,
     root_descriptor: usize,
+    result_slot: Option<TaskResultSlot>,
 }
 
 impl TaskRecord {
@@ -74,6 +75,35 @@ impl TaskRecord {
             address: self.payload.pointer,
             descriptor: self.root_descriptor,
         })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TaskResultSlot {
+    output: usize,
+    offset: usize,
+    size: usize,
+}
+
+impl TaskResultSlot {
+    fn from_parts(output: *mut u8, offset: usize, size: usize) -> Option<Self> {
+        if size != 0 && output.is_null() {
+            return None;
+        }
+        offset.checked_add(size)?;
+        Some(Self {
+            output: output as usize,
+            offset,
+            size,
+        })
+    }
+
+    fn is_valid_for(self, payload_size: usize) -> bool {
+        self.size == 0
+            || self
+                .offset
+                .checked_add(self.size)
+                .is_some_and(|end| end <= payload_size)
     }
 }
 
@@ -224,9 +254,172 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 payload,
                 payload_size,
                 root_descriptor,
+                result_slot: None,
             })
             .unwrap_or(0)
     })
+}
+
+enum PollOutcome {
+    Ready,
+    Pending,
+    Invalid,
+    Failure,
+    Terminal,
+}
+
+impl PollOutcome {
+    const fn status(self) -> i32 {
+        match self {
+            Self::Ready | Self::Pending => 0,
+            Self::Invalid => 1,
+            Self::Failure => 3,
+            Self::Terminal => 4,
+        }
+    }
+}
+
+/// Polls one lazy task transition using a validated, task-bound result slot.
+///
+/// # Safety
+///
+/// A non-zero `result_size` requires `output` to reference that many writable
+/// bytes. The caller must supply the same `output`, `result_offset` and
+/// `result_size` on every resume for a task, and keep `output` writable until
+/// the poll returns [`PollOutcome::Ready`], fails, or the task is otherwise
+/// consumed.
+unsafe fn poll_once(
+    handle: i64,
+    output: *mut u8,
+    result_offset: usize,
+    result_size: usize,
+    resume: bool,
+) -> PollOutcome {
+    let started = with_tasks(|tasks| {
+        let Some(record) = tasks.record_mut(handle) else {
+            return Err(PollOutcome::Invalid);
+        };
+        match (record.state, resume) {
+            (TaskState::New, false) | (TaskState::Waiting, true) => {}
+            (TaskState::New | TaskState::Waiting, _) | (TaskState::Running, _) => {
+                return Err(PollOutcome::Invalid);
+            }
+            (TaskState::Complete | TaskState::Cancelled, _) => {
+                return Err(PollOutcome::Terminal);
+            }
+        }
+        let Some(slot) = TaskResultSlot::from_parts(output, result_offset, result_size) else {
+            tasks.remove(handle);
+            return Err(PollOutcome::Failure);
+        };
+        let valid_slot = if resume {
+            record.result_slot == Some(slot) && slot.is_valid_for(record.payload_size)
+        } else {
+            record.result_slot.is_none() && slot.is_valid_for(record.payload_size)
+        };
+        if !valid_slot {
+            tasks.remove(handle);
+            return Err(PollOutcome::Failure);
+        }
+        if !resume {
+            record.result_slot = Some(slot);
+        }
+        record.state = TaskState::Running;
+        Ok(())
+    });
+    if let Err(outcome) = started {
+        return outcome;
+    }
+
+    let poll = with_tasks(|tasks| {
+        if let Some(parent) = tasks.active.last().copied() {
+            let Some(parent_record) = tasks.record_mut(parent) else {
+                return Err(PollOutcome::Failure);
+            };
+            parent_record.state = TaskState::Waiting;
+        }
+        let Some(record) = tasks.record_mut(handle) else {
+            if let Some(parent) = tasks.active.last().copied()
+                && let Some(parent_record) = tasks.record_mut(parent)
+            {
+                parent_record.state = TaskState::Running;
+            }
+            return Err(PollOutcome::Invalid);
+        };
+        if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
+            if let Some(parent) = tasks.active.last().copied()
+                && let Some(parent_record) = tasks.record_mut(parent)
+            {
+                parent_record.state = TaskState::Running;
+            }
+            return Err(PollOutcome::Terminal);
+        }
+        record.state = TaskState::Running;
+        let poll = (record.poll, record.payload.as_ptr());
+        tasks.active.push(handle);
+        Ok(poll)
+    });
+    let (poll, payload) = match poll {
+        Ok(poll) => poll,
+        Err(outcome) => {
+            with_tasks(|tasks| {
+                tasks.remove(handle);
+            });
+            return outcome;
+        }
+    };
+
+    // A callback may await another task or trigger a collection that
+    // snapshots task roots, so it must run without the task-table lock.
+    crate::worker::enter_task(handle);
+    let status = poll_task(poll, payload);
+    if !crate::worker::leave_task(handle) {
+        runtime_failure("scatto runtime: task context stack underflow\n");
+    }
+
+    let (outcome, remove) = with_tasks(|tasks| {
+        if tasks.active.pop() != Some(handle) {
+            runtime_failure("scatto runtime: lost polling task frame\n");
+        }
+        if let Some(parent) = tasks.active.last().copied()
+            && let Some(parent_record) = tasks.record_mut(parent)
+        {
+            parent_record.state = TaskState::Running;
+        }
+        let Some(record) = tasks.record_mut(handle) else {
+            return (PollOutcome::Invalid, true);
+        };
+        match status {
+            TASK_STATUS_READY => {
+                let Some(slot) = record.result_slot else {
+                    runtime_failure("scatto runtime: missing bound task result slot\n");
+                };
+                if slot.size > 0 {
+                    debug_assert!(slot.is_valid_for(record.payload_size));
+                    // SAFETY: The exact output pointer and result range were
+                    // validated and bound before the first poll. Every resume
+                    // repeats the same pointer and range, and the payload
+                    // record remains live until after this copy.
+                    unsafe {
+                        ptr::copy(record.payload.as_ptr().add(slot.offset), output, slot.size);
+                    }
+                }
+                record.state = TaskState::Complete;
+                (PollOutcome::Ready, true)
+            }
+            TASK_STATUS_PENDING => {
+                record.state = TaskState::Waiting;
+                (PollOutcome::Pending, false)
+            }
+            _ => (PollOutcome::Failure, true),
+        }
+    });
+    if remove {
+        with_tasks(|tasks| {
+            tasks.remove(handle);
+        });
+    }
+    outcome
 }
 
 #[unsafe(no_mangle)]
@@ -242,36 +435,8 @@ pub unsafe extern "C" fn scatto_rt_task_await(
     result_offset: usize,
     result_size: usize,
 ) -> i32 {
-    let start = with_tasks(|tasks| {
-        let Some(record) = tasks.record_mut(handle) else {
-            return 1;
-        };
-        match record.state {
-            TaskState::New => {}
-            TaskState::Complete | TaskState::Cancelled => return 4,
-            TaskState::Running | TaskState::Waiting => return 1,
-        }
-        if result_size > 0 {
-            if output.is_null() {
-                tasks.remove(handle);
-                return 3;
-            }
-            let valid = result_offset
-                .checked_add(result_size)
-                .is_some_and(|end| end <= record.payload_size);
-            if !valid {
-                tasks.remove(handle);
-                return 3;
-            }
-        }
-        record.state = TaskState::Running;
-        0
-    });
-    if start != 0 {
-        return start;
-    }
-
     let mut polls = 0usize;
+    let mut resume = false;
     loop {
         if polls >= MAX_POLLS_PER_AWAIT {
             with_tasks(|tasks| {
@@ -280,105 +445,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             return 3;
         }
         polls += 1;
-
-        let poll = with_tasks(|tasks| {
-            if let Some(parent) = tasks.active.last().copied() {
-                let Some(parent_record) = tasks.record_mut(parent) else {
-                    return Err(3);
-                };
-                parent_record.state = TaskState::Waiting;
-            }
-            let Some(record) = tasks.record_mut(handle) else {
-                if let Some(parent) = tasks.active.last().copied()
-                    && let Some(parent_record) = tasks.record_mut(parent)
-                {
-                    parent_record.state = TaskState::Running;
-                }
-                return Err(1);
-            };
-            if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
-                if let Some(parent) = tasks.active.last().copied()
-                    && let Some(parent_record) = tasks.record_mut(parent)
-                {
-                    parent_record.state = TaskState::Running;
-                }
-                return Err(4);
-            }
-            record.state = TaskState::Running;
-            let poll = (record.poll, record.payload.as_ptr());
-            tasks.active.push(handle);
-            Ok(poll)
-        });
-        let (poll, payload) = match poll {
-            Ok(poll) => poll,
-            Err(status) => {
-                with_tasks(|tasks| {
-                    tasks.remove(handle);
-                });
-                return status;
-            }
-        };
-
-        // A callback may await another task or trigger a collection that
-        // snapshots task roots, so it must run without the task-table lock.
-        crate::worker::enter_task(handle);
-        let status = poll_task(poll, payload);
-        if !crate::worker::leave_task(handle) {
-            runtime_failure("scatto runtime: task context stack underflow\n");
+        match unsafe { poll_once(handle, output, result_offset, result_size, resume) } {
+            PollOutcome::Ready => return 0,
+            PollOutcome::Pending => resume = true,
+            outcome => return outcome.status(),
         }
-
-        let transition = with_tasks(|tasks| {
-            if tasks.active.pop() != Some(handle) {
-                runtime_failure("scatto runtime: lost polling task frame\n");
-            }
-            if let Some(parent) = tasks.active.last().copied()
-                && let Some(parent_record) = tasks.record_mut(parent)
-            {
-                parent_record.state = TaskState::Running;
-            }
-            let Some(record) = tasks.record_mut(handle) else {
-                return 1;
-            };
-            match status {
-                TASK_STATUS_READY => {
-                    if result_size > 0 {
-                        let end = result_offset.checked_add(result_size).unwrap_or_else(|| {
-                            runtime_failure("scatto runtime: task result range overflow\n")
-                        });
-                        debug_assert!(end <= record.payload_size);
-                        // SAFETY: The range was validated before polling and
-                        // the record remains live until after this copy.
-                        unsafe {
-                            ptr::copy(
-                                record.payload.as_ptr().add(result_offset),
-                                output,
-                                result_size,
-                            );
-                        }
-                    }
-                    record.state = TaskState::Complete;
-                    0
-                }
-                TASK_STATUS_PENDING => {
-                    record.state = TaskState::Waiting;
-                    1
-                }
-                _ => 3,
-            }
-        });
-        if transition == 1 && status == TASK_STATUS_PENDING {
-            continue;
-        }
-        if transition != 0 {
-            with_tasks(|tasks| {
-                tasks.remove(handle);
-            });
-            return transition;
-        }
-        with_tasks(|tasks| {
-            tasks.remove(handle);
-        });
-        return 0;
     }
 }
 
@@ -602,6 +673,144 @@ mod tests {
             },
             1
         );
+    }
+
+    #[test]
+    fn poll_once_returns_pending_and_requires_resume() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle =
+            unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), payload.len(), 8, 0) };
+        let mut output = 0_i64;
+        let result_offset = std::mem::size_of::<AtomicUsize>();
+
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    false,
+                )
+            },
+            PollOutcome::Pending
+        ));
+        assert_eq!(task_state(handle), Some(TaskState::Waiting));
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    false,
+                )
+            },
+            PollOutcome::Invalid
+        ));
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    true,
+                )
+            },
+            PollOutcome::Pending
+        ));
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    true,
+                )
+            },
+            PollOutcome::Ready
+        ));
+        assert_eq!(output, 77);
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn resumed_poll_rejects_changed_result_range() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle =
+            unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), payload.len(), 8, 0) };
+        let mut output = 0_i64;
+        let result_offset = std::mem::size_of::<AtomicUsize>();
+
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    false,
+                )
+            },
+            PollOutcome::Pending
+        ));
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    result_offset + 1,
+                    8,
+                    true,
+                )
+            },
+            PollOutcome::Failure
+        ));
+        assert_eq!(output, 0);
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn resumed_poll_rejects_a_different_output_pointer() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle =
+            unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), payload.len(), 8, 0) };
+        let mut first_output = 0_i64;
+        let mut second_output = 0_i64;
+        let result_offset = std::mem::size_of::<AtomicUsize>();
+
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut first_output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    false,
+                )
+            },
+            PollOutcome::Pending
+        ));
+        assert!(matches!(
+            unsafe {
+                poll_once(
+                    handle,
+                    &mut second_output as *mut i64 as *mut u8,
+                    result_offset,
+                    8,
+                    true,
+                )
+            },
+            PollOutcome::Failure
+        ));
+        assert_eq!(first_output, 0);
+        assert_eq!(second_output, 0);
+        assert_eq!(task_state(handle), None);
     }
 
     #[test]

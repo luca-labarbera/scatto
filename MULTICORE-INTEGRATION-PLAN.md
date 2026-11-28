@@ -110,9 +110,11 @@ ADR that preserves the nonmoving precise collector while extending it to
 registered managed workers and a shared heap. It also makes M:N managed
 workers and work stealing first-class, while retaining isolates as optional.
 
-Do not edit the decision register silently. The main implementation owner
-must approve the D010/D013 ADR before P1 ABI work is merged. Until that
-approval, P0/P1 analysis can proceed but production N greater than 1 cannot.
+The owner accepted staged implementation of the D010/D013 amendments on
+2026-11-28, which permits P1/P2 work to proceed without enabling production
+N greater than 1. The ADR text remains provisional for release wording:
+production multicore still requires the final decision-register ratification
+and all P2/P3 safety gates. Do not edit the decision register silently.
 
 The old `docs/05` wording "later isolated workers with no shared managed heap"
 is a historical rule for M4.2. It must be amended by the same reviewed ADR.
@@ -279,8 +281,8 @@ Deliverables:
 4. Produce and review the ADR authorizing shared-heap worker registration and
    a first-class managed M:N scheduler. P0 companion drafts are
    `adr/0032-d010-shared-heap-multicore-collector.md` and
-   `adr/0033-d013-managed-mn-scheduler.md`; both remain provisional pending
-   owner acceptance.
+   `adr/0033-d013-managed-mn-scheduler.md`; both are accepted for staged
+   implementation and remain provisional for release wording.
 5. Reserve diagnostics after checking collisions. The proposed reservation is
    `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` remains unchanged.
 6. Inventory every existing native entry point. The detailed P0 inventory is
@@ -294,7 +296,9 @@ Acceptance:
 
 - The new documents are present and linked from the coordinated integration
   commit.
-- The D010/D013 ADR is approved, or every dependent ticket is marked blocked.
+- The D010/D013 staged acceptance is recorded, or every dependent ticket is
+  marked blocked. Production N greater than 1 remains blocked until final
+  ratification and P2/P3 gates pass.
 - Before ADR 0033 acceptance, its poll protocol includes the internal `Yield`
   outcome and checkpoint order required by extension 35; `Pending`, `Yield`,
   GC rendezvous and cancellation remain distinct.
@@ -318,6 +322,11 @@ Runtime:
 - Add a TLS `WorkerContext` with stable worker ID, state, current task ID,
   poll budget, cancellation/deadline state, observed GC epoch, and current
   root-stack head.
+- Before any managed runtime call, claim a process-global owner thread and fail
+  deterministically if roots push/pop, task polling/await or collection arrives
+  from another OS thread. A TLS context is not itself a thread-affinity check:
+  helper-thread GC must never observe an empty root set while managed roots
+  remain live on the owner thread.
 - Move root frames from `HeapState` to the current worker context. At N=1,
   assert that exactly one managed context exists and that every push/pop is
   balanced.
@@ -396,6 +405,9 @@ Required tests:
 - Resume at each state-transition edge with exact local restoration.
 - Root push/pop balance on normal return, cancellation, failure, and trap
   paths.
+- Thread-affinity negative test: roots push/pop, task polling and collection
+  from an unregistered helper thread fail without mutating the owner's roots or
+  the shared heap. The child-process exit code and diagnostic are deterministic.
 - Existing M4.1 native and CLI cases remain byte-for-byte correct.
 
 Exit gate:
@@ -622,7 +634,7 @@ Dependency: X3, M6, P5, and P7.
 |---|---|---|
 | `crates/scatto-runtime/src/lib.rs` | Extract heap/root/worker coordination; keep descriptor and adapter validation | Do not add worker code directly into the heap mutex closure |
 | `crates/scatto-runtime/src/task.rs` | Evolve task records and state machine | Do not keep recursive await as the production executor |
-| `crates/scatto-runtime/src/worker.rs` (new) | TLS registration, state transitions, poll budget, root-stack head, native transition | Do not scan arbitrary Rust stacks |
+| `crates/scatto-runtime/src/worker.rs` (new) | TLS registration, process-global N=1 owner assertion, state transitions, poll budget, root-stack head, native transition | Do not scan arbitrary Rust stacks or let a helper thread silently create a second root space |
 | `crates/scatto-runtime/src/roots.rs` (new) | Per-worker root frame API and transfer protocol | Do not leave root frames in `HeapState` |
 | `crates/scatto-runtime/src/heap.rs` (new) | Collector interface, allocation service, accounting, reference-store inventory | Do not introduce a second collector silently |
 | `crates/scatto-runtime/src/scheduler.rs` (new) | Bounded queues, injector, stealing, park/wake, shutdown | Do not create a thread per task |
