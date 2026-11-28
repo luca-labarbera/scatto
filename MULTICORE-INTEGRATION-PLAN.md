@@ -433,6 +433,40 @@ This is a larger change than the last ticket and it touches MIR normalization,
 the verifier, the Cranelift lowering and the runtime entry protocol together.
 Keep it behind the Ready-only fallback until F-01 through F-13 pass.
 
+#### Test targets for F-01 through F-13
+
+Concrete destinations for the cases named in
+`docs/25-p1-resumable-frame-contract.md`. Extend these existing files instead
+of creating parallel suites.
+
+| ID | Target | Harness | Oracle |
+|---|---|---|---|
+| F-01 | `crates/scatto-conformance/tests/native_mir.rs` | native interposer, one `await` on a ready child | one side effect, exact resume block entered, result correct |
+| F-02 | same file | two awaits on ready children | reverse state order, both results copied once |
+| F-03 | same file | aggregate and nested aggregate across an await | byte-identical value, descriptor still valid |
+| F-04 | `crates/scatto-runtime/src/task.rs` | forced collection while the parent is `Waiting` | managed local survives, dead slot reclaimed |
+| F-05 | `crates/scatto-runtime/src/task.rs` | nested await driven by the queue | no recursive native drive, no lost wake |
+| F-06 | same file | cancel before resume and at a resume edge | cleanup once, child handle released, no replay |
+| F-07 | `crates/scatto-runtime/src/task.rs` | task record with `u32::MAX` or unknown state | deterministic failure, not a hang |
+| F-08 | `crates/scatto-mir/tests/mir.rs`, extend `verifier_rejects_tampered_or_missing_async_frames` | tampered descriptor and uninitialised pointer | verifier rejects before codegen |
+| F-09 | same file | frame over the payload cap or over alignment 64 | deterministic `FrameError`, no fallback layout |
+| F-10 | `crates/scatto-conformance/tests/native_mir.rs` and `crates/scatto-cli/tests/cli.rs` | existing M4.1 async and aggregate cases | identical output, no N>1 claim |
+| F-11 | `crates/scatto-runtime/src/task.rs` | child completes while the parent is `Waiting` | result retained, exactly one wake, consumed once |
+| F-12 | same file | parent cancelled while child is parked | waiter edge removed, child cleanup once, stale wake ignored |
+| F-13 | same file | self-await and a two-task cycle | rejected before registration, no task lost |
+
+The new verifier rules from the implementation shape need their own negative
+fixtures in `crates/scatto-mir/tests/mir.rs`: a resume point whose instruction
+index is not zero after block splitting, an async local with no frame field,
+and a second waiter registration.
+
+Benchmark for this slice: resume latency at zero, one, two and four awaits,
+plus frame bytes and alignment for scalar, aggregate and managed-capture
+frames. None of this exists in `benches/scatto-bench` yet, so measure it first
+as an ignored native perf test that prints median and p95, and only promote it
+to a `scatto-bench` case once the numbers are stable. Report compiler hashes
+alongside the numbers, per the provenance rule above.
+
 Runtime:
 
 - Add a TLS `WorkerContext` with stable worker ID, state, current task ID,
