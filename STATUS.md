@@ -2974,11 +2974,13 @@ the live checkout:
   diagnostics and exclude the malformed arm from exhaustiveness. The
   regression checks that the `Option<String>` mismatch reports only `E2018`
   and that its span is exactly `Ok(value)`.
-- A03, A05, A07, A08 and A09 remain open. They require incremental-query
-  integration, TOCTOU hardening, persistent-container complexity work,
-  benchmark-runner packaging and a consolidated status/start page
-  respectively. The current O(n^2) repeated-container-append cost and the
-  benchmark runner's debug-runtime prerequisite are now documented; neither is
+- A08 is fixed in `d4bb880`: the benchmark harness builds the runtime
+  staticlib through Cargo with `--locked --offline --message-format=json`, so
+  it uses the same toolchain/target directory and no longer searches for a
+  debug `getrandom` rlib. A03, A05, A07 and A09 remain open. They require
+  incremental-query integration, TOCTOU hardening, persistent-container
+  complexity work and a consolidated status/start page respectively. The
+  current O(n^2) repeated-container-append cost remains documented and is not
   silently marked complete.
 
 A04 verification on `8ac156a`:
@@ -2999,6 +3001,23 @@ cargo fmt --all -- --check && \
 cargo clippy --workspace --all-targets --locked -- -D warnings && \
 cargo test --workspace --all-targets --locked
 exit 0
+```
+
+A08 verification on `d4bb880`:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy -p scatto-bench --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test -p scatto-bench --locked
+9 passed, 0 failed
+
+CARGO_TARGET_DIR=<empty SSD directory> target/debug/scatto-bench run \
+  --profile quick --case startup --scatto target/release/scatto
+status ok; ABI 0.18.0; runtime archive built under that target directory
 ```
 
 ## Next ticket

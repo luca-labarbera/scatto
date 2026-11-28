@@ -131,9 +131,6 @@ The complete raw report is
 
 ```sh
 ./scripts/cargo build --release -p scatto-cli --bin scatto --locked
-# The benchmark runner currently rebuilds the static runtime against the
-# debug getrandom artifact. Build it with the same toolchain first.
-./scripts/cargo build -p scatto-runtime --locked
 ./scripts/cargo run -p scatto-bench --offline -- run \
   --profile full --scatto target/release/scatto \
   --output benches/raw/m2.5-baseline-full.json
@@ -141,6 +138,12 @@ The complete raw report is
   --input benches/raw/m2.5-baseline-full.json --format markdown \
   --output benches/raw/m2.5-baseline-full.md
 ```
+
+The harness builds `scatto-runtime` as a release static library through Cargo
+with `--locked --offline --message-format=json`. It therefore uses the same
+toolchain and target directory as the workspace and does not search for a
+debug `getrandom` rlib. The initial runtime build is outside the measured
+compiler intervals.
 
 Peak RSS is the wrapped compiler process peak; linker child peaks are not
 summed. All filesystem writes for the harness stay under the SSD workspace
