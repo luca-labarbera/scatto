@@ -12,6 +12,10 @@ P0 verification commit: `53628a3`.
 M4.1 sequential completion commit:
 `1caec43bded6819bbcdf850c4685c65a81441eac`.
 
+P1 evidence commits:
+`6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
+`542a82b` (managed-thread affinity), and `cc62022` (P1 regression evidence).
+
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
 

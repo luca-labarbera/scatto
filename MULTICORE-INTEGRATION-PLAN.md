@@ -18,6 +18,10 @@ P0 verification commit: `53628a3`.
 M4.1 sequential completion boundary:
 `1caec43bded6819bbcdf850c4685c65a81441eac` (ADR 0035).
 
+P1 evidence commits:
+`6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
+`542a82b` (managed-thread affinity), and `cc62022` (P1 regression evidence).
+
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
 ## 1. Scope and authority
