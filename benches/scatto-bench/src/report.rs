@@ -20,6 +20,8 @@ pub struct Report {
     pub profile: Profile,
     pub seed: u64,
     pub toolchains: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compiler: Option<crate::platform::CompilerProvenance>,
     pub cases: Vec<CaseReport>,
 }
 
@@ -260,6 +262,24 @@ pub fn render_markdown(path: &str) -> Result<String, String> {
             output.push_str(&format!("- {key}: `{value}`\n"));
         }
     }
+    if let Some(compiler) = report.get("compiler") {
+        if let Some(abi) = compiler.get("abi").and_then(serde_json::Value::as_str) {
+            output.push_str(&format!("- compiler ABI: `{abi}`\n"));
+        }
+        if let Some(path) = compiler.get("path").and_then(serde_json::Value::as_str) {
+            output.push_str(&format!("- compiler path: `{path}`\n"));
+        }
+        if let Some(bytes) = compiler.get("bytes").and_then(serde_json::Value::as_u64) {
+            output.push_str(&format!("- compiler bytes: `{bytes}`\n"));
+        }
+        if let Some(json) = compiler
+            .get("version_json")
+            .and_then(serde_json::Value::as_str)
+        {
+            output.push_str(&format!("- compiler version: `{json}`\n"));
+        }
+    }
+    output.push_str("- Note: `revision` is the harness checkout, not the compiler under test.\n");
     output.push_str("\n| Case | Status | Samples | Median ms | p95 ms | Peak RSS MiB | Binary bytes | Warnings |\n");
     output.push_str("|---|---|---:|---:|---:|---:|---:|---|\n");
     if let Some(cases) = report.get("cases").and_then(serde_json::Value::as_array) {
@@ -358,6 +378,7 @@ mod tests {
             profile: Profile::Quick,
             seed: 1,
             toolchains: BTreeMap::new(),
+            compiler: None,
             cases: vec![CaseReport::from_samples(
                 "case",
                 "hash".to_owned(),

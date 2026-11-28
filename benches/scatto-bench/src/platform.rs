@@ -6,6 +6,18 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use scatto_build::run_with_timeout;
+use serde::Serialize;
+
+/// Identity of the compiler under test, recorded so a report cannot be
+/// attributed to the harness checkout instead of the binary that produced it.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompilerProvenance {
+    pub path: String,
+    pub version_json: Option<String>,
+    pub abi: Option<String>,
+    pub bytes: Option<u64>,
+    pub modified_unix: Option<i64>,
+}
 
 #[derive(Debug, Clone)]
 pub struct HostInfo {
@@ -86,6 +98,44 @@ pub fn toolchains(root: &Path) -> BTreeMap<String, String> {
             .to_owned(),
     );
     values
+}
+
+pub fn compiler_provenance(root: &Path, scatto: &Path) -> CompilerProvenance {
+    let path = if scatto.is_absolute() {
+        scatto.to_path_buf()
+    } else {
+        root.join(scatto)
+    };
+    let version_json = Command::new(&path)
+        .args(["--version", "--json"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| text.trim().to_owned());
+    let abi = version_json
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|value| {
+            value
+                .get("abi")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        });
+    let metadata = fs::metadata(&path).ok();
+    let bytes = metadata.as_ref().map(fs::Metadata::len);
+    let modified_unix = metadata
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64);
+    CompilerProvenance {
+        path: path.display().to_string(),
+        version_json,
+        abi,
+        bytes,
+        modified_unix,
+    }
 }
 
 pub fn run_measured(

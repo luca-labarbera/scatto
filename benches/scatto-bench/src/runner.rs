@@ -199,6 +199,7 @@ pub fn run_selected(config: BenchConfig) -> Result<Report, String> {
         profile: ctx.profile,
         seed: 0x5ca770,
         toolchains: toolchains(&root),
+        compiler: Some(crate::platform::compiler_provenance(&root, &ctx.scatto)),
         cases,
     })
 }
