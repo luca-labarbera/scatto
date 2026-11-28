@@ -29,7 +29,8 @@ implemented in `567a29e` under ADR 0045 at ABI `0.17.0`. Cooperative running
 cancellation at eligible checkpoints is implemented in `c8e7862` under ADR
 0051 at ABI `0.18.0`. Internal monotonic cancellation deadlines for parked and
 running tasks are implemented in `44a9718` under ADR 0052 without an ABI
-change.
+change. Fail-closed native transition quiescence for the current blocking
+filesystem and entropy adapters is implemented under ADR 0053.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
 present at that point. After owner direction, the P1 Yield slice added the
@@ -58,7 +59,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, cleanup across live `using` resources, native-boundary quiescence and a real multi-worker GC rendezvous remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, cleanup across live `using` resources, worker registration and a real multi-worker GC rendezvous remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -453,6 +454,26 @@ Implementation commit `44a9718`; ADR 0052, runtime ABI remains `0.18.0`:
 - Runtime suite: 101 passed, 15 ignored. Native checkpoint probes: 2 passed.
   Workspace tests, formatter and Clippy exited 0.
 
+## P1 native transition evidence
+
+Implementation commit `26fe18a`; ADR 0053, runtime ABI remains `0.18.0`:
+
+- A non-`Send` TLS guard marks the managed owner native-quiescent. Managed
+  allocation, GC, root mutation and task/runtime entry fail closed with exit
+  70 while it is active; exit refreshes the observed GC epoch.
+- `fs_open`, whole-file/read-chunk reads, atomic writes and secure random use
+  the guard. Managed paths and write payloads are copied before entry, and
+  managed result allocation occurs only after exit.
+- `fs_read_chunk` still holds the native read-file table lock during I/O.
+  P7 must move it to an owned blocking/completion path before N>1.
+- Tests cover re-entry rejection in a child process, epoch refresh, managed
+  access restoration, and transition accounting through filesystem and entropy
+  adapters.
+- Release microbenchmark: 6.205 ns per enter/exit transition. Raw evidence:
+  `benches/raw/p1-native-transition-microbench.md`.
+- Runtime suite: 103 passed, 17 ignored. Native checkpoint probes: 2 passed.
+  Workspace tests, formatter and Clippy exited 0.
+
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
@@ -518,6 +539,9 @@ the staged integration did not alter or reword any supplied specification.
 15. P1 internal deadline in ADR 0052: parked and running tasks receive
     monotonic cancellation requests at eligible checkpoints under unchanged
     ABI `0.18.0`; public timeout admission and live `using` cleanup remain open.
+16. P1 native transitions in ADR 0053: blocking filesystem and entropy adapters
+    reject managed access while native-quiescent and materialize results after
+    exit; worker registration and a real multi-worker rendezvous remain P2.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

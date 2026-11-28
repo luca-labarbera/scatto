@@ -333,8 +333,19 @@ The generated code consequently reuses `TASK_CHECKPOINT_CANCELLED`,
 terminal status or resume reason is introduced. Completion still wins if the
 task returns `Ready` first. Deadline admission is internal-only: no C ABI
 symbol or public timeout API is exposed. Cleanup across a live `using`,
-public scope/timeout admission, native-boundary quiescence, fairness and N>1
-remain open.
+public scope/timeout admission, worker registration, a real multi-worker
+rendezvous, fairness and N>1 remain open.
+
+P1 native transition quiescence (ADR 0053): runtime ABI remains `0.18.0` and
+no new entry point is added. The current blocking adapters
+`scatto_rt_fs_open`, `scatto_rt_fs_read`, `scatto_rt_fs_read_chunk`,
+`scatto_rt_fs_write_atomic` and `scatto_rt_random_secure_bytes` copy managed
+inputs to native-owned memory and enter an internal TLS native transition
+before blocking. While active, managed allocation, GC, root mutation and task
+operations fail closed with exit 70. Exit refreshes the observed GC epoch
+before managed result materialization. This is a single-owner transition
+primitive, not a P2 worker registry or a real multi-worker rendezvous. Console
+output, JSON safepoints, owned native completion queues and N>1 remain open.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

@@ -208,10 +208,10 @@ classification. P7 must turn every row into a tested adapter contract.
 | `scatto_rt_console_print_i64` | Short scalar formatting and stdout lock | Short native I/O | Keep for now; account for potential stdout blocking and output interleaving |
 | `scatto_rt_console_print_string` | Reads a managed String while holding the stdout path | Short managed call with possible OS block | Copy to native storage before the blocking write in P7 |
 | `scatto_rt_env_get` | Copies a managed name, consults the runner allowlist, returns managed storage | Short managed call | Keep on a managed worker; preserve transitive permission context |
-| `scatto_rt_random_secure_bytes` | OS random fill, then managed allocation | Short native call plus managed publication | Bound and account native time; allocate only after re-entering managed state |
-| `scatto_rt_fs_open`, `fs_close_read` | Canonical path/open and generation-safe handle table | Thread-affine resource candidate | Choose a dedicated native owner or an explicit proxy; no migration while borrowed |
-| `scatto_rt_fs_read`, `fs_read_chunk` | Blocking file read followed by managed Bytes allocation | Native-only copied call | Copy input/handle data, release managed access, read on a bounded native path, then allocate on a managed worker |
-| `scatto_rt_fs_write_atomic` | Reads managed Bytes and performs file replacement | Native-only copied call with managed input | Snapshot bytes before the file operation; keep write-root and TOCTOU checks on the trusted side |
+| `scatto_rt_random_secure_bytes` | OS random fill under the P1 native transition, then managed allocation | Native-only copied call plus managed publication | P1 transition is implemented; P7 must add worker-safe allocation and account native time |
+| `scatto_rt_fs_open`, `fs_close_read` | Canonical path/open and generation-safe handle table | Thread-affine resource candidate | P1 native transition covers open; P7 must choose a dedicated owner or explicit proxy and retain no migration while borrowed |
+| `scatto_rt_fs_read`, `fs_read_chunk` | Blocking file read under the P1 native transition, followed by managed Bytes allocation | Native-only copied call | P1 transition and post-exit allocation are implemented; P7 must remove the read-file table lock from the blocking path and add completion ownership |
+| `scatto_rt_fs_write_atomic` | Managed path/data copy, then atomic replacement under the P1 native transition | Native-only copied call with managed input | P1 transition and input snapshot are implemented; P7 keeps write-root/TOCTOU checks on the trusted side |
 | `scatto_rt_text_*`, `scatto_rt_array_*`, `scatto_rt_map_*`, JSON accessors | Managed reads/writes and allocations | Managed-only, short to bounded | Root every partial result; no native worker may access these pointers |
 | `scatto_rt_copy_bytes` | Raw non-overlapping byte copy on generated frame storage | Compiler primitive | Keep as non-escaping generated-code operation; do not expose it as an adapter |
 
@@ -342,11 +342,12 @@ frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
 implements multi-task N=1 dispatch and the first resumable frame path. The
 basic N=1 GC-epoch safepoint observation is implemented under ADR 0049.
 Internal monotonic cancellation deadlines for parked and running tasks are
-implemented under ADR 0052 without an ABI change. Remaining P1 items are
-public timeout admission, cleanup routing for live `using`, native-boundary
-quiescence and a real multi-worker rendezvous; generated async-loop budget
-checkpoints are implemented under ADR 0045, and the P1 scheduler race matrix
-T-P02 is covered by `c67a207`.
+implemented under ADR 0052 without an ABI change. ADR 0053 adds the
+fail-closed native transition used by the current blocking filesystem and
+entropy adapters. Remaining P1 items are public timeout admission, cleanup
+routing for live `using`, worker registration and a real multi-worker
+rendezvous; generated async-loop budget checkpoints are implemented under ADR
+0045, and the P1 scheduler race matrix T-P02 is covered by `c67a207`.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
@@ -482,8 +483,8 @@ The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
 a managed local across await under GC stress, the C ABI handoff and generated
 async-loop checkpoints. ADR 0049 adds N=1 GC-epoch observation at those
 checkpoints without changing ABI `0.17.0`. The remaining P1 work is
-public timeout admission and cleanup routing, native-boundary quiescence, and a
-real multi-worker rendezvous. No N>1 mode is enabled.
+public timeout admission and cleanup routing, worker registration, and a real
+multi-worker rendezvous. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the
@@ -1124,7 +1125,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, checkpoint-deadline overhead, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, checkpoint-deadline and native-transition overhead, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |

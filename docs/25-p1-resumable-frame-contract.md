@@ -19,8 +19,9 @@ request, checkpoint result `2`, `resume_reason = 3` and terminal poll status
 `5`. ADR 0052 adds an internal monotonic cancellation deadline for parked and
 running tasks without changing ABI `0.18.0`. Scoped tasks, public timeout
 admission, cleanup across a live `using` resource, a real concurrent GC
-rendezvous, native-boundary quiescence, reactor I/O and N>1 scheduling remain
-open.
+rendezvous, worker registration, reactor I/O and N>1 scheduling remain open.
+ADR 0053 adds fail-closed native transition quiescence for the current
+blocking filesystem and entropy adapters.
 
 ## Scope
 
@@ -437,3 +438,8 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   `Running` task at its next eligible checkpoint. It reuses the terminal
   cancellation path and ABI `0.18.0`; completion still wins. Public timeout
   admission and cleanup across live `using` resources remain open.
+- ADR 0053 adds a non-`Send` native transition guard. Managed allocation, GC,
+  root mutation and task/runtime entry fail while it is active; managed result
+  allocation occurs only after an epoch-refreshing exit. Current blocking
+  filesystem and entropy adapters use it. Worker registration and a real
+  multi-worker rendezvous remain P2.

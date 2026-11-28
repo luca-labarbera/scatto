@@ -197,6 +197,13 @@ The queue must not hold any lock across:
 - a future GC rendezvous;
 - a future blocking OS wait.
 
+ADR 0053 adds a native transition for the current blocking filesystem and
+entropy adapters. It never holds the task-table lock. `fs_read_chunk` still
+holds the read-file table lock while reading; that table is native state and
+is not part of the managed root set, but P7 must replace it with an owned
+blocking/completion path before N>1. Managed allocation happens only after the
+native transition exits.
+
 ## Wake while running
 
 A wake that arrives during a poll sets `notified`. After the callback returns,

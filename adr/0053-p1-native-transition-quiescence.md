@@ -8,6 +8,9 @@ Date: 2026-11-28
 
 Runtime ABI: `0.18.0` (unchanged).
 
+Implementation commit: `26fe18a` (`feat: quiesce managed access across
+blocking adapters`).
+
 ## Context
 
 The shared-heap contract requires a worker to stop touching managed addresses

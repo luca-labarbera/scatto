@@ -10,7 +10,8 @@ The runtime now has a thread-local `WorkerContext` in
 managed execution thread. It owns:
 
 - the LIFO root-frame stack used by generated code;
-- the nested task-context stack used while a runtime poll callback runs.
+- the nested task-context stack used while a runtime poll callback runs;
+- native-transition state and the observed GC epoch for the current owner.
 
 The heap remains process-global and single-worker. Splitting the heap and
 adding worker registration, epochs and rendezvous is P2 work.
@@ -43,24 +44,29 @@ adding worker registration, epochs and rendezvous is P2 work.
   into the parent task frame/payload before any worker transition.
 - Poll callbacks still run without the task-table lock. The worker context is
   not held across the callback.
+- ADR 0053 adds a non-`Send` native boundary. While it is active, allocation,
+  GC, root mutation and task/runtime entry fail with exit 70 before touching
+  managed state. Exit refreshes the observed epoch; managed result allocation
+  happens only after exit.
 
 N=1 is enforced for managed heap, root and task operations. Native-only
 adapters that do not touch the managed heap are outside this affinity claim.
 
 ## Not implemented yet
 
-- worker registration and stable worker IDs beyond the single TLS context;
-- per-worker GC epochs, safepoints, parking and native-boundary quiescence;
-- the scheduler-neutral multi-task transition API and Yield handling;
-- resumable compiler frames, saved locals and Pending wake publication;
+- worker registration, stable worker IDs beyond the single TLS context, a real
+  per-worker GC rendezvous and parking;
+- public scope/timeout APIs and cleanup across a live `using` resource;
+- owned native completion queues and the remaining console/JSON adapter policy;
 - N>1 managed workers or any public worker configuration.
 
 ## Evidence
 
 `cargo test -p scatto-runtime` covers LIFO root frames, task-context nesting,
 root underflow, existing GC-stress roots, nested await and native process
-entry. It also covers Pending/resume, request-token identity and rejection of a
-changed result range or output pointer before a resumed callback runs. The
+entry. It also covers Pending/resume, request-token identity, rejection of a
+changed result range or output pointer before a resumed callback runs, native
+transition rejection, epoch refresh and adapter transition accounting. The
 integration suite verifies
 strict production rejection of helper-thread GC, root pop and task await with
 exit code 70. The conformance and CLI suites remain green after the refactor.

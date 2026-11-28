@@ -2,8 +2,10 @@
 
 Status: PROVISIONAL. Runtime and generated async-loop checkpoint delivery are
 implemented and tested. Internal deadline delivery is added by ADR 0052.
-Public timeout admission, cleanup across live `using` resources,
-native-boundary quiescence, fairness and N>1 remain open.
+Native transition quiescence for current blocking adapters is added by ADR
+0053.
+Public timeout admission, cleanup across live `using` resources, worker
+registration/rendezvous, fairness and N>1 remain open.
 
 Date: 2026-11-28
 

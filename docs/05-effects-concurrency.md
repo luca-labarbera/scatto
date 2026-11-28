@@ -103,4 +103,13 @@ sleeps until the earliest timer or deadline on the waiting chain without
 holding the task-table lock. There is still no public `sleep`, timeout, scope
 or I/O event API, and source-level resumable frames remain open.
 
+ADR 0053 adds the internal native transition for the current blocking
+filesystem and entropy adapters. Managed paths and write payloads are copied
+to native-owned memory before entry; during the transition the owner may not
+allocate, collect, mutate roots, enter the task runtime or call generated
+Scatto code. Managed results are allocated only after the epoch-refreshing
+exit. This is a fail-closed single-worker primitive. The worker registry,
+native completion queues, console-output policy and a real multi-worker GC
+rendezvous remain P2/P7 work.
+
 Later isolated workers: explicit serialize/deserialize typed values, no shared managed heap, resource/Task cannot cross. Use bounded mailboxes, backpressure, join, cancellation. Race-free language-level values by immutability/isolation, but native adapters and external resources still can race; never claim universal race freedom. No goroutine clone or arbitrary shared-memory atomics until separate design.

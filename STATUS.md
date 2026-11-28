@@ -18,11 +18,13 @@ under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 a real concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
 observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
 running cancellation at eligible loop checkpoints; ADR 0052 adds internal
-monotonic cancellation deadlines without an ABI change. The W4 managed
+monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
+native transition quiescence for the current blocking filesystem and entropy
+adapters. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0052 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0053 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -31,9 +33,10 @@ resumable await/queue driver under provisional ADR 0042 and a per-worker
 execution budget under provisional ADR 0044. ADR 0045 adds generated async-loop
 checkpoints at ABI `0.17.0`. ADR 0051 and ABI `0.18.0` add cooperative running
 cancellation at eligible loop checkpoints; ADR 0052 adds internal monotonic
-cancellation deadlines for parked and running tasks. Public scope/timeout
+cancellation deadlines for parked and running tasks; ADR 0053 adds a native
+transition for blocking filesystem and entropy adapters. Public scope/timeout
 admission, sibling cancellation, reactor I/O, cleanup across live `using`
-resources and native-boundary quiescence remain open. ADR 0049 adds N=1
+resources, worker registration and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
 GC-epoch observation at checkpoints without an ABI change; a real multi-worker
 rendezvous remains open.
 
@@ -2520,6 +2523,52 @@ The benchmark is a single reference-host checkpoint microbenchmark, not a
 multicore speedup or real-time guarantee. Raw evidence is in
 `benches/raw/p1-checkpoint-deadline-microbench.md`.
 
+## P1 native transition quiescence
+
+Status: IMPLEMENTED for the current blocking filesystem and entropy adapters
+under provisional ADR 0053 and unchanged runtime ABI `0.18.0`. Implementation
+commit: `26fe18a`. This is not a worker registry, a real multi-worker GC
+rendezvous, a native completion queue, or N>1 enablement.
+
+- A non-`Send` TLS guard marks the current managed owner native-quiescent.
+  Allocation, GC, root mutation and task/runtime entry fail closed with exit
+  70 while it is active; exit refreshes the observed GC epoch.
+- `fs_open`, `fs_read`, `fs_read_chunk`, `fs_write_atomic` and
+  `random_secure_bytes` use the guard. Managed paths and write payloads are
+  copied before entry; managed result allocation occurs only after exit.
+- `fs_read_chunk` still holds the native read-file table lock during I/O. It is
+  not a managed root structure, but P7 must replace the lock with an owned
+  blocking/completion path before N>1.
+- `scatto_rt_console_print_string` remains a bounded-output P7 concern; JSON
+  and other managed CPU paths require P2/P7 safepoints.
+- Tests cover child-process re-entry rejection, epoch refresh, managed-access
+  restoration, and transition accounting through filesystem/entropy adapters.
+
+Evidence:
+
+```text
+cargo test -p scatto-runtime --locked
+runtime lib: 103 passed, 0 failed, 17 ignored
+thread affinity: 3 passed, 0 failed, 3 ignored
+
+cargo test -p scatto-conformance --test native_mir async_checkpoint --locked
+2 passed, 0 failed
+
+cargo test -p scatto-runtime --release --lib \
+  p1_native_transition_microbenchmark -- --ignored --nocapture
+samples=20 transitions_per_sample=100000 ns_per_transition=6.205 \
+transitions_per_second=161149447
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+exit 0
+```
+
+The benchmark measures one guard enter/exit pair on the reference Apple M4 Pro
+host. It is not a scheduler-park or multi-worker rendezvous measurement. Raw
+evidence is in `benches/raw/p1-native-transition-microbench.md`.
+
 ## P0 Multicore Decision Package
 
 Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.
@@ -2706,9 +2755,10 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: public timeout admission, native-boundary quiescence and
-N>1 remain open. Cancellation and internal deadline delivery at eligible
-checkpoints are implemented under ADR 0051/0052. Hidden-header
+P1 is not complete: public timeout admission, worker registration, a real
+multi-worker rendezvous and N>1 remain open. Cancellation, internal deadline
+delivery and current blocking-adapter native transitions are implemented under
+ADR 0051/0052/0053. Hidden-header
 state dispatch, exact saved-local resume and single-worker multi-task dispatch
 are implemented under ADR 0042; the per-worker budget and private charge
 operation are implemented under ADR 0044; generated async-loop checkpoints are
@@ -2805,8 +2855,9 @@ M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
 under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
 observation, cooperative checkpoint cancellation under ADR 0051 and internal
-deadline delivery under ADR 0052; the next unblocked P1 work is cleanup routing
-and native-boundary policy. Public
+deadline delivery under ADR 0052 plus native transition quiescence under ADR
+0053; the next unblocked P1 work is cleanup routing and worker registration.
+Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and
