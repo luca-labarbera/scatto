@@ -993,6 +993,9 @@ SQLite/PostgreSQL/Redis. No new bridge operation is introduced by P8 planning.
 - Advertise and enforce per-process worker limits and maximum in-flight work.
 - Make cancellation acknowledgment, retries, idempotency, process death, and
   SQLite/PostgreSQL/Redis ownership explicit.
+- The shared operations model rejects reused request IDs and forbids retry of a
+  timed-out request unless the application supplies an idempotency key. This is
+  not T-P14 runtime evidence.
 - Run T-P14 and P-B8. Do not claim database parallelism beyond the tested
   adapter and locking model.
 

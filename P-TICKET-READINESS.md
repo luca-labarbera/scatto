@@ -407,7 +407,9 @@ Required evidence:
   death.
 - The `operations_contract_model.rs` bridge lifecycle and SQLite/pool lease
   tests pin one in-flight request, timeout-unknown, process failure, owner
-  serialization and exactly-once lease release. They are model evidence only.
+  serialization and exactly-once lease release. They also reject request-ID
+  reuse and allow retry after timeout only with an application idempotency key.
+  They are model evidence only.
 - P-B8 with exact adapter, pool, transaction and locking configuration.
 - Negative tests for limits, stale responses and cancellation races.
 

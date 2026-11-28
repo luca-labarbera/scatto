@@ -85,6 +85,9 @@ a saturation error.
 
 ## Required evidence
 
+- The executable operations model rejects duplicate request IDs and forbids
+  automatic retry of an unknown non-idempotent outcome. This is contract-model
+  evidence only, not T-P14.
 - T-P14 with a real Go host and Scatto worker: mixed requests, exact typed
   output, malformed frames, version/hash mismatch, process death, timeout,
   cancellation cleanup, stdout pollution, stderr cap, unauthorized executable

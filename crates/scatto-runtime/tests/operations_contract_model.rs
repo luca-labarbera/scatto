@@ -269,6 +269,7 @@ enum BridgeError {
     AlreadyInFlight,
     InvalidFrameLength,
     ProtocolMismatch,
+    DuplicateRequestId(u64),
     StaleRequest,
     UnknownOutcome,
     ProcessFailed,
@@ -287,6 +288,7 @@ enum BridgeState {
 struct BridgeModel {
     max_frame: usize,
     state: BridgeState,
+    issued_requests: BTreeSet<u64>,
 }
 
 impl BridgeModel {
@@ -294,6 +296,7 @@ impl BridgeModel {
         Self {
             max_frame,
             state: BridgeState::Disconnected,
+            issued_requests: BTreeSet::new(),
         }
     }
 
@@ -317,8 +320,12 @@ impl BridgeModel {
     }
 
     fn begin(&mut self, request: u64) -> Result<(), BridgeError> {
+        if self.issued_requests.contains(&request) {
+            return Err(BridgeError::DuplicateRequestId(request));
+        }
         match self.state {
             BridgeState::Ready => {
+                self.issued_requests.insert(request);
                 self.state = BridgeState::InFlight(request);
                 Ok(())
             }
@@ -365,6 +372,7 @@ fn bridge_enforces_handshake_bounds_and_one_inflight_request() {
     assert_eq!(bridge.begin(2), Err(BridgeError::AlreadyInFlight));
     assert_eq!(bridge.complete(2), Err(BridgeError::StaleRequest));
     assert_eq!(bridge.complete(1), Ok(()));
+    assert_eq!(bridge.begin(1), Err(BridgeError::DuplicateRequestId(1)));
     assert_eq!(bridge.begin(2), Ok(()));
 }
 
@@ -379,6 +387,40 @@ fn bridge_timeout_and_death_never_fabricate_completion() {
     bridge.process_death();
     assert_eq!(bridge.state, BridgeState::Failed);
     assert_eq!(bridge.begin(9), Err(BridgeError::ProcessFailed));
+}
+
+#[test]
+fn timed_out_non_idempotent_work_is_not_retried_automatically() {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum RetryAction {
+        ReconcileBeforeRetry,
+        RetryWithKey(u64),
+    }
+
+    fn after_timeout(
+        acknowledged: bool,
+        idempotency_key: Option<u64>,
+    ) -> Result<RetryAction, &'static str> {
+        if acknowledged {
+            return Ok(RetryAction::ReconcileBeforeRetry);
+        }
+        idempotency_key
+            .map(RetryAction::RetryWithKey)
+            .ok_or("unknown outcome for non-idempotent request")
+    }
+
+    assert_eq!(
+        after_timeout(false, None),
+        Err("unknown outcome for non-idempotent request")
+    );
+    assert_eq!(
+        after_timeout(false, Some(41)),
+        Ok(RetryAction::RetryWithKey(41))
+    );
+    assert_eq!(
+        after_timeout(true, None),
+        Ok(RetryAction::ReconcileBeforeRetry)
+    );
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
