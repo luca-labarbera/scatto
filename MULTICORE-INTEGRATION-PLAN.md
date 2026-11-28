@@ -447,6 +447,26 @@ plus a charge-loop case that records units/second and the overhead of the
 private charge operation. Do not compare this case to the current synthetic
 yield numbers as a multicore speedup.
 
+#### P1 resumable await handoff (blocking source suspension)
+
+`adr/0042-p1-resumable-await-handoff.md` records the missing ABI boundary. The
+current recursive `task_await` cannot resume a parent that returns `Pending`,
+and its output pointer is a worker-stack address for the top-level caller. The
+next implementation ticket must jointly add:
+
+1. an internal `task_await_into` operation that stores only the active parent's
+   validated frame offset and result size;
+2. a single-worker queue driver that dispatches any ready child while the root
+   parent is parked;
+3. the hidden-state write before the parent returns `Pending`;
+4. the first compiler-generated `Pending`/resume path behind the existing
+   Ready-only fallback.
+
+Do not implement only the generated poll return or only the queue driver: that
+would strand the parent or replay the synchronous body. The ABI addition is
+proposed as `0.16.0`; `task_await` remains compatible. F-01/F-02/F-05/F-11 and
+the managed-capture GC case are the exit gate. No N>1 mode is enabled.
+
 #### Implementation shape of a resumable body
 
 Reading the current lowering changes the estimate: resume is not a wrapper

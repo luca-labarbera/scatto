@@ -110,6 +110,12 @@ state for one M4.1 driver, not the owner of a parked result destination. A
 resumable frame must not call the legacy `task_await(handle, output, ...)`
 contract with a worker-stack address.
 
+ADR 0042 defines the proposed internal handoff: the active parent is inferred
+from the worker task context, only a validated parent-frame offset and result
+size are retained, and the top-level driver must dispatch unrelated queued
+children while a parent is parked. It deliberately reuses the existing waiter
+edge and the legacy `task_await` ABI for root callers.
+
 ## Poll entry
 
 The internal poll callback keeps the current C-ABI shape for the first slice:

@@ -328,6 +328,9 @@ the staged integration did not alter or reword any supplied specification.
 10. P1 waiter handoff in ADR 0039: one retained completion, one wake,
     consume-once and waiting-subtree cancellation; compiler wiring and release
     approval remain open.
+11. P1 resumable await handoff in ADR 0042: parent-frame offset, single-worker
+    queue driver and ABI `0.16.0` proposal; implementation and owner review
+    remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.
