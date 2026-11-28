@@ -306,6 +306,13 @@ impl TaskTable {
         if parent == child {
             return Err(WaiterError::SelfWait);
         }
+        // A task that is on the active poll stack is a caller of this one, so
+        // waiting on it would deadlock rather than form a resumable edge. The
+        // `waiting_on` walk below cannot see that relationship because the
+        // nested poll sets `Waiting` without recording an edge.
+        if self.active.contains(&child) {
+            return Err(WaiterError::Cycle);
+        }
         let Some((parent_index, parent_generation)) = Self::slot(parent) else {
             return Err(WaiterError::InvalidParent);
         };
@@ -405,6 +412,13 @@ impl TaskTable {
             || parent_record.waiting_on != Some(handle)
         {
             return Err(WaiterError::InvalidParent);
+        }
+        // Reserve the wake before any mutation. Without this check the child
+        // would be marked `Complete` with both edges cleared, and a full
+        // runnable queue would then leave the parent `Waiting` forever with no
+        // edge to re-create the wake.
+        if self.runnable.len() >= self.queue_capacity {
+            return Err(WaiterError::QueueFull);
         }
 
         let Some(record) = self.slots[child_index].as_deref_mut() else {
@@ -802,6 +816,13 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                         Ok(Some(parent)) => (PollOutcome::Retained(parent), false),
                         Ok(None) => {
                             runtime_failure("scatto runtime: lost retained waiter\n");
+                        }
+                        // The completion reserved its wake before mutating, so
+                        // a full queue here means the runtime cannot preserve
+                        // progress. Fail closed instead of stranding the
+                        // parent as `Waiting`.
+                        Err(WaiterError::QueueFull) => {
+                            runtime_failure("scatto runtime: waiter wake queue is full\n");
                         }
                         Err(_) => (PollOutcome::Failure, true),
                     };
@@ -1612,6 +1633,53 @@ mod tests {
             )
         };
         assert_eq!(second, Err(WaiterError::InvalidChild));
+    }
+
+    #[test]
+    fn retained_completion_with_full_queue_leaves_the_waiter_edge_intact() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(1);
+        let parent = insert_queue_task(&mut table);
+        let child = insert_queue_task(&mut table);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+        table.attach_waiter(parent, child).expect("waiter edge");
+        assert_eq!(table.dequeue_next(), Some(child));
+
+        let filler = insert_queue_task(&mut table);
+        assert_eq!(table.enqueue_first(filler), ScheduleResult::Enqueued);
+        assert_eq!(table.runnable.len(), table.queue_capacity);
+
+        assert_eq!(table.retain_completion(child), Err(WaiterError::QueueFull));
+
+        // A failed wake must not publish `Complete` or clear either edge, or
+        // the parent would stay parked with nothing able to wake it.
+        let child_record = table.record(child).expect("child");
+        assert_eq!(child_record.state, TaskState::Running);
+        assert_eq!(child_record.waiter, Some(parent));
+        let parent_record = table.record(parent).expect("parent");
+        assert_eq!(parent_record.state, TaskState::Waiting);
+        assert_eq!(parent_record.waiting_on, Some(child));
+    }
+
+    #[test]
+    fn attach_waiter_rejects_an_ancestor_on_the_active_stack() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(4);
+        let parent = insert_queue_task(&mut table);
+        let ancestor = insert_queue_task(&mut table);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+        table.record_mut(ancestor).expect("ancestor").state = TaskState::Running;
+        table.active.push(ancestor);
+
+        assert_eq!(
+            table.attach_waiter(parent, ancestor),
+            Err(WaiterError::Cycle)
+        );
+
+        let parent_record = table.record(parent).expect("parent");
+        assert_eq!(parent_record.state, TaskState::Running);
+        assert_eq!(parent_record.waiting_on, None);
+        assert_eq!(table.record(ancestor).expect("ancestor").waiter, None);
     }
 
     #[test]
