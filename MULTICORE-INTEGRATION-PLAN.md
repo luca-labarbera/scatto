@@ -20,7 +20,8 @@ M4.1 sequential completion boundary:
 
 P1 evidence commits:
 `6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
-`542a82b` (managed-thread affinity), and `cc62022` (P1 regression evidence).
+`542a82b` (managed-thread affinity), `cc62022` (P1 regression evidence),
+`522af00` (bounded runnable queue core), and `98ab2ec` (one-poll dispatch).
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
@@ -371,12 +372,13 @@ Await lowering protocol:
    result slot are frame fields with a precise descriptor.
 3. The scheduler operation attempts work-first execution of the child. If the
    child becomes terminal without a native-stack dependency, the parent copies
-   the result and continues. Otherwise the parent registers a completion wake,
-   publishes the frame and returns `Pending`; the child remains owned by the
-   parent's scope.
+   the result and continues. Otherwise the parent registers itself as the
+   child's single waiter, publishes the frame and returns `Pending`; the child
+   remains owned by the parent's scope. Child completion retains the `Complete`
+   payload and wakes the parent exactly once.
 4. Poll entry switches on the saved state. The resume block takes the terminal
-   child result exactly once, marks the child consumed and continues at the
-   exact instruction after the original `await`.
+   child result exactly once, marks the child consumed, removes it only after
+   the copy and continues at the exact instruction after the original `await`.
 5. Cancellation and budget exhaustion at a checkpoint follow the same root
    publication and cleanup path. They do not reuse the `await` result slot
    until cleanup succeeds.
@@ -406,11 +408,20 @@ Configuration:
   an explicit invalid or unavailable count is an error, not a fallback.
 - Define bounded defaults as design values, not measured promises, and keep
   all limits configurable only through the approved surface.
+- Define the admission-accounting fields and invariants now, without enabling
+  new public limits: live tasks, outstanding children, runnable records,
+  retained terminal results and cleanup reservations must have one release
+  path per ticket.
 
 Required tests:
 
 - T-P02 wake during poll, repeated wake, stale wake, cancellation versus Ready.
 - Nested await and immediate-ready await without recursive blocking.
+- Child completes while the parent is `Waiting`; the result remains rooted and
+  one wake resumes the parent exactly once (F-11).
+- Parent cancellation with a parked child removes the waiter edge, performs
+  cleanup once and ignores a stale wake (F-12).
+- Self-await and waiter cycles are rejected before registration (F-13).
 - Resume at each state-transition edge with exact local restoration.
 - Root push/pop balance on normal return, cancellation, failure, and trap
   paths.
@@ -806,7 +817,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, F-11-F-13 waiter/retention cases, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |

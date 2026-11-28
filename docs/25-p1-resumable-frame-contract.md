@@ -167,6 +167,39 @@ the result slot is not reused for a successful value. If the parent is
 cancelled before resume, its frame must still be present long enough to clear
 the child handle and release the admission ticket.
 
+### Terminal retention and waiter handoff
+
+P1 must distinguish result publication from task consumption. A child that
+returns `Ready` becomes `Complete` and retains its payload until its single
+structured waiter consumes the result. The synchronous M4.1 driver may copy
+and remove in the same poll because it owns the native output slot; the
+resumable path must not.
+
+The task record needs one explicit waiter edge with these invariants:
+
+- before the parent returns `Pending`, it registers itself as the child's only
+  waiter under the task-table lock and records the child handle in its frame;
+- registration rejects self-await and any edge that would create a waiter
+  cycle;
+- child completion sets `Complete`, retires the waiter edge, and publishes
+  exactly one wake to the parent; the payload remains rooted;
+- parent resume verifies the child generation, copies the result into the
+  parent frame, marks the child consumed, and only then removes the record;
+- double consumption, stale handles, and a second waiter fail closed;
+- parent cancellation deregisters the edge and cancels or cleans the child
+  according to the structured scope; no stale wake may revive either task.
+
+The waiter edge is scheduler-neutral and uses generation-checked handles, not
+raw task pointers. It is not a general join graph: P1 supports one parent
+waiting on one child. Multiple waiters or scope joins require a reviewed scope
+protocol.
+
+The task table retains `Complete` records for GC traversal and diagnostics
+until consumption. `Complete` is terminal for execution, not an automatic free.
+A parent that never resumes is bounded by scope and admission accounting and
+must be visible to the P3 watchdog; it must not be silently reclaimed while its
+child handle is live.
+
 ## Yield and cancellation
 
 An approved loop-backedge or budget checkpoint follows the same state-write and
@@ -261,6 +294,9 @@ can move the task between workers only between polls:
 | F-08 | Frame descriptor mismatch or uninitialised pointer | Fail closed before scan |
 | F-09 | Frame exceeding the payload cap | Deterministic rejection |
 | F-10 | Existing M4.1 native and CLI cases | Same output, no N>1 claim |
+| F-11 | Child completes while parent is `Waiting` | Result retained, one parent wake, consume exactly once |
+| F-12 | Parent cancellation while child is parked | Waiter edge removed, child cleanup once, stale wake ignored |
+| F-13 | Self-await or waiter cycle | Rejected before registration; no task lost |
 
 Verifier negative fixtures mirror F-07 through F-09 at the MIR level.
 
@@ -278,9 +314,11 @@ These measure the resumable substrate, not parallel speedup.
 1. Add the versioned frame description and root descriptor generation.
 2. Add state storage and zero-initialisation without changing source behavior.
 3. Lower the first await into a Pending/resume pair behind the runtime tests.
-4. Add exact-resume and GC-stress tests.
-5. Add multiple awaits, aggregates, managed locals and cancellation.
-6. Remove the Ready-only wrapper only after F-01 through F-10 pass.
-7. Publish raw quick benchmark data and update the ledger.
+4. Add waiter registration and terminal-result retention before enabling a
+   real child completion wake.
+5. Add exact-resume and GC-stress tests.
+6. Add multiple awaits, aggregates, managed locals and cancellation.
+7. Remove the Ready-only wrapper only after F-01 through F-13 pass.
+8. Publish raw quick benchmark data and update the ledger.
 
 No production N>1 mode is enabled by this sequence.

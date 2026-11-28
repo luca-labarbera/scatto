@@ -14,7 +14,8 @@ M4.1 sequential completion commit:
 
 P1 evidence commits:
 `6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
-`542a82b` (managed-thread affinity), and `cc62022` (P1 regression evidence).
+`542a82b` (managed-thread affinity), `cc62022` (P1 regression evidence),
+`522af00` (bounded runnable queue core), and `98ab2ec` (one-poll dispatch).
 
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
@@ -58,6 +59,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | `PollRequest` output is still a native stack destination | High for P1/P3 migration | The task record now keeps only an opaque binding token, but the synchronous driver still copies into the caller's native frame. Before queue-driven parking or migration, the result destination must be a rooted field of the parent task frame/payload. |
+| No waiter edge or retained terminal result for resumable await | Critical for P1/M4.2 | The synchronous driver copies and removes on Ready; the resumable path must register one parent waiter, retain `Complete` payload until consumption, wake once, and reject cycles (F-11-F-13). |
 | Queue Yield and multi-task scheduling are absent | High for P1 | Bounded FIFO, coalescing, queue-full rollback, queued cancellation and one-poll queue dispatch are implemented. Pending requires a wake and cannot busy-repoll; Yield and multiple ready targets remain P3 work. |
 | Resumable frame layout is specified but not implemented | Critical for P1/M4.2 | `docs/25-p1-resumable-frame-contract.md` fixes state slots, extended roots, resume edges and frame-owned result storage; generated polls still execute the body to Ready. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
