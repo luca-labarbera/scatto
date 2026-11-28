@@ -365,17 +365,16 @@ by dependency.
    value. The native poll callback must keep using the distinct
    `TASK_STATUS_*` constants, and no new caller may read the collapsed
    `task_await` status as a poll result.
-3. `scatto_rt_task_await` still copies into the caller's native `output` and
-   `poll_running` removes the record on `Ready`. The resumable path needs a
-   separate entry that never takes a worker-stack destination and never frees
-   a `Complete` record: completion must retain the payload until the single
-   waiter consumes it (F-11).
-4. There is no waiter edge. `poll_running` marks a parent `Waiting` and then
-   restores `Running`, and the only wake bookkeeping is the per-record
-   `notified` bit. Registration must be atomic with completion under the
-   task-table lock, reject self-await and cycles, and publish exactly one wake
-   (F-11/F-12/F-13). Keep `notified` for the Wake-during-Running race, but do
-   not let it stand in for a waiter edge.
+3. `scatto_rt_task_await` keeps its worker-stack destination for the legacy
+   top-level driver. The waiter path no longer copies or frees a child in the
+   child's Ready poll: it retains a `Complete` payload, wakes the parent once,
+   and the parent consumes it into its own storage under ADR 0039 (F-11).
+4. The task table now has an explicit generation-checked waiter edge under the
+   task-table lock. Nested await registers the active parent before polling;
+   self-await, multiple waiters and cycles are rejected; cancellation of a
+   non-active waiting subtree removes the edge and queued entries once
+   (F-11/F-12/F-13). `notified` remains only for the Wake-during-Running race.
+   Compiler-generated suspension still has to call the same runtime protocol.
 5. Multi-target dispatch is still forbidden by construction:
    `task_await` calls `runtime_failure` when `dequeue_next()` returns a handle
    other than its target, and the queue comment states a one-slot-per-live-task
@@ -480,8 +479,9 @@ boundary, stores the task handle in a frame-backed temporary, and records the
 resume point at instruction 0 of the new block. The verifier enforces the
 canonical prefix of one task-handle reload followed immediately by its await,
 and rejects internal resume points, replayable prefixes, mismatched operands
-or multiple awaits. The remaining steps are the resumable poll entry,
-frame-relative locals, root publication and the runtime parking protocol.
+or multiple awaits. The remaining steps are the in-place async-body
+conversion, frame-relative locals, root publication and the runtime parking
+protocol.
 
 #### Test targets for F-01 through F-13
 

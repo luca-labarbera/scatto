@@ -4,7 +4,9 @@ Status: frame description and full-frame payload/root-descriptor emission are
 implemented under ADR 0036/0037. MIR async functions carry a verified versioned
 layout, hidden-header offsets, conservative spill slots and deterministic
 resume points; codegen copies a zero-initialised full frame and passes its root
-descriptor to the runtime. Hidden-header state dispatch, Pending suspension and
+descriptor to the runtime. ADR 0039 adds the runtime waiter edge, retained
+completion, one-wake handoff and waiting-subtree cancellation used by nested
+awaits. Hidden-header state dispatch, compiler-generated Pending suspension and
 source-level resume are not implemented. M4.1 remains a sequential
 ready-completion slice.
 
@@ -363,6 +365,12 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   entry at instruction 0; the verifier rejects internal resume points,
   replayable prefixes, mismatched reload/await operands and multi-await
   resume blocks under ADR 0038.
+- The runtime now keeps one generation-checked waiter edge per task under the
+  task-table lock. Nested await registers the active parent before polling,
+  retains a Ready child as `Complete` until the parent copies it, publishes
+  exactly one wake, consumes/removes the child once and rejects self, multiple
+  or cyclic waiter edges. Parent cancellation of a non-active waiting subtree
+  removes the chain and queued entries exactly once under ADR 0039.
 - Codegen emits a zero-filled image and a precise root descriptor for every
   verified frame. `TaskCreate` and the async process entry copy the complete
   size/alignment, preserve source offsets and pass that descriptor to
@@ -377,5 +385,7 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   noise-dominated and is not used for fine-grained decisions. Raw and
   summarized evidence, including both compiler hashes, is under `benches/raw/`.
 - Current poll code still executes the synchronous body once and returns Ready.
-  Hidden-header state dispatch, Pending suspension, exact local liveness and
-  executable resume remain the next step.
+  The waiter edge is exercised by the nested synchronous driver but is not yet
+  called by compiler-generated suspension. Hidden-header state dispatch,
+  Pending suspension, exact local liveness and executable resume remain the
+  next step.

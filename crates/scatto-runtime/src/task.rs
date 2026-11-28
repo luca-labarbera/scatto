@@ -23,6 +23,18 @@ pub enum TaskState {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaiterError {
+    InvalidParent,
+    InvalidChild,
+    InvalidState,
+    SelfWait,
+    Cycle,
+    MultipleWaiters,
+    QueueFull,
+    ChildNotComplete,
+}
+
 struct AlignedPayload {
     pointer: usize,
     layout: Layout,
@@ -72,6 +84,8 @@ struct TaskRecord {
     result_binding: Option<ResultBinding>,
     queued: bool,
     notified: bool,
+    waiter: Option<i64>,
+    waiting_on: Option<i64>,
     poll_count: u64,
 }
 
@@ -142,6 +156,13 @@ enum ScheduleResult {
     InvalidHandle,
     InvalidState,
     QueueFull,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelResult {
+    Cancelled,
+    Invalid,
+    Running,
 }
 
 struct TaskTable {
@@ -257,6 +278,14 @@ impl TaskTable {
                 ScheduleResult::Coalesced
             }
             TaskState::Waiting => {
+                if self.active.contains(&handle) {
+                    let Some(record) = self.slots[index].as_deref_mut() else {
+                        return ScheduleResult::InvalidState;
+                    };
+                    record.state = TaskState::Running;
+                    record.notified = false;
+                    return ScheduleResult::Coalesced;
+                }
                 if self.runnable.len() >= self.queue_capacity {
                     return ScheduleResult::QueueFull;
                 }
@@ -271,6 +300,224 @@ impl TaskTable {
                 ScheduleResult::Enqueued
             }
         }
+    }
+
+    fn attach_waiter(&mut self, parent: i64, child: i64) -> Result<(), WaiterError> {
+        if parent == child {
+            return Err(WaiterError::SelfWait);
+        }
+        let Some((parent_index, parent_generation)) = Self::slot(parent) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        let Some((child_index, child_generation)) = Self::slot(child) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        let Some(parent_record) = self.slots.get(parent_index).and_then(Option::as_deref) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        if parent_record.generation != parent_generation {
+            return Err(WaiterError::InvalidParent);
+        }
+        let Some(child_record) = self.slots.get(child_index).and_then(Option::as_deref) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        if child_record.generation != child_generation {
+            return Err(WaiterError::InvalidChild);
+        }
+        if parent_record.waiting_on == Some(child) && child_record.waiter == Some(parent) {
+            return Ok(());
+        }
+        if parent_record.state != TaskState::Running || parent_record.waiting_on.is_some() {
+            return Err(WaiterError::InvalidState);
+        }
+        match child_record.state {
+            TaskState::New if !child_record.queued => {}
+            TaskState::Runnable if child_record.queued => {}
+            TaskState::Running | TaskState::Waiting => {}
+            _ => return Err(WaiterError::InvalidState),
+        }
+        if child_record.waiter.is_some() {
+            return Err(WaiterError::MultipleWaiters);
+        }
+
+        let mut cursor = child_record.waiting_on;
+        let mut steps = 0usize;
+        while let Some(current) = cursor {
+            if current == parent {
+                return Err(WaiterError::Cycle);
+            }
+            steps = steps.saturating_add(1);
+            if steps > self.live {
+                return Err(WaiterError::Cycle);
+            }
+            let Some(record) = self.record(current) else {
+                return Err(WaiterError::InvalidChild);
+            };
+            cursor = record.waiting_on;
+        }
+
+        let enqueue = child_record.state == TaskState::New;
+        if enqueue {
+            if self.runnable.len() >= self.queue_capacity {
+                return Err(WaiterError::QueueFull);
+            }
+            if self.enqueue_first(child) != ScheduleResult::Enqueued {
+                return Err(WaiterError::InvalidState);
+            }
+        }
+        let Some(parent_record) = self.slots[parent_index].as_deref_mut() else {
+            return Err(WaiterError::InvalidParent);
+        };
+        parent_record.state = TaskState::Waiting;
+        parent_record.waiting_on = Some(child);
+        let Some(child_record) = self.slots[child_index].as_deref_mut() else {
+            return Err(WaiterError::InvalidChild);
+        };
+        child_record.waiter = Some(parent);
+        Ok(())
+    }
+
+    fn retain_completion(&mut self, handle: i64) -> Result<Option<i64>, WaiterError> {
+        let Some((child_index, generation)) = Self::slot(handle) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        let Some(record) = self.slots.get(child_index).and_then(Option::as_deref) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        if record.generation != generation || record.state != TaskState::Running {
+            return Err(WaiterError::InvalidState);
+        }
+        let Some(parent) = record.waiter else {
+            let Some(record) = self.slots[child_index].as_deref_mut() else {
+                return Err(WaiterError::InvalidChild);
+            };
+            record.state = TaskState::Complete;
+            return Ok(None);
+        };
+        let Some((parent_index, parent_generation)) = Self::slot(parent) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        let Some(parent_record) = self.slots.get(parent_index).and_then(Option::as_deref) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        if parent_record.generation != parent_generation
+            || parent_record.state != TaskState::Waiting
+            || parent_record.waiting_on != Some(handle)
+        {
+            return Err(WaiterError::InvalidParent);
+        }
+
+        let Some(record) = self.slots[child_index].as_deref_mut() else {
+            return Err(WaiterError::InvalidChild);
+        };
+        record.state = TaskState::Complete;
+        record.result_binding = None;
+        record.waiter = None;
+        let Some(parent_record) = self.slots[parent_index].as_deref_mut() else {
+            return Err(WaiterError::InvalidParent);
+        };
+        parent_record.waiting_on = None;
+        match self.publish_wake(parent) {
+            ScheduleResult::Enqueued | ScheduleResult::Coalesced => Ok(Some(parent)),
+            ScheduleResult::QueueFull => Err(WaiterError::QueueFull),
+            ScheduleResult::InvalidHandle | ScheduleResult::InvalidState => {
+                Err(WaiterError::InvalidParent)
+            }
+            ScheduleResult::AlreadyTerminal => Err(WaiterError::InvalidParent),
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `output` must be null for zero bytes or point to a writable region of
+    /// `size` bytes. The child must be a retained completion produced by
+    /// `retain_completion`.
+    unsafe fn consume_waiter_result(
+        &mut self,
+        parent: i64,
+        child: i64,
+        output: *mut u8,
+        offset: usize,
+        size: usize,
+    ) -> Result<(), WaiterError> {
+        let Some((child_index, generation)) = Self::slot(child) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        let Some(record) = self.slots.get(child_index).and_then(Option::as_deref) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        if record.generation != generation
+            || record.state != TaskState::Complete
+            || record.waiter.is_some()
+        {
+            return Err(WaiterError::ChildNotComplete);
+        }
+        let end = offset.checked_add(size).ok_or(WaiterError::InvalidChild)?;
+        if end > record.payload_size || (size != 0 && output.is_null()) {
+            return Err(WaiterError::InvalidChild);
+        }
+        let Some(parent_record) = self.record(parent) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        if parent_record.state != TaskState::Running || parent_record.waiting_on.is_some() {
+            return Err(WaiterError::InvalidParent);
+        }
+        if size != 0 {
+            // SAFETY: Both ranges are validated above and belong to live
+            // allocations: output is caller-owned writable storage while the
+            // task-table lock is held, and the child payload is retained.
+            unsafe {
+                ptr::copy_nonoverlapping(record.payload.as_ptr().add(offset), output, size);
+            }
+        }
+        self.remove(child);
+        Ok(())
+    }
+
+    fn cancel_task(&mut self, handle: i64) -> CancelResult {
+        let Some((index, generation)) = Self::slot(handle) else {
+            return CancelResult::Invalid;
+        };
+        let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
+            return CancelResult::Invalid;
+        };
+        if record.generation != generation || record.waiter.is_some() {
+            return CancelResult::Invalid;
+        }
+
+        let mut chain = Vec::new();
+        let mut current = Some(handle);
+        while let Some(candidate) = current {
+            if chain.contains(&candidate) {
+                return CancelResult::Invalid;
+            }
+            let Some(record) = self.record(candidate) else {
+                return CancelResult::Invalid;
+            };
+            if record.state == TaskState::Running || self.active.contains(&candidate) {
+                return CancelResult::Running;
+            }
+            if matches!(record.state, TaskState::Complete | TaskState::Cancelled) {
+                return CancelResult::Invalid;
+            }
+            chain.push(candidate);
+            current = record.waiting_on;
+        }
+        for pair in chain.windows(2) {
+            let Some(child) = self.record(pair[1]) else {
+                return CancelResult::Invalid;
+            };
+            if child.waiter != Some(pair[0]) {
+                return CancelResult::Invalid;
+            }
+        }
+        for candidate in chain {
+            if let Some(record) = self.record_mut(candidate) {
+                record.state = TaskState::Cancelled;
+            }
+            self.remove(candidate);
+        }
+        CancelResult::Cancelled
     }
 
     fn dequeue_next(&mut self) -> Option<i64> {
@@ -307,7 +554,6 @@ impl TaskTable {
         Some((slot as usize - 1, generation))
     }
 
-    #[cfg(test)]
     fn record(&self, handle: i64) -> Option<&TaskRecord> {
         let (index, generation) = Self::slot(handle)?;
         let record = self.slots.get(index)?.as_deref()?;
@@ -329,6 +575,37 @@ impl TaskTable {
         }
         if record.queued {
             self.remove_queued(handle);
+        }
+        if let Some(parent) = record.waiter {
+            let parent_is_active = self.active.contains(&parent);
+            let can_enqueue = self.runnable.len() < self.queue_capacity;
+            let mut wake_parent = false;
+            if let Some(parent_record) = self.record_mut(parent)
+                && parent_record.waiting_on == Some(handle)
+            {
+                parent_record.waiting_on = None;
+                if parent_is_active {
+                    parent_record.state = TaskState::Running;
+                } else if parent_record.state == TaskState::Waiting {
+                    if !can_enqueue {
+                        runtime_failure("scatto runtime: waiter wake queue is full\n");
+                    }
+                    parent_record.state = TaskState::Runnable;
+                    parent_record.queued = true;
+                    parent_record.notified = false;
+                    wake_parent = true;
+                }
+            }
+            if wake_parent {
+                self.runnable.push_back(parent);
+                self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+            }
+        }
+        if let Some(child) = record.waiting_on
+            && let Some(child_record) = self.record_mut(child)
+            && child_record.waiter == Some(handle)
+        {
+            child_record.waiter = None;
         }
         self.live = self.live.saturating_sub(1);
         Some(record)
@@ -409,6 +686,8 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 result_binding: None,
                 queued: false,
                 notified: false,
+                waiter: None,
+                waiting_on: None,
                 poll_count: 0,
             })
             .unwrap_or(0)
@@ -417,6 +696,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
 
 enum PollOutcome {
     Ready,
+    Retained(i64),
     Pending,
     Invalid,
     Failure,
@@ -429,7 +709,7 @@ impl PollOutcome {
             Self::Ready | Self::Pending => 0,
             Self::Invalid => 1,
             Self::Failure => 3,
-            Self::Terminal => 4,
+            Self::Retained(_) | Self::Terminal => 4,
         }
     }
 }
@@ -475,26 +755,15 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
     }
 
     let poll = with_tasks(|tasks| {
-        if let Some(parent) = tasks.active.last().copied() {
-            let Some(parent_record) = tasks.record_mut(parent) else {
-                return Err(PollOutcome::Failure);
-            };
-            parent_record.state = TaskState::Waiting;
+        if let Some(parent) = tasks.active.last().copied()
+            && tasks.attach_waiter(parent, handle).is_err()
+        {
+            return Err(PollOutcome::Failure);
         }
         let Some(record) = tasks.record_mut(handle) else {
-            if let Some(parent) = tasks.active.last().copied()
-                && let Some(parent_record) = tasks.record_mut(parent)
-            {
-                parent_record.state = TaskState::Running;
-            }
             return Err(PollOutcome::Invalid);
         };
         if record.state != TaskState::Running {
-            if let Some(parent) = tasks.active.last().copied()
-                && let Some(parent_record) = tasks.record_mut(parent)
-            {
-                parent_record.state = TaskState::Running;
-            }
             return Err(PollOutcome::Terminal);
         }
         let poll = (record.poll, record.payload.as_ptr());
@@ -523,13 +792,20 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
         if tasks.active.pop() != Some(handle) {
             runtime_failure("scatto runtime: lost polling task frame\n");
         }
-        if let Some(parent) = tasks.active.last().copied()
-            && let Some(parent_record) = tasks.record_mut(parent)
-        {
-            parent_record.state = TaskState::Running;
-        }
         match status {
             TASK_STATUS_READY => {
+                let retained = tasks
+                    .record(handle)
+                    .is_some_and(|record| record.waiter.is_some());
+                if retained {
+                    return match tasks.retain_completion(handle) {
+                        Ok(Some(parent)) => (PollOutcome::Retained(parent), false),
+                        Ok(None) => {
+                            runtime_failure("scatto runtime: lost retained waiter\n");
+                        }
+                        Err(_) => (PollOutcome::Failure, true),
+                    };
+                }
                 let Some(record) = tasks.record_mut(handle) else {
                     return (PollOutcome::Invalid, true);
                 };
@@ -667,6 +943,18 @@ pub unsafe extern "C" fn scatto_rt_task_await(
         polls += 1;
         match unsafe { poll_running(handle, &request) } {
             PollOutcome::Ready => return 0,
+            PollOutcome::Retained(parent) => {
+                let consumed = with_tasks(|tasks| unsafe {
+                    tasks.consume_waiter_result(parent, handle, output, result_offset, result_size)
+                });
+                if consumed.is_err() {
+                    with_tasks(|tasks| {
+                        tasks.remove(handle);
+                    });
+                    return 3;
+                }
+                return 0;
+            }
             PollOutcome::Pending => continue,
             outcome => return outcome.status(),
         }
@@ -676,33 +964,10 @@ pub unsafe extern "C" fn scatto_rt_task_await(
 #[unsafe(no_mangle)]
 /// Cancels a task that has not started execution.
 pub extern "C" fn scatto_rt_task_cancel(handle: i64) -> i32 {
-    with_tasks(|tasks| {
-        let Some((index, generation)) = TaskTable::slot(handle) else {
-            return 1;
-        };
-        let Some(record) = tasks.slots.get(index).and_then(Option::as_deref) else {
-            return 1;
-        };
-        if record.generation != generation {
-            return 1;
-        }
-        if tasks.active.contains(&handle)
-            || matches!(record.state, TaskState::Running | TaskState::Waiting)
-        {
-            return 2;
-        }
-        if !matches!(record.state, TaskState::New | TaskState::Runnable) {
-            return 1;
-        }
-        let queued = record.queued;
-        if let Some(mut record) = tasks.slots[index].take() {
-            if queued {
-                tasks.remove_queued(handle);
-            }
-            record.state = TaskState::Cancelled;
-            tasks.live = tasks.live.saturating_sub(1);
-        }
-        0
+    with_tasks(|tasks| match tasks.cancel_task(handle) {
+        CancelResult::Cancelled => 0,
+        CancelResult::Invalid => 1,
+        CancelResult::Running => 2,
     })
 }
 
@@ -807,9 +1072,57 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                waiter: None,
+                waiting_on: None,
                 poll_count: 0,
             })
             .expect("test task slot")
+    }
+
+    fn insert_value_task(table: &mut TaskTable, value: i64) -> i64 {
+        let bytes = value.to_ne_bytes();
+        let payload =
+            AlignedPayload::copy_from(bytes.as_ptr(), bytes.len(), 8).expect("test value payload");
+        table
+            .insert(TaskRecord {
+                generation: 1,
+                state: TaskState::New,
+                poll: 1,
+                payload,
+                payload_size: bytes.len(),
+                root_descriptor: 0,
+                result_binding: None,
+                queued: false,
+                notified: false,
+                waiter: None,
+                waiting_on: None,
+                poll_count: 0,
+            })
+            .expect("test value task slot")
+    }
+
+    fn insert_frame_task(table: &mut TaskTable, state: u32, value: i64) -> i64 {
+        let mut bytes = [0_u8; 24];
+        bytes[..8].copy_from_slice(&value.to_ne_bytes());
+        bytes[16..20].copy_from_slice(&state.to_ne_bytes());
+        let payload =
+            AlignedPayload::copy_from(bytes.as_ptr(), bytes.len(), 8).expect("test frame payload");
+        table
+            .insert(TaskRecord {
+                generation: 1,
+                state: TaskState::New,
+                poll: 1,
+                payload,
+                payload_size: bytes.len(),
+                root_descriptor: 0,
+                result_binding: None,
+                queued: false,
+                notified: false,
+                waiter: None,
+                waiting_on: None,
+                poll_count: 0,
+            })
+            .expect("test frame task slot")
     }
 
     fn dispatch_task(handle: i64) {
@@ -1238,6 +1551,170 @@ mod tests {
         assert!(table.remove(stale).is_some());
         assert_eq!(table.enqueue_first(stale), ScheduleResult::InvalidHandle);
         assert_eq!(table.publish_wake(stale), ScheduleResult::InvalidHandle);
+    }
+
+    #[test]
+    fn waiter_completion_retains_result_and_wakes_parent_exactly_once() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(4);
+        let parent = insert_queue_task(&mut table);
+        let child = insert_value_task(&mut table, 55);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+
+        table.attach_waiter(parent, child).expect("waiter edge");
+        assert_eq!(
+            table.record(parent).expect("parent").state,
+            TaskState::Waiting
+        );
+        assert_eq!(
+            table.record(child).expect("child").state,
+            TaskState::Runnable
+        );
+        assert_eq!(table.dequeue_next(), Some(child));
+
+        assert_eq!(
+            table.retain_completion(child).expect("retained completion"),
+            Some(parent)
+        );
+        assert_eq!(
+            table.record(child).expect("child").state,
+            TaskState::Complete
+        );
+        assert_eq!(
+            table.record(parent).expect("parent").state,
+            TaskState::Runnable
+        );
+        assert_eq!(table.runnable, VecDeque::from([parent]));
+        assert!(table.retain_completion(child).is_err());
+        assert_eq!(table.runnable, VecDeque::from([parent]));
+
+        assert_eq!(table.dequeue_next(), Some(parent));
+        let mut output = 0_i64;
+        let consumed = unsafe {
+            table.consume_waiter_result(
+                parent,
+                child,
+                &mut output as *mut i64 as *mut u8,
+                0,
+                std::mem::size_of::<i64>(),
+            )
+        };
+        consumed.expect("consume retained result");
+        assert_eq!(output, 55);
+        assert!(table.record(child).is_none());
+        let second = unsafe {
+            table.consume_waiter_result(
+                parent,
+                child,
+                &mut output as *mut i64 as *mut u8,
+                0,
+                std::mem::size_of::<i64>(),
+            )
+        };
+        assert_eq!(second, Err(WaiterError::InvalidChild));
+    }
+
+    #[test]
+    fn seeded_waiter_frame_state_registration_and_wake_are_deterministic() {
+        let _guard = test_lock();
+        let mut seed = 0x5ca7_7a11_3e5a_900d_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for iteration in 0..256 {
+            let mut table = TaskTable::with_queue_capacity(4);
+            let expected_value = next() as i64;
+            let expected_state = next() as u32;
+            let parent = insert_queue_task(&mut table);
+            let child = insert_frame_task(&mut table, expected_state, expected_value);
+            if next() & 1 == 0 {
+                assert_eq!(table.enqueue_first(child), ScheduleResult::Enqueued);
+            }
+            table.record_mut(parent).expect("parent").state = TaskState::Running;
+            table
+                .attach_waiter(parent, child)
+                .unwrap_or_else(|error| panic!("iteration {iteration}: {error:?}"));
+            assert_eq!(table.dequeue_next(), Some(child));
+
+            assert_eq!(
+                table
+                    .retain_completion(child)
+                    .unwrap_or_else(|error| panic!("iteration {iteration}: {error:?}")),
+                Some(parent)
+            );
+            let retained = table.record(child).expect("retained child");
+            assert_eq!(retained.state, TaskState::Complete);
+            let state: u32 =
+                unsafe { ptr::read_unaligned(retained.payload.as_ptr().add(16).cast()) };
+            let value: i64 =
+                unsafe { ptr::read_unaligned(retained.payload.as_ptr().cast::<i64>()) };
+            assert_eq!(state, expected_state, "iteration {iteration}");
+            assert_eq!(value, expected_value, "iteration {iteration}");
+            assert_eq!(table.dequeue_next(), Some(parent));
+
+            let mut output = 0_i64;
+            let consumed = unsafe {
+                table.consume_waiter_result(
+                    parent,
+                    child,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            };
+            consumed.unwrap_or_else(|error| panic!("iteration {iteration}: {error:?}"));
+            assert_eq!(output, expected_value, "iteration {iteration}");
+            assert!(table.record(child).is_none());
+            assert!(table.runnable.is_empty());
+        }
+    }
+
+    #[test]
+    fn waiter_registration_rejects_self_multiple_and_cyclic_edges() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(8);
+        let parent = insert_queue_task(&mut table);
+        let child = insert_queue_task(&mut table);
+        let second_parent = insert_queue_task(&mut table);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+
+        assert_eq!(
+            table.attach_waiter(parent, parent),
+            Err(WaiterError::SelfWait)
+        );
+        table.attach_waiter(parent, child).expect("first waiter");
+        assert_eq!(table.dequeue_next(), Some(child));
+        table
+            .record_mut(second_parent)
+            .expect("second parent")
+            .state = TaskState::Running;
+        assert_eq!(
+            table.attach_waiter(second_parent, child),
+            Err(WaiterError::MultipleWaiters)
+        );
+        assert_eq!(table.attach_waiter(child, parent), Err(WaiterError::Cycle));
+    }
+
+    #[test]
+    fn cancelling_a_waiting_parent_removes_the_waiter_subtree_once() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(4);
+        let parent = insert_queue_task(&mut table);
+        let child = insert_queue_task(&mut table);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+        table.attach_waiter(parent, child).expect("waiter edge");
+
+        assert_eq!(table.cancel_task(parent), CancelResult::Cancelled);
+        assert!(table.record(parent).is_none());
+        assert!(table.record(child).is_none());
+        assert!(table.runnable.is_empty());
+        assert_eq!(table.live, 0);
+        assert_eq!(table.enqueue_first(parent), ScheduleResult::InvalidHandle);
+        assert_eq!(table.enqueue_first(child), ScheduleResult::InvalidHandle);
     }
 
     #[test]
