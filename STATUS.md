@@ -16,6 +16,8 @@ runtime, precise pending roots, nested/aggregate native execution and an async
 process root; resumable source frames remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. ADR 0014-ADR 0039 remain provisional pending owner review.
+ADR 0040 is accepted and records the completed `.sctt` source-extension
+migration.
 
 ## M0.1 Bootstrap
 
@@ -167,6 +169,50 @@ exit 0; warm local rebuild: 3.45 s (not a benchmark)
 
 The M0.3 release CLI remains 914,576 bytes. It still does not link the parser
 or Cranelift backend.
+
+## M0.4 Source extension migration
+
+Status: verified.
+
+- Implementation commit: `cf95ca6` (`refactor: migrate source extension to
+  .sctt`).
+- Decision: ADR 0040. `.sctt` is the only supported source extension;
+  `.scatto` has no compatibility path.
+- Project, package, HIR, LSP, formatter, test-runner, benchmark, template,
+  fixture and documentation paths now use `.sctt`.
+- A binary project requires `src/main.sctt`. Additional `.scatto` files are not
+  discovered as modules or tests.
+- Package archives require at least one `.sctt` source below `src/`.
+- `.scatto/`, `$HOME/.scatto`, `scatto.toml`, `scatto.lock`, the `scatto`
+  command and the brand identity are unchanged.
+- Historical benchmark JSON and audit evidence retain their original paths.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Entry and module discovery | Only `src/main.sctt` is accepted; old files are not collected | pass |
+| Compiler/tooling consistency | HIR, build, package, formatter, benchmark, template, CLI and LSP use `.sctt` | pass |
+| Source and fixtures | 37 `.sctt` sources; parser/HIR/type fixture collectors select `.sctt` | pass |
+| Old-extension rejection | Project, CLI, package and LSP negative tests pass | pass |
+| Metadata identity | `.scatto/` and `$HOME/.scatto` remain metadata/data paths | pass |
+| Documentation and governance | AGENTS, README, specs, roadmap, decision register and ADR 0040 updated | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --locked
+exit 0; all workspace suites passed
+
+./scripts/cargo test -p scatto-conformance --tests --locked
+19 passed, 0 failed
+```
 
 ## M1.1 Lexer, CST and parser
 

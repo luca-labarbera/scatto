@@ -84,6 +84,12 @@ diagnostics, hover, definition, close-time disk reload, UTF-16 positions,
 file-URI round trips, queued cancellation, shutdown and exit. These tests do
 not claim function-level invalidation or preemption of an active package check.
 
+M0.4 adds negative tests for the retired `.scatto` source extension at project
+discovery, HIR module mapping, package archives, the CLI and LSP path
+validation. All fixture collectors now select `.sctt`. Historical benchmark
+JSON and audit evidence retain their recorded paths because changing raw data
+would falsify provenance.
+
 M2.5 adds the separate `benches/scatto-bench` developer crate. It generates
 deterministic W0-W4 projects under the SSD-local `target`/`benches/tmp` tree,
 isolates `SCATTO_HOME`, uses the release `scatto` executable for process

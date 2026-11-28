@@ -123,6 +123,11 @@ sandbox.
    artifacts after the attempt and reports linker, codegen and process
    infrastructure failures with exit 70.
 
+   Source discovery accepts only regular `.sctt` files. The binary entry is
+   `src/main.sctt`; `.scatto` files are not parsed or compiled. The `.scatto/`
+   directory remains reserved for project metadata such as `build.lock` and
+   temporary test artifacts.
+
    M2.3 adds `scatto-interface` identities and the `scatto-cache` executable
    store under ADR 0012. Public surface, layout, private body and generic body
    digests are computed from resolved HIR. The build key additionally commits

@@ -186,6 +186,10 @@ The generated M1 project contains `scatto.toml`, `src/main.sctt`,
 `tests/smoke.sctt` and a README. From inside the project, the debug build
 places `libscatto_runtime.a` beside the compiler and supports:
 
+`.sctt` is the only supported source-file extension. `.scatto` files are not
+discovered or compiled. The hidden `.scatto/` project directory remains
+metadata storage and is not a source extension.
+
 ```sh
 /absolute/path/to/scatto/target/debug/scatto check --json
 /absolute/path/to/scatto/target/debug/scatto run

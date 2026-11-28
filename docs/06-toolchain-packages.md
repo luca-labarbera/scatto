@@ -30,6 +30,12 @@ M3.3, optional `[permissions]` (provisional ADR 0018). M3.6 adds optional
 no ancestor search, network registry, build script or target flag; unknown
 tables, fields and options are errors.
 
+Source files use `.sctt` only. A project binary requires `src/main.sctt`, tests
+are `.sctt` files below `tests/`, and package archives require at least one
+`.sctt` source below `src/`. The project metadata directory `.scatto/` and the
+`$HOME/.scatto` data root are unrelated to the source extension and are
+unchanged.
+
 M2.3 adds a verified executable cache without adding dependency or lockfile
 commands. `SCATTO_HOME` selects `<home>/cache`; otherwise the default is
 `$HOME/.scatto/cache`. Cache entries live under `cache/executables/` and are

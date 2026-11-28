@@ -7,6 +7,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M0.1 | Rust workspace, pinned toolchain/lock, CLI version/help, test harness | clean fmt/clippy/test; version JSON; unknown command exit 2 |
 | M0.2 | Cranelift native/link spike arm64 macOS | real object/executable returning 42; runtime call; missing linker error |
 | M0.3 | VFS, spans, diagnostic JSON schema | CRLF/UTF-8 tests, deterministic order, invalid path handling |
+| M0.4 | Repository-wide `.sctt` source-extension migration | all source discovery and generation use `.sctt`; `.scatto` negative tests; metadata paths unchanged; fmt/clippy/tests pass |
 | M1.1 | Lexer, CST, Pratt parser, grammar subset | pass/fail snapshots, precedence, malformed input, fuzz smoke |
 | M1.2 | HIR, symbol resolution, function signatures | forward declarations, scopes, imports DAG, cycle/private errors |
 | M1.3 | Primitive checker + CFG | Int/Bool/Unit, arithmetic, if/while, return, mutation, unused/errors exact codes |
@@ -52,6 +53,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M0.1 | VERIFIED | Commit `089b2e6`; commands and outcomes in `STATUS.md`. |
 | M0.2 | VERIFIED | Commit `2904cb1`; native proof, raw timings and sizes in `STATUS.md` and `benches/`. |
 | M0.3 | VERIFIED | Commit `b706fe2`; VFS, CRLF mapping, schema-validated diagnostics and isolated harness. |
+| M0.4 | VERIFIED | Commit `cf95ca6`; compiler/tooling/docs use `.sctt`, old-extension negative tests pass and full workspace checks are recorded in `STATUS.md`; ADR 0040. |
 | M1.1 | VERIFIED | Commit `71e87ea`; Rowan CST, lexer, Pratt parser, E0003 matrix, golden parser fixtures and recovery evidence in `STATUS.md`. |
 | M1.2 | VERIFIED | Commit `dfcc0a5`; HIR, declaration collection, imports, scopes, cycle/private diagnostics and semantic fixtures in `STATUS.md`. |
 | M1.3 | VERIFIED | Commit `1e7fc87`; checked scalar AST, CFG reachability, mutation/usage and Console effect checks in `STATUS.md`. |

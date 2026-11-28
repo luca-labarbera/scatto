@@ -6,6 +6,9 @@ The owner-approved name is Scatto. The owner asked for a fast, strictly typed ag
 
 `AGENTS-ADDENDUM.md` and `docs/extensions/` are additive staged contracts.
 They remain subordinate to this file and the original normative documents.
+Source files use `.sctt` exclusively; `.scatto` sources are unsupported and
+must not be reintroduced as a compatibility path. The project metadata
+directory `.scatto/` and command/manifest/lock names remain unchanged.
 For multicore work, also read `AGENTS-MULTICORE.md` and
 `README-MULTICORE.md` after this file and the original authority documents.
 The revision-1.0 multicore documents are additive; they do not mark N>1

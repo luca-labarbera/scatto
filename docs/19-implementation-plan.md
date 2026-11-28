@@ -30,6 +30,8 @@ cache limits. ADR 0031 starts M4.1 with lazy `Task<T>` values, async ownership
 checking, a bounded runtime state machine, cancellation, precise pending roots,
 nested and aggregate native execution, and an async process-entry root.
 Resumable source suspension is explicitly M4.2 work under ADR 0035.
+M0.4 is complete: `.sctt` is the only source extension across discovery,
+packages, tooling, tests and documentation, while `.scatto/` remains metadata.
 `std.path` is explicitly blocked on G019. It remains an early compiler: HIR and
 checking are still package-wide,
 function-level partial checking is not implemented, remote package
@@ -41,21 +43,23 @@ The implementation order is:
 1. M0.1: reproducible Rust workspace, CLI identity and contract tests.
 2. M0.2: Cranelift object/link spike with a real native executable.
 3. M0.3: source VFS, byte spans and diagnostic envelope.
-4. M1.1-M1.6: scalar language frontend, checks, native backend and toolchain
+4. M0.4: repository-wide `.sctt` source-extension migration with no
+   compatibility path for `.scatto`.
+5. M1.1-M1.6: scalar language frontend, checks, native backend and toolchain
    loop.
-5. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache, semantic
+6. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache, semantic
    queries and checked numeric helpers.
-6. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
-7. X0.1/X0.2: small read-only doctor and command-discovery slices.
-8. M3.1: managed heap, precise roots and initial text.
-9. M3.2: immutable Array/Map and variable-length managed descriptors.
-10. M3.3: closed effects and restricted permission preflight.
-11. M3.4-M3.6: resources, standard I/O and packages.
-12. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
+7. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
+8. X0.1/X0.2: small read-only doctor and command-discovery slices.
+9. M3.1: managed heap, precise roots and initial text.
+10. M3.2: immutable Array/Map and variable-length managed descriptors.
+11. M3.3: closed effects and restricted permission preflight.
+12. M3.4-M3.6: resources, standard I/O and packages.
+13. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
     verified for sequential ready completion; M4.2 must add compiler-generated
     frames that preserve and restore source locals across Pending.
-13. X1/X2/X3/X4/X5 as their documented prerequisites become available.
-14. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
+14. X1/X2/X3/X4/X5 as their documented prerequisites become available.
+15. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
 
 No later-stage crate or syntax is created merely to make the tree look complete.
