@@ -4,7 +4,6 @@ use std::marker::PhantomData;
 use std::sync::Mutex;
 #[cfg(not(test))]
 use std::sync::OnceLock;
-#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -15,10 +14,11 @@ pub(crate) const WORK_UNITS_PER_DISPATCH: u32 = 128;
 const SOFT_QUANTUM: Duration = Duration::from_millis(1);
 const QUANTUM_CHECK_UNITS: u32 = 16;
 
+static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
+
 #[cfg(not(test))]
 static MANAGED_THREAD: OnceLock<ThreadId> = OnceLock::new();
 
-#[cfg(not(test))]
 thread_local! {
     static MANAGED_ACCESS: Cell<bool> = const { Cell::new(false) };
 }
@@ -60,6 +60,7 @@ fn claim_managed_thread_with_native(allow_native: bool) {
     if owner != &current {
         crate::runtime_failure("scatto runtime: managed call from a foreign thread\n");
     }
+    bind_worker_context();
     MANAGED_ACCESS.with(|access| access.set(true));
 }
 
@@ -73,7 +74,12 @@ fn claim_managed_thread_with_native(allow_native: bool) {
     if !allow_native && NATIVE_ACTIVE.with(Cell::get) {
         crate::runtime_failure("scatto runtime: managed call while native-quiescent\n");
     }
+    if MANAGED_ACCESS.with(Cell::get) {
+        return;
+    }
     if TEST_MANAGED_SCOPE.with(Cell::get) {
+        bind_worker_context();
+        MANAGED_ACCESS.with(|access| access.set(true));
         return;
     }
     let current = thread::current().id();
@@ -89,15 +95,18 @@ fn claim_managed_thread_with_native(allow_native: bool) {
 pub(crate) fn begin_test_managed_scope() {
     let current = thread::current().id();
     NATIVE_ACTIVE.with(|active| active.set(false));
+    MANAGED_ACCESS.with(|access| access.set(false));
     *MANAGED_THREAD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
+    WORKER.with(|worker| worker.borrow_mut().reset_identity());
     TEST_MANAGED_SCOPE.with(|scope| scope.set(true));
 }
 
 #[cfg(test)]
 pub(crate) fn end_test_managed_scope() {
     NATIVE_ACTIVE.with(|active| active.set(false));
+    MANAGED_ACCESS.with(|access| access.set(false));
     TEST_MANAGED_SCOPE.with(|scope| scope.set(false));
 }
 
@@ -179,23 +188,50 @@ impl ExecutionBudget {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkerState {
+    Starting,
+    Managed,
+    NativeQuiescent,
+}
+
 struct WorkerContext {
+    id: Option<u64>,
+    state: WorkerState,
     roots: RootStack,
     tasks: Vec<i64>,
     budget: Option<ExecutionBudget>,
     observed_gc_epoch: u64,
-    native_quiescent: bool,
 }
 
 impl WorkerContext {
     const fn new() -> Self {
         Self {
+            id: None,
+            state: WorkerState::Starting,
             roots: RootStack { frames: Vec::new() },
             tasks: Vec::new(),
             budget: None,
             observed_gc_epoch: 0,
-            native_quiescent: false,
         }
+    }
+
+    #[cfg(test)]
+    fn reset_identity(&mut self) {
+        self.id = None;
+        self.state = WorkerState::Starting;
+    }
+
+    fn bind(&mut self) {
+        if self.id.is_some() {
+            return;
+        }
+        let id = NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed);
+        if id == 0 {
+            crate::runtime_failure("scatto runtime: worker ID space exhausted\n");
+        }
+        self.id = Some(id);
+        self.state = WorkerState::Managed;
     }
 
     fn push_root_frame(&mut self, entries: usize, count: usize) {
@@ -273,18 +309,18 @@ impl WorkerContext {
     }
 
     fn enter_native_quiescent(&mut self) {
-        if self.native_quiescent {
+        if self.state != WorkerState::Managed {
             crate::runtime_failure("scatto runtime: nested native transition\n");
         }
-        self.native_quiescent = true;
+        self.state = WorkerState::NativeQuiescent;
         self.observed_gc_epoch = crate::current_gc_epoch();
     }
 
     fn exit_native_quiescent(&mut self) {
-        if !self.native_quiescent {
+        if self.state != WorkerState::NativeQuiescent {
             crate::runtime_failure("scatto runtime: native transition not active\n");
         }
-        self.native_quiescent = false;
+        self.state = WorkerState::Managed;
         self.observed_gc_epoch = crate::current_gc_epoch();
     }
 }
@@ -296,6 +332,10 @@ thread_local! {
 fn with_worker<T>(operation: impl FnOnce(&mut WorkerContext) -> T) -> T {
     claim_managed_thread();
     WORKER.with(|worker| operation(&mut worker.borrow_mut()))
+}
+
+fn bind_worker_context() {
+    WORKER.with(|worker| worker.borrow_mut().bind());
 }
 
 pub(crate) struct NativeBoundary {
@@ -409,6 +449,24 @@ pub(crate) fn native_enter_count() -> u64 {
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WorkerIdentity {
+    id: Option<u64>,
+    state: WorkerState,
+}
+
+#[cfg(test)]
+fn worker_identity() -> WorkerIdentity {
+    WORKER.with(|worker| {
+        let worker = worker.borrow();
+        WorkerIdentity {
+            id: worker.id,
+            state: worker.state,
+        }
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::test_lock;
@@ -446,6 +504,32 @@ mod tests {
         assert!(leave_task(42));
         assert!(leave_task(41));
         assert!(!leave_task(41));
+    }
+
+    #[test]
+    fn worker_identity_is_stable_across_a_native_transition() {
+        let _guard = test_lock();
+        claim_managed_thread();
+        let before = worker_identity();
+        assert!(before.id.is_some_and(|id| id != 0));
+        {
+            let _native = NativeBoundary::enter();
+            assert_eq!(worker_identity().id, before.id);
+        }
+        assert_eq!(worker_identity().id, before.id);
+    }
+
+    #[test]
+    fn worker_state_tracks_claim_and_native_transition() {
+        let _guard = test_lock();
+        assert_eq!(worker_identity().state, WorkerState::Starting);
+        claim_managed_thread();
+        assert_eq!(worker_identity().state, WorkerState::Managed);
+        {
+            let _native = NativeBoundary::enter();
+            assert_eq!(worker_identity().state, WorkerState::NativeQuiescent);
+        }
+        assert_eq!(worker_identity().state, WorkerState::Managed);
     }
 
     #[test]
