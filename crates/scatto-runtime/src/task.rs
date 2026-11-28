@@ -1004,6 +1004,28 @@ impl TaskTable {
     }
 
     fn remove(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
+        let root = self.remove_one(handle)?;
+        let mut next = self.owned_destination(&root, handle);
+        while let Some(child) = next {
+            let Some(record) = self.remove_one(child) else {
+                break;
+            };
+            next = self.owned_destination(&record, child);
+        }
+        Some(root)
+    }
+
+    fn owned_destination(&self, record: &TaskRecord, handle: i64) -> Option<i64> {
+        let child = record.await_destination?.child;
+        if child == handle {
+            return None;
+        }
+        self.record(child).and_then(|child_record| {
+            (child_record.waiter.is_none() && !self.active.contains(&child)).then_some(child)
+        })
+    }
+
+    fn remove_one(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
         let (index, generation) = Self::slot(handle)?;
         let mut record = self.slots.get_mut(index)?.take()?;
         if record.generation != generation {
@@ -1050,23 +1072,7 @@ impl TaskTable {
         {
             child_record.waiter = None;
         }
-        let owned_child = record
-            .await_destination
-            .map(|destination| destination.child)
-            .filter(|child| *child != handle)
-            .filter(|child| {
-                self.record(*child).is_some_and(|child_record| {
-                    child_record.waiter.is_none() && !self.active.contains(child)
-                })
-            });
         self.live = self.live.saturating_sub(1);
-        // The await destination is owned by its waiting parent until consumed.
-        // If the parent is cancelled or fails before resume, release the child
-        // and any nested destination; otherwise it stays live without an edge
-        // capable of consuming it.
-        if let Some(child) = owned_child {
-            self.remove(child);
-        }
         Some(record)
     }
 
@@ -3460,6 +3466,29 @@ mod tests {
             assert_eq!(tasks.live, 0);
         });
         AWAIT_CHILD.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn deep_await_ownership_chain_is_removed_iteratively() {
+        let _guard = test_lock();
+        const DEPTH: usize = 8_192;
+        let mut table = TaskTable::with_queue_capacity(1);
+        let mut handles = Vec::with_capacity(DEPTH);
+        for _ in 0..DEPTH {
+            handles.push(insert_queue_task(&mut table));
+        }
+        for pair in handles.windows(2) {
+            table.record_mut(pair[0]).expect("parent").await_destination = Some(AwaitDestination {
+                child: pair[1],
+                offset: 0,
+                size: 0,
+            });
+        }
+
+        assert_eq!(table.live, DEPTH);
+        assert!(table.remove(handles[0]).is_some());
+        assert_eq!(table.live, 0);
+        assert!(handles.iter().all(|handle| table.record(*handle).is_none()));
     }
 
     #[test]
