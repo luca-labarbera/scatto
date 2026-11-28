@@ -330,11 +330,13 @@ cancellation and one-poll dispatch is implemented under the task-table lock.
 A verified MIR async-frame description now records payload offsets, the hidden
 header, conservative local slots and deterministic resume points (ADR 0036);
 the full-frame payload and root descriptor are emitted under ADR 0037.
+The runtime `Yield` contract is implemented under ADR 0041, and the
+single-worker monotonic timer reactor is integrated under ADR 0043.
 Hidden-state dispatch and executable resume are not implemented yet.
 The contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable
 frame contract in `docs/25-p1-resumable-frame-contract.md`. The remaining P1
-items are Yield and multi-task scheduling, resumable frame implementation,
-safepoint hooks and native-boundary quiescence.
+items are multi-task scheduling, resumable frame implementation, safepoint
+hooks and native-boundary quiescence.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
