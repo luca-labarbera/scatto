@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 #[cfg(test)]
 use std::sync::Mutex;
 #[cfg(not(test))]
 use std::sync::OnceLock;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -32,8 +35,23 @@ thread_local! {
     static TEST_MANAGED_SCOPE: Cell<bool> = const { Cell::new(false) };
 }
 
+thread_local! {
+    static NATIVE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+static NATIVE_ENTER_COUNT: AtomicU64 = AtomicU64::new(0);
+
 #[cfg(not(test))]
 pub(crate) fn claim_managed_thread() {
+    claim_managed_thread_with_native(false);
+}
+
+#[cfg(not(test))]
+fn claim_managed_thread_with_native(allow_native: bool) {
+    if !allow_native && NATIVE_ACTIVE.with(Cell::get) {
+        crate::runtime_failure("scatto runtime: managed call while native-quiescent\n");
+    }
     if MANAGED_ACCESS.with(Cell::get) {
         return;
     }
@@ -47,6 +65,14 @@ pub(crate) fn claim_managed_thread() {
 
 #[cfg(test)]
 pub(crate) fn claim_managed_thread() {
+    claim_managed_thread_with_native(false);
+}
+
+#[cfg(test)]
+fn claim_managed_thread_with_native(allow_native: bool) {
+    if !allow_native && NATIVE_ACTIVE.with(Cell::get) {
+        crate::runtime_failure("scatto runtime: managed call while native-quiescent\n");
+    }
     if TEST_MANAGED_SCOPE.with(Cell::get) {
         return;
     }
@@ -62,6 +88,7 @@ pub(crate) fn claim_managed_thread() {
 #[cfg(test)]
 pub(crate) fn begin_test_managed_scope() {
     let current = thread::current().id();
+    NATIVE_ACTIVE.with(|active| active.set(false));
     *MANAGED_THREAD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
@@ -70,6 +97,7 @@ pub(crate) fn begin_test_managed_scope() {
 
 #[cfg(test)]
 pub(crate) fn end_test_managed_scope() {
+    NATIVE_ACTIVE.with(|active| active.set(false));
     TEST_MANAGED_SCOPE.with(|scope| scope.set(false));
 }
 
@@ -156,6 +184,7 @@ struct WorkerContext {
     tasks: Vec<i64>,
     budget: Option<ExecutionBudget>,
     observed_gc_epoch: u64,
+    native_quiescent: bool,
 }
 
 impl WorkerContext {
@@ -165,6 +194,7 @@ impl WorkerContext {
             tasks: Vec::new(),
             budget: None,
             observed_gc_epoch: 0,
+            native_quiescent: false,
         }
     }
 
@@ -241,6 +271,22 @@ impl WorkerContext {
     fn observed_gc_epoch(&self) -> u64 {
         self.observed_gc_epoch
     }
+
+    fn enter_native_quiescent(&mut self) {
+        if self.native_quiescent {
+            crate::runtime_failure("scatto runtime: nested native transition\n");
+        }
+        self.native_quiescent = true;
+        self.observed_gc_epoch = crate::current_gc_epoch();
+    }
+
+    fn exit_native_quiescent(&mut self) {
+        if !self.native_quiescent {
+            crate::runtime_failure("scatto runtime: native transition not active\n");
+        }
+        self.native_quiescent = false;
+        self.observed_gc_epoch = crate::current_gc_epoch();
+    }
 }
 
 thread_local! {
@@ -250,6 +296,39 @@ thread_local! {
 fn with_worker<T>(operation: impl FnOnce(&mut WorkerContext) -> T) -> T {
     claim_managed_thread();
     WORKER.with(|worker| operation(&mut worker.borrow_mut()))
+}
+
+pub(crate) struct NativeBoundary {
+    _not_send: PhantomData<*const ()>,
+}
+
+impl NativeBoundary {
+    pub(crate) fn enter() -> Self {
+        enter_native_quiescent();
+        Self {
+            _not_send: PhantomData,
+        }
+    }
+}
+
+impl Drop for NativeBoundary {
+    fn drop(&mut self) {
+        exit_native_quiescent();
+    }
+}
+
+fn enter_native_quiescent() {
+    claim_managed_thread();
+    with_worker(WorkerContext::enter_native_quiescent);
+    NATIVE_ACTIVE.with(|active| active.set(true));
+    #[cfg(test)]
+    NATIVE_ENTER_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+fn exit_native_quiescent() {
+    claim_managed_thread_with_native(true);
+    WORKER.with(|worker| worker.borrow_mut().exit_native_quiescent());
+    NATIVE_ACTIVE.with(|active| active.set(false));
 }
 
 pub(crate) fn push_root_frame(entries: usize, count: usize) {
@@ -320,6 +399,16 @@ pub(crate) fn observed_gc_epoch() -> u64 {
 }
 
 #[cfg(test)]
+pub(crate) fn is_native_quiescent() -> bool {
+    NATIVE_ACTIVE.with(Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn native_enter_count() -> u64 {
+    NATIVE_ENTER_COUNT.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::test_lock;
@@ -357,6 +446,59 @@ mod tests {
         assert!(leave_task(42));
         assert!(leave_task(41));
         assert!(!leave_task(41));
+    }
+
+    #[test]
+    fn native_boundary_refreshes_epoch_and_restores_managed_access() {
+        let _guard = test_lock();
+        let before = crate::current_gc_epoch();
+        {
+            let _native = NativeBoundary::enter();
+            assert!(is_native_quiescent());
+            crate::GC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        assert!(!is_native_quiescent());
+        let after = crate::current_gc_epoch();
+        assert!(after > before);
+        assert_eq!(observed_gc_epoch(), after);
+
+        let start = root_depth();
+        let mut entry = RootEntry {
+            address: 31,
+            descriptor: 37,
+        };
+        push_root_frame(&mut entry as *mut RootEntry as usize, 1);
+        assert_eq!(root_depth(), start + 1);
+        assert!(pop_root_frame());
+    }
+
+    #[test]
+    #[ignore = "child process test"]
+    fn native_reentry_child() {
+        let _guard = test_lock();
+        let _native = NativeBoundary::enter();
+        eprintln!("{OWNER_READY_MARKER}");
+        crate::scatto_rt_gc_collect();
+    }
+
+    #[test]
+    fn managed_access_during_native_transition_is_rejected() {
+        let output = Command::new(std::env::current_exe().expect("test executable path"))
+            .args([
+                "--exact",
+                "worker::tests::native_reentry_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .expect("fatal child process");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
+        assert!(
+            stderr.contains("scatto runtime: managed call while native-quiescent"),
+            "stderr: {stderr}"
+        );
+        assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");
     }
 
     #[test]
@@ -572,6 +714,35 @@ mod tests {
             "samples={SAMPLES} units_per_sample={units:.0} baseline_ns_per_unit={baseline_ns_per_unit:.3} direct_ns_per_unit={direct_ns_per_unit:.3} runtime_ns_per_unit={runtime_ns_per_unit:.3} overhead_ns_per_unit={:.3} runtime_units_per_second={:.0}",
             runtime_ns_per_unit - baseline_ns_per_unit,
             1_000_000_000.0 / runtime_ns_per_unit,
+        );
+    }
+
+    #[test]
+    #[ignore = "release-only P1 native transition microbenchmark"]
+    fn p1_native_transition_microbenchmark() {
+        const TRANSITIONS_PER_SAMPLE: usize = 100_000;
+        const SAMPLES: usize = 20;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        let _guard = test_lock();
+        let mut durations = Vec::with_capacity(SAMPLES);
+        for _ in 0..SAMPLES + 3 {
+            let started = Instant::now();
+            for _ in 0..TRANSITIONS_PER_SAMPLE {
+                let boundary = NativeBoundary::enter();
+                std::hint::black_box(&boundary);
+            }
+            durations.push(started.elapsed().as_nanos() as f64);
+        }
+        durations.drain(..3);
+        let ns = median(&mut durations) / TRANSITIONS_PER_SAMPLE as f64;
+        println!(
+            "samples={SAMPLES} transitions_per_sample={TRANSITIONS_PER_SAMPLE} ns_per_transition={ns:.3} transitions_per_second={:.0}",
+            1_000_000_000.0 / ns,
         );
     }
 }

@@ -458,7 +458,7 @@ pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
     if output.is_null() {
         runtime_failure("scatto runtime: null filesystem result storage\n");
     }
-    let canonical = match unsafe { resolve_managed_read_path(path) } {
+    let path = match unsafe { managed_path_text(path) } {
         Ok(path) => path,
         Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
@@ -466,7 +466,12 @@ pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
             return;
         }
     };
-    match File::open(canonical) {
+    let opened = {
+        let _native = worker::NativeBoundary::enter();
+        resolve_read_path(&path)
+            .and_then(|canonical| File::open(canonical).map_err(|error| fs_error_from_io(&error)))
+    };
+    match opened {
         Ok(file) => match with_read_files(|table| table.insert(file)) {
             Ok(handle) => {
                 write_fs_result_tag(output, FS_RESULT_OK);
@@ -481,7 +486,7 @@ pub unsafe extern "C" fn scatto_rt_fs_open(path: *const u8, output: *mut u8) {
         },
         Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
-            write_fs_error(output, fs_error_from_io(&error));
+            write_fs_error(output, error);
         }
     }
 }
@@ -505,7 +510,7 @@ pub unsafe extern "C" fn scatto_rt_fs_read(path: *const u8, max_bytes: i64, outp
             return;
         }
     };
-    let canonical = match unsafe { resolve_managed_read_path(path) } {
+    let path = match unsafe { managed_path_text(path) } {
         Ok(path) => path,
         Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
@@ -513,12 +518,19 @@ pub unsafe extern "C" fn scatto_rt_fs_read(path: *const u8, max_bytes: i64, outp
             return;
         }
     };
-    let bytes = File::open(canonical).and_then(|mut file| {
-        let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
-        let mut limited = std::io::Read::take(&mut file, limit as u64);
-        limited.read_to_end(&mut buffer)?;
-        Ok(buffer)
-    });
+    let bytes = {
+        let _native = worker::NativeBoundary::enter();
+        resolve_read_path(&path)
+            .and_then(|canonical| File::open(canonical).map_err(|error| fs_error_from_io(&error)))
+            .and_then(|mut file| {
+                let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
+                let mut limited = std::io::Read::take(&mut file, limit as u64);
+                limited
+                    .read_to_end(&mut buffer)
+                    .map_err(|error| fs_error_from_io(&error))?;
+                Ok(buffer)
+            })
+    };
     match bytes {
         Ok(bytes) => {
             let payload = alloc_text(OBJECT_KIND_BYTES, &bytes) as *mut u8;
@@ -532,7 +544,7 @@ pub unsafe extern "C" fn scatto_rt_fs_read(path: *const u8, max_bytes: i64, outp
         }
         Err(error) => {
             write_fs_result_tag(output, FS_RESULT_ERR);
-            write_fs_error(output, fs_error_from_io(&error));
+            write_fs_error(output, error);
         }
     }
 }
@@ -557,17 +569,20 @@ pub unsafe extern "C" fn scatto_rt_fs_read_chunk(file: i64, max_bytes: i64, outp
             return;
         }
     };
-    let bytes = with_read_files(|table| {
-        let Some(file) = table.file_mut(file) else {
-            return Err(FS_ERROR_IO);
-        };
-        let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
-        let mut limited = std::io::Read::take(&mut *file, limit as u64);
-        limited
-            .read_to_end(&mut buffer)
-            .map_err(|error| fs_error_from_io(&error))?;
-        Ok(buffer)
-    });
+    let bytes = {
+        let _native = worker::NativeBoundary::enter();
+        with_read_files(|table| {
+            let Some(file) = table.file_mut(file) else {
+                return Err(FS_ERROR_IO);
+            };
+            let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
+            let mut limited = std::io::Read::take(&mut *file, limit as u64);
+            limited
+                .read_to_end(&mut buffer)
+                .map_err(|error| fs_error_from_io(&error))?;
+            Ok(buffer)
+        })
+    };
     match bytes {
         Ok(bytes) => {
             let payload = alloc_text(OBJECT_KIND_BYTES, &bytes) as *mut u8;
@@ -662,7 +677,11 @@ fn secure_random_bytes_with(
         return Ok(Vec::new());
     }
     let mut bytes = vec![0_u8; length];
-    fill(&mut bytes).map_err(|_| RANDOM_ERROR_UNAVAILABLE)?;
+    let filled = {
+        let _native = worker::NativeBoundary::enter();
+        fill(&mut bytes)
+    };
+    filled.map_err(|_| RANDOM_ERROR_UNAVAILABLE)?;
     Ok(bytes)
 }
 
@@ -960,13 +979,13 @@ fn checked_fs_read_limit(max_bytes: i64) -> Result<usize, u32> {
 /// # Safety
 ///
 /// `path` must be null or reference a live managed `String` object.
-unsafe fn resolve_managed_read_path(path: *const u8) -> Result<PathBuf, u32> {
+unsafe fn managed_path_text(path: *const u8) -> Result<String, u32> {
     if path.is_null() {
         return Err(FS_ERROR_INVALID_PATH);
     }
     let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
     let path_text = str::from_utf8(bytes).map_err(|_| FS_ERROR_INVALID_PATH)?;
-    resolve_read_path(path_text)
+    Ok(path_text.to_owned())
 }
 
 fn configured_read_roots() -> Result<Vec<PathBuf>, u32> {
@@ -1073,15 +1092,6 @@ impl Drop for PendingWrite {
 /// # Safety
 ///
 /// `path` must be null or reference a live managed `String` object.
-unsafe fn resolve_managed_write_path(path: *const u8) -> Result<PathBuf, u32> {
-    if path.is_null() {
-        return Err(FS_ERROR_INVALID_PATH);
-    }
-    let bytes = validate_text_object(path as usize, OBJECT_KIND_STRING);
-    let path_text = str::from_utf8(bytes).map_err(|_| FS_ERROR_INVALID_PATH)?;
-    resolve_write_path(path_text)
-}
-
 fn configured_write_roots() -> Result<Vec<PathBuf>, u32> {
     let Some(raw_count) = std::env::var_os(FS_WRITE_ROOT_COUNT_ENV) else {
         return Ok(Vec::new());
@@ -1209,12 +1219,15 @@ fn atomic_replace(destination: &Path, bytes: &[u8]) -> io::Result<()> {
 /// `path` must reference a live managed `String`; `data` must reference a live
 /// managed `Bytes` object.
 unsafe fn write_atomic_impl(path: *const u8, data: *const u8) -> Result<(), u32> {
-    let destination = unsafe { resolve_managed_write_path(path) }?;
+    let path = unsafe { managed_path_text(path) }?;
     if data.is_null() {
         runtime_failure("scatto runtime: null managed Bytes for atomic write\n");
     }
     let bytes = validate_text_object(data as usize, OBJECT_KIND_BYTES);
-    atomic_replace(&destination, bytes).map_err(|error| fs_error_from_io(&error))
+    let bytes = bytes.to_vec();
+    let _native = worker::NativeBoundary::enter();
+    let destination = resolve_write_path(&path)?;
+    atomic_replace(&destination, &bytes).map_err(|error| fs_error_from_io(&error))
 }
 
 fn write_unit_fs_result(output: *mut u8, result: Result<(), u32>) {
@@ -3425,6 +3438,7 @@ mod tests {
     #[test]
     fn secure_random_bytes_are_bounded_managed_and_fail_closed() {
         let _guard = test_lock();
+        let native_before = worker::native_enter_count();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3463,6 +3477,10 @@ mod tests {
             Err(RANDOM_ERROR_UNAVAILABLE)
         );
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
+        assert!(
+            worker::native_enter_count() >= native_before + 2,
+            "blocking random adapter did not enter native quiescence"
+        );
     }
 
     #[test]
@@ -4295,6 +4313,7 @@ mod tests {
     #[test]
     fn filesystem_adapter_reads_to_eof_and_rejects_stale_handles() {
         let _guard = test_lock();
+        let native_before = worker::native_enter_count();
         test_reset_read_files();
         let file = TempFile::new("read", b"abcdef");
         let _roots = ReadRootEnv::new(&[&file.0]);
@@ -4335,6 +4354,10 @@ mod tests {
 
         scatto_rt_fs_close_read(replacement);
         test_reset_read_files();
+        assert!(
+            worker::native_enter_count() >= native_before + 4,
+            "blocking read adapters did not enter native quiescence"
+        );
     }
 
     #[test]
@@ -4443,6 +4466,7 @@ mod tests {
     #[test]
     fn filesystem_read_returns_bounded_managed_bytes_under_path_policy() {
         let _guard = test_lock();
+        let native_before = worker::native_enter_count();
         test_reset_read_files();
         let allowed = TempDir::new("whole-read");
         let outside = TempDir::new("whole-read-outside");
@@ -4487,11 +4511,16 @@ mod tests {
 
         assert_eq!(test_live_read_files(), 0);
         test_reset_read_files();
+        assert!(
+            worker::native_enter_count() >= native_before + 4,
+            "whole-file reads did not enter native quiescence"
+        );
     }
 
     #[test]
     fn filesystem_atomic_write_replaces_files_and_enforces_write_roots() {
         let _guard = test_lock();
+        let native_before = worker::native_enter_count();
         test_reset_read_files();
         scatto_rt_gc_stress(0);
         let allowed = TempDir::new("atomic-write");
@@ -4578,6 +4607,10 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"");
         assert_eq!(test_live_read_files(), 0);
         test_reset_read_files();
+        assert!(
+            worker::native_enter_count() >= native_before + 6,
+            "atomic writes did not enter native quiescence"
+        );
     }
 
     #[test]
