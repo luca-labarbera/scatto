@@ -1923,7 +1923,7 @@ tests, native conformance and release workspace build.
 ## X1.2 Deterministic public documentation core
 
 Status: VERIFIED for the implemented generator slice against provisional ADR
-0048. The implementation commit is recorded by the documentation follow-up.
+0048 in commit `a070d26`.
 
 - CLI: `scatto doc [--json] [--format markdown|html|json] [--output DIR]`.
   Markdown is the stdout default; `--json` is the structured stdout alias and
