@@ -2569,6 +2569,36 @@ The benchmark measures one guard enter/exit pair on the reference Apple M4 Pro
 host. It is not a scheduler-park or multi-worker rendezvous measurement. Raw
 evidence is in `benches/raw/p1-native-transition-microbench.md`.
 
+## P1 branch integration
+
+Status: MERGED into `main` at `b6cc23d`. This integrates the six P1 commits
+`c8e7862`, `d676412`, `44a9718`, `7d1d393`, `26fe18a` and `bc00776` without
+enabling N>1. The merge does not change the provisional status or open gates
+recorded by ADR 0051, ADR 0052 and ADR 0053.
+
+Verification on the merged tree:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed
+
+./scripts/cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+103 passed, 0 failed, 17 ignored
+
+./scripts/cargo test -p scatto-conformance --locked
+all conformance binaries passed; native MIR 7 passed, 1 ignored
+```
+
+Public timeout admission, cleanup across live `using` resources, the worker
+registry and real multi-worker GC rendezvous, scheduler park/I/O completion,
+fairness and N>1 remain open.
+
 ## P0 Multicore Decision Package
 
 Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.

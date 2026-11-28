@@ -80,6 +80,10 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    documentation checking for missing docs and broken local Markdown
    references; doctests, doc diff, external-link checking and deprecation
    metadata remain deferred.
+   The integrated P1 slice adds cooperative running-task cancellation,
+   internal monotonic cancellation deadlines and fail-closed quiescence for
+   the current blocking filesystem/entropy adapters under provisional ADR
+   0051-0053; N=1 remains the only managed mode.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.

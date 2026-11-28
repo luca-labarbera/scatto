@@ -31,6 +31,7 @@ cancellation at eligible checkpoints is implemented in `c8e7862` under ADR
 running tasks are implemented in `44a9718` under ADR 0052 without an ABI
 change. Fail-closed native transition quiescence for the current blocking
 filesystem and entropy adapters is implemented under ADR 0053.
+P1 integration commit: `b6cc23d`.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
 present at that point. After owner direction, the P1 Yield slice added the
@@ -44,7 +45,7 @@ N-greater-than-1 path exists.
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
 | MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
-| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames, the per-worker budget and generated async-loop checkpoints exist under ADRs 0041/0042/0044/0045. Cooperative cancellation and fairness evidence remain absent |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames, the per-worker budget, generated async-loop checkpoints, cooperative cancellation and internal deadlines exist under ADRs 0041/0042/0044/0045/0051/0052. Fairness, public timeout admission and N>1 evidence remain absent |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
 | MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
@@ -473,6 +474,28 @@ Implementation commit `26fe18a`; ADR 0053, runtime ABI remains `0.18.0`:
   `benches/raw/p1-native-transition-microbench.md`.
 - Runtime suite: 103 passed, 17 ignored. Native checkpoint probes: 2 passed.
   Workspace tests, formatter and Clippy exited 0.
+
+## P1 integration verification
+
+The six P1 commits were merged into `main` at `b6cc23d`; the N=1 limitation
+and all open gates remain unchanged. On the merged tree:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0
+
+./scripts/cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+103 passed, 0 failed, 17 ignored
+
+./scripts/cargo test -p scatto-conformance --locked
+exit 0; native MIR 7 passed, 1 ignored
+```
 
 ## Integrated revision-1.0 files
 
