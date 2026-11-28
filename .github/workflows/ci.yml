@@ -28,10 +28,9 @@ jobs:
           path: |
             .cache/cargo/registry
             .cache/cargo/git
-            .cache/target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-registry-
       - name: Toolchain identity
         run: |
           rustc --version --verbose
