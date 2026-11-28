@@ -61,6 +61,9 @@ P3-P4, but runtime enablement remains gated by worker safety and permissions.
 
 ## P2 - Worker registry, synchronized heap, STW
 
+The state table, lock order, STW sequence and root-transfer matrix are in
+[`docs/26-p2-p3-scheduler-state-contract.md`](docs/26-p2-p3-scheduler-state-contract.md).
+
 Entry criteria:
 
 - P1 has a committed resumable N=1 path satisfying its full exit gate,
@@ -116,6 +119,9 @@ Exit gate:
 - The allocation cache is explicitly still unimplemented; MC04 is not passed.
 
 ## P3 - Managed M:N scheduler and work stealing
+
+The task transition table, wake/queue rules and failure matrix are in
+[`docs/26-p2-p3-scheduler-state-contract.md`](docs/26-p2-p3-scheduler-state-contract.md).
 
 Entry criteria:
 
