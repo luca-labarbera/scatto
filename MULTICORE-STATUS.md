@@ -121,6 +121,26 @@ interposer tests. The gap is assigned to the waiter and terminal retention
 ticket, which must ship the seeded randomized fixture covering frame state,
 registration and wake together. It is not waived.
 
+Independent review of `fd795c0` (await boundary normalization):
+
+- `./scripts/cargo test -p scatto-mir -p scatto-conformance -p scatto-runtime
+  --locked --offline` exits 0. `scatto-mir` now runs 26 tests (25 before),
+  and runtime still reports 66 passed and 10 ignored.
+- The prefix rule is not tautological. `describe` always writes
+  `instruction: 0`, so `verifier_rejects_replayed_instructions_and_multiple_awaits_in_a_resume_block`
+  injects a `Const` before the resume prefix and asserts the exact error
+  `async resume block must begin with a task reload and await`. A second case
+  injects a duplicate `TaskAwait`.
+- The verified prefix is one `LoadLocal` of the frame-backed handle followed
+  by the `TaskAwait` that consumes that same value, which matches the
+  block-local value model instead of the stricter "await first" wording used
+  earlier in this ledger.
+- `benches/raw/p1-await-boundary-quick.md` now records compiler ABI `0.14.0`,
+  path and byte size through the `ca27948` harness change instead of relying
+  on the harness revision. The quick build case is 106.836 ms against the
+  99.604 ms P0 baseline, about +7% on 5 samples: inside the 10% gate but not
+  a substitute for a full-profile A/B before any release wording.
+
 P0 focused verification (after the diagnostic reservation and inventory
 update):
 
