@@ -849,6 +849,7 @@ impl HeapState {
 static HEAP: Mutex<Option<HeapState>> = Mutex::new(None);
 
 fn with_heap<T>(operation: impl FnOnce(&mut HeapState) -> T) -> T {
+    worker::claim_managed_thread();
     let mut guard: MutexGuard<'static, Option<HeapState>> =
         HEAP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     operation(guard.get_or_insert_with(HeapState::new))
@@ -2191,6 +2192,7 @@ pub unsafe extern "C" fn scatto_rt_alloc(
 /// `entries` must point to `count` initialized, writable root entries that stay
 /// alive until the matching pop.
 pub unsafe extern "C" fn scatto_rt_roots_push(entries: *mut RootEntry, count: usize) {
+    worker::claim_managed_thread();
     if count == 0 {
         return;
     }
@@ -2202,6 +2204,7 @@ pub unsafe extern "C" fn scatto_rt_roots_push(entries: *mut RootEntry, count: us
 
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_roots_pop() {
+    worker::claim_managed_thread();
     if !worker::pop_root_frame() {
         runtime_failure("scatto runtime: root frame underflow\n");
     }
@@ -3027,6 +3030,24 @@ mod tests {
 
     pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    pub(crate) struct TestGuard {
+        _guard: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for TestGuard {
+        fn drop(&mut self) {
+            worker::end_test_managed_scope();
+        }
+    }
+
+    pub(crate) fn test_lock() -> TestGuard {
+        let guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        worker::begin_test_managed_scope();
+        TestGuard { _guard: guard }
+    }
+
     #[repr(C)]
     struct TestRootDescriptor {
         magic: u32,
@@ -3316,7 +3337,7 @@ mod tests {
 
     #[test]
     fn secure_random_bytes_are_bounded_managed_and_fail_closed() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3359,7 +3380,7 @@ mod tests {
 
     #[test]
     fn json_parse_access_and_serialize_survive_gc_stress() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3438,7 +3459,7 @@ mod tests {
 
     #[test]
     fn json_parser_preserves_lexemes_and_reports_bounded_errors() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3525,7 +3546,7 @@ mod tests {
 
     #[test]
     fn json_serializer_escapes_controls_and_preserves_insertion_order() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3553,7 +3574,7 @@ mod tests {
 
     #[test]
     fn json_error_paths_above_the_limit_return_a_bounded_limit_error() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
 
@@ -3653,7 +3674,7 @@ mod tests {
 
     #[test]
     fn environment_result_layout_and_managed_string_survive_stress() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let mut missing = [0xff_u8; ENV_RESULT_SIZE];
         write_env_lookup_result(missing.as_mut_ptr(), Ok(None));
         assert_eq!(
@@ -3703,7 +3724,7 @@ mod tests {
 
     #[test]
     fn environment_args_create_persistent_managed_strings() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
@@ -3770,7 +3791,7 @@ mod tests {
 
     #[test]
     fn zero_sized_text_and_bytes_need_no_source_pointer() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let text = unsafe { scatto_rt_string_new(ptr::null(), 0) };
         let bytes = unsafe { scatto_rt_bytes_new(ptr::null(), 0) };
 
@@ -3782,7 +3803,7 @@ mod tests {
 
     #[test]
     fn stress_mode_collects_before_each_allocation() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(1);
         let before = test_heap_metrics().2;
         let text = unsafe { scatto_rt_string_new(b"stress".as_ptr(), 6) };
@@ -3796,7 +3817,7 @@ mod tests {
 
     #[test]
     fn live_set_grows_the_collection_threshold_and_reset_restores_it() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
         let source = vec![b'a'; 3 * 1024 * 1024];
@@ -3823,7 +3844,7 @@ mod tests {
 
     #[test]
     fn root_frame_push_and_pop_are_balanced() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let before = test_root_depth();
         let mut root_value = 0usize;
         let mut entry = RootEntry {
@@ -3839,7 +3860,7 @@ mod tests {
 
     #[test]
     fn object_payload_alignment_and_deallocation_follow_the_descriptor() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = TestObjectDescriptor {
             magic: OBJECT_DESCRIPTOR_MAGIC,
             version: OBJECT_DESCRIPTOR_VERSION,
@@ -3865,7 +3886,7 @@ mod tests {
 
     #[test]
     fn text_operations_validate_utf8_boundaries_and_ranges() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let source = b"h\xc3\xa9llo";
         let text = unsafe { scatto_rt_string_new(source.as_ptr(), source.len()) };
         assert!(!text.is_null());
@@ -4186,7 +4207,7 @@ mod tests {
 
     #[test]
     fn filesystem_adapter_reads_to_eof_and_rejects_stale_handles() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         test_reset_read_files();
         let file = TempFile::new("read", b"abcdef");
         let _roots = ReadRootEnv::new(&[&file.0]);
@@ -4231,7 +4252,7 @@ mod tests {
 
     #[test]
     fn filesystem_adapter_maps_path_and_limit_errors() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         test_reset_read_files();
         let directory = TempDir::new("limit");
         let _roots = ReadRootEnv::new(&[&directory.0]);
@@ -4275,7 +4296,7 @@ mod tests {
 
     #[test]
     fn filesystem_path_policy_rejects_outside_and_symlink_escape() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         test_reset_read_files();
         let allowed = TempDir::new("allowed");
         let outside = TempDir::new("outside");
@@ -4334,7 +4355,7 @@ mod tests {
 
     #[test]
     fn filesystem_read_returns_bounded_managed_bytes_under_path_policy() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         test_reset_read_files();
         let allowed = TempDir::new("whole-read");
         let outside = TempDir::new("whole-read-outside");
@@ -4383,7 +4404,7 @@ mod tests {
 
     #[test]
     fn filesystem_atomic_write_replaces_files_and_enforces_write_roots() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         test_reset_read_files();
         scatto_rt_gc_stress(0);
         let allowed = TempDir::new("atomic-write");
@@ -4474,7 +4495,7 @@ mod tests {
 
     #[test]
     fn precise_roots_keep_text_alive_during_stress_collection() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let source = b"rooted";
         let text = unsafe { scatto_rt_string_new(source.as_ptr(), source.len()) };
         let mut root_value = text as usize;
@@ -4495,7 +4516,7 @@ mod tests {
 
     #[test]
     fn heap_cycles_are_marked_through_descriptors_and_reclaimed() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = TestObjectDescriptor {
             magic: OBJECT_DESCRIPTOR_MAGIC,
             version: OBJECT_DESCRIPTOR_VERSION,
@@ -4617,6 +4638,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the allocation-limit regression test"]
     fn allocation_limit_child() {
+        let _guard = test_lock();
         unsafe {
             scatto_rt_alloc(
                 &STRING_DESCRIPTOR as *const ObjectDescriptor,
@@ -4628,12 +4650,14 @@ mod tests {
     #[test]
     #[ignore = "spawned by the root-underflow regression test"]
     fn root_pop_underflow_child() {
+        let _guard = test_lock();
         scatto_rt_roots_pop();
     }
 
     #[test]
     #[ignore = "spawned by the non-object-pointer regression test"]
     fn non_object_text_pointer_child() {
+        let _guard = test_lock();
         let not_an_object = [0_u8; 8];
         unsafe {
             scatto_rt_string_len(not_an_object.as_ptr());
@@ -4643,6 +4667,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the malformed-root regression test"]
     fn malformed_root_descriptor_child() {
+        let _guard = test_lock();
         let mut bad = TestRootDescriptor {
             magic: 0,
             version: ROOT_DESCRIPTOR_VERSION,
@@ -4669,6 +4694,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the malformed-object regression test"]
     fn malformed_object_descriptor_child() {
+        let _guard = test_lock();
         let bad = TestObjectDescriptor {
             magic: 0,
             version: OBJECT_DESCRIPTOR_VERSION,
@@ -4690,6 +4716,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the malformed-UTF-8 regression test"]
     fn malformed_utf8_child() {
+        let _guard = test_lock();
         unsafe { scatto_rt_string_new([0xff].as_ptr(), 1) };
     }
 
@@ -4727,6 +4754,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the denied arguments regression test"]
     fn environment_args_denied_child() {
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
         unsafe {
             scatto_rt_env_args(
@@ -4739,6 +4767,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the non-UTF-8 arguments regression test"]
     fn environment_args_non_utf8_child() {
+        let _guard = test_lock();
         use std::os::unix::ffi::OsStringExt;
 
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
@@ -4751,6 +4780,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the argument-count regression test"]
     fn environment_args_count_limit_child() {
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
         env_args_with(
             &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
@@ -4793,7 +4823,7 @@ mod tests {
 
     #[test]
     fn array_push_get_set_and_bounds_are_persistent() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
         let mut root = 0usize;
         let mut entry = RootEntry {
@@ -4872,7 +4902,7 @@ mod tests {
         reason = "the GC observes root updates through the raw RootEntry"
     )]
     fn array_descriptors_mark_managed_elements_under_stress() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
         let mut array_root = 0usize;
         let mut text_root = 0usize;
@@ -4922,7 +4952,7 @@ mod tests {
         reason = "the GC observes root updates through the raw RootEntry"
     )]
     fn map_insert_replaces_values_and_preserves_order() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
         let mut root = 0usize;
         let mut entry = RootEntry {
@@ -4985,7 +5015,7 @@ mod tests {
         reason = "the GC observes root updates through the raw RootEntry"
     )]
     fn map_hash_collisions_resolve_by_key_equality() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
         // SAFETY: TestObjectDescriptor is the test owner of the same repr(C)
         // field layout used by ObjectDescriptor, and stays live for the test.
@@ -5046,7 +5076,7 @@ mod tests {
         reason = "the GC observes root updates through the raw RootEntry"
     )]
     fn map_keys_and_values_are_marked_under_stress() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = test_lock();
         let descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
         let mut map_root = 0usize;
         let mut key_root = 0usize;

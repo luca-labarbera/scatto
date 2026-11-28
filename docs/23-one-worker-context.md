@@ -32,6 +32,10 @@ adding worker registration, epochs and rendezvous is P2 work.
   resume must repeat the same slot; a mismatch fails the task before the
   callback runs. The READY copy uses the bound range, never unchecked resume
   arguments.
+- The first managed heap, root or task operation claims a process-global owner
+  thread with an immutable production `OnceLock`. Root push/pop, task polling
+  and collection from another OS thread exit with runtime failure code 70
+  before touching shared managed state.
 - The current bound output pointer points to a Cranelift stack slot in the
   caller's native frame. That is valid only while the recursive sequential
   await keeps the frame alive. It is not a migration-safe frame representation;
@@ -40,16 +44,12 @@ adding worker registration, epochs and rendezvous is P2 work.
 - Poll callbacks still run without the task-table lock. The worker context is
   not held across the callback.
 
-The current slice relies on the embedding to keep every runtime ABI call on
-the managed thread. It does not yet claim a process-global owner thread or
-reject an ABI call that lazily creates a second TLS context on a helper thread.
-That assertion and its negative test are mandatory P1 work before this slice
-can be described as enforced N=1.
+N=1 is enforced for managed heap, root and task operations. Native-only
+adapters that do not touch the managed heap are outside this affinity claim.
 
 ## Not implemented yet
 
 - worker registration and stable worker IDs beyond the single TLS context;
-- process-global owner-thread assertion and helper-thread rejection;
 - per-worker GC epochs, safepoints, parking and native-boundary quiescence;
 - a runnable queue or scheduler-neutral task transition API;
 - resumable compiler frames, saved locals and Pending wake publication;
@@ -60,5 +60,6 @@ can be described as enforced N=1.
 `cargo test -p scatto-runtime` covers LIFO root frames, task-context nesting,
 root underflow, existing GC-stress roots, nested await and native process
 entry. It also covers Pending/resume and rejection of a changed result range or
-output pointer before a resumed callback runs. The conformance and CLI suites
-remain green after the refactor.
+output pointer before a resumed callback runs. The integration suite verifies
+strict production rejection of helper-thread GC, root pop and task await with
+exit code 70. The conformance and CLI suites remain green after the refactor.

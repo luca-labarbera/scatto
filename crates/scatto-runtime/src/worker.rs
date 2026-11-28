@@ -1,6 +1,65 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::RefCell;
+#[cfg(test)]
+use std::sync::Mutex;
+#[cfg(not(test))]
+use std::sync::OnceLock;
+use std::thread::{self, ThreadId};
 
 use crate::RootEntry;
+
+#[cfg(not(test))]
+static MANAGED_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+// Libtest can run each unit test on a different OS thread. The serialized test
+// guard rebinds this owner only inside a managed test scope; helper threads do
+// not inherit that TLS permission. The integration suite exercises the strict
+// production OnceLock path.
+#[cfg(test)]
+static MANAGED_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_MANAGED_SCOPE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(not(test))]
+pub(crate) fn claim_managed_thread() {
+    let current = thread::current().id();
+    let owner = MANAGED_THREAD.get_or_init(|| current);
+    if owner != &current {
+        crate::runtime_failure("scatto runtime: managed call from a foreign thread\n");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn claim_managed_thread() {
+    let current = thread::current().id();
+    if TEST_MANAGED_SCOPE.with(Cell::get) {
+        *MANAGED_THREAD
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
+        return;
+    }
+    let owner = *MANAGED_THREAD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if owner != Some(current) {
+        crate::runtime_failure("scatto runtime: managed call from a foreign thread\n");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn begin_test_managed_scope() {
+    TEST_MANAGED_SCOPE.with(|scope| scope.set(true));
+    claim_managed_thread();
+}
+
+#[cfg(test)]
+pub(crate) fn end_test_managed_scope() {
+    TEST_MANAGED_SCOPE.with(|scope| scope.set(false));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RootFrame {
@@ -87,6 +146,7 @@ thread_local! {
 }
 
 fn with_worker<T>(operation: impl FnOnce(&mut WorkerContext) -> T) -> T {
+    claim_managed_thread();
     WORKER.with(|worker| operation(&mut worker.borrow_mut()))
 }
 
@@ -118,13 +178,7 @@ pub(crate) fn leave_task(handle: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::MutexGuard;
-
-    fn test_lock() -> MutexGuard<'static, ()> {
-        crate::tests::TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    use crate::tests::test_lock;
 
     #[test]
     fn root_frames_are_lifo_and_snapshotted() {

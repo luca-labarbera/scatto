@@ -196,6 +196,7 @@ impl TaskTable {
 static TASKS: Mutex<TaskTable> = Mutex::new(TaskTable::new());
 
 fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
+    crate::worker::claim_managed_thread();
     let mut guard: MutexGuard<'static, TaskTable> = TASKS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -234,6 +235,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
     payload_align: usize,
     root_descriptor: usize,
 ) -> i64 {
+    crate::worker::claim_managed_thread();
     if poll == 0 || payload_size > MAX_TASK_PAYLOAD {
         return 0;
     }
@@ -490,6 +492,7 @@ pub(crate) fn task_state(handle: i64) -> Option<TaskState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::test_lock;
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
@@ -566,12 +569,6 @@ mod tests {
         pointer: descriptor(crate::ROOT_KIND_POINTER, 8, 8),
         scalar: descriptor(crate::ROOT_KIND_SCALAR, 8, 8),
     };
-
-    fn test_lock() -> MutexGuard<'static, ()> {
-        crate::tests::TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 
     unsafe extern "C" fn leaves_pending_twice(frame: *mut u8) -> i32 {
         let polls = unsafe { &*(frame as *const AtomicUsize) };

@@ -312,10 +312,12 @@ this ticket adds the resumable-frame substrate required by M4.2.
 
 Implemented slice: a TLS `WorkerContext` now owns the LIFO root stack, the
 collector snapshots those roots, and poll callbacks maintain a nested task
-context. Runtime, conformance and CLI tests plus Clippy are green. The
-remaining P1 items are the bounded runnable queue, scheduler-neutral task
-transition, resumable frame layout, safepoint hooks and native-boundary
-quiescence.
+context. The first managed heap/root/task call claims a process-global owner
+thread, and helper-thread GC, root pop and task await exit 70 before touching
+managed state. Runtime, integration, conformance and CLI tests plus Clippy are
+green. The remaining P1 items are the bounded runnable queue,
+scheduler-neutral task transition, resumable frame layout, safepoint hooks and
+native-boundary quiescence.
 
 Runtime:
 

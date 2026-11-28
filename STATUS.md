@@ -1911,14 +1911,18 @@ Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
   root stack.
 - Poll callbacks enter and leave the worker task context; mismatched LIFO exit
   is a fatal runtime failure.
-- Root frame underflow and nested task-context exit are covered by runtime
-  tests.
+- The first managed heap, root or task operation claims an immutable
+  process-global owner thread. Helper-thread GC, root pop and task await exit
+  with code 70 before touching managed state.
+- Root frame underflow, nested task-context exit, Pending/resume, immutable
+  result slots and foreign-thread rejection are covered by tests.
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -q -p scatto-runtime --locked --offline
-55 passed, 0 failed, 9 ignored
+58 library tests passed, 0 failed, 9 ignored
+3 production affinity integration tests passed, 0 failed, 3 ignored
 
 ./scripts/cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
 exit 0
@@ -1928,6 +1932,12 @@ exit 0
 
 ./scripts/cargo test -q -p scatto-cli --test cli --locked --offline
 52 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked --offline
+2 passed, 0 failed
+
+./scripts/cargo test --release -q -p scatto-cli --test cli builds_runs --locked --offline
+6 passed, 0 failed
 ```
 
 P1 is not complete: the bounded runnable queue, scheduler-neutral task

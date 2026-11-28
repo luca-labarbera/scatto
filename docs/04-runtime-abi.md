@@ -262,6 +262,16 @@ validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies
 invalid input.
 
+## Managed-thread affinity (P1)
+
+The first managed heap, root-stack or task operation claims one process-global
+owner OS thread. Subsequent root push/pop, task creation/await/cancel, allocation
+or collection from another thread exits with runtime failure code `70` before
+the shared managed state is touched. A TLS `WorkerContext` is not by itself an
+affinity check. Native-only adapters that do not access the managed heap are
+outside this claim. Enabling more than one managed worker requires the P2/P3
+registry, epoch and rendezvous gates; no override exists.
+
 ## GC algorithm
 
 Precise nonmoving stop-the-world mark/sweep, initially exactly one managed thread. Allocate through `rt_alloc(descriptor,size)`; checked size arithmetic and max allocation; zero initialize pointer slots before publishing. Trigger at heap threshold (start configurable 4 MiB, grow based on live bytes, stress every allocation mode). Maintain allocation list, iterative mark worklist, scan precise descriptors and registered roots, sweep unreachable blocks. Root sources: explicit shadow stack, globals only runtime-owned roots, pending task frames, native handle table. No conservative scanning; no pointer-to-integer trick. Runtime has `rt_roots_push(frame)` / `rt_roots_pop(frame)` with compiler-generated fixed slots and initialized null sentinel internal only. Every live managed reference, including nested aggregate fields, is in rooted slots before any allocation/call that may allocate/safepoint. Clear dead slots after last use when safe. Push at function entry before allocation, pop on all returns, root caller's result slot across call; no trap unwinding (process exits). MIR verifier validates root operations and allocation points; liveness pass computes root slots; stress tests catch mistakes. Nonmoving means addresses stable only while alive. Native bridge must register handles for any value retained across call. Borrowed native slices valid only during call, cannot be retained or modified. GC must scan closures/task frames once introduced. Native allocations accounted separately; enforce limits, no unbounded retained handles.
