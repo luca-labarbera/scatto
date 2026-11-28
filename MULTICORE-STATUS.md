@@ -17,7 +17,7 @@ P1 evidence commits:
 `542a82b` (managed-thread affinity), `cc62022` (P1 regression evidence),
 `522af00` (bounded runnable queue core), `98ab2ec` (one-poll dispatch),
 `f4ca515`/`7aca309` (waiter handoff contracts), and `5e2099c`
-(Q-B1-Q-B3 baseline).
+(Q-B1/Q-B3 baseline; Q-B2 parked-wait blocked).
 
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
@@ -43,7 +43,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and bounded runnable-queue dispatch are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass, and Q-B1-Q-B3 have a reference-host baseline. Yield, resumable frame, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and bounded runnable-queue dispatch are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Yield, resumable frame, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -148,13 +148,15 @@ exposed.
 Release checks for the same slice: native MIR 2/2 and the async/aggregate CLI
 filter 6/6 passed with `--release --locked --offline`.
 
-Q-B1 through Q-B3 were recorded on 2026-11-28 with the release test profile,
-three warmup batches and 20 samples. The benchmark covers enqueue, dequeue and
-wake at 1/1,000/10,000 tasks, ready-task await at the same sizes, and 1,000
-Pending/wake cycles. Queue high-water reached 1, 1,000 and 10,000 with 32,
-8,192 and 131,072 bytes of observed `VecDeque` storage. The Pending case used
-exactly 2,000 polls for 1,000 tasks with a CPU/wall ratio of 1.001. Reviewed
-evidence:
+Q-B1 and Q-B3 timing evidence was recorded on 2026-11-28 with the release test
+profile, three warmup batches and 20 samples. The benchmark covers enqueue,
+dequeue and wake at 1/1,000/10,000 tasks and ready-task await at the same
+sizes. Queue high-water reached 1, 1,000 and 10,000 with 32, 8,192 and 131,072
+bytes of observed `VecDeque` storage. The `pending-wake-requeue` case records
+immediate wake/requeue overhead; it is not Q-B2. Q-B2 parked-wait CPU is
+blocked until P2/P3 provides a real scheduler park and external wake source.
+The raw CSV poll column currently undercounts ready/pending polls and must be
+regenerated before it is used as a gate. Reviewed evidence:
 `benches/baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`; raw first and
 repeat runs are under `benches/raw/`.
 

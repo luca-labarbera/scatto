@@ -335,12 +335,15 @@ scaling.
 | ready task await | 1 | 84 | 85 | 87 |
 | ready task await | 1,000 | 87,350 | 87,100 | 90,254 |
 | ready task await | 10,000 | 875,542 | 877,000 | 913,625 |
-| Pending/wake cycle | 1,000 | 168,345 | 168,500 | 177,095 |
+| Pending/wake requeue | 1,000 | 168,345 | 168,500 | 177,095 |
 
-The Pending case performs exactly two polls per task and has a CPU/wall ratio
-of 1.001. Queue high-water reaches the configured task count; observed
-`VecDeque` storage is 32, 8,192 and 131,072 bytes for the 1, 1,000 and
-10,000-task batches. Task records, payloads and allocator overhead are excluded.
+The Pending/wake requeue case performs two polls per task and is an
+overhead/correctness observation, not Q-B2. Q-B2 parked-wait CPU remains
+blocked until a real scheduler park and external wake source exist. Queue
+high-water reaches the configured task count; observed `VecDeque` storage is
+32, 8,192 and 131,072 bytes for the 1, 1,000 and 10,000-task batches. Task
+records, payloads and allocator overhead are excluded. The raw CSV poll column
+is under correction and must not be used as a gate.
 
 Reviewed summary:
 `baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`. Raw first and repeat runs:

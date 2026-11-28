@@ -1959,8 +1959,8 @@ P1 is not complete: Yield and multi-task scheduling, resumable frame layout,
 safepoint hooks and native-boundary quiescence remain open. The queue
 implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
 of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
-cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 through
-Q-B3 have reference-host evidence in
+cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 and
+Q-B3 have reference-host timing evidence in
 `benches/baselines/aarch64-apple-darwin/p1/`. All
 F-01 through F-13 evidence from `docs/25-p1-resumable-frame-contract.md` remain
 required.
