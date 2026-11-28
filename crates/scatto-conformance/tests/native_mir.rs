@@ -1010,3 +1010,45 @@ fn yield_status_requeues_across_the_c_abi() {
     assert!(run.stderr.is_empty());
     fs::remove_dir_all(directory).expect("remove yield status probe directory");
 }
+
+#[test]
+#[ignore = "run explicitly with --release --ignored --nocapture"]
+fn p1_yield_dispatch_microbenchmark() {
+    let directory = work_dir_for("yield-benchmark-probe");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create yield benchmark probe directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/yield_benchmark_probe.c");
+    let probe_object = directory.join("probe.o");
+    let compile = Command::new(&linker)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(&fixture)
+        .arg("-o")
+        .arg(&probe_object)
+        .output()
+        .expect("compile yield benchmark probe");
+    assert!(
+        compile.status.success(),
+        "benchmark probe compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+
+    let executable = directory.join("yield-benchmark-probe");
+    SystemLinker::new(&linker)
+        .link(&probe_object, &runtime_archive, &executable)
+        .expect("link yield benchmark probe");
+    let run = Command::new(&executable)
+        .output()
+        .expect("execute yield benchmark probe");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "benchmark probe failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.stderr.is_empty());
+    print!("{}", String::from_utf8_lossy(&run.stdout));
+    fs::remove_dir_all(directory).expect("remove yield benchmark probe directory");
+}

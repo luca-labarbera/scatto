@@ -54,6 +54,9 @@ failure and the task was removed.
   `yield_status_requeues_across_the_c_abi` exercise the public C ABI directly:
   a poll yields twice, then returns `Ready`, and `task_await` copies the result
   exactly once.
+- `crates/scatto-conformance/tests/native_mir.rs` contains the ignored
+  `p1_yield_dispatch_microbenchmark`; raw reference-host measurements are in
+  `benches/raw/p1-yield-dispatch-microbench.md`.
 - `crates/scatto-abi/src/lib.rs` asserts `TASK_STATUS_YIELD == 2`.
 - `cargo test -p scatto-runtime -p scatto-abi -p scatto-conformance` and
   `cargo clippy --workspace --all-targets -D warnings` pass at the

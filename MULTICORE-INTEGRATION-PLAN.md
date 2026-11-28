@@ -361,7 +361,9 @@ by dependency.
    generated code returning the yield status is interpreted as `Yield` by the
    runtime. The C ABI probe
    `crates/scatto-conformance/tests/fixtures/yield_status_probe.c` now calls
-   `task_new`/`task_await` directly with a poll that yields twice.
+   `task_new`/`task_await` directly with a poll that yields twice. The ignored
+   `p1_yield_dispatch_microbenchmark` measures 0/1/2/4 yields; raw observations
+   are in `benches/raw/p1-yield-dispatch-microbench.md`.
 2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
    only safe because `task_await` never crosses the ABI with an ambiguous
    value. The native poll callback must keep using the distinct
