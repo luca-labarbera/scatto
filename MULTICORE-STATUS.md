@@ -38,7 +38,7 @@ N-greater-than-1 path exists.
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
 | MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
-| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames and the per-worker 128-unit/1 ms budget state exist under ADRs 0041/0042/0044. No generated backedge emits `Yield` yet, and cooperative cancellation/fairness evidence remain absent |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames, the per-worker budget and generated async-loop checkpoints exist under ADRs 0041/0042/0044/0045. Cooperative cancellation and fairness evidence remain absent |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
 | MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
@@ -52,8 +52,8 @@ N-greater-than-1 path exists.
 
 | Ticket | Status | Note |
 |---|---|---|
-| P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume and the ADR 0044 per-worker execution budget are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Compiler-emitted Yield at checkpoints, safepoint and native-boundary work remain. |
+| P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget and ABI `0.17.0` generated async-loop checkpoints are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Safepoint, cancellation/deadline and native-boundary work remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -72,8 +72,8 @@ N-greater-than-1 path exists.
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | `PollRequest` output is still a native stack destination | Resolved for source suspension | The legacy root `task_await` still copies into the root caller's native frame by design. `task_await_into` stores only a descriptor-validated parent-frame offset and result size; internal child polls use no caller-stack destination. |
 | No waiter edge or retained terminal result for resumable await | Resolved | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. ADR 0042 connects it to compiler-generated Pending/resume. |
-| Queue Yield exists; multi-task scheduling remains absent | Resolved for N=1; checkpoints open | Bounded FIFO, coalescing, queue-full rollback, queued cancellation and single-worker multi-task dispatch are implemented. A parked parent's child is dispatched through the same queue. Generated Yield checkpoints remain open. |
-| No per-worker budget or reusable charge operation | Resolved for the runtime state | ADR 0044 installs a 128-unit/1 ms budget at each dispatch, preserves it across self-wakes and `Yield`, samples time every 16 units and requeues a yielded task transactionally. Generated checkpoint consumption remains open. |
+| Queue Yield exists; multi-task scheduling remains absent | Resolved for N=1 | Bounded FIFO, coalescing, queue-full rollback, queued cancellation, single-worker multi-task dispatch and generated async-loop budget checkpoints are implemented. A parked parent's child is dispatched through the same queue. |
+| No per-worker budget or reusable charge operation | Resolved for the runtime state and generated async loops | ADR 0044 installs a 128-unit/1 ms budget at each dispatch, preserves it across self-wakes and `Yield`, samples time every 16 units and requeues a yielded task transactionally. ADR 0045 consumes that budget at empty async-loop checkpoints and resumes exactly before the condition. |
 | Resumable frame payload/root descriptor exists; executable resume does not | Resolved for the first slice | ADR 0036/0037 add verified frame metadata and exact frame descriptors. ADR 0038 normalizes resume blocks. ADR 0042 compiles async bodies as state-dispatched polls with frame-relative locals, exact resume and Pending suspension. |
 | Recursive await on the caller's native stack | Resolved for compiler-generated await | The generated path uses `task_await_into`; the legacy root driver remains only for process entry and other synchronous root callers. |
 | Generated polls execute the body to Ready | Resolved | Generated async polls inspect the hidden state, start at the exact resume block and return Pending/Yield/Ready. M4.1 remains explicitly sequential under ADR 0035. |
@@ -102,7 +102,7 @@ Result: pass.
 This is a correctness baseline only. No timing in this ledger is a multicore
 performance claim.
 
-Adapter inventory coverage check: all 52 `scatto_rt_*` symbols referenced by
+Adapter inventory coverage check: all 54 `scatto_rt_*` symbols referenced by
 `crates/scatto-abi/src/lib.rs` are represented in
 `docs/22-native-adapter-inventory.md`; no extra runtime symbol is claimed by
 the inventory.
@@ -307,8 +307,9 @@ Implementation commit `d170d5e` under ADR 0042 and runtime ABI `0.16.0`:
   Clippy all exit 0. Runtime: 81 passed, 10 ignored. CLI: 53 passed.
   Conformance integration suite: 21 passed, 1 ignored.
 
-This is still N=1. Compiler-emitted Yield checkpoints, safepoints, native
-boundary quiescence, public scope/timeout APIs and N>1 remain open.
+This is still N=1. Safepoints, native-boundary quiescence, public scope/timeout
+APIs and N>1 remain open. Generated async-loop checkpoints are recorded in the
+next section.
 
 ## P1 worker execution-budget evidence
 
@@ -327,8 +328,27 @@ Implementation commit `db176f1` under ADR 0044; no ABI change:
   Clippy exit 0.
 - Three release budget runs: median-of-medians 3.865 ns/unit and
   258,738,488 units/s; the C `Yield` harness rerun is recorded separately.
-  Generated checkpoint consumption, safepoints, native-boundary quiescence and
-  N>1 remain open.
+  Safepoints, native-boundary quiescence and N>1 remain open.
+
+## P1 generated budget-checkpoint evidence
+
+Implementation under ADR 0045 and runtime ABI `0.17.0`:
+
+- Each eligible async `while` loop lowers to an empty checkpoint block before
+  its condition. Initial entry, the backedge and `continue` target it.
+- A loop entered with a live `using` resource skips the checkpoint until the
+  resource/quiescence policy is reviewed.
+- Codegen calls `scatto_rt_task_checkpoint`, stores the deterministic resume
+  state, writes `resume_reason = 2` and returns `Yield` on budget exhaustion.
+- The runtime entry point charges one unit through ADR 0044's private budget
+  and fails closed outside a dispatched managed task.
+- MIR tests cover exact placement, frame resume metadata, `using` exclusion and
+  negative verifier cases.
+- A C interposer forces one generated yield and checks the saved state,
+  resume reason, exact resume and backedge checkpoint. The `budget-loop` native
+  conformance case executes 300 iterations through the real runtime.
+- Runtime: 91 passed, 13 ignored. CLI: 54 passed. Conformance: 22 passed,
+  1 ignored. Workspace tests, fmt, Clippy and the release build exit 0.
 
 ## Integrated revision-1.0 files
 
@@ -364,8 +384,8 @@ the staged integration did not alter or reword any supplied specification.
    implementation by owner direction; `adr/0033-d013-managed-mn-scheduler.md`
    remains provisional for release wording.
 3. ABI `0.15.0` and the runtime `Yield` contract in ADR 0041: the runtime
-   requeue and conformance evidence exist; owner review and compiler-emitted
-   Yield remain open.
+   requeue and conformance evidence exist, and ADR 0045 connects generated
+   async-loop checkpoints; owner review remains open.
 4. Concurrency diagnostics: proposed `E8001`-`E8005` in
    `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` unchanged.
 5. Grammar for named function values, options, and later capturing closures.
@@ -382,8 +402,11 @@ the staged integration did not alter or reword any supplied specification.
     implemented at ABI `0.16.0`; owner review remains open.
 12. P1 worker execution budget in ADR 0044: 128 units, 1 ms soft quantum,
     periodic clock observation and transactional `Yield` requeue are
-    implemented at `db176f1`; generated checkpoint consumption and owner
-    review remain open.
+    implemented at `db176f1`; owner review remains open.
+13. P1 generated budget checkpoints in ADR 0045: empty async-loop checkpoints,
+    exact checkpoint resume, `resume_reason = 2` and runtime ABI `0.17.0` are
+    implemented; owner review, safepoints, cancellation/deadline delivery and
+    native-boundary quiescence remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

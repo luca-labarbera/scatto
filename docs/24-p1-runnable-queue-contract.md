@@ -5,9 +5,10 @@ nonrecursive nested await are implemented under the task-table lock. Internal
 wake publication is required for Pending. ADR 0042 adds the parent-frame
 handoff and queue driver; ADR 0043 adds an internal monotonic timer wake source.
 ADR 0044 adds the per-worker execution budget and private charge operation.
-Yield remains a runtime contract without compiler-generated checkpoint
-emission; N>1 remains disabled. This document does not add source syntax or a
-production scheduling policy beyond the bounded N=1 reference.
+ADR 0045 connects eligible async loop headers to generated `Yield` with an
+empty resumable checkpoint. N>1 remains disabled. This document does not add
+source syntax or a production scheduling policy beyond the bounded N=1
+reference.
 
 ## Scope
 
@@ -159,7 +160,10 @@ An immediately-ready await may be executed work-first without creating a
 `Pending` state.
 
 `Yield` does not reset the budget, does not create a new admission, and does not
-become `Waiting`. Repeated yields must still allow other ready work to run.
+become `Waiting`. Generated async loop checkpoints use this outcome after the
+128-unit budget or soft quantum requests a reschedule; they save the checkpoint
+state and resume before the condition without replaying the loop body.
+Repeated yields must still allow other ready work to run.
 
 ## Dispatch loop
 
@@ -337,6 +341,7 @@ internal request for non-root tasks. `task_await_into` provides the
 frame-offset destination and returns Pending without a caller-stack pointer, so
 the generated parent resumes through the same queue. Tests cover Q-04, Q-05,
 Q-06 and the existing native/CLI suite (Q-12), plus the two-await and nested
-async native cases. Yield requeue is implemented, but no generated checkpoint
-emits it (Q-07 remains open). Q-B1 and Q-B3 have reference-host timing evidence;
-Q-B2 parked-wait remains blocked.
+async native cases. ADR 0045 now connects eligible async loop headers to
+generated `Yield`; Q-07's basic N=1 requeue path is covered, while cancellation
+and fairness cases remain open. Q-B1 and Q-B3 have reference-host timing
+evidence; Q-B2 parked-wait remains blocked.

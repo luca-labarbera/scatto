@@ -601,7 +601,13 @@ returns Pending after registering `task_await_into`, and resumes at the exact
 await block after the child completion. The runtime Pending and conformance
 tests cover one and two awaits, nested aggregates, a managed local across an
 await under GC stress, and the C ABI handoff. Scoped tasks, public timeouts,
-reactor I/O, sibling cancellation and N>1 remain open.
+reactor I/O, sibling cancellation and N>1 remain open. ADR 0044 adds the
+private per-worker budget. ADR 0045 and ABI `0.17.0` add generated budget
+checkpoints before eligible async loop conditions; codegen saves the exact
+resume state, records `resume_reason = 2` and returns `Yield`. A live `using`
+at loop entry skips the checkpoint until resource quiescence is specified.
+Safepoints, cancellation/deadline delivery and native-boundary quiescence
+remain open.
 
 ### X0.1 Read-only doctor
 
@@ -661,17 +667,19 @@ and lost-wake contract is in
 contract is in `docs/25-p1-resumable-frame-contract.md`. The first compiler-
 generated Pending/resume path and multi-task single-worker dispatch are
 implemented under ADR 0042. ADR 0044 adds the per-worker 128-unit/1 ms budget,
-private charge operation and transactional `Yield` requeue; generated
-checkpoints still do not emit `Yield`. Compiler-emitted Yield, safepoint hooks
-and native-boundary quiescence remain open, so P1 is not verified. ADR 0036
-adds the versioned MIR
+private charge operation and transactional `Yield` requeue. ADR 0045 adds
+generated async-loop checkpoints and ABI `0.17.0`, including exact checkpoint
+resume and hidden-header reason `2`; loops with a live outer `using` remain
+intentionally non-yielding. Safepoint hooks, cancellation/deadline delivery and
+native-boundary quiescence remain open, so P1 is not verified. ADR 0036 adds
+the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime
 waiter edge, retained completion, single wake and waiting-subtree cancellation.
 Hidden-state dispatch and compiler-wired executable resume are implemented.
 Q-B1 and Q-B3 now have reference-host queue evidence, while Q-B2 parked-wait
-remains blocked; the managed-alloc/root/claim overhead and generated checkpoint
-evidence required by the P1 gate remain open.
+remains blocked; the managed-alloc/root/claim overhead and safepoint/native
+boundary evidence required by the P1 gate remain open.
 
 The existing W0-W3, W4 and B0/B1 measurements remain the single-worker
 baseline. They are not multicore speedup evidence. P-B0 through P-B9 and

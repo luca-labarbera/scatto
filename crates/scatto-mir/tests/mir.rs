@@ -1209,6 +1209,154 @@ async fn main() -> Unit effects [Task] {
 }
 
 #[test]
+fn async_loops_lower_to_empty_checkpoint_blocks_before_the_condition() {
+    let program = lower_source(
+        "\
+async fn spin() -> Unit {
+    let mut index = 0
+    while index < 3 {
+        index = index + 1
+    }
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let spin = function(&program, "spin");
+    let checkpoint = spin
+        .blocks
+        .iter()
+        .find(|block| matches!(block.terminator, Terminator::Checkpoint { .. }))
+        .expect("async loop checkpoint");
+
+    assert!(checkpoint.instructions.is_empty());
+    let Terminator::Checkpoint { next } = checkpoint.terminator else {
+        panic!("checkpoint terminator");
+    };
+    let condition = spin
+        .blocks
+        .iter()
+        .find(|block| block.id == next)
+        .expect("condition block");
+    assert!(matches!(condition.terminator, Terminator::Branch { .. }));
+    assert!(
+        spin.async_frame
+            .as_ref()
+            .expect("async frame")
+            .resume_points
+            .iter()
+            .any(|point| point.block == checkpoint.id)
+    );
+}
+
+#[test]
+fn async_loop_with_a_live_using_binding_skips_the_checkpoint() {
+    let program = lower_source(
+        "\
+import std.fs
+
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    using file = fs.open(\"input.txt\")?
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+        let _chunk = fs.read_chunk(file, 1)?
+    }
+    return Ok(())
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let consume = function(&program, "consume");
+    assert!(
+        !consume
+            .blocks
+            .iter()
+            .any(|block| matches!(block.terminator, Terminator::Checkpoint { .. }))
+    );
+}
+
+#[test]
+fn verifier_rejects_checkpoints_outside_async_functions_and_nonempty_blocks() {
+    let program = lower_source(
+        "\
+async fn spin() -> Unit {
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+    }
+}
+
+fn main() -> Unit {
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+    }
+}
+",
+    );
+
+    let mut sync_checkpoint = program.clone();
+    let next = sync_checkpoint
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .and_then(|function| {
+            function
+                .blocks
+                .iter()
+                .find_map(|block| match block.terminator {
+                    Terminator::Goto(next) => Some(next),
+                    _ => None,
+                })
+        })
+        .expect("sync loop successor");
+    let main = sync_checkpoint
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    main.blocks[main.entry.as_u32() as usize].terminator = Terminator::Checkpoint { next };
+    assert!(
+        verify(&sync_checkpoint)
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint terminator is only valid in an async function")
+    );
+
+    let mut nonempty_checkpoint = program;
+    let spin = nonempty_checkpoint
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "spin")
+        .expect("spin function");
+    let next_value = function_result_ids(spin)
+        .into_iter()
+        .map(|value| value.as_u32())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let checkpoint = spin
+        .blocks
+        .iter_mut()
+        .find(|block| matches!(block.terminator, Terminator::Checkpoint { .. }))
+        .expect("checkpoint block");
+    checkpoint.instructions.push(Inst::Const {
+        result: ValueId::new(next_value),
+        value: Constant::Unit,
+    });
+    assert!(
+        verify(&nonempty_checkpoint)
+            .unwrap_err()
+            .to_string()
+            .contains("async checkpoint block must be empty")
+    );
+}
+
+#[test]
 fn verifier_rejects_replayed_instructions_and_multiple_awaits_in_a_resume_block() {
     let source = "\
 async fn delayed(value: Int) -> Int {

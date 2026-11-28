@@ -184,6 +184,7 @@ struct RuntimeIds {
     task_new: FuncId,
     task_await: FuncId,
     task_await_into: FuncId,
+    task_checkpoint: FuncId,
 }
 
 struct RuntimeRefs {
@@ -227,6 +228,7 @@ struct RuntimeRefs {
     task_new: FuncRef,
     task_await: FuncRef,
     task_await_into: FuncRef,
+    task_checkpoint: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -502,6 +504,7 @@ fn define_async_poll(
             task_new: module.declare_func_in_func(runtime_ids.task_new, builder.func),
             task_await: module.declare_func_in_func(runtime_ids.task_await, builder.func),
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
+            task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2057,6 +2060,7 @@ fn define_mir_function(
             task_new: module.declare_func_in_func(runtime_ids.task_new, builder.func),
             task_await: module.declare_func_in_func(runtime_ids.task_await, builder.func),
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
+            task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -3356,6 +3360,39 @@ impl FunctionEmitter<'_, '_> {
                     }
                 }
             }
+            Terminator::Checkpoint { next } => {
+                let current_block = self.current_block.ok_or_else(|| {
+                    CodegenError::Internal("checkpoint has no current block".to_owned())
+                })?;
+                let resume_state = self
+                    .async_context
+                    .as_ref()
+                    .and_then(|context| context.resume_states.get(&current_block).copied())
+                    .ok_or_else(|| {
+                        CodegenError::Internal("checkpoint block has no resume state".to_owned())
+                    })?;
+                let next = map_block(*next, self.blocks)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.task_checkpoint, &[]);
+                let status = self.call_result(call)?;
+                let one = self.builder.ins().iconst(types::I32, 1);
+                let should_yield = self.builder.ins().icmp(IntCC::Equal, status, one);
+                let yield_block = self.builder.create_block();
+                self.builder
+                    .ins()
+                    .brif(should_yield, yield_block, &[], next, &[]);
+
+                self.builder.switch_to_block(yield_block);
+                self.store_async_state(resume_state)?;
+                self.store_async_resume_reason(scatto_abi::TASK_RESUME_REASON_BUDGET)?;
+                let yielded = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(scatto_abi::TASK_STATUS_YIELD));
+                self.emit_poll_return(yielded)?;
+            }
             Terminator::Return(value) => {
                 if self.async_context.is_some() {
                     return self.emit_async_return(*value);
@@ -3509,6 +3546,7 @@ impl FunctionEmitter<'_, '_> {
 
         self.builder.switch_to_block(pending_block);
         self.store_async_state(resume_state)?;
+        self.store_async_resume_reason(scatto_abi::TASK_RESUME_REASON_AWAIT)?;
         let pending = self
             .builder
             .ins()
@@ -3556,6 +3594,28 @@ impl FunctionEmitter<'_, '_> {
         self.builder
             .ins()
             .store(MemFlagsData::trusted(), state, frame, header_offset);
+        Ok(())
+    }
+
+    fn store_async_resume_reason(&mut self, reason: u32) -> Result<(), CodegenError> {
+        let context = self.async_context.as_ref().ok_or_else(|| {
+            CodegenError::Internal("async resume reason requested outside a poll".to_owned())
+        })?;
+        let frame = context.frame_value;
+        let resume_reason_offset = async_header_offset(context.frame, 1)?;
+        let resume_reason_offset = i32::try_from(resume_reason_offset).map_err(|_| {
+            CodegenError::Internal("async resume reason offset exceeds i32".to_owned())
+        })?;
+        let reason_value = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(reason as i32));
+        self.builder.ins().store(
+            MemFlagsData::trusted(),
+            reason_value,
+            frame,
+            resume_reason_offset,
+        );
         Ok(())
     }
 
@@ -4952,6 +5012,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_TASK_AWAIT_INTO_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        task_checkpoint: import(
+            module,
+            scatto_abi::RUNTIME_TASK_CHECKPOINT_SYMBOL,
+            call_conv,
+            &[],
             Some(types::I32),
         )?,
     })

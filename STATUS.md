@@ -17,13 +17,14 @@ process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 safepoints and N>1 remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0044 remain provisional pending owner review.
+recorded. ADR 0014-ADR 0045 remain provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
 M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
 resumable await/queue driver under provisional ADR 0042 and a per-worker
-execution budget under provisional ADR 0044. Public scope/timeout APIs, sibling
-cancellation and reactor I/O remain open.
+execution budget under provisional ADR 0044. ADR 0045 adds generated async-loop
+checkpoints at ABI `0.17.0`. Public scope/timeout APIs, sibling cancellation,
+safepoints and reactor I/O remain open.
 
 ## M0.1 Bootstrap
 
@@ -2021,9 +2022,9 @@ cargo test -p scatto-conformance --tests --locked
 21 passed, 1 ignored
 ```
 
-Still open for M4.2/P1: compiler-emitted Yield at checkpoints, public
-scope/deadline signatures, sibling cancellation, reactor I/O events, safepoint
-hooks, native-boundary quiescence and N>1 scheduling.
+Still open for M4.2/P1: public scope/deadline signatures, sibling cancellation,
+reactor I/O events, safepoint hooks, native-boundary quiescence and N>1
+scheduling.
 
 ## M4.2 Per-worker execution budget
 
@@ -2043,7 +2044,7 @@ does not claim compiler-generated preemption, fairness or cancellation.
   task-state mutation. Waiter edges and retained terminal results survive
   yielding and are consumed exactly once.
 - The synthetic runtime `Yield` test exercises one requeue and a fresh budget
-  on the next dispatch; generated loop checkpoints remain unimplemented.
+  on the next dispatch.
 
 Verification:
 
@@ -2070,6 +2071,74 @@ ns/unit arithmetic baseline. The C `Yield` harness measured
 96.50/146.80/188.30/278.40 ns for 0/1/2/4 yields, 10-30% above the earlier
 single-run observation and with noisy p95. These are dispatch-cost
 observations, not fairness or preemption claims.
+
+## M4.2 Generated async-loop checkpoints
+
+Status: IMPLEMENTED under provisional ADR 0045 and runtime ABI `0.17.0`. This
+slice claims cooperative budget yielding at eligible async loop boundaries,
+not cancellation, fairness, safepoints or preemption.
+
+- Runtime ABI: `0.17.0`.
+- New internal entry point: `scatto_rt_task_checkpoint() -> i32`.
+- An async `while` loop entered with no active `using` resource gets an empty
+  checkpoint block before the condition. Initial entry, the backedge and
+  `continue` target it.
+- MIR `Checkpoint { next }` is accepted only in async functions, must be empty,
+  must not target itself and receives a deterministic frame resume state.
+- Codegen charges one work unit. On reschedule it stores the checkpoint state,
+  writes `resume_reason = 2` and returns `Yield`; otherwise it continues to the
+  condition. Await suspension now writes `resume_reason = 1`.
+- The checkpoint block is empty, so resuming re-enters it and then evaluates
+  the condition without replaying effects, resources or partial expressions.
+- A loop entered with a live `using` resource conservatively skips the
+  checkpoint until resource/quiescence policy is reviewed.
+- `Yield` keeps the task runnable and preserves waiter and terminal state. The
+  next dispatch installs a fresh 128-unit budget.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Checkpoint is before the condition and frame-resumable | MIR placement and verifier tests | pass |
+| Live `using` loop is non-yielding | MIR `using` exclusion test | pass |
+| Malformed checkpoints fail closed | Sync-function and non-empty-block negative tests | pass |
+| Runtime checkpoint consumes the budget | `task_checkpoint_charges_one_unit_and_requests_yield_at_the_budget` | pass |
+| Checkpoint outside dispatch fails closed | child-process exit `70` test | pass |
+| Generated code yields with exact state | `async_checkpoint_probe.c` interposer | pass |
+| Public CLI builds and runs a budgeted loop | `async_loop_budget_checkpoint_builds_and_runs_through_the_cli` | pass |
+| Real runtime loop completes correctly | `budget-loop` native conformance case | pass |
+
+Commands and actual outcomes:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --locked
+exit 0
+
+cargo test -p scatto-runtime --locked
+91 passed, 0 failed, 13 ignored
+
+cargo test -p scatto-cli --locked
+54 passed, 0 failed
+
+cargo test -p scatto-conformance --locked
+22 passed, 0 failed, 1 ignored
+
+cargo build --release --workspace --locked
+exit 0; warm build 6.44 s (not a benchmark)
+
+target/release/scatto --version --json
+{"abi":"0.17.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+Still open: GC-epoch observation and root-publication hooks at checkpoints,
+cancellation and deadline delivery with cleanup routing, native-boundary
+quiescence, broader liveness splitting, fairness guarantees and N>1.
 
 ## P0 Multicore Decision Package
 
@@ -2257,11 +2326,12 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: compiler-emitted Yield at checkpoints, safe-point hooks,
-native-boundary quiescence and N>1 remain open. Hidden-header state dispatch,
-exact saved-local resume and single-worker multi-task dispatch are implemented
-under ADR 0042; the per-worker budget and private charge operation are
-implemented under ADR 0044. The queue implementation covers Q-01 through Q-06,
+P1 is not complete: safe-point hooks, cancellation/deadline delivery at
+checkpoints, native-boundary quiescence and N>1 remain open. Hidden-header
+state dispatch, exact saved-local resume and single-worker multi-task dispatch
+are implemented under ADR 0042; the per-worker budget and private charge
+operation are implemented under ADR 0044; generated async-loop checkpoints are
+implemented under ADR 0045. The queue implementation covers Q-01 through Q-06,
 Q-09, Q-10, Q-12 and the Ready-wins portion of Q-08 from
 `docs/24-p1-runnable-queue-contract.md`; Q-07 and the remaining cancellation
 states still need explicit acceptance. Q-B1 and Q-B3 have reference-host timing
@@ -2292,9 +2362,10 @@ the live checkout:
 
 M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
 M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
-under ADR 0035. M4.2 now has the first Pending/resume path and queue handoff;
-the next unblocked slice is the per-worker budget/Yield checkpoint work.
-Public scope/timeout signatures remain contract-blocked until their exact API
-is specified.
+under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
+per-worker budget and generated async-loop checkpoints; the next unblocked P1
+work is safepoint, cancellation/deadline and native-boundary policy. Public
+scope/timeout signatures remain contract-blocked until their exact API is
+specified.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

@@ -300,7 +300,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.16.0");
+    assert_eq!(object["abi"], "0.17.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -583,6 +583,46 @@ async fn main() -> Unit effects [Console, Task] {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"1\n40\n41\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn async_loop_budget_checkpoint_builds_and_runs_through_the_cli() {
+    let project = TempProject::new("async-budget-loop");
+    project.source(
+        "\
+import std.io
+
+async fn main() -> Unit effects [Console] {
+    let mut index = 0
+    let mut total = 0
+    while index < 300 {
+        index = index + 1
+        total = total + index
+    }
+    io.print_int(total)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"45150\n");
     assert!(run.stderr.is_empty());
 }
 
@@ -1730,7 +1770,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.16.0");
+    assert_eq!(report["compiler"]["abi"], "0.17.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

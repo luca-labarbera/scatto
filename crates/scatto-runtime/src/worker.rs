@@ -252,9 +252,6 @@ pub(crate) fn begin_dispatch(handle: i64) {
     with_worker(|worker| worker.begin_dispatch(handle, now));
 }
 
-// Generated checkpoints are the first non-test caller; the compiler gate is
-// deliberately separate from this runtime-state ticket.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn charge_work(units: u32) -> bool {
     with_worker(|worker| {
         worker.charge_work(units).unwrap_or_else(|| {
@@ -374,6 +371,34 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
         assert!(stderr.contains(FOREIGN_THREAD_MESSAGE), "stderr: {stderr}");
+        assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");
+    }
+
+    #[test]
+    #[ignore = "child process test"]
+    fn budget_charge_without_dispatch_child() {
+        let _guard = test_lock();
+        eprintln!("{OWNER_READY_MARKER}");
+        charge_work(1);
+    }
+
+    #[test]
+    fn budget_charge_without_dispatch_is_rejected() {
+        let output = Command::new(std::env::current_exe().expect("test executable path"))
+            .args([
+                "--exact",
+                "worker::tests::budget_charge_without_dispatch_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .expect("fatal child process");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
+        assert!(
+            stderr.contains("scatto runtime: work charge outside a dispatch"),
+            "stderr: {stderr}"
+        );
         assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");
     }
 

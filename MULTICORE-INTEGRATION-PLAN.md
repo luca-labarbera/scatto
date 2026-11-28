@@ -338,8 +338,9 @@ Hidden-state dispatch and executable resume are not implemented yet.
 The contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable
 frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
 implements multi-task N=1 dispatch and the first resumable frame path. The
-remaining P1 items are compiler-emitted Yield checkpoints, safepoint hooks and
-native-boundary quiescence.
+remaining P1 items are safepoint hooks, cancellation/deadline delivery and
+native-boundary quiescence; generated async-loop budget checkpoints are
+implemented under ADR 0045.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
@@ -400,7 +401,8 @@ were closed by `d170d5e`. Item 7 remains the next runtime budget ticket.
    self-yield, and must not be conflated with the await guard.
    Closed by ADR 0044: `WorkerContext` carries 128 units and a 1 ms monotonic
    anchor, samples time every 16 units and keeps a sticky reschedule flag.
-   Generated checkpoint consumers remain open.
+   Closed by ADR 0045 for eligible async loops: generated checkpoints call
+   `scatto_rt_task_checkpoint`, save exact resume state and return `Yield`.
 8. Benchmark provenance: resolved in `ca27948`. `scatto-bench` now writes a
    `compiler` block with path, `--version --json`, ABI, byte size and mtime,
    and the generated Markdown prints the ABI plus an explicit note that
@@ -471,9 +473,10 @@ not a multicore speedup claim.
   the done marker.
 
 The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
-a managed local across await under GC stress and the C ABI handoff. The
-remaining P1 work is compiler-emitted Yield at checkpoints, safepoint hooks and
-native-boundary quiescence. No N>1 mode is enabled.
+a managed local across await under GC stress, the C ABI handoff and generated
+async-loop checkpoints. The remaining P1 work is safepoint hooks, cancellation
+and deadline delivery at checkpoints, and native-boundary quiescence. No N>1
+mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the

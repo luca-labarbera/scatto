@@ -417,6 +417,9 @@ pub enum Terminator {
         cases: Vec<(u32, BlockId)>,
         default: BlockId,
     },
+    Checkpoint {
+        next: BlockId,
+    },
     Return(Option<ValueId>),
     Trap(TrapCode),
 }

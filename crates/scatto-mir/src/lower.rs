@@ -451,10 +451,18 @@ impl<'a> FunctionLowerer<'a> {
         span: &Span,
     ) -> Result<(), LowerError> {
         let header = self.new_block();
+        let checkpoint = (self.checked.signature.is_async && self.active_using_len() == 0)
+            .then(|| self.new_block());
         let body_id = self.new_block();
         let exit = self.new_block();
         let current = self.current_or_error(span)?;
-        self.terminate_in(current, Terminator::Goto(header))?;
+        let continue_to = checkpoint.unwrap_or(header);
+        self.terminate_in(current, Terminator::Goto(continue_to))?;
+
+        if let Some(checkpoint) = checkpoint {
+            self.switch_to(checkpoint);
+            self.terminate_in(checkpoint, Terminator::Checkpoint { next: header })?;
+        }
 
         self.switch_to(header);
         let condition = self.lower_expression(condition)?;
@@ -472,7 +480,7 @@ impl<'a> FunctionLowerer<'a> {
         let using_depth = self.active_using_len();
         self.loops.push(LoopTargets {
             break_to: exit,
-            continue_to: header,
+            continue_to,
             using_depth,
         });
         let body_falls = self.lower_block(body)?;
@@ -483,7 +491,7 @@ impl<'a> FunctionLowerer<'a> {
                     self.invalid("falling loop body has no current block", Some(span.clone()))
                 );
             };
-            self.terminate_in(end, Terminator::Goto(header))?;
+            self.terminate_in(end, Terminator::Goto(continue_to))?;
         }
 
         self.switch_to(exit);

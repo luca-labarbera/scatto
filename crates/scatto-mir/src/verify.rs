@@ -156,6 +156,16 @@ fn verify_async_frame(layouts: &Layouts, function: &Function) -> Result<(), Veri
             .iter()
             .filter(|instruction| matches!(instruction, Inst::TaskAwait { .. }))
             .count();
+        if matches!(block.terminator, Terminator::Checkpoint { .. }) {
+            if !block.instructions.is_empty() {
+                return Err(function_error(
+                    function,
+                    Some(point.block),
+                    "async checkpoint block must be empty",
+                ));
+            }
+            continue;
+        }
         if awaits != 1 {
             return Err(function_error(
                 function,
@@ -316,6 +326,17 @@ fn successors(function: &Function, block_id: BlockId) -> Result<Vec<BlockId>, Ve
             targets.push(*default);
             targets
         }
+        Terminator::Checkpoint { next } => {
+            if !function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block_id),
+                    "checkpoint terminator is only valid in an async function",
+                ));
+            }
+            require_block(function, *next)?;
+            vec![*next]
+        }
         Terminator::Return(_) | Terminator::Trap(_) => Vec::new(),
     })
 }
@@ -395,6 +416,7 @@ fn block_successors(function: &Function, block_id: BlockId) -> Vec<BlockId> {
             targets.push(*default);
             targets
         }
+        Terminator::Checkpoint { next } => vec![*next],
         Terminator::Return(_) | Terminator::Trap(_) => Vec::new(),
     }
 }
@@ -1429,6 +1451,16 @@ fn verify_terminator(
                 }
                 let _ = tag_payload_types(program, layouts, ty, *tag, function, block)?;
             }
+        }
+        Terminator::Checkpoint { next } => {
+            if !function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "checkpoint terminator is only valid in an async function",
+                ));
+            }
+            require_block(function, *next)?;
         }
         Terminator::Return(value) => match (function.signature.return_type, value) {
             (Type::Unit, None) => {}

@@ -911,6 +911,24 @@ async fn main() -> Unit effects [Console, Task] {
             "rooted\nvalue\n",
             true,
         ),
+        (
+            "budget-loop",
+            "\
+import std.io
+
+async fn main() -> Unit effects [Console] {
+    let mut index = 0
+    let mut total = 0
+    while index < 300 {
+        index = index + 1
+        total = total + index
+    }
+    io.print_int(total)
+}
+",
+            "45150\n",
+            false,
+        ),
     ];
 
     for (name, source, expected_stdout, gc_stress) in cases {
@@ -923,6 +941,15 @@ async fn main() -> Unit effects [Console, Task] {
             .find(|function| function.name == "main")
             .expect("async main function");
         assert!(main.is_async, "{name}: main must remain async in MIR");
+        let has_checkpoint = main
+            .blocks
+            .iter()
+            .any(|block| matches!(block.terminator, scatto_mir::Terminator::Checkpoint { .. }));
+        assert_eq!(
+            has_checkpoint,
+            name == "budget-loop",
+            "{name}: unexpected checkpoint presence"
+        );
         let frame = main
             .async_frame
             .as_ref()
@@ -1035,6 +1062,78 @@ fn async_process_entry_passes_zeroed_verified_frame() {
     assert!(run.stdout.is_empty());
     assert!(run.stderr.is_empty());
     fs::remove_dir_all(directory).expect("remove async frame probe directory");
+}
+
+#[test]
+fn async_checkpoint_yields_and_resumes_before_the_loop_condition() {
+    let directory = work_dir_for("async-checkpoint-probe");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create async checkpoint probe directory");
+
+    let program = lower_source(
+        "\
+async fn main() -> Unit {
+    let mut active = true
+    while active {
+        active = false
+    }
+}
+",
+    );
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("async main function");
+    let export = NativeExport::process_main(main.id);
+    let object = emit_program_object(&program, Some(&export)).expect("native async object");
+    let object_path = directory.join("main.o");
+    fs::write(&object_path, object).expect("write async checkpoint probe object");
+
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_checkpoint_probe.c");
+    let probe_object = directory.join("probe.o");
+    let compile = Command::new(&linker)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(&fixture)
+        .arg("-o")
+        .arg(&probe_object)
+        .output()
+        .expect("compile async checkpoint probe");
+    assert!(
+        compile.status.success(),
+        "probe compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+
+    let executable = directory.join("async-checkpoint-probe");
+    let link = Command::new(&linker)
+        .arg("-Wl,-dead_strip")
+        .arg("-o")
+        .arg(&executable)
+        .arg(&object_path)
+        .arg(&probe_object)
+        .output()
+        .expect("link async checkpoint probe");
+    assert!(
+        link.status.success(),
+        "probe link failed: {}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+
+    let run = Command::new(&executable)
+        .output()
+        .expect("execute async checkpoint probe");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "probe failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.stdout.is_empty());
+    assert!(run.stderr.is_empty());
+    fs::remove_dir_all(directory).expect("remove async checkpoint probe directory");
 }
 
 #[test]

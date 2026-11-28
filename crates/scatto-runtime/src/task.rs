@@ -1105,6 +1105,15 @@ pub extern "C" fn scatto_rt_task_await_into(
     })
 }
 
+/// Charges one scheduler work unit at an async loop checkpoint.
+///
+/// Returns `1` when the current poll must return `Yield`, otherwise `0`.
+/// Calling this outside a dispatched task is a fail-closed runtime error.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
+    if crate::worker::charge_work(1) { 1 } else { 0 }
+}
+
 /// Polls one dispatched task using a validated, task-bound result request.
 ///
 /// # Safety
@@ -2093,6 +2102,17 @@ mod tests {
         assert_eq!(output, 91);
         assert_eq!(BUDGET_YIELDS.load(Ordering::SeqCst), 1);
         assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn task_checkpoint_charges_one_unit_and_requests_yield_at_the_budget() {
+        let _guard = test_lock();
+        crate::worker::begin_dispatch(1);
+        for _ in 0..crate::worker::WORK_UNITS_PER_DISPATCH - 1 {
+            assert_eq!(scatto_rt_task_checkpoint(), 0);
+        }
+        assert_eq!(scatto_rt_task_checkpoint(), 1);
+        assert!(crate::worker::leave_task(1));
     }
 
     #[test]

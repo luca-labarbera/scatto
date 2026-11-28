@@ -276,11 +276,10 @@ P1 yield status (ADR 0041): runtime ABI `0.15.0` adds
 `TASK_STATUS_YIELD = 2` without renumbering Ready or Pending. On `Yield` the
 runtime requeues the same task once, keeps it runnable, leaves waiter edges
 untouched and does not reset the await poll guard; a full queue at that moment
-is a fail-closed runtime failure. No generated poll emits `Yield` yet: the
-resumable poll entry remains open, so this is a runtime contract with a
-synthetic-callback test, not a working fairness mechanism. The runtime keeps
-its own copy of the constant because the conformance and CLI harnesses compile
-it standalone with `rustc` and only `--extern getrandom`.
+is a fail-closed runtime failure. ABI `0.17.0` adds the first generated
+checkpoint consumer below; it has no N>1 or fairness guarantee. The runtime
+keeps its own copy of the constant because the conformance and CLI harnesses
+compile it standalone with `rustc` and only `--extern getrandom`.
 
 P1 resumable await (ADR 0042): runtime ABI `0.16.0` adds
 `scatto_rt_task_await_into(child, parent_result_offset, result_size) -> i32`.
@@ -293,6 +292,18 @@ retained completion into the parent frame before returning
 result. The single-worker queue driver dispatches child handles while the root
 is parked; `task_await` retains its legacy signature for process entry and
 other root callers. No source API or N>1 mode is added.
+
+P1 async loop checkpoints (ADR 0044/0045): runtime ABI `0.17.0` adds
+`scatto_rt_task_checkpoint() -> i32`. An async `while` loop whose entry has no
+active `using` resource gets an empty checkpoint block before its condition.
+The initial entry, backedge and `continue` target that block. The generated poll
+charges one work unit; result `1` means the poll stores the checkpoint resume
+state, writes `resume_reason = 2` and returns `TASK_STATUS_YIELD = 2`, result
+`0` continues. The checkpoint block is empty and resumes before the loop
+condition, so no effect or expression is replayed. A live `using` at loop entry
+skips the checkpoint in this slice. The hidden header's `resume_reason` is `1`
+for await and `2` for a budget yield; `state = u32::MAX` remains the completed
+marker. The function fails closed outside a dispatched managed task.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

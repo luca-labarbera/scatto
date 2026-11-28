@@ -7,7 +7,7 @@ use scatto_hir::Type;
 use crate::layout::Layouts;
 use crate::model::{
     ASYNC_FRAME_HEADER_SIZE, ASYNC_FRAME_MAX_ALIGN, ASYNC_FRAME_VERSION, AsyncFrame,
-    AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, Function, Inst,
+    AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, Function, Inst, Terminator,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub enum FrameError {
     SizeOverflow,
     SizeLimit,
     MultipleAwaitsInBlock,
+    CheckpointBlockHasInstructions,
     ResumeCountOverflow,
 }
 
@@ -48,6 +49,9 @@ impl fmt::Display for FrameError {
             Self::SizeLimit => formatter.write_str("frame exceeds the 1 MiB task payload limit"),
             Self::MultipleAwaitsInBlock => {
                 formatter.write_str("async block contains more than one resume point")
+            }
+            Self::CheckpointBlockHasInstructions => {
+                formatter.write_str("async checkpoint block must be empty")
             }
             Self::ResumeCountOverflow => {
                 formatter.write_str("async frame resume state count exceeds u32")
@@ -170,6 +174,23 @@ pub(crate) fn describe(
         }
         if awaits.next().is_some() {
             return Err(FrameError::MultipleAwaitsInBlock);
+        }
+        let state = u32::try_from(resume_points.len())
+            .ok()
+            .and_then(|state| state.checked_add(1))
+            .ok_or(FrameError::ResumeCountOverflow)?;
+        resume_points.push(AsyncResumePoint {
+            state,
+            block: block.id,
+            instruction: 0,
+        });
+    }
+    for block in &function.blocks {
+        if !matches!(block.terminator, Terminator::Checkpoint { .. }) {
+            continue;
+        }
+        if !block.instructions.is_empty() {
+            return Err(FrameError::CheckpointBlockHasInstructions);
         }
         let state = u32::try_from(resume_points.len())
             .ok()

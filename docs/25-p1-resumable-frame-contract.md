@@ -10,8 +10,11 @@ awaits. ADR 0042 adds the first compiler-generated Pending/resume path: async
 functions are poll bodies, the hidden state selects the exact resume block,
 locals are frame-relative, and awaited results are copied into a validated
 parent-frame destination. ADR 0044 adds the per-worker execution budget used by
-the queue driver, but no generated backedge emits a budget `Yield` yet. Scoped
-tasks, public timeout APIs, reactor I/O and N>1 scheduling remain open.
+the queue driver. ADR 0045 adds empty async-loop checkpoints, generated
+`Yield`, a checkpoint resume state and `resume_reason = 2`; loops entered with a
+live `using` resource conservatively skip the checkpoint. Scoped tasks, public
+timeout APIs, safepoints, native-boundary quiescence, reactor I/O and N>1
+scheduling remain open.
 
 ## Scope
 
@@ -404,5 +407,12 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
 - ADR 0044 adds the per-worker 128-unit budget and 1 ms soft quantum. A new
   dispatch resets it; self-wakes and `Yield` completions do not. A synthetic
   poll proves the runtime requeue path and the transactional queue-full
-  failure. Compiler-generated loop checkpoints, liveness splitting and the
-  actual budget `Yield` remain the next suspension gate.
+  failure.
+- ABI `0.17.0` and ADR 0045 add compiler-generated async-loop checkpoints. The
+  checkpoint block is empty and precedes the condition; initial entry, the
+  backedge and `continue` target it. Codegen calls
+  `scatto_rt_task_checkpoint`, stores the resume state, writes reason `2` and
+  returns `Yield` when the budget expires. A native interposer test forces the
+  yield and checks exact resume, while the `budget-loop` conformance case runs
+  through the real runtime. Liveness splitting, safepoints, cancellation and
+  native-boundary quiescence remain open.
