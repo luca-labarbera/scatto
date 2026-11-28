@@ -521,7 +521,8 @@ closing M3.5.
 
 ### M3.6 Package resolution and cache limits
 
-Implementation is governed by provisional ADR 0030. The new `scatto-package`
+Implementation commit: `f0c9d19`. Implementation is governed by provisional
+ADR 0030 and is verified as of 2026-11-28. The new `scatto-package`
 crate validates `scope/name` identities, default aliases and exact/caret
 requirements; loads one local registry snapshot; resolves one version per
 package with bounded deterministic backtracking; serializes a sorted canonical

@@ -2,13 +2,16 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1/X0.2, the managed
+Current phase: M3.6 verified; M3.5 remains in progress. M0-M2.5, B0/B1,
+X0.1/X0.2, the managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
 secure-random bytes, plus the bounded five-function JSON adapter and bounded
-process arguments, are implemented. The W4 managed data/text/JSON baseline and
-the first full 22-case B0/B1 baseline are also recorded. ADR 0014-ADR 0029
+process arguments, are implemented. M3.6 adds local package resolution,
+canonical locking, verified archives, dependency module loading and cache
+limits. The W4 managed data/text/JSON baseline and the first full 22-case B0/B1
+baseline are also recorded. ADR 0014-ADR 0030
 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
@@ -1602,6 +1605,89 @@ Limitations:
 - The `std.cli`/testkit subset is blocked by G025 because neither concrete
   public signatures nor a deterministic adapter configuration contract exist.
 
+## M3.6 Package resolution and cache limits
+
+Status: verified against provisional ADR 0030.
+
+- Implementation commit: `f0c9d19` (`feat: add local package resolution and
+  cache limits`).
+- New `scatto-package` crate: strict package IDs/default aliases, exact/caret
+  requirements, schema-v1 local registry, one-version bounded backtracking,
+  canonical schema-v1 lock and verified gzip-tar source archives.
+- Manifest/build integration: optional `[dependencies]` and library kind;
+  check/build consume only a matching lock plus installed package trees and
+  never fetch or write the lock. Dependency `src/x.scatto` is presented as
+  `src/<alias>/x.scatto`.
+- CLI: `add`, `remove`, `update`, `fetch`, `cache stats [--json]`, `cache
+  limit` and `cache prune [--dry-run]`; check/build accept `--offline` and
+  `--locked`.
+- Archive safety: SHA-256 before extraction; regular files/directories only;
+  executable bits, traversal, backslash, links/devices, duplicate and
+  case-colliding paths and size/count overruns rejected.
+- Cache safety: schema-v1 archive/tree manifests, BLAKE3 tree verification,
+  explicit access sidecars, 512 MiB default soft limit, LRU pruning and active
+  key-lock skipping.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Deterministic resolution | Highest exact/caret match and backtracking to an older compatible candidate | pass |
+| One version per package | Conflicting selected versions fail with a dependency conflict | pass |
+| Canonical lock | Sorted TOML round trip is byte-stable; stale and unreachable entries are rejected | pass |
+| Offline build/check | A locked but unfetched project exits 3 before codegen; fetch is explicit | pass |
+| Real dependency execution | Local package import builds and prints `42\n` through the native CLI | pass |
+| Archive integrity | SHA-256 mismatch fails before publication; extracted tree tampering is removed and reported | pass |
+| Archive safety | Traversal, symlink, executable mode and case collision fixtures fail closed | pass |
+| Cache limits | LRU prune uses recorded access, dry-run preserves files, active entries are skipped | pass |
+| CLI surface | 50 integration tests include package and cache workflows | pass |
+| Workspace | fmt, Clippy `-D warnings`, all-target workspace tests and conformance pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-package --lib
+14 passed, 0 failed
+
+./scripts/cargo test -p scatto-cache --lib
+5 passed, 0 failed
+
+./scripts/cargo test -q -p scatto-cli --test cli
+50 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace suites green
+
+./scripts/cargo test -q -p scatto-conformance --locked --offline
+exit 0; 17 tests across conformance suites
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked --offline
+exit 0; 6.55 s warm local release build
+
+target/release/scatto cache stats --json
+{"categories":{},"entry_count":0,"limit_bytes":536870912,"over_limit":false,"schema":1,"total_bytes":0}
+```
+
+Limitations:
+
+- The registry is local and unsigned; remote registry protocol, signatures,
+  yanks and advisories remain OPEN.
+- One package version and one default module alias are allowed per graph.
+  Aliased module roots, workspace/path dependencies and optional features are
+  not implemented.
+- Dependency code participates in the existing package-wide HIR/checking
+  model. Separate package interfaces and partial checking remain future work.
+- Package tree manifests and the executable cache are not authenticated
+  against a principal able to rewrite the whole local cache/registry.
+- M3.5 `std.path` and the CLI/testkit contracts remain blocked; M3.6 does not
+  claim those APIs.
+
 ## X0.1 Read-only doctor
 
 Status: verified against provisional ADR 0025.
@@ -1710,6 +1796,9 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 The JSON adapter, process arguments, full 22-case B0/B1 baseline and stable
 comparison keys are complete. M3.5 still has no remaining implementation-ready
 item: the CLI/testkit subset (G025) and `std.path` (G019) require owner
-contracts before implementation. Do not start M3.6 automatically while M3.5
-remains open. M3.4 resource and permission tests, container/managed-runtime
-tests, release CLI tests and the B0/B1 harness must remain green.
+contracts before implementation. M3.6 is verified under ADR 0030. The next
+dependency-ordered implementation ticket is M4.1 sequential async tasks, but
+its state-machine, cancellation and frame-root details require the ADR review
+that starts that ticket. M3.4 resource and permission tests,
+container/managed-runtime tests, release CLI tests and the B0/B1 harness must
+remain green.
