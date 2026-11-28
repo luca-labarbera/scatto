@@ -1064,7 +1064,7 @@ multicore speedup claim.
 | T-P13 | Failed thread, limit, allocation, stuck safepoint | P2/P3 |
 | T-P14 | Go process bridge mixed requests, cancellation, process death | P8 |
 | T-P15 | Deterministic scheduler versus real scheduler; pure output equality | P3 |
-| F-01-F-04 | Resumable loops, forced yields, non-resumable boundaries, dispatch diagnostics | P3 |
+| F-01-F-04 | Resumable loops, forced yields, non-resumable boundaries, dispatch diagnostics | P1 for the frame slice; P3 for actual M:N fairness |
 | C-01-C-05 | Capturing closure roots, rejection paths, force GC, cache invalidation | P6 |
 | A-01-A-05 | Allocator/reference differential and accounting | P2/P6 |
 | O-01-O-06 | Configuration, saturation, watchdog, stats, privacy, overhead | P7 |
@@ -1123,7 +1123,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, F-11-F-13 waiter/retention cases, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |
