@@ -774,6 +774,188 @@ fn try_map_first_observed_error_closes_admission_and_cancels_outstanding_chunks(
     assert_eq!(map.slots, vec![None, Some(1), None, None]);
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureKind {
+    Immutable,
+    Affine,
+    Native,
+    MutableCell,
+}
+
+#[derive(Clone, Debug)]
+enum CaptureNode {
+    Value {
+        kind: CaptureKind,
+        facts: CapabilityFacts,
+    },
+    Nested(Vec<usize>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ClosureCaptureError {
+    Rejected { path: Vec<usize>, kind: CaptureKind },
+    NotShareable { path: Vec<usize> },
+    Cycle { path: Vec<usize> },
+    MissingNode { path: Vec<usize> },
+    Effectful,
+}
+
+#[derive(Debug)]
+struct ClosureCaptureModel {
+    nodes: Vec<CaptureNode>,
+    effectful: bool,
+}
+
+impl ClosureCaptureModel {
+    fn new(nodes: Vec<CaptureNode>, effectful: bool) -> Self {
+        Self { nodes, effectful }
+    }
+
+    fn validate(&self, root: usize) -> Result<(), ClosureCaptureError> {
+        if self.effectful {
+            return Err(ClosureCaptureError::Effectful);
+        }
+        let mut visiting = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        self.visit(root, &mut vec![root], &mut visiting, &mut visited)
+    }
+
+    fn visit(
+        &self,
+        node: usize,
+        path: &mut Vec<usize>,
+        visiting: &mut BTreeSet<usize>,
+        visited: &mut BTreeSet<usize>,
+    ) -> Result<(), ClosureCaptureError> {
+        if visiting.contains(&node) {
+            return Err(ClosureCaptureError::Cycle { path: path.clone() });
+        }
+        if visited.contains(&node) {
+            return Ok(());
+        }
+        match self
+            .nodes
+            .get(node)
+            .ok_or_else(|| ClosureCaptureError::MissingNode { path: path.clone() })?
+        {
+            CaptureNode::Value { kind, facts } => {
+                if *kind != CaptureKind::Immutable {
+                    return Err(ClosureCaptureError::Rejected {
+                        path: path.clone(),
+                        kind: *kind,
+                    });
+                }
+                if !facts.share || !facts.transfer {
+                    return Err(ClosureCaptureError::NotShareable { path: path.clone() });
+                }
+            }
+            CaptureNode::Nested(children) => {
+                visiting.insert(node);
+                for child in children {
+                    path.push(*child);
+                    self.visit(*child, path, visiting, visited)?;
+                    path.pop();
+                }
+                visiting.remove(&node);
+            }
+        }
+        visited.insert(node);
+        Ok(())
+    }
+}
+
+#[test]
+fn nested_immutable_closure_captures_are_validated_transitively() {
+    let model = ClosureCaptureModel::new(
+        vec![
+            CaptureNode::Value {
+                kind: CaptureKind::Immutable,
+                facts: SHAREABLE,
+            },
+            CaptureNode::Value {
+                kind: CaptureKind::Immutable,
+                facts: SHAREABLE,
+            },
+            CaptureNode::Nested(vec![0, 1]),
+            CaptureNode::Nested(vec![2, 0]),
+        ],
+        false,
+    );
+    assert_eq!(model.validate(3), Ok(()));
+}
+
+#[test]
+fn closure_capture_validation_reports_the_recursive_rejection_path() {
+    let model = ClosureCaptureModel::new(
+        vec![
+            CaptureNode::Value {
+                kind: CaptureKind::Immutable,
+                facts: SHAREABLE,
+            },
+            CaptureNode::Nested(vec![0, 2]),
+            CaptureNode::Value {
+                kind: CaptureKind::Affine,
+                facts: NON_SHAREABLE,
+            },
+            CaptureNode::Value {
+                kind: CaptureKind::Native,
+                facts: NON_SHAREABLE,
+            },
+            CaptureNode::Value {
+                kind: CaptureKind::MutableCell,
+                facts: NON_SHAREABLE,
+            },
+            CaptureNode::Nested(vec![6]),
+            CaptureNode::Nested(vec![5]),
+            CaptureNode::Value {
+                kind: CaptureKind::Immutable,
+                facts: NON_SHAREABLE,
+            },
+        ],
+        false,
+    );
+    assert_eq!(
+        model.validate(1),
+        Err(ClosureCaptureError::Rejected {
+            path: vec![1, 2],
+            kind: CaptureKind::Affine,
+        })
+    );
+    assert_eq!(
+        model.validate(3),
+        Err(ClosureCaptureError::Rejected {
+            path: vec![3],
+            kind: CaptureKind::Native,
+        })
+    );
+    assert_eq!(
+        model.validate(4),
+        Err(ClosureCaptureError::Rejected {
+            path: vec![4],
+            kind: CaptureKind::MutableCell,
+        })
+    );
+    assert_eq!(
+        model.validate(5),
+        Err(ClosureCaptureError::Cycle {
+            path: vec![5, 6, 5],
+        })
+    );
+    assert_eq!(
+        model.validate(7),
+        Err(ClosureCaptureError::NotShareable { path: vec![7] })
+    );
+
+    let effectful = ClosureCaptureModel::new(
+        vec![CaptureNode::Value {
+            kind: CaptureKind::Immutable,
+            facts: SHAREABLE,
+        }],
+        true,
+    );
+    assert_eq!(effectful.validate(0), Err(ClosureCaptureError::Effectful));
+}
+
 #[derive(Debug)]
 struct ClosureEnvironment {
     captures: BTreeMap<u64, i64>,

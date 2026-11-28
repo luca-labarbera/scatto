@@ -940,6 +940,9 @@ Capturing closures:
   descriptor and root the environment for every outstanding invocation.
 - Reject affine captures, raw native handles, mutable shared cells, and
   effectful callbacks in the first supported surface.
+- The shared model pins recursive immutable-capture acceptance and
+  fail-closed paths for affine, native, mutable, non-Share, cyclic and
+  effectful captures. This is not C-01-C-05 runtime evidence.
 - Implement the C-01 through C-05 fixtures before advertising closures.
 
 Allocator:

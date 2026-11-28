@@ -317,6 +317,9 @@ Required evidence:
 - The `parallel_contract_model.rs` closure-environment test fixes snapshot and
   root-lifecycle expectations for captured immutable values. It is not a
   closure-conversion implementation and does not satisfy C-01-C-05.
+- The same model recursively validates nested immutable captures and reports
+  the offending path for affine, native, mutable, non-Share, cyclic and
+  effectful captures. This remains model evidence only.
 - The `operations_contract_model.rs` allocator tests cover cache refill,
   exact accounting, worker flush, freeze flush and explicit OOM. They are
   accounting contracts, not A-01-A-05 runtime evidence.
