@@ -384,10 +384,7 @@ impl TaskTable {
 
     fn wake_due_timers(&mut self, now: Instant) -> Result<usize, TimerWakeError> {
         let mut woken = 0usize;
-        loop {
-            let Some((&key, &handle)) = self.timers.iter().next() else {
-                break;
-            };
+        while let Some((&key, &handle)) = self.timers.iter().next() {
             if key.0 > now {
                 break;
             }
@@ -1821,9 +1818,7 @@ mod tests {
         let base = Instant::now();
         let five = base.checked_add(Duration::from_millis(5)).expect("five");
         let ten = base.checked_add(Duration::from_millis(10)).expect("ten");
-        let twenty = base
-            .checked_add(Duration::from_millis(20))
-            .expect("twenty");
+        let twenty = base.checked_add(Duration::from_millis(20)).expect("twenty");
 
         assert_eq!(table.arm_timer(first, twenty), TimerResult::Armed);
         assert_eq!(table.arm_timer(second, ten), TimerResult::Armed);
@@ -1868,10 +1863,7 @@ mod tests {
         let deadline = Instant::now()
             .checked_sub(Duration::from_millis(1))
             .expect("past deadline");
-        assert_eq!(
-            table.arm_timer(waiting, deadline),
-            TimerResult::Armed
-        );
+        assert_eq!(table.arm_timer(waiting, deadline), TimerResult::Armed);
         assert_eq!(table.enqueue_first(filler), ScheduleResult::Enqueued);
 
         assert_eq!(
