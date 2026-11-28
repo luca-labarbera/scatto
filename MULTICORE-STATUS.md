@@ -227,6 +227,11 @@ parallel-speedup claim.
 - `docs/extensions/39-final-gates.md`
 - `examples/extensions/multicore-recipes.md`
 
+Byte-identity check at `384108a`: all 16 files above hash-match their originals
+under `/Volumes/SSD/Codex/scatto/scatto-multicore-final/`. `AGENTS.md` in the
+repository root points at `AGENTS-MULTICORE.md` as the multicore authority, so
+the staged integration did not alter or reword any supplied specification.
+
 ## Open decisions
 
 1. D010 shared-heap multi-worker collector amendment: accepted for staged
