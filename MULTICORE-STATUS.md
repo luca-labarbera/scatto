@@ -133,7 +133,7 @@ cargo test -p scatto-runtime \
   --test p_ticket_docs
 ```
 
-Result: 31 tests passed (`18 + 12 + 1`), 0 failed. The model covers P2/P3
+Result: 32 tests passed (`19 + 12 + 1`), 0 failed. The model covers P2/P3
 worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
 interleavings, P4 group/capability/MPSC contracts, P5 chunking/ordered output,
 a P6 closure-snapshot contract and the 54-symbol P7 classification. This is

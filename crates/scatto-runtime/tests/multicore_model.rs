@@ -1167,7 +1167,7 @@ impl SchedulerModel {
                     "new task {task} already consumed admission"
                 );
             }
-            if record.state != TaskState::New {
+            if record.state != TaskState::New && record.state != TaskState::Cancelled {
                 assert!(
                     record.admission_ticket,
                     "admitted state without an admission ticket for task {task}"
@@ -1519,6 +1519,25 @@ fn completed_result_is_retained_until_the_single_consumer() {
         .reap_terminal(task, TASK_GENERATION)
         .expect("reap");
     assert_eq!(scheduler.admitted_count(), 0);
+    scheduler.assert_invariants();
+}
+
+#[test]
+fn newly_created_task_can_be_cancelled_before_admission() {
+    let mut scheduler = SchedulerModel::new(2);
+    let task = scheduler.create_task(None).expect("new task");
+    assert_eq!(
+        scheduler.request_cancel(task, TASK_GENERATION),
+        Ok(CancelOutcome::Requested)
+    );
+    scheduler
+        .finish_cancel(task, TASK_GENERATION)
+        .expect("cancel new task");
+    assert_eq!(scheduler.task_state(task), Some(TaskState::Cancelled));
+    assert_eq!(scheduler.admitted_count(), 0);
+    scheduler
+        .reap_terminal(task, TASK_GENERATION)
+        .expect("reap");
     scheduler.assert_invariants();
 }
 
