@@ -6,6 +6,8 @@ requeue path are implemented. Compiler-emitted checkpoints and generated
 
 Date: 2026-11-28
 
+Implementation commit: `db176f1` (`feat: add per-worker execution budget`).
+
 ## Context
 
 ADR 0033 requires one execution context per managed worker with a poll budget,
@@ -83,6 +85,13 @@ The private charge benchmark is
 run with `cargo test --release -p scatto-runtime ... --ignored --nocapture`.
 The exact reference-host output and the rerun of the C `Yield` benchmark are
 recorded under `benches/raw/`.
+
+Three release runs at `db176f1` produced a median-of-run-medians of 3.865
+ns/unit on the runtime charge path (258,738,488 units/s) and 3.508 ns/unit over
+the arithmetic baseline. The existing C `Yield` path measured
+96.50/146.80/188.30/278.40 ns for 0/1/2/4 yields. That is 10-30% above the
+earlier single run on the same synthetic harness; p95 was too noisy for a
+release gate. No fairness or preemption claim follows from these numbers.
 
 ## Impacted specifications
 

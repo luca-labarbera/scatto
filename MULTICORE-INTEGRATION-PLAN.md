@@ -443,16 +443,17 @@ pretending that synchronous code is preemptible.
 Tests for this ticket:
 
 - `worker_budget_new_dispatch_resets_units_and_self_wake_does_not`.
-- `worker_budget_128_units_or_soft_quantum_requests_one_yield`.
+- `worker_budget_charges_128_units_before_requesting_yield`.
+- `worker_budget_soft_quantum_requests_yield`.
+- `worker_budget_128_units_requests_one_yield_and_new_dispatch_resets`.
 - `yield_requeues_one_task_and_preserves_waiter_and_terminal_state`.
 - `budget_failure_does_not_mark_a_task_cancelled_or_complete`.
 - A foreign-thread budget call exits 70 before mutating managed state.
 
-Benchmark for this ticket: rerun
-`benches/raw/p1-yield-dispatch-microbench.md` with the runtime commit pinned,
-plus a charge-loop case that records units/second and the overhead of the
-private charge operation. Do not compare this case to the current synthetic
-yield numbers as a multicore speedup.
+Benchmark evidence is `benches/raw/p1-worker-budget-microbench.md` plus the
+rerun appended to `p1-yield-dispatch-microbench.md`; it records units/second,
+charge overhead and the synthetic dispatch regression at `db176f1`. This is
+not a multicore speedup claim.
 
 #### P1 resumable await handoff (implemented)
 

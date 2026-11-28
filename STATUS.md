@@ -2030,7 +2030,7 @@ hooks, native-boundary quiescence and N>1 scheduling.
 Status: IMPLEMENTED for the runtime state under provisional ADR 0044. This
 does not claim compiler-generated preemption, fairness or cancellation.
 
-- Implementation commit: pending this turn's landing commit.
+- Implementation commit: `db176f1` (`feat: add per-worker execution budget`).
 - No runtime ABI or source API change.
 - `WorkerContext` now carries `remaining_units`, a monotonic quantum anchor and
   `reschedule_requested`.
@@ -2063,6 +2063,13 @@ exit 0
 The budget benchmark reports the real charge-loop cost and the existing C
 `Yield` benchmark reports the dispatch overhead separately. Raw observations
 are under `benches/raw/`.
+
+Three release runs at `db176f1` produced a median-of-run-medians of 3.865
+ns/unit on the runtime charge path (258,738,488 units/s) against a 0.356
+ns/unit arithmetic baseline. The C `Yield` harness measured
+96.50/146.80/188.30/278.40 ns for 0/1/2/4 yields, 10-30% above the earlier
+single-run observation and with noisy p95. These are dispatch-cost
+observations, not fairness or preemption claims.
 
 ## P0 Multicore Decision Package
 

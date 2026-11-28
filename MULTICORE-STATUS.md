@@ -23,6 +23,8 @@ normalization in `fd795c0`, retained waiter handoff in `042d430`, and the
 runtime `Yield` contract in `7291ad2`; the synthetic yield microbenchmark is
 `6b2e43a`. The resumable await handoff, generated state dispatch and
 single-worker queue driver are implemented in `d170d5e` under ABI `0.16.0`.
+The per-worker 128-unit/1 ms execution budget is implemented in `db176f1`
+under ADR 0044 without an ABI change.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
 present at that point. After owner direction, the P1 Yield slice added the
@@ -308,6 +310,26 @@ Implementation commit `d170d5e` under ADR 0042 and runtime ABI `0.16.0`:
 This is still N=1. Compiler-emitted Yield checkpoints, safepoints, native
 boundary quiescence, public scope/timeout APIs and N>1 remain open.
 
+## P1 worker execution-budget evidence
+
+Implementation commit `db176f1` under ADR 0044; no ABI change:
+
+- `WorkerContext` carries a 128-unit budget, a 1 ms monotonic anchor and a
+  sticky reschedule flag. `begin_dispatch` resets it; self-wakes and `Yield`
+  completion do not.
+- The private charge path samples `Instant` every 16 units, reuses a TLS
+  managed-thread fast path, and fails closed outside a dispatch or on a foreign
+  thread.
+- `Yield` requeue validates capacity before mutation. Queue exhaustion leaves a
+  task neither `Complete` nor `Cancelled`; waiter and retained-result state is
+  preserved across a yielding child.
+- Runtime tests: 89 passed, 0 failed, 12 ignored. Workspace tests, fmt and
+  Clippy exit 0.
+- Three release budget runs: median-of-medians 3.865 ns/unit and
+  258,738,488 units/s; the C `Yield` harness rerun is recorded separately.
+  Generated checkpoint consumption, safepoints, native-boundary quiescence and
+  N>1 remain open.
+
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
@@ -358,6 +380,10 @@ the staged integration did not alter or reword any supplied specification.
 11. P1 resumable await handoff in ADR 0042: parent-frame offset, single-worker
     queue driver, hidden-state dispatch and frame-relative locals are
     implemented at ABI `0.16.0`; owner review remains open.
+12. P1 worker execution budget in ADR 0044: 128 units, 1 ms soft quantum,
+    periodic clock observation and transactional `Yield` requeue are
+    implemented at `db176f1`; generated checkpoint consumption and owner
+    review remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.
