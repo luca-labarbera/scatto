@@ -2700,12 +2700,37 @@ the live checkout:
   parameters no longer breaks codegen.
 - A06 is fixed: the design-example parse expectation and the HIR staged-syntax
   fixture reflect M4.1; fmt and Clippy pass.
-- A03, A04, A05, A07, A08 and A09 remain open. They require incremental-query
-  integration, pattern-recovery cleanup, TOCTOU hardening, persistent-container
-  complexity work, benchmark-runner packaging and a consolidated status/start
-  page respectively. The current O(n^2) repeated-container-append cost and the
+- A04 is fixed in `8ac156a`: invalid or failed tuple/constructor patterns
+  recover every nested binding to `Ty::Error`, suppress cascading local-read
+  diagnostics and exclude the malformed arm from exhaustiveness. The
+  regression checks that the `Option<String>` mismatch reports only `E2018`
+  and that its span is exactly `Ok(value)`.
+- A03, A05, A07, A08 and A09 remain open. They require incremental-query
+  integration, TOCTOU hardening, persistent-container complexity work,
+  benchmark-runner packaging and a consolidated status/start page
+  respectively. The current O(n^2) repeated-container-append cost and the
   benchmark runner's debug-runtime prerequisite are now documented; neither is
   silently marked complete.
+
+A04 verification on `8ac156a`:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy -p scatto-types --all-targets --locked -- -D warnings
+exit 0
+
+cargo test -p scatto-types --test m2_1 \
+  invalid_pattern_binding_recovers_without_cascading_diagnostics \
+  --locked -- --exact
+1 passed, 0 failed
+
+cargo fmt --all -- --check && \
+cargo clippy --workspace --all-targets --locked -- -D warnings && \
+cargo test --workspace --all-targets --locked
+exit 0
+```
 
 ## Next ticket
 
