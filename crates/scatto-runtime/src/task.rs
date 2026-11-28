@@ -1683,6 +1683,77 @@ mod tests {
     }
 
     #[test]
+    fn seeded_saturated_completion_never_mutates_waiter_state() {
+        let _guard = test_lock();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut saturated_cases = 0usize;
+        let mut success_cases = 0usize;
+
+        for iteration in 0..128 {
+            let capacity = 1 + (next() % 4) as usize;
+            let mut table = TaskTable::with_queue_capacity(capacity);
+            let parent = insert_queue_task(&mut table);
+            let child = insert_queue_task(&mut table);
+            table.record_mut(parent).expect("parent").state = TaskState::Running;
+            table
+                .attach_waiter(parent, child)
+                .unwrap_or_else(|error| panic!("iteration {iteration}: {error:?}"));
+            assert_eq!(table.dequeue_next(), Some(child));
+
+            let fill = (next() % (capacity as u64 + 1)) as usize;
+            for _ in 0..fill {
+                let filler = insert_queue_task(&mut table);
+                assert_eq!(
+                    table.enqueue_first(filler),
+                    ScheduleResult::Enqueued,
+                    "iteration {iteration}: filler beyond capacity"
+                );
+            }
+            let saturated = table.runnable.len() >= table.queue_capacity;
+
+            let result = table.retain_completion(child);
+            if saturated {
+                saturated_cases += 1;
+                assert_eq!(
+                    result,
+                    Err(WaiterError::QueueFull),
+                    "iteration {iteration}: capacity {capacity} fill {fill}"
+                );
+                let child_record = table.record(child).expect("child");
+                assert_eq!(child_record.state, TaskState::Running);
+                assert_eq!(child_record.waiter, Some(parent));
+                let parent_record = table.record(parent).expect("parent");
+                assert_eq!(parent_record.state, TaskState::Waiting);
+                assert_eq!(parent_record.waiting_on, Some(child));
+            } else {
+                assert_eq!(
+                    result,
+                    Ok(Some(parent)),
+                    "iteration {iteration}: capacity {capacity} fill {fill}"
+                );
+                assert_eq!(
+                    table.record(child).expect("child").state,
+                    TaskState::Complete
+                );
+                assert_eq!(
+                    table.record(parent).expect("parent").state,
+                    TaskState::Runnable
+                );
+                success_cases += 1;
+            }
+        }
+        // Guard against a vacuous fixture: both branches must be exercised.
+        assert!(saturated_cases > 0, "no saturated iteration was generated");
+        assert!(success_cases > 0, "no successful iteration was generated");
+    }
+
+    #[test]
     fn seeded_waiter_frame_state_registration_and_wake_are_deterministic() {
         let _guard = test_lock();
         let mut seed = 0x5ca7_7a11_3e5a_900d_u64;
