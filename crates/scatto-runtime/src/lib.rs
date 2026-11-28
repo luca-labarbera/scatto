@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod task;
+mod worker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod json;
@@ -821,12 +822,6 @@ pub struct RootEntry {
     pub descriptor: usize,
 }
 
-#[derive(Clone, Copy)]
-struct RootFrame {
-    entries: usize,
-    count: usize,
-}
-
 struct HeapState {
     head: usize,
     objects: HashMap<usize, usize>,
@@ -834,7 +829,6 @@ struct HeapState {
     live_bytes: usize,
     threshold: usize,
     stress: bool,
-    frames: Vec<RootFrame>,
     collections: u64,
 }
 
@@ -847,7 +841,6 @@ impl HeapState {
             live_bytes: 0,
             threshold: GC_DEFAULT_THRESHOLD,
             stress: std::env::var_os("SCATTO_GC_STRESS").is_some_and(|value| value == "1"),
-            frames: Vec::new(),
             collections: 0,
         }
     }
@@ -1498,16 +1491,8 @@ fn collect_locked(heap: &mut HeapState) {
     }
 
     let mut worklist = Vec::new();
-    for frame in &heap.frames {
-        if frame.entries == 0 || frame.count == 0 {
-            continue;
-        }
-        let entries = frame.entries as *const RootEntry;
-        for index in 0..frame.count {
-            let entry = unsafe { *entries.add(index) };
-            if entry.address == 0 || entry.descriptor == 0 {
-                continue;
-            }
+    for entry in worker::root_snapshot() {
+        if entry.address != 0 && entry.descriptor != 0 {
             scan_root(
                 entry.address,
                 entry.descriptor,
@@ -2212,21 +2197,14 @@ pub unsafe extern "C" fn scatto_rt_roots_push(entries: *mut RootEntry, count: us
     if entries.is_null() {
         runtime_failure("scatto runtime: null root frame\n");
     }
-    with_heap(|heap| {
-        heap.frames.push(RootFrame {
-            entries: entries as usize,
-            count,
-        });
-    });
+    worker::push_root_frame(entries as usize, count);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_roots_pop() {
-    with_heap(|heap| {
-        if heap.frames.pop().is_none() {
-            runtime_failure("scatto runtime: root frame underflow\n");
-        }
-    });
+    if !worker::pop_root_frame() {
+        runtime_failure("scatto runtime: root frame underflow\n");
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -3022,7 +3000,7 @@ fn test_heap_metrics() -> (usize, usize, u64) {
 
 #[cfg(test)]
 fn test_root_depth() -> usize {
-    with_heap(|heap| heap.frames.len())
+    worker::root_depth()
 }
 
 #[cfg(test)]

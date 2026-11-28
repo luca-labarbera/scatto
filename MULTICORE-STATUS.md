@@ -1,11 +1,16 @@
 # Multicore Status Ledger
 
-Status: P0 decision package in review; owner approval pending. No N>1 mode is
-enabled or claimed.
+Status: P0 accepted for staged implementation by owner direction; P1 is in
+progress. No N>1 mode is enabled or claimed.
 
 Pinned analysis commit: `e4649405d5b3dc04278b26cc9b1d3c0368d250b9`
 
 P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
+
+P0 verification commit: `53628a3`.
+
+M4.1 sequential completion commit:
+`1caec43bded6819bbcdf850c4685c65a81441eac`.
 
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
@@ -15,7 +20,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | MC | Requirement | Status | Evidence / blocker |
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
-| MC02 | Complete roots and worker-safe STW reference | Blocked | Heap and root frames are global; collector runs under one heap mutex |
+| MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
 | MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Poll wrapper runs body to Ready; recursive await has no queue or resume frame |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
@@ -30,8 +35,8 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 
 | Ticket | Status | Note |
 |---|---|---|
-| P0 | In review | Revision-1.0 documents integrated; ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; owner acceptance of the D010/D013 amendments remains pending |
-| P1 | Blocked | Depends on P0 approval; M4.1 sequential completion is verified. Resumable-frame substrate and N=1 worker/root work start here. |
+| P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack and nested task-context tracking are implemented; runtime, conformance and CLI tests plus Clippy pass. Resumable frame, queue, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -45,7 +50,8 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Issue | Severity | Owner / resolution |
 |---|---|---|
 | Poll protocol distinguishes internal `Yield`, `Pending` and scheduler `Waiting`; checkpoint order is root publication, GC epoch/rendezvous, cancellation/deadline, budget, then reschedule publication | Resolved in ADR 0033 pending owner review | ADR 0033 defines the protocol; executable MC03 tests remain P3 |
-| Root frames and heap state are global | Critical for MC02 | P1 moves roots to worker context; P2 adds epoch/rendezvous |
+| Root frames and heap state are global | Critical for MC02 | P1 now uses a TLS root stack at N=1; the heap and epoch remain global until P2 |
+| Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
@@ -67,7 +73,7 @@ Result: pass.
 - `scatto-conformance`: 8 library, 2 HIR, 2 native MIR, 1 native spike, 3
   parse, and 2 type tests passed.
 - `scatto-mir`: 4 layout, 7 M2.1, 3 M2.2, 2 M3.2, and 24 MIR tests passed.
-- `scatto-runtime`: 53 passed and 9 ignored.
+- `scatto-runtime`: 55 passed and 9 ignored.
 - Doc tests: no failures.
 
 This is a correctness baseline only. No timing in this ledger is a multicore
@@ -113,6 +119,14 @@ Raw and generated evidence:
 `benches/raw/multicore-p0-baseline.md`. These numbers are a single-worker
 regression baseline, not a parallel-speedup result.
 
+P1 partial slice in the working tree: TLS N=1 `WorkerContext`, worker-owned
+LIFO root frames, collector snapshot from the worker, and nested current-task
+tracking around poll callbacks. Runtime tests pass (55 passed, 9 ignored),
+conformance and the 52-case CLI suite pass, and
+`cargo clippy -p scatto-runtime --all-targets -- -D warnings` passes. This is
+not a complete P1: the scheduler queue, resumable frame, native transition
+protocol and safepoint hooks remain open, and no N>1 mode is exposed.
+
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
@@ -135,10 +149,12 @@ regression baseline, not a parallel-speedup result.
 
 ## Open decisions
 
-1. D010 shared-heap multi-worker collector amendment: proposed in
-   `adr/0032-d010-shared-heap-multicore-collector.md`, not accepted.
-2. D013 first-class managed M:N scheduler amendment: proposed in
-   `adr/0033-d013-managed-mn-scheduler.md`, not accepted.
+1. D010 shared-heap multi-worker collector amendment: accepted for staged
+   implementation by owner direction; `adr/0032-d010-shared-heap-multicore-collector.md`
+   remains provisional for release wording.
+2. D013 first-class managed M:N scheduler amendment: accepted for staged
+   implementation by owner direction; `adr/0033-d013-managed-mn-scheduler.md`
+   remains provisional for release wording.
 3. ABI version and internal poll callback shape: still open.
 4. Concurrency diagnostics: proposed `E8001`-`E8005` in
    `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` unchanged.

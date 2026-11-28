@@ -321,7 +321,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
 
         // A callback may await another task or trigger a collection that
         // snapshots task roots, so it must run without the task-table lock.
+        crate::worker::enter_task(handle);
         let status = poll_task(poll, payload);
+        if !crate::worker::leave_task(handle) {
+            runtime_failure("scatto runtime: task context stack underflow\n");
+        }
 
         let transition = with_tasks(|tasks| {
             if tasks.active.pop() != Some(handle) {

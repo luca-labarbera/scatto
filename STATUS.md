@@ -2,9 +2,9 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M4.1 is verified for sequential ready completion; the P0
-multicore decision package is in review; M3.5 remains contract-blocked.
-M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. The managed
+Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
+for staged implementation and P1 is in progress; M3.5 remains
+contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
@@ -1858,8 +1858,8 @@ target/release/scatto --version --json
 
 ## P0 Multicore Decision Package
 
-Status: IN REVIEW. This is a decision/audit package, not an N>1 runtime
-implementation.
+Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.
+This is a decision/audit package, not an N>1 runtime implementation.
 
 - ADR 0032 amends D010 with one shared precise nonmoving heap, worker-owned
   roots, collection epochs and native-boundary quiescence. N=1 remains the only
@@ -1896,9 +1896,43 @@ exit 0
 exit 0; all workspace test binaries passed
 ```
 
-The P0 ticket remains IN REVIEW until the owner explicitly accepts ADR 0032
-and ADR 0033. M4.1 sequential completion is verified; P1 starts the
+The owner directed continuation after the P0 approval gate; ADR 0032/0033 are
+accepted for staged implementation while their release wording remains
+provisional. M4.1 sequential completion is verified; P1 starts the
 resumable-frame substrate for M4.2 and is not claiming source suspension.
+
+## P1 One-Worker Context
+
+Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
+
+- `crates/scatto-runtime/src/worker.rs` now owns a TLS `WorkerContext` with a
+  LIFO root-frame stack and nested task-context stack.
+- Root frames were removed from `HeapState`; collection snapshots the worker's
+  root stack.
+- Poll callbacks enter and leave the worker task context; mismatched LIFO exit
+  is a fatal runtime failure.
+- Root frame underflow and nested task-context exit are covered by runtime
+  tests.
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -q -p scatto-runtime --locked --offline
+55 passed, 0 failed, 9 ignored
+
+./scripts/cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test -q -p scatto-conformance --locked --offline
+18 tests passed across the conformance binaries
+
+./scripts/cargo test -q -p scatto-cli --test cli --locked --offline
+52 passed, 0 failed
+```
+
+P1 is not complete: the bounded runnable queue, scheduler-neutral task
+transition, resumable frame layout, safepoint hooks and native-boundary
+quiescence remain open.
 
 ## Audit follow-up
 

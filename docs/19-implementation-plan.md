@@ -638,6 +638,12 @@ managed execution mode remains N=1 until the resumable-frame, worker-root,
 rendezvous and scheduler gates pass. A failure to enable N>1 must be reported
 as a failure, never hidden by a sequential fallback.
 
+P1 has started with a TLS `WorkerContext`, worker-owned LIFO root frames,
+collector root snapshots and nested task-context tracking at N=1. The context
+and root ownership are documented in `docs/23-one-worker-context.md`. The
+runnable queue, resumable frame, safepoint hooks and native-boundary
+quiescence remain open, so P1 is not verified.
+
 The existing W0-W3, W4 and B0/B1 measurements remain the single-worker
 baseline. They are not multicore speedup evidence. P-B0 through P-B9 and
 T-P01 through T-P15 remain gated by their declared dependencies.

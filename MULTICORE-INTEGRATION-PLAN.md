@@ -1,7 +1,7 @@
 # Scatto Multicore Integration Plan
 
-Status: P0 decision package in review; implementation not started. Only N=1 is
-enabled and no multicore performance claim is made.
+Status: P0 accepted for staged implementation by owner direction; P1 is in
+progress. Only N=1 is enabled and no multicore performance claim is made.
 
 Date: 2026-11-28
 
@@ -12,6 +12,11 @@ modify Rust core files. The worktree already contained modified and untracked
 files at the time of analysis.
 
 P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
+
+P0 verification commit: `53628a3`.
+
+M4.1 sequential completion boundary:
+`1caec43bded6819bbcdf850c4685c65a81441eac` (ADR 0035).
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
@@ -300,6 +305,13 @@ Acceptance:
 
 Dependency: P0 decision approval. M4.1 sequential completion is verified;
 this ticket adds the resumable-frame substrate required by M4.2.
+
+Implemented slice: a TLS `WorkerContext` now owns the LIFO root stack, the
+collector snapshots those roots, and poll callbacks maintain a nested task
+context. Runtime, conformance and CLI tests plus Clippy are green. The
+remaining P1 items are the bounded runnable queue, scheduler-neutral task
+transition, resumable frame layout, safepoint hooks and native-boundary
+quiescence.
 
 Runtime:
 

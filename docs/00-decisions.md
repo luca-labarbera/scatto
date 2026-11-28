@@ -85,6 +85,11 @@ already provide multicore behavior. Until both amendments are approved and the
 P1-P3 gates have executable evidence, the only supported managed execution mode
 is N=1.
 
+On 2026-11-28 the owner directed continuation after the P0 gate was presented.
+This accepts D065/D066 for staged implementation under provisional ADRs; it
+does not enable N>1, does not make the ADRs release-approved and does not mark
+any MC requirement passed.
+
 ## Deliberate tradeoffs
 
 Fast checks are not guaranteed fast optimized builds. Native performance competes with GC/runtime overhead, less aggressive optimizations and bounded generics. Strict types do not prove application correctness. Effects are coarse-grained declarations, not a security sandbox. No blanket claims of data-race freedom until concurrency semantics are implemented and tested. A single native binary may depend on platform system libraries, especially macOS; “standalone” means no separately installed Scatto runtime, not zero OS dependencies.

@@ -110,8 +110,8 @@ is `MULTICORE-STATUS.md`.
 
 | Ticket | Status | Dependency and gate |
 |---|---|---|
-| P0 | IN REVIEW | ADR 0032/0033/0034, complete native-entry inventory and the real single-worker B0/B1 baseline. D010/D013 owner review is still required. |
-| P1 | BLOCKED | P0; M4.1 sequential completion is verified. P1 must add worker context, worker-owned roots, safepoint hooks and the resumable-frame substrate for M4.2 while preserving N=1 conformance. |
+| P0 | ACCEPTED (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, complete native-entry inventory and the real single-worker B0/B1 baseline are recorded; release wording remains provisional. |
+| P1 | IN PROGRESS | TLS `WorkerContext`, worker-owned LIFO roots and nested task context are implemented and tested. Safepoint hooks, native transition, queue and resumable frame remain open; no N>1 mode exists. |
 | P2 | BLOCKED | P1. Shared-heap registration, root handoff, collection epochs, rendezvous reference and T-P04-P06/T-P13. |
 | P3 | BLOCKED | P2 plus M4.2 scope/reactor primitives. Actual managed M:N scheduler, bounded stealing, cancellation, shutdown and N>1 enablement gates. |
 | P4 | BLOCKED | P3 plus source-level Transfer/Share, suspension eligibility and bounded channels; T-P09-P10. |
