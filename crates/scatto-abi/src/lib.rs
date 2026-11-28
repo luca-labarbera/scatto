@@ -70,6 +70,66 @@ pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
+/// Complete native runtime entry-point inventory for ABI `0.13.0`.
+///
+/// This list is checked against `docs/22-native-adapter-inventory.md`. It
+/// intentionally covers internal and test-only symbols too; generated code may
+/// call them even though they are not public Scatto APIs.
+pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
+    RUNTIME_ALLOC_SYMBOL,
+    RUNTIME_ARRAY_EMPTY_SYMBOL,
+    RUNTIME_ARRAY_GET_SYMBOL,
+    RUNTIME_ARRAY_LEN_SYMBOL,
+    RUNTIME_ARRAY_PUSH_SYMBOL,
+    RUNTIME_ARRAY_SET_SYMBOL,
+    RUNTIME_BYTES_NEW_SYMBOL,
+    RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
+    RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,
+    RUNTIME_COPY_BYTES_SYMBOL,
+    RUNTIME_ENV_ARGS_SYMBOL,
+    RUNTIME_ENV_GET_SYMBOL,
+    RUNTIME_FS_CLOSE_READ_SYMBOL,
+    RUNTIME_FS_OPEN_SYMBOL,
+    RUNTIME_FS_READ_CHUNK_SYMBOL,
+    RUNTIME_FS_READ_SYMBOL,
+    RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
+    RUNTIME_GC_COLLECT_SYMBOL,
+    RUNTIME_GC_LIVE_BYTES_SYMBOL,
+    RUNTIME_GC_STRESS_SYMBOL,
+    RUNTIME_INT_ADD_SYMBOL,
+    RUNTIME_INT_DIV_SYMBOL,
+    RUNTIME_INT_MUL_SYMBOL,
+    RUNTIME_INT_NEG_SYMBOL,
+    RUNTIME_INT_REM_SYMBOL,
+    RUNTIME_INT_SUB_SYMBOL,
+    RUNTIME_JSON_AS_INT_SYMBOL,
+    RUNTIME_JSON_AS_STRING_SYMBOL,
+    RUNTIME_JSON_FIELD_SYMBOL,
+    RUNTIME_JSON_PARSE_SYMBOL,
+    RUNTIME_JSON_STRINGIFY_SYMBOL,
+    RUNTIME_MAP_EMPTY_SYMBOL,
+    RUNTIME_MAP_GET_SYMBOL,
+    RUNTIME_MAP_INSERT_SYMBOL,
+    RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
+    RUNTIME_ROOTS_POP_SYMBOL,
+    RUNTIME_ROOTS_PUSH_SYMBOL,
+    RUNTIME_STRING_LEN_SYMBOL,
+    RUNTIME_STRING_NEW_SYMBOL,
+    RUNTIME_TASK_AWAIT_SYMBOL,
+    RUNTIME_TASK_CANCEL_SYMBOL,
+    RUNTIME_TASK_NEW_SYMBOL,
+    RUNTIME_TEST_ASSERT_BOOL_SYMBOL,
+    RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL,
+    RUNTIME_TEXT_CHAR_COUNT_SYMBOL,
+    RUNTIME_TEXT_EQUAL_SYMBOL,
+    RUNTIME_TEXT_FROM_UTF8_SYMBOL,
+    RUNTIME_TEXT_SLICE_SYMBOL,
+    RUNTIME_TEXT_TO_UTF8_SYMBOL,
+    RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
+    RUNTIME_TIME_UNIX_MS_SYMBOL,
+    RUNTIME_TRAP_SYMBOL,
+];
+
 pub const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
 pub const ROOT_DESCRIPTOR_VERSION: u16 = 1;
 pub const ROOT_HEADER_SIZE: usize = 48;
@@ -245,5 +305,25 @@ mod tests {
         assert_eq!(TASK_STATUS_READY, 0);
         assert_eq!(TASK_STATUS_PENDING, 1);
         assert_eq!(TRAP_EXIT_CODE, 70);
+    }
+
+    #[test]
+    fn runtime_symbol_inventory_matches_docs_22() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/22-native-adapter-inventory.md");
+        let inventory = std::fs::read_to_string(path).expect("read native adapter inventory");
+        let documented = inventory
+            .split('`')
+            .filter(|token| token.starts_with("scatto_rt_") && !token.contains('*'))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert_eq!(documented.len(), ALL_RUNTIME_SYMBOLS.len());
+        for symbol in ALL_RUNTIME_SYMBOLS {
+            assert!(
+                documented.contains(symbol),
+                "missing inventory row for {symbol}"
+            );
+            assert!(symbol.starts_with("scatto_rt_"));
+        }
     }
 }

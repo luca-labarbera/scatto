@@ -3,6 +3,9 @@
 Status: P0 inventory for runtime ABI `0.13.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 
+This inventory is machine-checked against `scatto_abi::ALL_RUNTIME_SYMBOLS`;
+adding or renaming a runtime symbol without updating both fails the ABI tests.
+
 Scope: every `#[unsafe(no_mangle)]` `extern "C"` entry point in
 `crates/scatto-runtime/src` at the M4.1 working tree. Generated code may call
 these symbols; user Scatto code has no raw native-pointer ABI.

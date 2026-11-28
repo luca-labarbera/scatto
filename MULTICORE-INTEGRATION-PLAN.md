@@ -11,6 +11,8 @@ Baseline worktree: dirty. M4.1 is present but uncommitted; the analyzer did not
 modify Rust core files. The worktree already contained modified and untracked
 files at the time of analysis.
 
+P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
+
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
 ## 1. Scope and authority
@@ -356,6 +358,15 @@ bounded task-payload cap unless a reviewed ADR changes it; a frame that cannot
 fit is rejected deterministically rather than silently moved to an unrooted
 heap allocation. The runtime still validates size, alignment and descriptor
 metadata independently.
+
+To avoid an unnecessary churn in the existing ABI conventions, the initial
+frame extension should preserve payload field `0` as the result and preserve
+the existing argument field order, then append the hidden resume state and
+frame slots. A versioned frame type is acceptable if the implementation
+prefers state first. In either case, every pointer-bearing slot is initialized
+to the null sentinel before the frame is published, all frame slots are
+covered by its root descriptor, and `TaskCreate`, `TaskAwait`, the poll
+descriptor, and `TaskNew` validation use the same layout definition.
 
 Configuration:
 
@@ -826,8 +837,9 @@ Benchmark protocol:
 6. Ratify D010/D013 and the diagnostics/grammar/configuration ADRs before
    locking M4.2.
 7. Update root `AGENTS.md` and the decision register in one coordinated commit
-   after review; this analysis intentionally did not edit those files because
-   they are already part of the active M4.1 changes.
+   after review; this analysis adds only the root `AGENTS.md` link required by
+   `README-MULTICORE.md`. The main owner remains responsible for the decision
+   register and implementation commits.
 8. Freeze scope after this integration. Further multicore changes require a
    safety, compatibility, or measured-performance justification.
 

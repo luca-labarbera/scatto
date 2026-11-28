@@ -1880,6 +1880,9 @@ Commands and actual outcomes:
 ./scripts/cargo test -q -p scatto-diagnostics --locked --offline
 5 passed, 0 failed
 
+./scripts/cargo test -q -p scatto-abi --locked --offline
+2 passed, 0 failed; runtime symbol inventory matches docs/22
+
 ./scripts/cargo fmt --all -- --check
 exit 0
 

@@ -5,6 +5,8 @@ enabled or claimed.
 
 Pinned analysis commit: `e4649405d5b3dc04278b26cc9b1d3c0368d250b9`
 
+P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
+
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
 
@@ -42,7 +44,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 
 | Issue | Severity | Owner / resolution |
 |---|---|---|
-| Poll protocol must distinguish internal `Yield` from `Pending` and `Waiting`; checkpoint order must publish roots, observe the GC epoch, check cancellation, then apply the budget | Critical for MC03/P3 | ADR 0033 owner must add it before P0 acceptance |
+| Poll protocol distinguishes internal `Yield`, `Pending` and scheduler `Waiting`; checkpoint order is root publication, GC epoch/rendezvous, cancellation/deadline, budget, then reschedule publication | Resolved in ADR 0033 pending owner review | ADR 0033 defines the protocol; executable MC03 tests remain P3 |
 | Root frames and heap state are global | Critical for MC02 | P1 moves roots to worker context; P2 adds epoch/rendezvous |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.1/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states |
@@ -83,6 +85,9 @@ update):
 ./scripts/cargo test -q -p scatto-diagnostics --locked --offline
 5 passed, 0 failed
 
+./scripts/cargo test -q -p scatto-abi --locked --offline
+2 passed, 0 failed; runtime symbol inventory matches docs/22
+
 ./scripts/cargo fmt --all -- --check
 exit 0
 
@@ -110,6 +115,7 @@ regression baseline, not a parallel-speedup result.
 
 ## Integrated revision-1.0 files
 
+- `AGENTS.md` (root link to the multicore authority)
 - `AGENTS-MULTICORE.md`
 - `README-MULTICORE.md`
 - `docs/extensions/27-multicore-adr.md`

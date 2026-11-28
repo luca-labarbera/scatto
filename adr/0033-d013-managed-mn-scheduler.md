@@ -60,6 +60,37 @@ admission budget.
   approved checkpoints until the relevant adapter declares stronger behavior.
   Cancellation is not GC rendezvous and not scheduler preemption.
 
+### Checkpoint protocol
+
+The scheduler uses three distinct control results plus the external task state:
+
+- `Yield` means the current task is still runnable but its per-poll work budget
+  is exhausted or fairness requires another task to run. It is an internal
+  scheduler action, not a source-visible `Task` result and not `Pending`.
+- `Pending` means the task is blocked on a wake source (child completion,
+  timer, channel or native completion). The wake source must be recorded before
+  the poll returns. A stale wake after terminal state is ignored.
+- `Waiting` means the task is parked in the scheduler and is not runnable until
+  an explicit wake publication. It is a task-record state, not a poll return
+  value.
+- A GC rendezvous is a separate stop request. A task observed at a safepoint
+  parks for the collector and does not thereby become `Pending`, `Waiting` or
+  cancelled.
+
+At every compiler-approved checkpoint the order is fixed:
+
+1. publish or update all managed roots for the current frame;
+2. observe the current GC epoch and enter the rendezvous if requested;
+3. check cancellation and deadline state;
+4. apply the work budget;
+5. record `Yield`, `Pending` or `Waiting` and its wake/reschedule condition;
+6. leave the native frame without retaining a live managed pointer.
+
+No checkpoint may poll a task twice, drop a wake, or convert cancellation into
+an application result. A timeout is a failure to make progress, never a
+successful completion. The executor must fail closed if the protocol cannot
+observe a registered worker or a complete root set.
+
 ### Structured ownership and admission
 
 - Task scopes own their children and join or cancel them before lexical exit.

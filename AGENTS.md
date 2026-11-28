@@ -6,6 +6,10 @@ The owner-approved name is Scatto. The owner asked for a fast, strictly typed ag
 
 `AGENTS-ADDENDUM.md` and `docs/extensions/` are additive staged contracts.
 They remain subordinate to this file and the original normative documents.
+For multicore work, also read `AGENTS-MULTICORE.md` and
+`README-MULTICORE.md` after this file and the original authority documents.
+The revision-1.0 multicore documents are additive; they do not mark N>1
+execution available before the P0-P3 gates pass.
 
 ## Work method
 
