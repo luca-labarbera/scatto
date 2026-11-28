@@ -713,46 +713,9 @@ enum ToolPhase {
 
 fn run_tool_case(ctx: &RunContext, id: &str, tool: Tool, phase: ToolPhase) -> CaseReport {
     let directory = ctx.run_root.join(id);
-    if let Err(error) = fs::create_dir_all(&directory) {
-        return unsupported_case(id, &error.to_string());
-    }
-    let (source, program, compile_args, version) = match tool {
-        Tool::Rust => {
-            let source = directory.join("hello.rs");
-            let program = directory.join("hello");
-            fs::write(&source, "fn main() { println!(\"42\"); }\n").ok();
-            (
-                source,
-                program,
-                vec![
-                    "-O".to_owned(),
-                    directory.join("hello.rs").display().to_string(),
-                    "-o".to_owned(),
-                    directory.join("hello").display().to_string(),
-                ],
-                "rustc",
-            )
-        }
-        Tool::Go => {
-            let source = directory.join("main.go");
-            let program = directory.join("hello");
-            fs::write(
-                &source,
-                "package main\nimport \"fmt\"\nfunc main() { fmt.Println(42) }\n",
-            )
-            .ok();
-            (
-                source,
-                program,
-                vec![
-                    "build".to_owned(),
-                    "-o".to_owned(),
-                    directory.join("hello").display().to_string(),
-                    directory.join("main.go").display().to_string(),
-                ],
-                "go",
-            )
-        }
+    let (project, program, compile_args, version) = match comparison_project(&directory, tool) {
+        Ok(prepared) => prepared,
+        Err(error) => return unsupported_case(id, &error.to_string()),
     };
     if Command::new(version).arg("version").output().is_err() {
         return unsupported_case(id, &format!("{version} is not installed"));
@@ -797,13 +760,7 @@ fn run_tool_case(ctx: &RunContext, id: &str, tool: Tool, phase: ToolPhase) -> Ca
             if compiled.status_code != Some(0) || !program.is_file() {
                 return failed_case(
                     id,
-                    &GeneratedProject {
-                        root: directory.clone(),
-                        manifest: String::new(),
-                        sources: BTreeMap::new(),
-                        expected_stdout: "42\n".to_owned(),
-                        expected_check_code: None,
-                    },
+                    &project,
                     format!("comparison compile failed: {}", output_excerpt(&compiled)),
                 );
             }
@@ -837,13 +794,6 @@ fn run_tool_case(ctx: &RunContext, id: &str, tool: Tool, phase: ToolPhase) -> Ca
             }
         }
     }
-    let project = GeneratedProject {
-        root: directory.clone(),
-        manifest: String::new(),
-        sources: BTreeMap::from([(source, String::new())]),
-        expected_stdout: "42\n".to_owned(),
-        expected_check_code: None,
-    };
     let tool_name = match tool {
         Tool::Rust => "rust",
         Tool::Go => "go",
@@ -866,6 +816,51 @@ fn run_tool_case(ctx: &RunContext, id: &str, tool: Tool, phase: ToolPhase) -> Ca
     );
     case.metrics.binary_bytes = file_size(&program);
     case
+}
+
+fn comparison_project(
+    directory: &Path,
+    tool: Tool,
+) -> std::io::Result<(GeneratedProject, PathBuf, Vec<String>, &'static str)> {
+    fs::create_dir_all(directory)?;
+    let (source_name, source_text, compile_args, version) = match tool {
+        Tool::Rust => (
+            "hello.rs",
+            "fn main() { println!(\"42\"); }\n",
+            vec![
+                "-O".to_owned(),
+                directory.join("hello.rs").display().to_string(),
+                "-o".to_owned(),
+                directory.join("hello").display().to_string(),
+            ],
+            "rustc",
+        ),
+        Tool::Go => (
+            "main.go",
+            "package main\nimport \"fmt\"\nfunc main() { fmt.Println(42) }\n",
+            vec![
+                "build".to_owned(),
+                "-o".to_owned(),
+                directory.join("hello").display().to_string(),
+                directory.join("main.go").display().to_string(),
+            ],
+            "go",
+        ),
+    };
+    let source = directory.join(source_name);
+    fs::write(&source, source_text)?;
+    let program = directory.join("hello");
+    let project = GeneratedProject {
+        root: directory.to_path_buf(),
+        manifest: String::new(),
+        sources: BTreeMap::from([(
+            PathBuf::from("cmp").join(source_name),
+            source_text.to_owned(),
+        )]),
+        expected_stdout: "42\n".to_owned(),
+        expected_check_code: None,
+    };
+    Ok((project, program, compile_args, version))
 }
 
 fn invoke_scatto(
@@ -1280,4 +1275,28 @@ fn output_excerpt(measured: &crate::platform::Measured) -> String {
         stderr
     };
     selected.lines().take(4).collect::<Vec<_>>().join(" | ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparison_workload_hash_is_stable_across_run_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-bench-compare-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        for tool in [Tool::Rust, Tool::Go] {
+            let first = comparison_project(&root.join("first"), tool).unwrap().0;
+            let second = comparison_project(&root.join("second"), tool).unwrap().0;
+            assert_eq!(source_hash(&first), source_hash(&second));
+            assert_eq!(first.sources.len(), 1);
+        }
+        let _ = fs::remove_dir_all(root);
+    }
 }
