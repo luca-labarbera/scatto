@@ -3,6 +3,7 @@
 mod error;
 mod format;
 mod manifest;
+mod packages;
 mod permission;
 mod process;
 mod project;
@@ -15,6 +16,10 @@ pub use format::FormatOutput;
 pub use manifest::{
     DEFAULT_TEST_TIMEOUT_MS, MANIFEST_FILE_NAME, MAX_TEST_TIMEOUT_MS, MIN_TEST_TIMEOUT_MS,
     Manifest, ManifestError, PackageManifest, validate_name,
+};
+pub use packages::{
+    add_dependency, fetch_dependencies, parse_add_argument, registry_root, remove_dependency,
+    update_dependencies,
 };
 pub use permission::{PermissionError, Permissions, RunPolicy};
 pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};

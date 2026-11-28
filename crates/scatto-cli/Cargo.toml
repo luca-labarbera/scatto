@@ -19,10 +19,16 @@ blake3.workspace = true
 clap.workspace = true
 scatto-abi.workspace = true
 scatto-build.workspace = true
+scatto-cache.workspace = true
 scatto-diagnostics.workspace = true
 scatto-effects.workspace = true
 scatto-lsp.workspace = true
+scatto-package.workspace = true
+semver.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 jsonschema.workspace = true
+sha2.workspace = true
+tar.workspace = true

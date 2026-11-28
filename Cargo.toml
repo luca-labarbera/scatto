@@ -16,6 +16,7 @@ members = [
     "crates/scatto-link",
     "crates/scatto-lsp",
     "crates/scatto-mir",
+    "crates/scatto-package",
     "crates/scatto-runtime",
     "crates/scatto-source",
     "crates/scatto-syntax",
@@ -37,12 +38,15 @@ cranelift-module = { version = "=0.138.0", default-features = false, features = 
 cranelift-native = { version = "=0.138.0", default-features = false, features = ["std"] }
 cranelift-object = { version = "=0.138.0", default-features = false }
 getrandom = "=0.4.3"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 libc = "=0.2.191"
 lsp-server = "=0.10.0"
 lsp-types = "=0.97.0"
 rowan = "=0.16.1"
 salsa = { version = "=0.28.6", default-features = false, features = ["macros", "inventory", "accumulator", "salsa_unstable"] }
 semver = "=1.0.28"
+sha2 = { version = "=0.10.9", default-features = false, features = ["std"] }
+tar = { version = "=0.4.46", default-features = false }
 scatto-abi = { path = "crates/scatto-abi" }
 scatto-cli = { path = "crates/scatto-cli" }
 scatto-cranelift = { path = "crates/scatto-cranelift" }
@@ -57,12 +61,13 @@ scatto-interface = { path = "crates/scatto-interface" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-lsp = { path = "crates/scatto-lsp" }
 scatto-mir = { path = "crates/scatto-mir" }
+scatto-package = { path = "crates/scatto-package" }
 scatto-source = { path = "crates/scatto-source" }
 scatto-syntax = { path = "crates/scatto-syntax" }
 scatto-types = { path = "crates/scatto-types" }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "=1.0.154"
-toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "=1.2.3", default-features = false, features = ["display", "parse", "serde", "std"] }
 
 [workspace.dependencies.jsonschema]
 version = "=0.63.2"

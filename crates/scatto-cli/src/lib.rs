@@ -12,9 +12,11 @@ use std::time::Duration;
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
     BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
-    create_project, resolve_runtime_archive,
+    add_dependency, create_project, fetch_dependencies, parse_add_argument, remove_dependency,
+    resolve_runtime_archive, update_dependencies,
 };
 use scatto_effects::Capability;
+use scatto_package::ResolverEnvironment;
 
 pub use metadata::{
     ABI_VERSION, COMPILER_VERSION, EDITION, SCHEMA_VERSION, STD_VERSION, TARGET, VersionInfo,
@@ -35,6 +37,11 @@ const ARG_PROGRAM_ARGS: &str = "args";
 const ARG_VERBOSE: &str = "verbose";
 const ARG_QUERY: &str = "query";
 const ARG_LIMIT: &str = "limit";
+const ARG_OFFLINE: &str = "offline";
+const ARG_LOCKED: &str = "locked";
+const ARG_PACKAGE: &str = "package";
+const ARG_BYTES: &str = "bytes";
+const ARG_DRY_RUN: &str = "dry-run";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -45,6 +52,14 @@ const COMMAND_LSP: &str = "lsp";
 const COMMAND_DOCTOR: &str = "doctor";
 const COMMAND_CLI: &str = "cli";
 const COMMAND_SEARCH: &str = "search";
+const COMMAND_ADD: &str = "add";
+const COMMAND_REMOVE: &str = "remove";
+const COMMAND_UPDATE: &str = "update";
+const COMMAND_FETCH: &str = "fetch";
+const COMMAND_CACHE: &str = "cache";
+const COMMAND_STATS: &str = "stats";
+const COMMAND_LIMIT: &str = "limit";
+const COMMAND_PRUNE: &str = "prune";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -73,7 +88,9 @@ pub fn command() -> Command {
                         .long("json")
                         .action(ArgAction::SetTrue)
                         .help("Write the schema-v1 diagnostic report to stdout"),
-                ),
+                )
+                .arg(offline_flag())
+                .arg(locked_flag()),
         )
         .subcommand(
             Command::new(COMMAND_BUILD)
@@ -83,7 +100,9 @@ pub fn command() -> Command {
                         .long("release")
                         .action(ArgAction::SetTrue)
                         .help("Enable Cranelift speed optimization"),
-                ),
+                )
+                .arg(offline_flag())
+                .arg(locked_flag()),
         )
         .subcommand(
             Command::new(COMMAND_RUN)
@@ -179,6 +198,82 @@ pub fn command() -> Command {
                         .help("Lowercase project directory and package name"),
                 ),
         )
+        .subcommand(
+            Command::new(COMMAND_ADD)
+                .about("Resolve and add a package dependency")
+                .arg(
+                    Arg::new(ARG_PACKAGE)
+                        .required(true)
+                        .value_name("NAME@VERSION")
+                        .help("Package identity and exact or caret version"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_REMOVE)
+                .about("Remove a direct package dependency and update the lock")
+                .arg(
+                    Arg::new(ARG_PACKAGE)
+                        .required(true)
+                        .value_name("NAME|ALIAS")
+                        .help("Direct dependency identity or alias"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_UPDATE)
+                .about("Resolve current manifest requirements and rewrite scatto.lock"),
+        )
+        .subcommand(
+            Command::new(COMMAND_FETCH)
+                .about("Verify and install every locked package from the local registry"),
+        )
+        .subcommand(
+            Command::new(COMMAND_CACHE)
+                .about("Inspect and bound rebuildable build artifacts")
+                .subcommand(
+                    Command::new(COMMAND_STATS)
+                        .about("Report cache size by category and the configured soft limit")
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long("json")
+                                .action(ArgAction::SetTrue)
+                                .help("Write schema-v1 JSON to stdout"),
+                        ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_LIMIT)
+                        .about("Set the rebuildable artifact cache soft limit")
+                        .arg(
+                            Arg::new(ARG_BYTES)
+                                .required(true)
+                                .value_name("BYTES")
+                                .help("Decimal bytes or a B/KiB/MiB/GiB suffix"),
+                        ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_PRUNE)
+                        .about("Evict least-recently-used cache entries to the soft limit")
+                        .arg(
+                            Arg::new(ARG_DRY_RUN)
+                                .long("dry-run")
+                                .action(ArgAction::SetTrue)
+                                .help("Report reclaimable bytes without deleting entries"),
+                        ),
+                ),
+        )
+}
+
+fn offline_flag() -> Arg {
+    Arg::new(ARG_OFFLINE)
+        .long("offline")
+        .action(ArgAction::SetTrue)
+        .help("Confirm no network or implicit registry access")
+}
+
+fn locked_flag() -> Arg {
+    Arg::new(ARG_LOCKED)
+        .long("locked")
+        .action(ArgAction::SetTrue)
+        .help("Refuse any lock file modification")
 }
 
 pub fn run<I, T>(args: I, stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8>
@@ -249,11 +344,303 @@ where
             stdout,
             stderr,
         ),
+        Some((COMMAND_ADD, matches)) => run_add(matches, stdout, stderr),
+        Some((COMMAND_REMOVE, matches)) => run_remove(matches, stdout, stderr),
+        Some((COMMAND_UPDATE, _)) => run_update(stdout, stderr),
+        Some((COMMAND_FETCH, _)) => run_fetch(stdout, stderr),
+        Some((COMMAND_CACHE, matches)) => run_cache(matches, stdout, stderr),
         _ => {
             command().write_help(stderr)?;
             Ok(EXIT_USAGE)
         }
     }
+}
+
+fn resolver_environment() -> io::Result<ResolverEnvironment> {
+    let parse = |value: &'static str, label: &'static str| {
+        semver::Version::parse(value).map_err(|error| {
+            io::Error::other(format!("invalid {label} version `{value}`: {error}"))
+        })
+    };
+    Ok(ResolverEnvironment {
+        compiler: parse(COMPILER_VERSION, "compiler")?,
+        std: parse(STD_VERSION, "standard library")?,
+    })
+}
+
+fn run_add(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(value) = matches.get_one::<String>(ARG_PACKAGE) else {
+        writeln!(stderr, "scatto: package argument is required")?;
+        return Ok(EXIT_USAGE);
+    };
+    let dependency = match parse_add_argument(value) {
+        Ok(dependency) => dependency,
+        Err(error) => return write_package_error(&error, stderr),
+    };
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let environment = resolver_environment()?;
+    match add_dependency(project.root(), dependency, &environment) {
+        Ok(lock) => {
+            writeln!(
+                stdout,
+                "locked {} package{}",
+                lock.packages().len(),
+                if lock.packages().len() == 1 { "" } else { "s" }
+            )?;
+            Ok(0)
+        }
+        Err(error) => write_package_error(&error, stderr),
+    }
+}
+
+fn run_remove(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(value) = matches.get_one::<String>(ARG_PACKAGE) else {
+        writeln!(stderr, "scatto: package argument is required")?;
+        return Ok(EXIT_USAGE);
+    };
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let environment = resolver_environment()?;
+    match remove_dependency(project.root(), value, &environment) {
+        Ok(lock) => {
+            writeln!(
+                stdout,
+                "locked {} package{}",
+                lock.packages().len(),
+                if lock.packages().len() == 1 { "" } else { "s" }
+            )?;
+            Ok(0)
+        }
+        Err(error) => write_package_error(&error, stderr),
+    }
+}
+
+fn run_update(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let environment = resolver_environment()?;
+    match update_dependencies(project.root(), &environment) {
+        Ok(lock) => {
+            writeln!(
+                stdout,
+                "locked {} package{}",
+                lock.packages().len(),
+                if lock.packages().len() == 1 { "" } else { "s" }
+            )?;
+            Ok(0)
+        }
+        Err(error) => write_package_error(&error, stderr),
+    }
+}
+
+fn run_fetch(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    match fetch_dependencies(project.root()) {
+        Ok(count) => {
+            writeln!(
+                stdout,
+                "fetched {count} package{}",
+                if count == 1 { "" } else { "s" }
+            )?;
+            Ok(0)
+        }
+        Err(error) => write_package_error(&error, stderr),
+    }
+}
+
+fn write_package_error(
+    error: &scatto_package::PackageError,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    writeln!(stderr, "scatto: {error}")?;
+    Ok(error.exit_code())
+}
+
+fn run_cache(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let cache = match scatto_cache::Cache::open(scatto_build::default_cache_root()) {
+        Ok(cache) => cache,
+        Err(error) => {
+            writeln!(stderr, "scatto: build cache failed: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    match matches.subcommand() {
+        Some((COMMAND_STATS, matches)) => {
+            let stats = match cache.stats() {
+                Ok(stats) => stats,
+                Err(error) => {
+                    writeln!(stderr, "scatto: build cache failed: {error}")?;
+                    return Ok(EXIT_INTERNAL);
+                }
+            };
+            if matches.get_flag(ARG_JSON) {
+                let categories = stats
+                    .categories
+                    .iter()
+                    .map(|(name, bytes)| (name.clone(), serde_json::json!(bytes)))
+                    .collect::<serde_json::Map<_, _>>();
+                let value = serde_json::json!({
+                    "schema": 1,
+                    "limit_bytes": stats.limit_bytes,
+                    "total_bytes": stats.total_bytes,
+                    "over_limit": stats.over_limit(),
+                    "entry_count": stats.entry_count,
+                    "categories": categories,
+                });
+                writeln!(stdout, "{value}")?;
+            } else {
+                writeln!(
+                    stdout,
+                    "cache: {} of {} (soft limit{})",
+                    format_bytes(stats.total_bytes),
+                    format_bytes(stats.limit_bytes),
+                    if stats.over_limit() {
+                        ", over limit"
+                    } else {
+                        ""
+                    }
+                )?;
+                for (name, bytes) in stats.categories {
+                    writeln!(stdout, "  {name}: {}", format_bytes(bytes))?;
+                }
+            }
+            Ok(0)
+        }
+        Some((COMMAND_LIMIT, matches)) => {
+            let Some(value) = matches.get_one::<String>(ARG_BYTES) else {
+                writeln!(stderr, "scatto: cache limit value is required")?;
+                return Ok(EXIT_USAGE);
+            };
+            let limit = match parse_size(value) {
+                Ok(limit) => limit,
+                Err(message) => {
+                    writeln!(stderr, "scatto: {message}")?;
+                    return Ok(EXIT_USAGE);
+                }
+            };
+            match cache.set_limit_bytes(limit) {
+                Ok(()) => {
+                    writeln!(stdout, "cache limit: {}", format_bytes(limit))?;
+                    Ok(0)
+                }
+                Err(error) => {
+                    writeln!(stderr, "scatto: build cache failed: {error}")?;
+                    Ok(EXIT_INTERNAL)
+                }
+            }
+        }
+        Some((COMMAND_PRUNE, matches)) => {
+            let dry_run = matches.get_flag(ARG_DRY_RUN);
+            match cache.prune(dry_run) {
+                Ok(report) => {
+                    let action = if dry_run {
+                        "would reclaim"
+                    } else {
+                        "reclaimed"
+                    };
+                    writeln!(
+                        stdout,
+                        "cache prune: {action} {} from {} entr{}",
+                        format_bytes(report.reclaimed_bytes),
+                        report.removed_entries,
+                        if report.removed_entries == 1 {
+                            "y"
+                        } else {
+                            "ies"
+                        }
+                    )?;
+                    if report.skipped_locked > 0 {
+                        writeln!(
+                            stdout,
+                            "  skipped {} active entr{}",
+                            report.skipped_locked,
+                            if report.skipped_locked == 1 {
+                                "y"
+                            } else {
+                                "ies"
+                            }
+                        )?;
+                    }
+                    if report.over_limit {
+                        writeln!(
+                            stdout,
+                            "  cache remains over the soft limit at {}",
+                            format_bytes(report.after_bytes)
+                        )?;
+                    }
+                    Ok(0)
+                }
+                Err(error) => {
+                    writeln!(stderr, "scatto: build cache failed: {error}")?;
+                    Ok(EXIT_INTERNAL)
+                }
+            }
+        }
+        _ => {
+            command().write_help(stderr)?;
+            Ok(EXIT_USAGE)
+        }
+    }
+}
+
+fn parse_size(value: &str) -> Result<u64, String> {
+    let value = value.trim();
+    let split = value
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(value.len());
+    let (digits, suffix) = value.split_at(split);
+    if digits.is_empty() {
+        return Err(format!("invalid cache size `{value}`"));
+    }
+    let amount = digits
+        .parse::<u64>()
+        .map_err(|_| format!("invalid cache size `{value}`"))?;
+    let multiplier = match suffix.trim() {
+        "B" | "" => 1,
+        "KiB" => 1024,
+        "MiB" => 1024 * 1024,
+        "GiB" => 1024 * 1024 * 1024,
+        _ => return Err(format!("invalid cache size unit in `{value}`")),
+    };
+    amount
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("cache size `{value}` is too large"))
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [(&str, u64); 4] = [
+        ("GiB", 1024 * 1024 * 1024),
+        ("MiB", 1024 * 1024),
+        ("KiB", 1024),
+        ("B", 1),
+    ];
+    for (unit, size) in UNITS {
+        if bytes >= size {
+            if size == 1 {
+                return format!("{bytes} B");
+            }
+            return format!("{:.1} {unit}", bytes as f64 / size as f64);
+        }
+    }
+    "0 B".to_owned()
 }
 
 fn run_lsp(stderr: &mut impl Write) -> io::Result<u8> {
@@ -570,7 +957,7 @@ fn configured_linker() -> PathBuf {
 
 fn write_project_error(error: &ProjectError, stderr: &mut impl Write) -> io::Result<u8> {
     writeln!(stderr, "scatto: {error}")?;
-    Ok(EXIT_USAGE)
+    Ok(error.exit_code())
 }
 
 fn write_build_error(error: &BuildError, stderr: &mut impl Write) -> io::Result<u8> {

@@ -25,10 +25,10 @@ The M1.6 bootstrap implementation (ADR 0008 and provisional ADR 0009) exposes
 `new NAME`. It treats the current directory as the project root and requires
 `scatto.toml` with exactly `[package] name`, `version`, `edition = "2026"`,
 `kind = "bin"`, optional `[test] timeout_ms` in `100..=600_000` and, since
-M3.3, optional `[permissions]` (provisional ADR 0018). There is no ancestor
-search, dependency table, lockfile, package resolution, network, build script,
-offline/locked mode or target flag; unknown tables, fields and options are
-errors.
+M3.3, optional `[permissions]` (provisional ADR 0018). M3.6 adds optional
+`[dependencies]` and `scatto.lock` under provisional ADR 0030. There is still
+no ancestor search, network registry, build script or target flag; unknown
+tables, fields and options are errors.
 
 M2.3 adds a verified executable cache without adding dependency or lockfile
 commands. `SCATTO_HOME` selects `<home>/cache`; otherwise the default is
@@ -62,6 +62,26 @@ directory-rooted atomic-write adapters; environment, process and network
 resource strings remain staged. `Clock` and `Random` also have no manifest
 capability token in the closed permission table; their source APIs require the
 declared effect but no operator grant.
+
+M3.6 adds the first package-management path. `scatto add NAME@VERSION`,
+`remove`, `update`, `fetch` and `cache stats/limit/prune` are implemented.
+`add`, `remove` and `update` resolve against one local registry snapshot and
+atomically rewrite the manifest and lock; `fetch` only verifies locked
+archives. The commands never run package scripts. `check` and `build` accept
+`--offline`/`--locked`, never fetch or rewrite, require a complete matching
+lock for non-empty dependencies and read only verified package trees from
+`SCATTO_HOME/packages`. Dependency source `src/x.scatto` is exposed to the
+compiler as `src/<alias>/x.scatto`, so `import alias.x` resolves. The explicit
+alias must currently equal the package's default alias; renaming is deferred.
+
+The local `index.toml` is schema version 1 and package archives are gzip tar
+with SHA-256 identity. Extraction rejects links, devices, traversal,
+backslashes, duplicate or case-colliding paths, executable permission bits and
+configured size/count overruns. The one-version resolver uses highest
+compatible exact/caret selection with bounded backtracking. The rebuildable
+artifact cache records access explicitly, defaults to a 512 MiB soft limit and
+prunes LRU entries while skipping active per-key locks. Downloaded package
+archives and installed packages are reported outside that eviction budget.
 
 X0.1 adds read-only `scatto doctor [--json] [--verbose]`. ADR 0025 defines
 schema version 1 and the initial stable checks `compiler.identity`,
@@ -101,7 +121,7 @@ literal executable path, not a shell command line; otherwise the host `cc` is
 used. Missing runtime, linker or target support is reported rather than
 silently substituted.
 
-## Manifest example (planned)
+## Manifest example
 
 ```toml
 [package]
@@ -128,7 +148,7 @@ filesystem/process paths are rejected. Resource keys use arrays of strings;
 `args` is the sole boolean and defaults to `false`. Network endpoint paths
 remain adapter data, not a completed URL policy. Empty arrays request no
 capability. Environment names beginning with `SCATTO_` are reserved for internal
-runtime policy and rejected. The dependency section remains planned.
+runtime policy and rejected. M3.6 parses `[dependencies]` as described above.
 
 For `filesystem_read`, `scatto run` canonicalizes the requested manifest roots
 and hands them to the runtime through internal indexed variables only when the
@@ -160,10 +180,15 @@ rename. The cached executable is rehashed on every hit and deleted when any
 manifest field or bytes disagree. `SCATTO_HOME` isolation is used by every
 build/CLI test.
 
-Not yet implemented: `cache/interfaces/`, per-module objects, `cache stats`,
-`limit`, `prune`, LRU eviction, remote cache and interface deserialization that
-skips downstream checks. These limitations are recorded in ADR 0012 and
-`STATUS.md`; no soft-limit or separate-compilation claim is made yet.
+M3.6 implements `cache stats [--json]`, `cache limit`, `cache prune
+[--dry-run]`, explicit access sidecars and LRU eviction. Prune skips entries
+whose key lock is held and never deletes installed package sources or the
+toolchain. The default soft limit is 512 MiB; a locked or singular oversized
+entry can leave the cache over budget, which is reported rather than hidden.
+
+Not yet implemented: `cache/interfaces/`, per-module objects, remote cache and
+interface deserialization that skips downstream checks. These limitations are
+recorded in ADR 0012 and `STATUS.md`; no separate-compilation claim is made.
 
 ## Distribution
 

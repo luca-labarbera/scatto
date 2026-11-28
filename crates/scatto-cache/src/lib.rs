@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 pub const CACHE_SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -27,6 +28,7 @@ pub enum CacheError {
         path: PathBuf,
         reason: String,
     },
+    InvalidLimit(String),
 }
 
 impl fmt::Display for CacheError {
@@ -55,6 +57,7 @@ impl fmt::Display for CacheError {
                     path.display()
                 )
             }
+            Self::InvalidLimit(value) => write!(formatter, "invalid cache limit: {value}"),
         }
     }
 }
@@ -72,6 +75,31 @@ impl Error for CacheError {
 pub struct CacheLookup {
     pub artifact: Option<PathBuf>,
     pub corruption_recovered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheStats {
+    pub limit_bytes: u64,
+    pub total_bytes: u64,
+    pub entry_count: usize,
+    pub categories: BTreeMap<String, u64>,
+}
+
+impl CacheStats {
+    pub const fn over_limit(&self) -> bool {
+        self.total_bytes > self.limit_bytes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PruneReport {
+    pub dry_run: bool,
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+    pub reclaimed_bytes: u64,
+    pub removed_entries: usize,
+    pub skipped_locked: usize,
+    pub over_limit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,10 +241,12 @@ impl Cache {
                 corruption_recovered: true,
             });
         }
-        Ok(CacheLookup {
+        let result = CacheLookup {
             artifact: Some(artifact),
             corruption_recovered: false,
-        })
+        };
+        let _ = self.record_access(namespace, key);
+        Ok(result)
     }
 
     pub fn publish_file(
@@ -296,6 +326,7 @@ impl Cache {
             path: manifest,
             source,
         })?;
+        let _ = self.record_access(namespace, key);
         Ok(artifact)
     }
 
@@ -311,6 +342,7 @@ impl Cache {
         for path in [
             self.artifact_path(namespace, key),
             self.manifest_path(namespace, key),
+            self.access_path(namespace, key),
         ] {
             match fs::remove_file(&path) {
                 Ok(()) => {}
@@ -326,6 +358,350 @@ impl Cache {
         }
         Ok(())
     }
+
+    fn access_path(&self, namespace: &str, key: &str) -> PathBuf {
+        self.root
+            .join("access")
+            .join(format!("{namespace}-{key}.access"))
+    }
+
+    fn record_access(&self, namespace: &str, key: &str) -> Result<(), CacheError> {
+        let directory = self.root.join("access");
+        ensure_directory(&directory)?;
+        let path = self.access_path(namespace, key);
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let temporary = directory.join(format!(
+            ".{namespace}-{key}-{}-{}.tmp",
+            std::process::id(),
+            monotonic_nonce()
+        ));
+        let _ = fs::remove_file(&temporary);
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|source| CacheError::Io {
+                operation: "create cache access record",
+                path: temporary.clone(),
+                source,
+            })?;
+        file.write_all(timestamp.to_string().as_bytes())
+            .map_err(|source| CacheError::Io {
+                operation: "write cache access record",
+                path: temporary.clone(),
+                source,
+            })?;
+        fs::rename(&temporary, &path).map_err(|source| CacheError::Io {
+            operation: "commit cache access record",
+            path,
+            source,
+        })
+    }
+
+    pub fn limit_bytes(&self) -> Result<u64, CacheError> {
+        let path = self.root.join("limit");
+        match fs::read_to_string(&path) {
+            Ok(value) => value
+                .trim()
+                .parse()
+                .map_err(|_| CacheError::InvalidLimit(value)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(DEFAULT_CACHE_LIMIT_BYTES),
+            Err(source) => Err(CacheError::Io {
+                operation: "read cache limit",
+                path,
+                source,
+            }),
+        }
+    }
+
+    pub fn set_limit_bytes(&self, limit: u64) -> Result<(), CacheError> {
+        let path = self.root.join("limit");
+        let temporary = self.root.join(format!(
+            ".limit-{}-{}.tmp",
+            std::process::id(),
+            monotonic_nonce()
+        ));
+        let _ = fs::remove_file(&temporary);
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|source| CacheError::Io {
+                operation: "create cache limit file",
+                path: temporary.clone(),
+                source,
+            })?;
+        file.write_all(limit.to_string().as_bytes())
+            .map_err(|source| CacheError::Io {
+                operation: "write cache limit file",
+                path: temporary.clone(),
+                source,
+            })?;
+        file.sync_all().map_err(|source| CacheError::Io {
+            operation: "sync cache limit file",
+            path: temporary.clone(),
+            source,
+        })?;
+        fs::rename(&temporary, &path).map_err(|source| CacheError::Io {
+            operation: "commit cache limit file",
+            path,
+            source,
+        })
+    }
+
+    pub fn stats(&self) -> Result<CacheStats, CacheError> {
+        let limit_bytes = self.limit_bytes()?;
+        let mut categories = BTreeMap::new();
+        let mut total_bytes = 0u64;
+        for namespace in self.namespace_directories()? {
+            let bytes = directory_size(&self.root.join(&namespace))?;
+            total_bytes = total_bytes
+                .checked_add(bytes)
+                .ok_or_else(|| CacheError::Io {
+                    operation: "measure cache total",
+                    path: self.root.clone(),
+                    source: io::Error::other("cache size overflow"),
+                })?;
+            categories.insert(namespace, bytes);
+        }
+        let entries = self.entries()?;
+        Ok(CacheStats {
+            limit_bytes,
+            total_bytes,
+            entry_count: entries.len(),
+            categories,
+        })
+    }
+
+    pub fn prune(&self, dry_run: bool) -> Result<PruneReport, CacheError> {
+        let stats = self.stats()?;
+        let before_bytes = stats.total_bytes;
+        if before_bytes <= stats.limit_bytes {
+            return Ok(PruneReport {
+                dry_run,
+                before_bytes,
+                after_bytes: before_bytes,
+                reclaimed_bytes: 0,
+                removed_entries: 0,
+                skipped_locked: 0,
+                over_limit: false,
+            });
+        }
+        let mut entries = self.entries()?;
+        entries.sort_by(|left, right| {
+            left.access
+                .cmp(&right.access)
+                .then_with(|| left.namespace.cmp(&right.namespace))
+                .then_with(|| left.key.cmp(&right.key))
+        });
+        let mut projected = before_bytes;
+        let mut removed_entries = 0;
+        let mut skipped_locked = 0;
+        for entry in entries {
+            if projected <= stats.limit_bytes {
+                break;
+            }
+            let Some(_lock) = self.try_lock_entry(&entry.namespace, &entry.key)? else {
+                skipped_locked += 1;
+                continue;
+            };
+            if !dry_run {
+                self.remove_entry(&entry.namespace, &entry.key)?;
+            }
+            projected = projected.saturating_sub(entry.bytes);
+            removed_entries += 1;
+        }
+        let after_bytes = if dry_run {
+            projected
+        } else {
+            self.stats()?.total_bytes
+        };
+        Ok(PruneReport {
+            dry_run,
+            before_bytes,
+            after_bytes,
+            reclaimed_bytes: before_bytes.saturating_sub(after_bytes),
+            removed_entries,
+            skipped_locked,
+            over_limit: after_bytes > stats.limit_bytes,
+        })
+    }
+
+    fn namespace_directories(&self) -> Result<Vec<String>, CacheError> {
+        let mut namespaces = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(|source| CacheError::Io {
+            operation: "list cache root",
+            path: self.root.clone(),
+            source,
+        })? {
+            let entry = entry.map_err(|source| CacheError::Io {
+                operation: "read cache root entry",
+                path: self.root.clone(),
+                source,
+            })?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| CacheError::Io {
+                    operation: "decode cache namespace",
+                    path: entry.path(),
+                    source: io::Error::new(io::ErrorKind::InvalidData, "namespace is not UTF-8"),
+                })?;
+            let metadata = fs::symlink_metadata(entry.path()).map_err(|source| CacheError::Io {
+                operation: "inspect cache root entry",
+                path: entry.path(),
+                source,
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(CacheError::SymlinkNotAllowed(entry.path()));
+            }
+            if metadata.is_dir() && !matches!(name.as_str(), "access" | "locks" | "tmp") {
+                validate_namespace(&name)?;
+                namespaces.push(name);
+            }
+        }
+        namespaces.sort();
+        Ok(namespaces)
+    }
+
+    fn entries(&self) -> Result<Vec<CacheEntry>, CacheError> {
+        let mut entries = Vec::new();
+        for namespace in self.namespace_directories()? {
+            let directory = self.root.join(&namespace);
+            for entry in fs::read_dir(&directory).map_err(|source| CacheError::Io {
+                operation: "list cache namespace",
+                path: directory.clone(),
+                source,
+            })? {
+                let entry = entry.map_err(|source| CacheError::Io {
+                    operation: "read cache namespace entry",
+                    path: directory.clone(),
+                    source,
+                })?;
+                let path = entry.path();
+                if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                    continue;
+                }
+                let key = path
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .ok_or_else(|| CacheError::InvalidKey(path.display().to_string()))?
+                    .to_owned();
+                validate_key(&key)?;
+                let artifact = self.artifact_path(&namespace, &key);
+                let manifest = self.manifest_path(&namespace, &key);
+                let access = self.access_path(&namespace, &key);
+                let bytes = file_size_or_zero(&artifact)?
+                    .checked_add(file_size_or_zero(&manifest)?)
+                    .and_then(|value| value.checked_add(file_size_or_zero(&access).ok()?))
+                    .ok_or_else(|| CacheError::Io {
+                        operation: "measure cache entry",
+                        path: manifest.clone(),
+                        source: io::Error::other("cache entry size overflow"),
+                    })?;
+                let access = fs::read_to_string(&access)
+                    .ok()
+                    .and_then(|value| value.trim().parse::<u128>().ok())
+                    .unwrap_or(0);
+                entries.push(CacheEntry {
+                    namespace: namespace.clone(),
+                    key,
+                    bytes,
+                    access,
+                });
+            }
+        }
+        Ok(entries)
+    }
+
+    fn try_lock_entry(&self, namespace: &str, key: &str) -> Result<Option<File>, CacheError> {
+        let directory = self.root.join("locks");
+        ensure_directory(&directory)?;
+        let path = directory.join(format!("{namespace}-{key}.lock"));
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|source| CacheError::Io {
+                operation: "open cache key lock",
+                path: path.clone(),
+                source,
+            })?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(source)) => Err(CacheError::Io {
+                operation: "try cache key lock",
+                path,
+                source,
+            }),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CacheEntry {
+    namespace: String,
+    key: String,
+    bytes: u64,
+    access: u128,
+}
+
+fn file_size_or_zero(path: &Path) -> Result<u64, CacheError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(CacheError::SymlinkNotAllowed(path.to_path_buf()))
+        }
+        Ok(metadata) if metadata.is_file() => Ok(metadata.len()),
+        Ok(_) => Ok(0),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(source) => Err(CacheError::Io {
+            operation: "inspect cache entry file",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+fn directory_size(directory: &Path) -> Result<u64, CacheError> {
+    let mut total = 0u64;
+    for entry in fs::read_dir(directory).map_err(|source| CacheError::Io {
+        operation: "list cache directory for size",
+        path: directory.to_path_buf(),
+        source,
+    })? {
+        let entry = entry.map_err(|source| CacheError::Io {
+            operation: "read cache directory entry for size",
+            path: directory.to_path_buf(),
+            source,
+        })?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|source| CacheError::Io {
+            operation: "inspect cache entry for size",
+            path: path.clone(),
+            source,
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(CacheError::SymlinkNotAllowed(path));
+        }
+        let bytes = if metadata.is_dir() {
+            directory_size(&path)?
+        } else if metadata.is_file() {
+            metadata.len()
+        } else {
+            0
+        };
+        total = total.checked_add(bytes).ok_or_else(|| CacheError::Io {
+            operation: "measure cache directory",
+            path: directory.to_path_buf(),
+            source: io::Error::other("cache directory size overflow"),
+        })?;
+    }
+    Ok(total)
 }
 
 fn validate_namespace(namespace: &str) -> Result<(), CacheError> {
@@ -570,6 +946,77 @@ mod tests {
         assert!(!artifact.exists());
         assert!(!cache.manifest_path("executables", &key).exists());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lru_prune_uses_recorded_access_and_honors_active_locks() {
+        let root = temporary_root("prune");
+        let cache = Cache::open(root.join("cache")).expect("cache");
+        let source = root.join("source.bin");
+        fs::write(&source, vec![0x5a; 2048]).expect("source");
+        let oldest = key(0x31);
+        let newest = key(0x32);
+        {
+            let _lock = cache.lock_key("executables", &oldest).expect("lock");
+            cache
+                .publish_file(
+                    "executables",
+                    &oldest,
+                    "executable",
+                    &source,
+                    BTreeMap::new(),
+                )
+                .expect("publish oldest");
+        }
+        {
+            let _lock = cache.lock_key("executables", &newest).expect("lock");
+            cache
+                .publish_file(
+                    "executables",
+                    &newest,
+                    "executable",
+                    &source,
+                    BTreeMap::new(),
+                )
+                .expect("publish newest");
+        }
+        fs::write(cache.access_path("executables", &oldest), b"1").unwrap();
+        fs::write(cache.access_path("executables", &newest), b"2").unwrap();
+        let stats = cache.stats().expect("stats");
+        assert_eq!(stats.entry_count, 2);
+        cache.set_limit_bytes(1).expect("limit");
+
+        let held = cache.lock_key("executables", &oldest).expect("hold oldest");
+        let report = cache.prune(false).expect("prune");
+        assert_eq!(report.removed_entries, 1);
+        assert_eq!(report.skipped_locked, 1);
+        assert!(cache.artifact_path("executables", &oldest).exists());
+        assert!(!cache.artifact_path("executables", &newest).exists());
+        assert!(report.over_limit);
+        drop(held);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dry_run_reports_reclaimable_bytes_without_deleting_entries() {
+        let root = temporary_root("dry-run");
+        let cache = Cache::open(root.join("cache")).expect("cache");
+        let source = root.join("source.bin");
+        fs::write(&source, vec![1u8; 4096]).expect("source");
+        let key = key(0x41);
+        {
+            let _lock = cache.lock_key("executables", &key).expect("lock");
+            cache
+                .publish_file("executables", &key, "executable", &source, BTreeMap::new())
+                .expect("publish");
+        }
+        cache.set_limit_bytes(1).expect("limit");
+        let report = cache.prune(true).expect("prune dry run");
+        assert!(report.dry_run);
+        assert_eq!(report.removed_entries, 1);
+        assert!(report.reclaimed_bytes > 0);
+        assert!(cache.artifact_path("executables", &key).exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -16,6 +16,15 @@ the entry. The manifest is not authenticated, so a principal that can rewrite
 both bytes and manifest is outside this integrity boundary; remote or shared
 cache remains disabled pending signed policy.
 
+M3.6 package archives are verified against the lock's SHA-256 before extraction
+and extracted trees are rehashed on cache reuse. The local registry snapshot is
+unsigned and the package tree manifest is not authenticated, so this detects
+corruption, not a principal that can rewrite the registry, archive and cache
+together. Remote registries, signatures, key rotation and advisories remain
+unimplemented. Archive extraction accepts only regular files/directories with
+non-executable modes and applies path, collision, count and decompression
+bounds. No package hook or install script is executed.
+
 M3.3 adds a deny-by-default class-level preflight for reachable external
 effects. A repository manifest only requests; an invocation must also carry an
 explicit operator grant. Run and test children inherit no ambient environment

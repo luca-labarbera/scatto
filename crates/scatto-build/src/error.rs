@@ -9,6 +9,7 @@ use scatto_diagnostics::DiagnosticReport;
 use scatto_interface::InterfaceError;
 use scatto_link::LinkError;
 use scatto_mir::LowerError;
+use scatto_package::PackageError;
 use scatto_source::SourceError;
 
 use crate::manifest::ManifestError;
@@ -24,8 +25,10 @@ pub enum ProjectError {
     NonUtf8Path(PathBuf),
     NoSourceFiles(PathBuf),
     Manifest(ManifestError),
+    Package(PackageError),
     Source(SourceError),
     Interface(InterfaceError),
+    LibraryCannotBuild(PathBuf),
     Io {
         operation: &'static str,
         path: PathBuf,
@@ -78,8 +81,14 @@ impl fmt::Display for ProjectError {
                 )
             }
             Self::Manifest(error) => error.fmt(formatter),
+            Self::Package(error) => error.fmt(formatter),
             Self::Source(error) => error.fmt(formatter),
             Self::Interface(error) => error.fmt(formatter),
+            Self::LibraryCannotBuild(path) => write!(
+                formatter,
+                "package is a library and cannot be built as a native executable: {}",
+                path.display()
+            ),
             Self::Io {
                 operation,
                 path,
@@ -92,11 +101,21 @@ impl fmt::Display for ProjectError {
 impl Error for ProjectError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Source(error) => Some(error),
             Self::Manifest(error) => Some(error),
+            Self::Package(error) => Some(error),
+            Self::Source(error) => Some(error),
             Self::Interface(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,
+        }
+    }
+}
+
+impl ProjectError {
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Package(_) => 3,
+            _ => 2,
         }
     }
 }
@@ -130,7 +149,8 @@ impl BuildError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Diagnostics(_) => 1,
-            Self::Project(_) | Self::RuntimeArchiveMissing(_) => 2,
+            Self::Project(error) => error.exit_code(),
+            Self::RuntimeArchiveMissing(_) => 2,
             Self::Codegen(CodegenError::UnsupportedTarget(_)) => 4,
             Self::Lower(_)
             | Self::Codegen(_)

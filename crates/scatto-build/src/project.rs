@@ -17,6 +17,7 @@ use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{CheckedProgram, check};
 
 use crate::error::ProjectError;
+use crate::packages::prepare_dependencies;
 use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
 use crate::{BuildError, Manifest, RunPolicy};
 
@@ -147,7 +148,9 @@ impl Project {
         let manifest = Manifest::load(&root).map_err(ProjectError::Manifest)?;
         let source_dir = root.join("src");
         require_directory(&source_dir)?;
-        require_file(&root.join(ENTRY_SOURCE_PATH))?;
+        if manifest.package().kind() == "bin" {
+            require_file(&root.join(ENTRY_SOURCE_PATH))?;
+        }
         Ok(Self { root, manifest })
     }
 
@@ -180,6 +183,9 @@ impl Project {
             let file = vfs.load(path).map_err(ProjectError::Source)?;
             sources.push(ModuleSource::new(file.path(), file.text().to_owned()));
         }
+        let packages = prepare_dependencies(&self.root, self.manifest.dependencies())
+            .map_err(ProjectError::Package)?;
+        sources.extend(packages.sources);
         let interface_sources = sources.clone();
         let mut analysis = if include_tests {
             analyze_with_options(sources, AnalysisOptions { test_mode: true })
@@ -198,11 +204,22 @@ impl Project {
             None
         };
         let checked = check(&analysis);
-        let report = DiagnosticReport::new(vfs.source_revision(), checked.diagnostics.clone())
-            .map_err(|error| ProjectError::Io {
-                operation: "create diagnostic report",
-                path: self.root.clone(),
-                source: io::Error::other(error.to_string()),
+        let revision = if packages.fingerprint.is_empty() {
+            vfs.source_revision().to_owned()
+        } else {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(b"scatto-project-revision-v1\0");
+            hasher.update(vfs.source_revision().as_bytes());
+            hasher.update(packages.fingerprint.as_bytes());
+            hasher.finalize().to_hex().to_string()
+        };
+        let report =
+            DiagnosticReport::new(revision, checked.diagnostics.clone()).map_err(|error| {
+                ProjectError::Io {
+                    operation: "create diagnostic report",
+                    path: self.root.clone(),
+                    source: io::Error::other(error.to_string()),
+                }
             })?;
         Ok(CheckOutput {
             report,
@@ -279,6 +296,9 @@ impl Project {
     ) -> Result<BuildOutput, BuildError> {
         let build_started = Instant::now();
         let mut timings = BuildTimings::default();
+        if self.manifest.package().kind() != "bin" {
+            return Err(ProjectError::LibraryCannotBuild(self.root.clone()).into());
+        }
         if !options.runtime_archive.is_file() {
             return Err(BuildError::RuntimeArchiveMissing(
                 options.runtime_archive.clone(),

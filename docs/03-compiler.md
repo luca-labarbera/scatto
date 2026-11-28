@@ -126,6 +126,13 @@ sandbox.
    malformed entries are deleted and rebuilt. M2.4 adds a session Salsa
    database for editor overlays and revision-bound semantic queries.
 
+   M3.6 adds `scatto-package` for dependency metadata, a local immutable
+   registry snapshot, bounded resolver, canonical lock and verified archive
+   cache. `scatto-build` consumes only the lock and installed package trees;
+   dependency sources enter the existing semantic pipeline as virtual
+   `src/<alias>/...` modules. No compiler or runtime semantics depend on a
+   registry at build time.
+
 ## Incremental database
 
 Use Salsa for in-process memoized queries once M2. Prototype simple explicit hashes in M0/M1 rather than depend on advanced Salsa features before pin. Query graph: `file_text -> parse -> declaration_index -> public_interface`, `resolve_body -> check_body -> effects -> mir -> object`; `interface_of_dependency` input only where needed. Session VFS overlays editor buffers; build uses disk snapshot, checks reject mixed revisions. Query keys use stable symbol IDs across edits when possible; no persistent pointer IDs. A function body change invalidates only its own body, dependent semantic summaries if changed, and codegen; unchanged public signature keeps downstream type queries valid. Generic public body hash is separate. Changing public type layout invalidates downstream layout/codegen even if source signatures look same. ABI hash includes target layout; doc-only changes should not change semantic hash. Cancellation checks between worklist iterations. Parallel query scheduling deterministic diagnostic sort and resource limits; no parallel native runtime semantics implied.

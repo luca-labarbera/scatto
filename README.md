@@ -135,7 +135,11 @@ execution and 455.597 ms under per-allocation GC stress on the reference host.
 X0.1 adds read-only `scatto doctor` with schema-v1 JSON checks for compiler
 identity, runtime archive, linker, SDK status, cache state and the optional
 project manifest. X0.2 adds deterministic `scatto cli search` over the actual
-command tree and flags. ADR 0016-ADR 0029 remain provisional.
+command tree and flags. M3.6 adds a local package registry, bounded resolver,
+canonical `scatto.lock`, verified package archives, dependency module loading,
+offline check/build consumption and LRU cache limits under provisional ADR
+0030. Remote registries and signed package metadata are not implemented. ADR
+0016-ADR 0030 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked
@@ -143,6 +147,7 @@ target/debug/scatto --version --json
 target/debug/scatto --help
 target/debug/scatto doctor --json
 target/debug/scatto cli search "run only affected tests" --json
+target/debug/scatto cache stats --json
 target/debug/scatto new hello
 cd hello
 ../target/debug/scatto check
@@ -164,8 +169,11 @@ places `libscatto_runtime.a` beside the compiler and supports:
 ```
 
 Current projects use the current directory as the project root. Ancestor manifest
-discovery, package resolution, lockfiles, `--offline`/`--locked` and
-dependency-aware partial checking are not yet implemented. `std.env.get` is
+discovery, remote package registries, signed registry metadata and
+dependency-aware partial checking are not yet implemented. `--offline` and
+`--locked` are accepted on check/build; both confirm the current no-fetch,
+no-lock-write behavior. A dependency project must be resolved with `scatto
+add`/`update` and populated with `scatto fetch` before check/build. `std.env.get` is
 available only through an explicit manifest request and operator grant.
 `std.env.args` reads the UTF-8 arguments after the native executable path when
 the manifest sets `[permissions] args = true` and the operator grants `env`;

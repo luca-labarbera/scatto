@@ -1,10 +1,12 @@
 use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 fn scatto(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_scatto"))
@@ -239,6 +241,46 @@ fn main() -> Unit effects [Console] {
 }
 ";
 
+fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) -> PathBuf {
+    let registry = root.join("registry");
+    let archives = registry.join("archives");
+    fs::create_dir_all(&archives).unwrap();
+    let archive_path = archives.join(format!("{name}-{version}.tar.gz"));
+    let file = fs::File::create(&archive_path).unwrap();
+    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    let mut builder = tar::Builder::new(encoder);
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2026\"\nkind = \"lib\"\n"
+    );
+    for (path, bytes) in [
+        ("scatto.toml", manifest.as_bytes()),
+        ("src/lib.scatto", source.as_bytes()),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(bytes.len() as u64);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, path, Cursor::new(bytes))
+            .unwrap();
+    }
+    let encoder = builder.into_inner().unwrap();
+    encoder.finish().unwrap();
+    let archive_bytes = fs::read(&archive_path).unwrap();
+    let hash = Sha256::digest(&archive_bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    fs::write(
+        registry.join("index.toml"),
+        format!(
+            "schema = 1\n[[package]]\nname = \"scatto-labs/{name}\"\nversion = \"{version}\"\narchive = \"archives/{name}-{version}.tar.gz\"\nsha256 = \"{hash}\"\n"
+        ),
+    )
+    .unwrap();
+    registry
+}
+
 #[test]
 fn version_json_is_machine_readable_and_clean() {
     let output = scatto(&["--version", "--json"]);
@@ -266,6 +308,95 @@ fn version_json_is_machine_readable_and_clean() {
 }
 
 #[test]
+fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
+    let project = TempProject::new("package-run");
+    project.source(
+        "import math.lib as math\nimport std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(math.answer())\n}\n",
+    );
+    let registry = add_registry_package(
+        &project.root,
+        "math",
+        "0.1.0",
+        "pub fn answer() -> Int {\n    return 42\n}\n",
+    );
+    let registry = registry.to_str().unwrap();
+    let add = project.command_with_env(
+        &["add", "scatto-labs/math@^0.1.0"],
+        &[("SCATTO_REGISTRY", registry)],
+    );
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&add.stdout),
+        String::from_utf8_lossy(&add.stderr)
+    );
+    assert!(add.stderr.is_empty());
+    assert!(project.root.join("scatto.lock").is_file());
+    let manifest = fs::read_to_string(project.root.join("scatto.toml")).unwrap();
+    assert!(manifest.contains("scatto-labs/math"));
+
+    let before_fetch = project.command(&["check", "--locked", "--offline"]);
+    assert_eq!(before_fetch.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&before_fetch.stderr).contains("scatto fetch"));
+
+    let fetch = project.command_with_env(&["fetch"], &[("SCATTO_REGISTRY", registry)]);
+    assert_eq!(
+        fetch.status.code(),
+        Some(0),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&fetch.stdout),
+        String::from_utf8_lossy(&fetch.stderr)
+    );
+    let first_lock = fs::read(project.root.join("scatto.lock")).unwrap();
+    let check = project.command(&["check", "--locked", "--offline"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let run = project.command(&["run"]);
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+
+    let update = project.command_with_env(&["update"], &[("SCATTO_REGISTRY", registry)]);
+    assert_eq!(update.status.code(), Some(0));
+    assert_eq!(
+        fs::read(project.root.join("scatto.lock")).unwrap(),
+        first_lock
+    );
+}
+
+#[test]
+fn cache_stats_limit_and_prune_report_real_state() {
+    let project = TempProject::new("cache-cli");
+    let limit = project.command(&["cache", "limit", "1MiB"]);
+    assert_eq!(limit.status.code(), Some(0));
+    assert!(limit.stderr.is_empty());
+
+    let stats = project.command(&["cache", "stats", "--json"]);
+    assert_eq!(stats.status.code(), Some(0));
+    assert!(stats.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(report["schema"], 1);
+    assert_eq!(report["limit_bytes"], 1_048_576);
+    assert_eq!(report["over_limit"], false);
+    assert!(report["categories"].is_object());
+
+    let prune = project.command(&["cache", "prune", "--dry-run"]);
+    assert_eq!(prune.status.code(), Some(0));
+    assert!(prune.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&prune.stdout).contains("would reclaim"));
+
+    let invalid = project.command(&["cache", "limit", "12MB"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+}
+
+#[test]
 fn plain_version_and_help_succeed() {
     let version = scatto(&["--version"]);
     assert_eq!(version.status.code(), Some(0));
@@ -279,7 +410,8 @@ fn plain_version_and_help_succeed() {
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
     for command in [
-        "check", "build", "run", "fmt", "test", "new", "doctor", "cli",
+        "check", "build", "run", "fmt", "test", "new", "doctor", "cli", "add", "remove", "update",
+        "fetch", "cache",
     ] {
         assert!(help_text.contains(command), "help omits {command}");
     }
@@ -2055,7 +2187,7 @@ fn new_and_manifest_errors_are_actionable() {
 
     workspace.write(
         "scatto.toml",
-        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n[dependencies]\nx = \"1\"\n",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n[unknown]\nx = \"1\"\n",
     );
     let check = workspace.command(&["check"]);
     assert_eq!(check.status.code(), Some(2));

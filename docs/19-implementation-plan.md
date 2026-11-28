@@ -24,10 +24,12 @@ container GC scanning, the closed effect vocabulary, restricted-run permission
 preflight, affine file handles, canonical bounded file reads, atomic writes,
 clock intrinsics, restricted `std.env.get`, the read-only doctor extension and
 local CLI command discovery, bounded secure random and the five-function
-`std.json` slice. `std.path` is explicitly blocked on G019. It remains an
-early compiler: HIR and
-checking are still package-wide, and there is no function-level partial
-checking, package system, lockfile or argument API.
+`std.json` slice and bounded process arguments. ADR 0030 adds a local package
+registry, canonical lock, verified archives, dependency module loading and
+cache limits. `std.path` is explicitly blocked on G019. It remains an early
+compiler: HIR and checking are still package-wide, function-level partial
+checking is not implemented, remote package registries/signing are absent and
+the CLI/testkit subset remains blocked by G025.
 
 The implementation order is:
 
@@ -89,6 +91,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G024 | `std.json` is described as using explicit typed codec descriptors with "no dynamic object type", while the JSON design and library signatures expose a recursive dynamic `Value`, `JsonNumber`, `field` access and `JsonError` path/kind. Exact variants, payloads, path grammar, number semantics, default limits and the canonical-sort option are unspecified. | M3.5 JSON | Resolved provisionally by ADR 0028 for the five documented functions: opaque managed `Value`, flat bounded document, six path-carrying errors, RFC 6901 paths, preserved number tokens and fixed limits. Typed codecs remain deferred. Owner review remains required. |
 | G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M3.5 CLI/testkit | Blocked pending exact public signatures and an explicit test adapter configuration contract; no hidden environment hooks. |
 | G026 | `01-language.md` says `main` may return `Result<Unit,E>`, while `02-types-and-checks.md`, the implementation plan and the M1.5 entry gate require `main() -> Unit`. The error-to-exit/stderr contract for a failing `Result` entry is not otherwise specified. | Process entry contract | Current implementation follows the narrower M1.5/02 gate. A future change requires an explicit entry-error contract and tests; M3.5 JSON does not alter process entry. |
+| G027 | The package specification names dependencies, a lock, a registry and module aliases but does not define TOML schemas, archive format, local registry layout, requirement syntax or the package-to-module mapping. | M3.6 | Resolved provisionally by ADR 0030: local unsigned registry, exact/caret requirements, gzip tar archives, canonical TOML lock, default-only aliases and virtual `src/<alias>/...` modules. Remote registry/signing remain OPEN. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -512,8 +515,38 @@ M3.5 remains open: `std.path` (blocked by G019) and the CLI/testkit subset
 (blocked by G025). JSON and process arguments are implemented under
 provisional ADR 0028 and ADR 0029 respectively; their owner review remains.
 The milestone stays IN PROGRESS until the remaining contracts are resolved and
-their tests exist. M3.6 must not start until the M3.5 gate is closed or the
-owner explicitly reorders the roadmap.
+their tests exist. The owner explicitly directed continued M-milestone work;
+ADR 0030 therefore opens M3.6 package infrastructure without changing or
+closing M3.5.
+
+### M3.6 Package resolution and cache limits
+
+Implementation is governed by provisional ADR 0030. The new `scatto-package`
+crate validates `scope/name` identities, default aliases and exact/caret
+requirements; loads one local registry snapshot; resolves one version per
+package with bounded deterministic backtracking; serializes a sorted canonical
+`scatto.lock`; and verifies gzip tar archives and extracted trees. Archive
+extraction rejects traversal, links, devices, executable bits, duplicate or
+case-colliding paths and size/count overruns.
+
+`scatto add/remove/update` atomically rewrite the manifest and lock. `fetch`
+verifies every locked archive into `SCATTO_HOME/packages`. `check`/`build`
+never resolve or fetch; with dependencies they require a matching lock and a
+verified installed tree. Dependency sources enter HIR as virtual
+`src/<alias>/...` modules. The first implementation requires the default alias
+and globally unique package module roots.
+
+`scatto-cache` now records access in sidecar files, reports category usage,
+stores a 512 MiB default soft limit and prunes least-recently-used entries while
+skipping active key locks. `cache stats --json` is schema version 1. Package
+sources and archives are separate from the rebuildable artifact budget.
+
+Tests cover highest-version selection, conflict backtracking, canonical lock
+round trips, stale/unreachable locks, checksum mismatch, tampered cache trees,
+unsafe archive entries, LRU dry-run/prune behavior and a native project that
+imports a fetched package. Remote registries, signatures, yanks/advisories,
+workspace/path dependencies, optional features and alias renaming remain
+unimplemented.
 
 ### X0.1 Read-only doctor
 
