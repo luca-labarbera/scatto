@@ -252,8 +252,10 @@ The sequential first compiler slice creates a lazy `TaskCreate`, copies
 arguments into a typed payload and drives it with `TaskAwait`. Nested awaits,
 scalar and aggregate results and managed captures are native-tested. The
 process wrapper roots an async `main` as a task and awaits it. Generated poll
-functions currently return Ready only; they do not yet save and restore a
-resumable source frame across Pending.
+functions return Ready only in the M4.1 sequential slice under ADR 0035; the
+nonblocking poll, saved resume state and exact local restoration are the M4.2
+runtime/frame gate. The internal Pending callback tests do not claim a public
+suspension API.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

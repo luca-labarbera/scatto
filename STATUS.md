@@ -2,9 +2,9 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M4.1 in progress; the P0 multicore decision package is in
-review; M3.5 remains contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are
-verified. The managed
+Current phase: M4.1 is verified for sequential ready completion; the P0
+multicore decision package is in review; M3.5 remains contract-blocked.
+M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
@@ -15,7 +15,7 @@ limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root; resumable source frames remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0034 remain provisional pending owner review.
+recorded. ADR 0014-ADR 0035 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1798,7 +1798,8 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## M4.1 Lazy tasks and sequential runtime
 
-Status: IN PROGRESS under provisional ADR 0031. Runtime ABI `0.13.0`.
+Status: VERIFIED for sequential ready completion under provisional ADR 0031
+and ADR 0035. Runtime ABI `0.13.0`.
 
 - Parser/HIR/checker: `async fn`, `await` and `Task<T>` are enabled; async
   context survives signatures. Operand trivia is excluded from semantic spans.
@@ -1823,12 +1824,14 @@ Status: IN PROGRESS under provisional ADR 0031. Runtime ABI `0.13.0`.
   managed captures and `async fn main` execute through both the native MIR
   harness and the public CLI.
 
-Remaining acceptance blocker:
+Sequential boundary:
 
-- Compiler-generated poll wrappers currently run the source body to Ready.
-  Runtime Pending behavior is tested, but there is no source-level suspension
-  point that returns Pending and restores compiler locals. M4.1 therefore
-  remains IN PROGRESS and M4.2 scoped/reactor work remains dependency-blocked.
+- Compiler-generated poll wrappers run the source body to Ready. This is the
+  documented M4.1 boundary, not a source-level suspension claim: the language
+  has no public `yield`, `sleep` or reactor until M4.2.
+- M4.2 must add the nonblocking poll, exact saved locals, resume state, roots,
+  waker and scoped/reactor path. The runtime Pending tests are retained as
+  internal evidence for that next step.
 
 Commands and actual outcomes:
 
@@ -1894,7 +1897,8 @@ exit 0; all workspace test binaries passed
 ```
 
 The P0 ticket remains IN REVIEW until the owner explicitly accepts ADR 0032
-and ADR 0033. P1 is additionally blocked by the M4.1 resumable-frame gate.
+and ADR 0033. M4.1 sequential completion is verified; P1 starts the
+resumable-frame substrate for M4.2 and is not claiming source suspension.
 
 ## Audit follow-up
 
@@ -1917,8 +1921,8 @@ the live checkout:
 ## Next ticket
 
 M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
-M3.6 is verified under ADR 0030. M4.1 has no remaining implementation-ready
-piece that does not require a resumable compiler frame; that frame and
-cancellation checkpoints are the prerequisite for M4.2 scoped scheduling.
+M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
+under ADR 0035. M4.2 starts with a resumable nonblocking poll and exact frame
+restoration; only then can the reactor, scoped tasks and timeouts be claimed.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

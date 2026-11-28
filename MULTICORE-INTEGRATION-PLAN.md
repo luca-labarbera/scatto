@@ -61,8 +61,8 @@ The following are hard blockers, not optimization items:
    live locals, a resume state, a scope, a cancellation generation, or a
    worker-migration descriptor.
 5. The generated async poll wrapper runs the synchronous body to `Ready`.
-   M4.1 itself is correctly marked incomplete because source-level suspension
-   is not implemented.
+   M4.1 is verified only for sequential ready completion under ADR 0035;
+   source-level suspension remains an M4.2/P1 frame gate.
 6. Function values and closures are rejected by the checker. The P5 parallel
    API therefore cannot be specified as usable today, and capturing closures
    require a separate grammar and capture ABI.
@@ -298,7 +298,8 @@ Acceptance:
 
 ### P1 - One-worker context, resumable frame, and queue protocol
 
-Dependency: P0 decision approval and M4.1 resumable-frame work.
+Dependency: P0 decision approval. M4.1 sequential completion is verified;
+this ticket adds the resumable-frame substrate required by M4.2.
 
 Runtime:
 

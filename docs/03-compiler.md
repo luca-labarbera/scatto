@@ -78,8 +78,9 @@ sandbox.
    M4.1 adds verified `TaskCreate` and `TaskAwait` instructions plus
    compiler-generated Ready poll wrappers. Async source results remain `T` in
    the body MIR, while call sites produce `Task<T>`; an async process entry is
-   rooted through the runtime task path. The compiler does not yet lower a
-   resumable state machine, so a Pending source suspension is not emitted.
+   rooted through the runtime task path. This is the sequential boundary of
+   ADR 0035: the compiler does not yet lower a resumable state machine, so a
+   Pending source suspension is not emitted. M4.2 adds the resumable frame.
 
    M2.1 implements fixed-width scalars and stack aggregates under ADR 0010.
    The current instructions are `Const`, `LoadLocal`, `StoreLocal`, scalar

@@ -67,17 +67,18 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D061 | OPEN | Process-entry conflict: `01-language` allows `main() -> Result<Unit,E>`, while the M1.5 gate, `02-types-and-checks` and current code require `main() -> Unit`; the narrower contract remains until a separate error-to-exit/stderr decision is approved |
 | D062 | OPEN | M3.5 process-argument access uses `[permissions] args = true`, the existing `env` effect and operator grant, argv without the executable path, UTF-8-only values and a bounded managed `Array<String>`; runtime ABI `0.12.0`; ADR 0029 is provisional until owner review |
 | D063 | OPEN | M3.6 uses a local unsigned registry snapshot, gzip tar source archives, exact/caret-only requirements, one version and default alias per package, canonical TOML lock, bounded backtracking, virtual `src/<alias>/...` dependency modules and an LRU 512 MiB soft rebuildable-cache limit; ADR 0030 is provisional until owner review |
-| D064 | OPEN | M4.1 exposes lazy `Task<T>`, `async fn`/`await`, a bounded generation-safe runtime task table, explicit poll states, pending-frame GC roots and `E5002`/`E5003`; compiler polls currently drain Ready, so resumable suspension remains OPEN; ADR 0031 is provisional until owner review |
+| D064 | OPEN | M4.1 exposes lazy `Task<T>`, `async fn`/`await`, a bounded generation-safe runtime task table, explicit poll states, pending-frame GC roots and `E5002`/`E5003`; compiler polls drain Ready in the sequential slice, while resumable suspension is explicitly M4.2 under ADR 0035; ADR 0031 is provisional until owner review |
 | D065 | OPEN | D010 extension for one shared precise nonmoving stop-the-world heap across registered managed workers, worker-owned roots, collection epochs and native-boundary quiescence; N=1 remains the only enabled mode and ADR 0032 is provisional until owner review |
 | D066 | OPEN | D013 extension for one managed M:N scheduler with bounded queues, work stealing, resumable stackless frames, structured cancellation and explicit admission; no N>1 mode is enabled and ADR 0033 is provisional until owner review |
 | D067 | OPEN | Concurrency diagnostics reserve `E8001`-`E8005` for Transfer/Share, suspension eligibility, callbacks and unsupported function/closure forms without changing `E5003` or adding a diagnostic-schema field; ADR 0034 is provisional until owner review |
+| D068 | OPEN | M4.1 is verified for sequential ready completion only; source-level resumable frames, a nonblocking poll, wake and reactor are the M4.2 boundary, with no invented `yield`/`sleep` API; ADR 0035 is provisional until owner review |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
 task root metadata before copying, runs callbacks without the task-table lock,
 and roots `async fn main` through the runtime task path. These are enforced
-consequences of ADR 0031, not a resolution of the remaining resumable-frame
-gate.
+consequences of ADR 0031; the remaining resumable-frame work is the M4.2 gate
+recorded by ADR 0035.
 
 D065/D066 are migration amendments, not retroactive claims that D010 or D013
 already provide multicore behavior. Until both amendments are approved and the

@@ -87,7 +87,8 @@ container placements and unresolved async payloads are rejected. Live `using`
 resources and resource-bearing async payloads are rejected until a reviewed
 suspension-safe adapter exists. The runtime has real Pending/Ready states,
 cancellation-before-start, precise pending-frame roots and generation-safe
-handles. Compiler-generated poll bodies still drain Ready; resumable source
-suspension remains the M4.1 gate.
+handles. M4.1 is the sequential ready-completion slice under ADR 0035; its
+compiler-generated poll bodies drain Ready. Source-level Pending/Ready
+resumption, a waker and the reactor are the M4.2 gate, not an M4.1 claim.
 
 Later isolated workers: explicit serialize/deserialize typed values, no shared managed heap, resource/Task cannot cross. Use bounded mailboxes, backpressure, join, cancellation. Race-free language-level values by immutability/isolation, but native adapters and external resources still can race; never claim universal race freedom. No goroutine clone or arbitrary shared-memory atomics until separate design.

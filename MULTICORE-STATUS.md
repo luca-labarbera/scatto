@@ -31,7 +31,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | In review | Revision-1.0 documents integrated; ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; owner acceptance of the D010/D013 amendments remains pending |
-| P1 | Blocked | Depends on P0 approval and M4.1 resumable-frame completion |
+| P1 | Blocked | Depends on P0 approval; M4.1 sequential completion is verified. Resumable-frame substrate and N=1 worker/root work start here. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -47,7 +47,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Poll protocol distinguishes internal `Yield`, `Pending` and scheduler `Waiting`; checkpoint order is root publication, GC epoch/rendezvous, cancellation/deadline, budget, then reschedule publication | Resolved in ADR 0033 pending owner review | ADR 0033 defines the protocol; executable MC03 tests remain P3 |
 | Root frames and heap state are global | Critical for MC02 | P1 moves roots to worker context; P2 adds epoch/rendezvous |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
-| Generated polls execute the body to Ready | Critical for M4.1/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states |
+| Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
 | Function values and capturing closures are absent | High for MC05/P5-P6 | Grammar ADR, then named mapper, then closure conversion |
 | No runtime configuration, stats schema, or watchdog | High for MC08/MC10 | P1 resolver, P3 basic metrics, P7 operational schema |

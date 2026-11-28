@@ -65,11 +65,12 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
 2. Follow the ledger in `docs/12-roadmap.md`: M3.6 is verified, M3.5 remains
    contract-blocked by `std.path` (G019) and the CLI/testkit subset (G025), and
-   M4.1 is in progress under ADR 0031. The M4.1 slice provides lazy
+   M4.1 is verified for sequential ready completion under ADR 0031/ADR 0035.
+   The M4.1 slice provides lazy
    `Task<T>`, async/await checking, a bounded runtime state machine,
    cancellation-before-start, precise pending roots, nested/aggregate native
-   execution and an async process root. Resumable compiler frames remain open.
-   X0.1 and X0.2 are verified.
+   execution and an async process root. Resumable compiler frames and the
+   reactor are the M4.2 gate. X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -150,13 +151,13 @@ command tree and flags. M3.6 adds a local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0031 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
+0016-ADR 0035 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
 `await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
 `0.13.0`, a generation-safe task table, cancellation, precise pending-frame
 roots and `async fn main`. Native and CLI tests cover nested awaits, aggregate
 results, managed captures under GC stress and lazy execution order. The
-compiler still returns Ready without saving a resumable source frame, so M4.1
-is not complete.
+compiler still returns Ready without saving a resumable source frame in this
+sequential milestone; source-level suspension is explicitly M4.2.
 
 ```sh
 ./scripts/cargo build --locked

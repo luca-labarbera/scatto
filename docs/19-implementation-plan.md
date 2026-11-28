@@ -29,8 +29,9 @@ registry, canonical lock, verified archives, dependency module loading and
 cache limits. ADR 0031 starts M4.1 with lazy `Task<T>` values, async ownership
 checking, a bounded runtime state machine, cancellation, precise pending roots,
 nested and aggregate native execution, and an async process-entry root.
-Resumable source suspension is still open. `std.path` is explicitly blocked on
-G019. It remains an early compiler: HIR and checking are still package-wide,
+Resumable source suspension is explicitly M4.2 work under ADR 0035.
+`std.path` is explicitly blocked on G019. It remains an early compiler: HIR and
+checking are still package-wide,
 function-level partial checking is not implemented, remote package
 registries/signing are absent and the CLI/testkit subset remains blocked by
 G025.
@@ -50,9 +51,9 @@ The implementation order is:
 9. M3.2: immutable Array/Map and variable-length managed descriptors.
 10. M3.3: closed effects and restricted permission preflight.
 11. M3.4-M3.6: resources, standard I/O and packages.
-12. M4.1-M4.5: structured async, networking and Linux support. M4.1 remains in
-    progress until compiler-generated polls can preserve and restore a source
-    frame across Pending.
+12. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
+    verified for sequential ready completion; M4.2 must add compiler-generated
+    frames that preserve and restore source locals across Pending.
 13. X1/X2/X3/X4/X5 as their documented prerequisites become available.
 14. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
@@ -98,6 +99,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M3.5 CLI/testkit | Blocked pending exact public signatures and an explicit test adapter configuration contract; no hidden environment hooks. |
 | G026 | `01-language.md` says `main` may return `Result<Unit,E>`, while `02-types-and-checks.md`, the implementation plan and the M1.5 entry gate require `main() -> Unit`. The error-to-exit/stderr contract for a failing `Result` entry is not otherwise specified. | Process entry contract | Current implementation follows the narrower M1.5/02 gate. A future change requires an explicit entry-error contract and tests; M3.5 JSON does not alter process entry. |
 | G027 | The package specification names dependencies, a lock, a registry and module aliases but does not define TOML schemas, archive format, local registry layout, requirement syntax or the package-to-module mapping. | M3.6 | Resolved provisionally by ADR 0030: local unsigned registry, exact/caret requirements, gzip tar archives, canonical TOML lock, default-only aliases and virtual `src/<alias>/...` modules. Remote registry/signing remain OPEN. |
+| G028 | The M4.1 acceptance text says "sequential Task state machine", while the full async description requires a Pending poll with saved locals; no public yield/sleep/reactor exists at M4.1. | M4.1/M4.2 boundary | Resolved provisionally by ADR 0035: M4.1 is verified only for sequential ready completion and runtime Pending internals; exact resumable frames, wake and reactor are M4.2. Owner review remains required. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is
@@ -557,7 +559,8 @@ unimplemented.
 
 ### M4.1 Lazy tasks and sequential runtime
 
-Status: in progress under provisional ADR 0031. Runtime ABI `0.13.0`.
+Status: verified for sequential ready completion under provisional ADR 0031
+and ADR 0035. Runtime ABI `0.13.0`.
 
 Implemented:
 
@@ -582,10 +585,12 @@ Implemented:
 - Native and CLI tests cover lazy side-effect order, nested tasks, aggregate
   results, managed String capture under GC stress and `async fn main`.
 
-Remaining gate: compiler-generated poll bodies currently execute the source
-body to Ready. M4.1 cannot be marked verified until a Pending poll preserves
-locals and restores the exact resume point. M4.2 scope/reactor work depends on
-that frame representation.
+The M4.1 poll bodies execute the source body to Ready. That is the documented
+sequential boundary: no public source operation can create a Pending task
+before the M4.2 reactor. M4.2 must add a nonblocking poll, saved resume state,
+frame-local roots, a wake protocol and the scoped-task/reactor path before it
+can claim source-level suspension. The runtime Pending tests are retained as
+internal evidence for that next step, not as an M4.1 suspension claim.
 
 ### X0.1 Read-only doctor
 

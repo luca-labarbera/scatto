@@ -25,7 +25,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.5 | FS/path/env/time/random/JSON/CLI/testkit subset | local fixtures, malformed JSON, limits, path policy, deterministic tests |
 | M3.6 | package manifest/lock/resolver/cache limits | offline, reproducibility, version conflict, tampered archive, no scripts |
 | M4.1 | async sequential Task state machine | await, frame roots, cancellation, dropped task errors |
-| M4.2 | reactor + scoped tasks + timeouts | bounded concurrency, cleanup after failure, backpressure, no shared managed heap |
+| M4.2 | resumable frames + reactor + scoped tasks + timeouts | Pending source poll restores exact locals, bounded concurrency, cleanup after failure, backpressure, no shared managed heap |
 | M4.3 | native net/http/crypto adapters | verified TLS local fixture, streaming limits, cancellation, no unsafe public pointers |
 | M4.4 | initial net/web prototype API | one real CLI HTTP client and local HTTP server; exact phase restrictions |
 | M4.5 | Linux x86_64 support and target kits | same conformance, explicit SDK/linker requirements, release packaging |
@@ -69,7 +69,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.4 | VERIFIED | Commit `1bc7db5`; affine `ReadFile`, `using` cleanup, generation-safe runtime ABI `0.5.0`, type/MIR/runtime/CLI tests and the first permission-gated `std.fs` subset under provisional ADR 0019. |
 | M3.5 | IN PROGRESS | Commits `197e4ff`, `e8cfd73`, `1e2aace`, `387f567`, `230c5ef`, `4783958`, `544bd95`, `e399b55` and `180f918`; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read`, ADR 0022 atomic write, ADR 0023 clock intrinsics, ADR 0024 `std.env.get`, ADR 0027 bounded `std.random.secure_bytes`, ADR 0028 bounded five-function `std.json`, ADR 0029 bounded process arguments, the W4 baseline and the full 22-case B0/B1 baseline are implemented and tested. The `e399b55` fix makes Rust/Go comparison fingerprints independent of temporary run paths; two full runs matched all 22 cases. Runtime ABI is `0.12.0`. Remaining work is contract-blocked: `std.path` by G019 and the CLI/testkit subset by G025. |
 | M3.6 | VERIFIED | Commit `f0c9d19`; ADR 0030 local registry, exact/caret bounded resolver, canonical lock, verified gzip-tar archives, dependency module mapping, offline check/build consumption, explicit cache access records and LRU 512 MiB soft limit. Package, cache, CLI, conformance, workspace, fmt and Clippy evidence in `STATUS.md`. |
-| M4.1 | IN PROGRESS | ADR 0031 lazy affine `Task<T>`, parser/HIR/checker support, `E5002`/`E5003`, runtime ABI `0.13.0`, generation-safe task table, cancellation, precise pending-frame roots, exact payload-root metadata checks, nested-await and aggregate native execution, and an async process-entry root are implemented. The compiler-generated poll still returns Ready only; resumable suspension/state restoration remains the M4.1 blocker, so the ticket is not verified. |
+| M4.1 | VERIFIED (sequential) | ADR 0031 and ADR 0035: lazy affine `Task<T>`, parser/HIR/checker support, `E5002`/`E5003`, runtime ABI `0.13.0`, generation-safe task table, cancellation-before-start, precise pending-frame roots, exact payload-root metadata checks, nested-await and aggregate native execution, and an async process-entry root are implemented and tested. Source-level resumable suspension is explicitly M4.2, not silently claimed here. |
 | M4.2-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
@@ -111,7 +111,7 @@ is `MULTICORE-STATUS.md`.
 | Ticket | Status | Dependency and gate |
 |---|---|---|
 | P0 | IN REVIEW | ADR 0032/0033/0034, complete native-entry inventory and the real single-worker B0/B1 baseline. D010/D013 owner review is still required. |
-| P1 | BLOCKED | P0 plus M4.1 resumable compiler frames. Worker context, worker-owned roots and safepoint hooks must preserve N=1 conformance. |
+| P1 | BLOCKED | P0; M4.1 sequential completion is verified. P1 must add worker context, worker-owned roots, safepoint hooks and the resumable-frame substrate for M4.2 while preserving N=1 conformance. |
 | P2 | BLOCKED | P1. Shared-heap registration, root handoff, collection epochs, rendezvous reference and T-P04-P06/T-P13. |
 | P3 | BLOCKED | P2 plus M4.2 scope/reactor primitives. Actual managed M:N scheduler, bounded stealing, cancellation, shutdown and N>1 enablement gates. |
 | P4 | BLOCKED | P3 plus source-level Transfer/Share, suspension eligibility and bounded channels; T-P09-P10. |
