@@ -7,6 +7,8 @@ Date: 2026-11-28
 
 Runtime ABI: `0.17.0` is unchanged.
 
+Implementation commit: `559a8e0`.
+
 ## Context
 
 ADR 0045 introduced compiler-generated async-loop checkpoints. Extension 35

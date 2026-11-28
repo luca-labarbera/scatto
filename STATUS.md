@@ -2335,7 +2335,7 @@ multi-worker rendezvous remain separate P1/P3 gates.
 
 Status: IMPLEMENTED under provisional ADR 0049. Runtime ABI remains `0.17.0`;
 this is not a concurrent collector rendezvous, preemption or cancellation
-claim. The implementation commit is recorded by the verification follow-up.
+claim. Implementation commit: `559a8e0`.
 
 - Every managed collection advances a process-global monotonic `GC_EPOCH` with
   acquire-release ordering.

@@ -377,8 +377,7 @@ open.
 
 ## P1 checkpoint GC-epoch evidence
 
-Implementation commit recorded by the verification follow-up; ADR 0049,
-runtime ABI remains `0.17.0`:
+Implementation commit `559a8e0`; ADR 0049, runtime ABI remains `0.17.0`:
 
 - A process-global monotonic `GC_EPOCH` advances at the start of every managed
   collection.
