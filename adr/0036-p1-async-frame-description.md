@@ -31,7 +31,10 @@ function:
 - every non-parameter local as a conservatively retained spill slot, ordered
   by local ID;
 - resume states assigned in deterministic block/instruction order, starting at
-  state 1, with `resume_state_count` excluding start state 0;
+  state 1, with `resume_state_count` excluding start state 0. Each await is a
+  CFG boundary: its resume block begins at instruction 0 with one
+  frame-backed task-handle reload immediately followed by exactly one
+  `TaskAwait` for that value, as normalized by ADR 0038;
 - frame size and alignment capped at 1 MiB and 64 bytes respectively.
 
 The MIR verifier recomputes the complete description from the function and

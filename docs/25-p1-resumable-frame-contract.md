@@ -356,6 +356,13 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   failures instead of falling back to an inferred payload.
 - The verifier recomputes the frame and rejects missing, tampered or
   inconsistent metadata, including a mismatched `TaskCreate` payload.
+- Every `await` is now a CFG boundary. The lowerer stores the task handle in a
+  frame-backed temporary, terminates the preceding block, and starts a new
+  block with one handle reload immediately followed by exactly one
+  `TaskAwait` for that reloaded value. Resume points therefore identify block
+  entry at instruction 0; the verifier rejects internal resume points,
+  replayable prefixes, mismatched reload/await operands and multi-await
+  resume blocks under ADR 0038.
 - Codegen emits a zero-filled image and a precise root descriptor for every
   verified frame. `TaskCreate` and the async process entry copy the complete
   size/alignment, preserve source offsets and pass that descriptor to

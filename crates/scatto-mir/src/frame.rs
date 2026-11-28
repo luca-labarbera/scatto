@@ -20,6 +20,7 @@ pub enum FrameError {
     InvalidAlignment(usize),
     SizeOverflow,
     SizeLimit,
+    MultipleAwaitsInBlock,
     ResumeCountOverflow,
 }
 
@@ -45,6 +46,9 @@ impl fmt::Display for FrameError {
             }
             Self::SizeOverflow => formatter.write_str("frame size overflowed"),
             Self::SizeLimit => formatter.write_str("frame exceeds the 1 MiB task payload limit"),
+            Self::MultipleAwaitsInBlock => {
+                formatter.write_str("async block contains more than one resume point")
+            }
             Self::ResumeCountOverflow => {
                 formatter.write_str("async frame resume state count exceeds u32")
             }
@@ -157,20 +161,25 @@ pub(crate) fn describe(
 
     let mut resume_points = Vec::new();
     for block in &function.blocks {
-        for (index, instruction) in block.instructions.iter().enumerate() {
-            if !matches!(instruction, Inst::TaskAwait { .. }) {
-                continue;
-            }
-            let state = u32::try_from(resume_points.len())
-                .ok()
-                .and_then(|state| state.checked_add(1))
-                .ok_or(FrameError::ResumeCountOverflow)?;
-            resume_points.push(AsyncResumePoint {
-                state,
-                block: block.id,
-                instruction: u32::try_from(index).map_err(|_| FrameError::SizeOverflow)?,
-            });
+        let mut awaits = block
+            .instructions
+            .iter()
+            .filter(|instruction| matches!(instruction, Inst::TaskAwait { .. }));
+        if awaits.next().is_none() {
+            continue;
         }
+        if awaits.next().is_some() {
+            return Err(FrameError::MultipleAwaitsInBlock);
+        }
+        let state = u32::try_from(resume_points.len())
+            .ok()
+            .and_then(|state| state.checked_add(1))
+            .ok_or(FrameError::ResumeCountOverflow)?;
+        resume_points.push(AsyncResumePoint {
+            state,
+            block: block.id,
+            instruction: 0,
+        });
     }
     let resume_state_count =
         u32::try_from(resume_points.len()).map_err(|_| FrameError::ResumeCountOverflow)?;

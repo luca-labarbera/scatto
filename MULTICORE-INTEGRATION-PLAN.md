@@ -427,11 +427,15 @@ produces a poll wrapper that still runs to `Ready`.
    an explicit `StoreLocal` before the boundary, and more generally the async
    lowerer must promote every value live across a suspension to a `Local`. The
    verifier's existing per-block rule fails closed if that is missed.
-   The verifier must also assert that the first instruction of a resume block
-   really is `TaskAwait`. Recording `instruction: 0` from the frame descriptor
-   is normalisation, not evidence: if the check relies on that value it can
-   never fail, and a block with statements before the await would replay them
-   on resume.
+   The verifier must also assert the complete resume-block prefix. A
+   `TaskAwait` cannot be the first instruction because its value operand is
+   block-local: the canonical prefix is one pure `LoadLocal` of the
+   frame-backed task handle immediately followed by the `TaskAwait` that uses
+   that reloaded value. Recording `instruction: 0` from the frame descriptor
+   is normalisation, not evidence: the verifier must reject any other prefix,
+   a mismatched reload/await pair and multiple awaits, otherwise statements
+   before the await would replay on resume. ADR 0038 records this exact
+   invariant.
 2. Give async functions a second lowered entry with signature
    `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
    (or accept it as an argument), switch to the resume block, and return
@@ -456,14 +460,13 @@ This is a larger change than the last ticket and it touches MIR normalization,
 the verifier, the Cranelift lowering and the runtime entry protocol together.
 Keep it behind the Ready-only fallback until F-01 through F-13 pass.
 
-Step 1 is implemented: MIR lowering now makes every await a CFG boundary,
-stores the task handle in a frame-backed temporary, and records the resume
-point at instruction 0 of the new block. The verifier rejects a resume point
-whose declared index is not 0 and a block with more than one await. It does
-not yet prove that the await is the first real instruction of the block, so a
-hand-built block with statements before the await would still verify. The
-remaining steps are that check, the resumable poll entry, frame-relative
-locals, root publication and the runtime parking protocol.
+Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
+boundary, stores the task handle in a frame-backed temporary, and records the
+resume point at instruction 0 of the new block. The verifier enforces the
+canonical prefix of one task-handle reload followed immediately by its await,
+and rejects internal resume points, replayable prefixes, mismatched operands
+or multiple awaits. The remaining steps are the resumable poll entry,
+frame-relative locals, root publication and the runtime parking protocol.
 
 #### Test targets for F-01 through F-13
 
@@ -480,7 +483,7 @@ of creating parallel suites.
 | F-05 | `crates/scatto-runtime/src/task.rs` | nested await driven by the queue | no recursive native drive, no lost wake |
 | F-06 | same file | cancel before resume and at a resume edge | cleanup once, child handle released, no replay |
 | F-07 | `crates/scatto-runtime/src/task.rs` | task record with `u32::MAX` or unknown state | deterministic failure, not a hang |
-| F-08 | `crates/scatto-mir/tests/mir.rs`, extend `verifier_rejects_tampered_or_missing_async_frames` | tampered descriptor and uninitialised pointer | verifier rejects before codegen |
+| F-08 | `crates/scatto-mir/tests/mir.rs`, `verifier_rejects_tampered_or_missing_async_frames` and `verifier_rejects_replayed_instructions_and_multiple_awaits_in_a_resume_block` | tampered descriptor, uninitialised pointer and replayable resume prefix | verifier rejects before codegen |
 | F-09 | same file | frame over the payload cap or over alignment 64 | deterministic `FrameError`, no fallback layout |
 | F-10 | `crates/scatto-conformance/tests/native_mir.rs` and `crates/scatto-cli/tests/cli.rs` | existing M4.1 async and aggregate cases | identical output, no N>1 claim |
 | F-11 | `crates/scatto-runtime/src/task.rs` | child completes while the parent is `Waiting` | result retained, exactly one wake, consumed once |

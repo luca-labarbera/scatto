@@ -945,7 +945,8 @@ async fn increment(value: Int) -> Int {
     return value + 1
 }
 async fn main() -> Unit effects [Task] {
-    let task = increment(41)
+    let seed = 41
+    let task = increment(seed)
     let _value = await task
 }
 ";
@@ -993,30 +994,27 @@ async fn main() -> Unit effects [Task] {
     );
 
     let mut wrong_await = lower_source(source);
-    let mut integer = None;
-    for instruction in wrong_await.functions[1]
-        .blocks
+    let seed = wrong_await.functions[1]
+        .locals
         .iter()
-        .flat_map(|block| block.instructions.iter())
-    {
-        if let Inst::TaskCreate { arguments, .. } = instruction {
-            integer = arguments.first().copied();
-        }
-    }
-    let integer = integer.expect("task argument value");
-    let mut changed = false;
-    for instruction in wrong_await.functions[1]
+        .find(|local| local.name.as_deref() == Some("seed"))
+        .expect("seed local")
+        .id;
+    let resume_block = wrong_await.functions[1]
+        .async_frame
+        .as_ref()
+        .expect("main async frame")
+        .resume_points[0]
+        .block;
+    let block = wrong_await.functions[1]
         .blocks
         .iter_mut()
-        .flat_map(|block| block.instructions.iter_mut())
-    {
-        if let Inst::TaskAwait { task, .. } = instruction {
-            *task = integer;
-            changed = true;
-            break;
-        }
-    }
-    assert!(changed, "await must lower to TaskAwait");
+        .find(|block| block.id == resume_block)
+        .expect("resume block");
+    let Inst::LoadLocal { local, .. } = &mut block.instructions[0] else {
+        panic!("resume block must start with a task reload");
+    };
+    *local = seed;
     assert!(
         verify(&wrong_await)
             .unwrap_err()
@@ -1173,6 +1171,20 @@ async fn main() -> Unit effects [Task] {
             .contains("async frame description does not match")
     );
 
+    let mut resume_tamper = lower_source(source);
+    resume_tamper.functions[1]
+        .async_frame
+        .as_mut()
+        .expect("main async frame")
+        .resume_points[0]
+        .instruction = 1;
+    assert!(
+        verify(&resume_tamper)
+            .unwrap_err()
+            .to_string()
+            .contains("async resume point must start its block")
+    );
+
     let mut missing = lower_source(source);
     missing.functions[0].async_frame = None;
     assert!(
@@ -1193,5 +1205,91 @@ async fn main() -> Unit effects [Task] {
             .unwrap_err()
             .to_string()
             .contains("async frame cannot be recomputed")
+    );
+}
+
+#[test]
+fn verifier_rejects_replayed_instructions_and_multiple_awaits_in_a_resume_block() {
+    let source = "\
+async fn delayed(value: Int) -> Int {
+    return value
+}
+async fn main() -> Unit effects [Task] {
+    let task = delayed(41)
+    let _value = await task
+}
+";
+
+    let mut replay = lower_source(source);
+    let resume_block = replay.functions[1]
+        .async_frame
+        .as_ref()
+        .expect("main async frame")
+        .resume_points[0]
+        .block;
+    let next_value = function_result_ids(&replay.functions[1])
+        .into_iter()
+        .map(|value| value.as_u32())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    replay.functions[1]
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == resume_block)
+        .expect("resume block")
+        .instructions
+        .insert(
+            0,
+            Inst::Const {
+                result: ValueId::new(next_value),
+                value: Constant::Unit,
+            },
+        );
+    assert!(
+        verify(&replay)
+            .unwrap_err()
+            .to_string()
+            .contains("async resume block must begin with a task reload and await")
+    );
+
+    let mut multiple = lower_source(source);
+    let resume_block = multiple.functions[1]
+        .async_frame
+        .as_ref()
+        .expect("main async frame")
+        .resume_points[0]
+        .block;
+    let next_value = function_result_ids(&multiple.functions[1])
+        .into_iter()
+        .map(|value| value.as_u32())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let block = multiple.functions[1]
+        .blocks
+        .iter_mut()
+        .find(|block| block.id == resume_block)
+        .expect("resume block");
+    let task = block
+        .instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Inst::TaskAwait { task, .. } => Some(*task),
+            _ => None,
+        })
+        .expect("task await");
+    block.instructions.insert(
+        1,
+        Inst::TaskAwait {
+            result: ValueId::new(next_value),
+            task,
+        },
+    );
+    assert!(
+        verify(&multiple)
+            .unwrap_err()
+            .to_string()
+            .contains("async block contains more than one resume point")
     );
 }

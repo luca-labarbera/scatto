@@ -15,7 +15,7 @@ limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root; resumable source frames remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0037 remain provisional pending owner review.
+recorded. ADR 0014-ADR 0038 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1922,6 +1922,11 @@ Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
   payload, source offsets, hidden 16-byte header, conservative local slots and
   deterministic resume points. The verifier recomputes and rejects tampered or
   missing frames.
+- ADR 0038 splits every `await` at a CFG edge, stores its task handle in a
+  frame-backed temporary and records the resume point at block entry. The
+  verifier requires exactly one handle reload immediately followed by the
+  `TaskAwait` consuming that value, and rejects replayable prefixes or multiple
+  awaits in one resume block.
 - ADR 0037 activates that layout in codegen under ABI `0.14.0`: `TaskCreate`
   and the async process-entry wrapper copy a zero-initialised full frame,
   preserve source offsets and pass the target-specific root descriptor. The
@@ -1980,6 +1985,24 @@ exit 0
 exit 0; all workspace test binaries passed, including runtime 66 passed/10
 ignored, thread-affinity 3 passed/3 ignored, CLI 52, native MIR 3,
 native spike 1 and all MIR/type/conformance suites
+
+./scripts/cargo test -p scatto-mir --locked --offline
+45 tests passed across 5 MIR test binaries, 0 failed
+
+./scripts/cargo test --release -p scatto-conformance --test native_mir --locked --offline
+3 passed, 0 failed
+
+./scripts/cargo test --release -p scatto-cli --test cli \
+  async_main_builds_runs_and_preserves_lazy_task_evaluation --locked --offline
+1 passed, 0 failed; 51 filtered out
+
+./scripts/cargo run -q -p scatto-bench --release --locked --offline -- run \
+  --profile quick --case w0-check --case w0-run \
+  --case w1-10k-check --case w1-10k-build \
+  --scatto target/release/scatto \
+  --output benches/raw/p1-await-boundary-quick.json
+4 cases ok at revision 287e012-dirty; versus p1-thread-affinity-quick.json
+deltas -0.96%, -13.87%, -2.84% and +5.49%, all within the 10% gate
 
 ./scripts/cargo build --release --workspace --locked --offline
 exit 0; warm build 5.49 s (not a benchmark)

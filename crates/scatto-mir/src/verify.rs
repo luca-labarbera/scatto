@@ -132,6 +132,66 @@ fn verify_async_frame(layouts: &Layouts, function: &Function) -> Result<(), Veri
             format!("async frame cannot be recomputed: {error}"),
         )
     })?;
+    for point in &frame.resume_points {
+        if point.instruction != 0 {
+            return Err(function_error(
+                function,
+                Some(point.block),
+                "async resume point must start its block",
+            ));
+        }
+        let block = function
+            .blocks
+            .get(point.block.as_u32() as usize)
+            .filter(|block| block.id == point.block)
+            .ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(point.block),
+                    "async resume point references a missing block",
+                )
+            })?;
+        let awaits = block
+            .instructions
+            .iter()
+            .filter(|instruction| matches!(instruction, Inst::TaskAwait { .. }))
+            .count();
+        if awaits != 1 {
+            return Err(function_error(
+                function,
+                Some(point.block),
+                "async resume block must contain exactly one await",
+            ));
+        }
+        let (Some(first), Some(second)) = (block.instructions.first(), block.instructions.get(1))
+        else {
+            return Err(function_error(
+                function,
+                Some(point.block),
+                "async resume block must begin with its task reload",
+            ));
+        };
+        let (
+            Inst::LoadLocal {
+                result: reloaded, ..
+            },
+            Inst::TaskAwait { task, .. },
+        ) = (first, second)
+        else {
+            return Err(function_error(
+                function,
+                Some(point.block),
+                "async resume block must begin with a task reload and await",
+            ));
+        };
+        if reloaded != task {
+            return Err(function_error(
+                function,
+                Some(point.block),
+                "async resume block task reload must feed its await",
+            ));
+        }
+    }
     if *frame != expected {
         return Err(function_error(
             function,

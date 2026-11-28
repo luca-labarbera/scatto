@@ -598,6 +598,12 @@ impl<'a> FunctionLowerer<'a> {
             }
             CheckedExprKind::Await(operand) => {
                 let task = self.lower_expression(operand)?;
+                let task_local = self.store_temporary(operand.ty, task)?;
+                let resume_block = self.new_block();
+                let current = self.current_or_error(&expression.span)?;
+                self.terminate_in(current, Terminator::Goto(resume_block))?;
+                self.switch_to(resume_block);
+                let task = self.load_temporary(task_local)?;
                 let result = self.new_value();
                 self.emit_value(Inst::TaskAwait { result, task })
             }
@@ -1854,9 +1860,8 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::Try(_) | CheckedExprKind::Match { .. } => true,
-        CheckedExprKind::Await(operand) | CheckedExprKind::Unary(_, operand) => {
-            may_change_block(operand)
-        }
+        CheckedExprKind::Await(_) => true,
+        CheckedExprKind::Unary(_, operand) => may_change_block(operand),
         CheckedExprKind::Binary(HirBinaryOp::And | HirBinaryOp::Or, _, _) => true,
         CheckedExprKind::Binary(_, left, right) => {
             may_change_block(left) || may_change_block(right)

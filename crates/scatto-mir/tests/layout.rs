@@ -1,5 +1,5 @@
 use scatto_hir::{ModuleSource, analyze};
-use scatto_mir::{AsyncFrameFieldKind, Layouts, Type, TypeKind, lower, verify};
+use scatto_mir::{AsyncFrameFieldKind, Inst, Layouts, Terminator, Type, TypeKind, lower, verify};
 use scatto_types::check;
 
 fn program(source: &str) -> scatto_mir::Program {
@@ -207,7 +207,7 @@ async fn main() -> Unit effects [Task] {
         .find(|function| function.name == "main")
         .expect("main function");
     let frame = main.async_frame.as_ref().expect("main frame");
-    assert_eq!(frame.size, 32);
+    assert_eq!(frame.size, 40);
     assert_eq!(frame.resume_state_count, 1);
     assert_eq!(frame.resume_points[0].state, 1);
     assert_eq!(
@@ -219,7 +219,7 @@ async fn main() -> Unit effects [Task] {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        vec![(0, 16), (1, 24)]
+        vec![(0, 16), (1, 24), (2, 32)]
     );
 }
 
@@ -291,4 +291,84 @@ async fn main() -> Unit effects [Task] {
     assert_eq!(copy.offset, 32);
     assert_eq!(frame.size, 40);
     assert_eq!(frame.align, 8);
+}
+
+#[test]
+fn async_awaits_start_resume_blocks() {
+    let program = program(
+        "\
+async fn one() -> Int {
+    return 1
+}
+async fn two() -> Int {
+    return 2
+}
+async fn main() -> Unit effects [Task] {
+    let first = one()
+    let _a = await first
+    let second = two()
+    let _b = await second
+}
+",
+    );
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let frame = main.async_frame.as_ref().expect("main frame");
+
+    let await_blocks = main
+        .blocks
+        .iter()
+        .filter(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Inst::TaskAwait { .. }))
+        })
+        .map(|block| block.id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        frame
+            .resume_points
+            .iter()
+            .map(|point| point.block)
+            .collect::<Vec<_>>(),
+        await_blocks
+    );
+
+    for point in &frame.resume_points {
+        assert_eq!(point.instruction, 0);
+        let block = main
+            .blocks
+            .iter()
+            .find(|block| block.id == point.block)
+            .expect("resume block");
+        let [
+            Inst::LoadLocal {
+                result: reloaded, ..
+            },
+            Inst::TaskAwait { task, .. },
+            ..,
+        ] = block.instructions.as_slice()
+        else {
+            panic!("resume block must begin with a task reload and await");
+        };
+        assert_eq!(reloaded, task);
+        assert_eq!(
+            block
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(instruction, Inst::TaskAwait { .. }))
+                .count(),
+            1
+        );
+        assert!(main.blocks.iter().any(|candidate| {
+            matches!(
+                candidate.terminator,
+                Terminator::Goto(target) if target == point.block
+            )
+        }));
+    }
 }
