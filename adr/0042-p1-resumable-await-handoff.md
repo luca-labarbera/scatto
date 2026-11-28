@@ -47,7 +47,10 @@ table lock:
 2. Validate `parent_result_offset + result_size` against the parent task's
    payload size and against a managed result slot in its root descriptor.
 3. Record the parent handle, destination offset and result size as one
-   await-destination record; reject a changed destination on resume.
+   await-destination record; reject a changed destination on resume. Store or
+   derive one stable result-binding token for that destination. A driver must
+   not construct a fresh `PollRequest` for each child dispatch: the runtime
+   rejects a changed binding token.
 4. Attach the existing single waiter edge and enqueue a New child. A child that
    is already `Complete` is consumed immediately into the parent payload.
 5. Return `Ready` after the copy, or `Pending` after the child has been made
@@ -105,6 +108,8 @@ The top-level runtime driver must become a **single-worker queue driver**:
 - A child that completes before the parent parks is consumed from the retained
   `Complete` payload without a second poll.
 - A changed parent result offset or size on resume fails closed.
+- The child is dispatched repeatedly with the same destination binding token;
+  recreating the request fails closed instead of copying to a moving slot.
 - The destination is outside the parent payload or outside a managed result
   slot: deterministic rejection before mutation.
 - Parent cancellation while the child is queued removes the waiter subtree and

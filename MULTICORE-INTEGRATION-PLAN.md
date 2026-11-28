@@ -465,6 +465,11 @@ next implementation ticket must jointly add:
 4. the first compiler-generated `Pending`/resume path behind the existing
    Ready-only fallback.
 
+The child's result binding must also remain stable across dispatches. A fresh
+`PollRequest` on every loop iteration changes the token and is rejected; store
+or derive the binding from the await destination and test the unchanged-token
+path.
+
 Do not implement only the generated poll return or only the queue driver: that
 would strand the parent or replay the synchronous body. The ABI addition is
 proposed as `0.16.0`; `task_await` remains compatible. F-01/F-02/F-05/F-11 and
