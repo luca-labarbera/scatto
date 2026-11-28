@@ -1723,7 +1723,7 @@ mod tests {
                 iterations,
                 high_water: None,
                 queue_bytes: None,
-                polls_per_sample: task_count,
+                polls_per_sample: total_tasks,
             }
         })
     }
@@ -1775,7 +1775,7 @@ mod tests {
                 iterations,
                 high_water: None,
                 queue_bytes: None,
-                polls_per_sample: task_count * 2,
+                polls_per_sample: total_tasks * 2,
             }
         })
     }
@@ -1815,7 +1815,7 @@ mod tests {
         }
 
         let pending = benchmark_pending_wake_cycles(1_000, WARMUPS, SAMPLES);
-        rows.push(queue_benchmark_row("pending-wake-cycle", 1_000, &pending));
+        rows.push(queue_benchmark_row("pending-wake-requeue", 1_000, &pending));
 
         let output = rows.join("\n") + "\n";
         print!("{output}");

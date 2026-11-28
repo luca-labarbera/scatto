@@ -316,7 +316,7 @@ Reproduce with:
 
 ## P1 runnable queue benchmark
 
-Recorded 2026-11-28 from `5e2099c` with the release test profile, three
+Recorded 2026-11-28 from `8515a19-dirty` with the release test profile, three
 warmup batches and 20 samples per case. This measures the runtime queue
 primitives and public `task_await`, not compiler throughput or multicore
 scaling.
@@ -324,26 +324,26 @@ scaling.
 | Case | N | Median wall ns/op | Median CPU ns/op | p95 wall ns/op |
 |---|---:|---:|---:|---:|
 | enqueue | 1 | 11 | 12 | 12 |
-| dequeue | 1 | 3 | 3 | 3 |
-| wake | 1 | 11 | 12 | 13 |
-| enqueue | 1,000 | 2,508 | 2,600 | 2,983 |
-| dequeue | 1,000 | 3,033 | 3,100 | 3,400 |
-| wake | 1,000 | 2,450 | 2,600 | 3,358 |
-| enqueue | 10,000 | 36,833 | 40,000 | 43,917 |
-| dequeue | 10,000 | 30,333 | 32,000 | 34,916 |
-| wake | 10,000 | 24,334 | 27,000 | 29,042 |
-| ready task await | 1 | 84 | 85 | 87 |
-| ready task await | 1,000 | 87,350 | 87,100 | 90,254 |
-| ready task await | 10,000 | 875,542 | 877,000 | 913,625 |
-| Pending/wake requeue | 1,000 | 168,345 | 168,500 | 177,095 |
+| dequeue | 1 | 2 | 3 | 3 |
+| wake | 1 | 11 | 12 | 12 |
+| enqueue | 1,000 | 2,370 | 2,500 | 3,704 |
+| dequeue | 1,000 | 3,066 | 3,300 | 3,733 |
+| wake | 1,000 | 2,304 | 2,400 | 2,500 |
+| enqueue | 10,000 | 35,417 | 38,000 | 41,792 |
+| dequeue | 10,000 | 28,709 | 30,000 | 32,458 |
+| wake | 10,000 | 19,750 | 23,000 | 25,083 |
+| ready task await | 1 | 83 | 84 | 85 |
+| ready task await | 1,000 | 82,837 | 82,900 | 86,100 |
+| ready task await | 10,000 | 831,500 | 832,000 | 874,709 |
+| Pending/wake requeue | 1,000 | 164,716 | 164,900 | 167,845 |
 
 The Pending/wake requeue case performs two polls per task and is an
 overhead/correctness observation, not Q-B2. Q-B2 parked-wait CPU remains
 blocked until a real scheduler park and external wake source exist. Queue
 high-water reaches the configured task count; observed `VecDeque` storage is
 32, 8,192 and 131,072 bytes for the 1, 1,000 and 10,000-task batches. Task
-records, payloads and allocator overhead are excluded. The raw CSV poll column
-is under correction and must not be used as a gate.
+records, payloads and allocator overhead are excluded. The CSV poll column
+records per-sample counts including batch iterations.
 
 Reviewed summary:
 `baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`. Raw first and repeat runs:

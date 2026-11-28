@@ -254,11 +254,9 @@ is expected to be near one because the wake is published during the first poll.
 Queue memory is the observed `VecDeque` capacity without task-record or
 allocator overhead.
 
-The raw CSV poll column is under correction: for ready and pending cases it
-records per-task polls instead of per-sample polls. Until the harness is
-regenerated, derive the expected count as `iterations_per_sample * n` for
-ready tasks and twice that for pending tasks. Do not use the raw poll column as
-a gate.
+The CSV poll column records per-sample counts including batch iterations. The
+pending/requeue case therefore records 20,000 polls for 1,000 tasks at 10
+iterations per sample.
 
 The reviewed baseline is
 `benches/baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`; the raw first run
