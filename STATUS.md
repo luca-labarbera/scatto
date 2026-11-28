@@ -1912,6 +1912,7 @@ public deadline API.
 
 - Implementation commit: `9d1f081` (`feat: add an internal monotonic timer
   reactor`).
+- Verification commit: `6209cb7` (`fix: satisfy timer reactor lints`).
 - Decision: provisional ADR 0043.
 - A `Running` or `Waiting` task may carry one monotonic one-shot deadline.
 - Deadline order is deterministic; re-arming replaces the old timer, any
@@ -1944,6 +1945,15 @@ cargo test -p scatto-runtime --locked
 
 cargo test -p scatto-conformance --tests --locked
 20 passed, 0 failed
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --locked
+exit 0
 ```
 
 Still open for M4.2: compiler-generated source suspension and exact resume,
