@@ -1447,7 +1447,7 @@ Acceptance evidence:
 | Secure randomness | Runtime tests cover zero and positive length, negative/oversized limits, source failure and managed `Bytes` under GC stress | pass |
 | Native random | CLI fixture exercises `Ok` and `Limit` through the public executable; forced `Unavailable` is covered by the runtime test | pass |
 | JSON surface | HIR/type tests cover all five signatures, pure effects, wrong argument types and arity, and exhaustive `JsonError` matching | pass |
-| JSON parser | Runtime tests cover every tag, Unicode escapes and surrogate pairs, malformed syntax, duplicate keys, number-token preservation, depth, node, document, path and control-character bounds | pass |
+| JSON parser | Runtime tests cover every tag, Unicode escapes and surrogate pairs, malformed syntax, duplicate keys, number-token preservation, depth, node, document, path and control-character bounds; a 4,096-case deterministic byte-fuzz smoke checks panic safety and an oversized error path returns bounded `Limit` | pass |
 | JSON access and serializer | Runtime tests cover field lookup, missing/wrong-type paths, string copies, exact integer conversion, range errors, insertion order and compact escaping | pass |
 | JSON layout and roots | MIR layout tests assert 16-byte `Value`/`JsonError` ABI; GC-stress runtime and nested root tests preserve the flat document | pass |
 | JSON verification | MIR verifier rejection tests cover every JSON instruction operand/result contract; Cranelift imports all five runtime symbols | pass |
@@ -1463,7 +1463,7 @@ Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -p scatto-runtime --lib --offline
-39 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+41 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
 
 ./scripts/cargo test -p scatto-types --test m3_5 --offline
 19 passed, 0 failed

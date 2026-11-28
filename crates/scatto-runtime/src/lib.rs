@@ -3289,6 +3289,30 @@ mod tests {
     }
 
     #[test]
+    fn json_error_paths_above_the_limit_return_a_bounded_limit_error() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let key = "k".repeat(9_000);
+        let mut source = String::new();
+        for _ in 0..128 {
+            source.push_str("{\"");
+            source.push_str(&key);
+            source.push_str("\":");
+        }
+        source.push('}');
+        let input = managed_string(source.as_bytes());
+        let failure = parse_json(input);
+        assert_eq!(json_result_tag(&failure), 0);
+        assert_eq!(json_error_kind(&failure), 4);
+        assert!(json_error_path(&failure).is_empty());
+
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
     fn environment_policy_is_exact_bounded_and_fail_closed() {
         let valid = std::collections::BTreeMap::from([
             (ENV_ACCESS_COUNT_ENV, "2"),

@@ -1184,6 +1184,13 @@ fn write_escaped(
 mod tests {
     use super::*;
 
+    fn next_random(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
     #[test]
     fn parser_reports_the_most_specific_bounded_error_path() {
         for (input, kind, path) in [
@@ -1230,5 +1237,17 @@ mod tests {
             ErrorKind::Limit
         );
         assert!(document_sizes(1, 1, 0).is_ok());
+    }
+
+    #[test]
+    fn parser_fuzz_smoke_never_panics_on_bounded_arbitrary_bytes() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..4096 {
+            let length = (next_random(&mut state) as usize) & 0xff;
+            let bytes = (0..length)
+                .map(|_| (next_random(&mut state) >> 24) as u8)
+                .collect::<Vec<_>>();
+            let _ = Parser::new(&bytes).parse();
+        }
     }
 }
