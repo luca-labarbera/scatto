@@ -2925,8 +2925,11 @@ defect:
 
 CI workflow `.github/workflows/ci.yml` runs on Ubuntu 24.04 with the pinned
 Rust toolchain, GCC, formatting, Clippy with warnings denied, a serial runtime
-ordering check, all workspace targets, native conformance and a release
-workspace build. Cargo/Rustup and target caches stay under `.cache/`.
+ordering check, all workspace targets and native conformance for pushes and
+pull requests. The release workspace build runs only for `main` pushes and
+manual dispatches, avoiding a duplicate optimized build on every feature-branch
+push and pull-request update. Cargo/Rustup and target caches stay under
+`.cache/`.
 
 Successful Actions run `46163259536` at commit `aef25dc`:
 

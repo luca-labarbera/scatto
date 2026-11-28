@@ -47,4 +47,5 @@ jobs:
       - name: Native conformance
         run: cargo test -p scatto-conformance --locked
       - name: Release build
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         run: cargo build --release --workspace --locked
