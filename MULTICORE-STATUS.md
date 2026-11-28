@@ -64,13 +64,17 @@ N-greater-than-1 path exists.
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
 | P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, composite resource cleanup, the multi-worker registry and a real multi-worker GC rendezvous remain. |
-| P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
-| P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
-| P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
-| P5 | Blocked | Depends on P3/P4 plus function-value grammar ADR |
-| P6 | Blocked | Depends on P5 |
-| P7 | Blocked | Depends on P3/P4 and M4.3-M4.5 platform work |
-| P8 | Blocked | Depends on X3/M6 plus P5/P7 |
+| P2 | Blocked; design and model ready | Depends on P1. Registry/STW slice, lock order and tests are specified in `P-TICKET-READINESS.md`; the executable contract model is `crates/scatto-runtime/tests/multicore_model.rs`. The global allocation mutex remains the P2 reference; worker-local allocation is P6, not P2. |
+| P3 | Blocked; pre-review and model ready | Depends on P2 plus M4.2 scope/reactor primitives. The shared model covers task/queue/wake/cancel/timer invariants, bounded local deque/injector fallback, finite-probe stealing and duplicate rejection; the real global active stack, queue ownership and timer/park boundaries remain unresolved. |
+| P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
+| P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
+| P6 | Blocked; contract models ready | Depends on P5 and measured P2/P3 contention. Recursive immutable capture validation, rejection paths, closure snapshot/root and allocator accounting contracts are executable; worker-local allocation remains gated by A-04 evidence and SIMD readiness is design-only. |
+| P7 | Blocked; contracts ready | Depends on P3/P4 and M4.3-M4.5 platform work. The 54-symbol adapter classification is in `P7-ADAPTER-CLASSIFICATION.md`; symbol coverage and ABI-version alignment are machine-checked, and configuration/stats contracts are executable. Runtime enablement remains blocked. |
+| P8 | Blocked; contracts ready | Depends on X3/M6 plus P5/P7. The process/database ownership matrix is in `P8-PROCESS-DB-OWNERSHIP.md`; duplicate request-ID rejection, timeout unknown-outcome, idempotent retry and bridge/lease contracts are executable. Implementation remains blocked. |
+
+The detailed entry gates, first slices and required evidence for P2-P8 are in
+`P-TICKET-READINESS.md`. A "design ready" status is not an implementation or
+availability claim.
 
 ## Critical issues
 
@@ -685,6 +689,14 @@ the staged integration did not alter or reword any supplied specification.
     nonzero identity and explicit Starting/Managed/NativeQuiescent lifecycle.
     This is local context state; the P2 multi-worker registry, shared root
     enumeration, GC rendezvous and N>1 remain open.
+19. P4 task-group/channel surface: exact affine API, endpoint ownership and
+    suspension-eligibility ADR.
+20. P5 callback surface: function-type grammar, named-function reference
+    syntax, internal callback ABI and exact `std.parallel` API.
+21. P7 configuration/stats: precedence, supported affinity requests and
+    versioned runtime-stats schema.
+22. P8 process boundary: cancellation acknowledgement, retry/idempotency and
+    database ownership contract.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

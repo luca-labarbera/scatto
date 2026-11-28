@@ -280,6 +280,11 @@ phase. It does not accept a performance claim without raw evidence.
 
 ## 6. Ordered implementation plan
 
+The per-ticket entry gates, first safe slices, required evidence and ownership
+are expanded in [P-TICKET-READINESS.md](P-TICKET-READINESS.md). That document
+does not change the dependency order below and must not be used to mark a
+ticket complete without the executable evidence defined here.
+
 ### P0 - Baseline, decisions, and integration freeze
 
 Owner: audit/integration agent. Core edits: none.
@@ -680,9 +685,11 @@ Minimal P2 path that keeps the collector simple:
 1. Keep non-moving mark-sweep and keep marking/sweeping under a single lock.
    Do not introduce atomic mark bits or concurrent marking in P2; the spec
    only requires a worker-safe STW reference.
-2. Move allocation out of the global mutex into per-worker bump regions or
-   free lists carved from a shared block source. This is the change that
-   removes the lock from the hot path.
+2. Keep allocation under the global mutex in P2. Extension 36 requires the
+   central path as the correctness reference, and extension 39 places actual
+   worker-local allocation caches in P6. P2 introduces the typed allocation
+   service boundary, accounting and lock-wait measurements instead; a P2
+   change must not claim or pre-implement a worker-local allocator.
 3. Shard or replace the payload-to-header map, or rely on the header list plus
    an answer cache during marking. Measure before choosing.
 4. Extend `root_snapshot` from one worker plus tasks to every registered
@@ -834,6 +841,11 @@ Types:
 
 - Add closed derived `Transfer` and `Share` capabilities. They are compiler
   facts, not user-implemented traits.
+- Use the diagnostics reserved by ADR 0034: `E8001` non-transferable,
+  `E8002` non-shareable, `E8003` non-migratable suspension local, `E8004`
+  invalid parallel callback and `E8005` unsupported function/closure form.
+  `E5002` and `E5003` retain their existing meanings. No reserved code is
+  emitted while the corresponding surface remains staged off.
 - Evaluate recursively through finite type graphs with a cycle-safe fixed
   point and existing bounded analysis limits.
 - Include capability facts in canonical type/interface metadata, cache keys,
@@ -869,6 +881,11 @@ Exit gate:
 ### P5 - Named CPU mappers and the initial parallel API
 
 Dependency: P3/P4 and the function-value grammar ADR.
+
+Entry artifacts: the function-type/named-reference grammar ADR, the exact
+`std.parallel` API ADR (including option fields, effect bounds and error
+selection), and a callback ABI decision. None of the prose signatures in
+extension 30 are compilable source until those decisions are ratified.
 
 Compiler:
 
@@ -938,6 +955,11 @@ Synchronization and SIMD:
 
 Dependency: P3/P4 and the relevant M4.3-M4.5 work.
 
+Entry artifacts: a versioned runtime-stats schema, exact configuration
+precedence, and a classification for every entry in
+`docs/22-native-adapter-inventory.md`. Unknown adapters remain unsupported
+under N greater than 1.
+
 - Convert the adapter inventory into tested classifications. Unknown adapters
   remain unsupported under N greater than 1.
 - Make network, filesystem, process, environment, and database operations
@@ -951,6 +973,10 @@ Dependency: P3/P4 and the relevant M4.3-M4.5 work.
 ### P8 - Go bridge and database integration
 
 Dependency: X3, M6, P5, and P7.
+
+Entry artifacts: the existing Go/database bridge contract plus an explicit
+ownership matrix for cancellation, retries, idempotency, process death and
+SQLite/PostgreSQL/Redis. No new bridge operation is introduced by P8 planning.
 
 - Keep Go as a process boundary with framed IPC and no shared GC handle.
 - Advertise and enforce per-process worker limits and maximum in-flight work.
@@ -967,7 +993,7 @@ Dependency: X3, M6, P5, and P7.
 |---|---|---|
 | `crates/scatto-runtime/src/lib.rs` | Extract heap/root/worker coordination; keep descriptor and adapter validation | Do not add worker code directly into the heap mutex closure |
 | `crates/scatto-runtime/src/task.rs` | Evolve task records and state machine | Do not keep recursive await as the production executor |
-| `crates/scatto-runtime/src/worker.rs` (new) | TLS registration, process-global N=1 owner assertion, state transitions, poll budget, root-stack head, native transition | Do not scan arbitrary Rust stacks or let a helper thread silently create a second root space |
+| `crates/scatto-runtime/src/worker.rs` (existing) | Extend the TLS N=1 context with registry membership, state transitions, poll budget, root-stack head and native transition | Do not scan arbitrary Rust stacks or let a helper thread silently create a second root space |
 | `crates/scatto-runtime/src/roots.rs` (new) | Per-worker root frame API and transfer protocol | Do not leave root frames in `HeapState` |
 | `crates/scatto-runtime/src/heap.rs` (new) | Collector interface, allocation service, accounting, reference-store inventory | Do not introduce a second collector silently |
 | `crates/scatto-runtime/src/scheduler.rs` (new) | Bounded queues, injector, stealing, park/wake, shutdown | Do not create a thread per task |
