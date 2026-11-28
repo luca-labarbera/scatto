@@ -57,7 +57,9 @@ The implementation order is:
 12. M3.4-M3.6: resources, standard I/O and packages.
 13. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
     verified for sequential ready completion; M4.2 must add compiler-generated
-    frames that preserve and restore source locals across Pending.
+    frames that preserve and restore source locals across Pending. Its
+    internal monotonic timer reactor is implemented under ADR 0043; public
+    scope/timeout APIs and reactor I/O remain open.
 14. X1/X2/X3/X4/X5 as their documented prerequisites become available.
 15. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.

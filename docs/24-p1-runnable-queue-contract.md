@@ -3,9 +3,10 @@
 Status: bounded FIFO queue and one-poll-at-a-time target dispatch are
 implemented under the task-table lock. Internal wake publication is required
 for Pending. Yield, multi-task scheduling and nonrecursive nested await remain
-pending. N>1 remains disabled. This document does not add source syntax, a
-public runtime symbol, or a production scheduling policy beyond the bounded N=1
-reference.
+pending. ADR 0043 adds an internal monotonic timer wake source without a
+public API; N>1 remains disabled. This document does not add source syntax, a
+public runtime symbol, or a production scheduling policy beyond the bounded
+N=1 reference.
 
 ## Scope
 
@@ -190,6 +191,20 @@ the transition is resolved under the same task-table lock:
 This is the lost-wake prevention point. A wake must never be dropped when it
 races with `Running -> Waiting`.
 
+## Monotonic timers
+
+ADR 0043 adds the first M4.2 reactor input without changing this queue
+protocol. A Running or Waiting task may carry one internal one-shot deadline
+measured with the monotonic `Instant` clock. Due entries call `publish_wake`;
+the timer is removed only after the wake transition succeeds. If the runnable
+queue is full, the due entry remains registered and the scheduler fails
+transiently rather than losing the wake.
+
+Any successful external wake clears the deadline. Removing a task removes its
+timer. `task_await` drains due timers and sleeps until a future deadline
+without holding the task-table lock. No public timeout API exists yet, no poll
+is repeated before the deadline, and no runtime ABI value changes.
+
 ## Result slot boundary
 
 For the P1 synchronous driver, the first poll still validates and binds the
@@ -232,6 +247,7 @@ a GC rendezvous and does not imply an immediate native-stack unwind.
 | Q-10 | Queue-full rollback | Task count, queue count and flags return to baseline |
 | Q-11 | Pre-start cancellation in New and Runnable | State, slot and wake accounting release exactly once; Running/Waiting still return 2 |
 | Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
+| Q-13 | Timer ordering, replacement, external-wake cancellation and queue saturation | One due wake, stale timer ignored, due entry retained on saturation |
 
 The old deterministic Pending callback test must publish a wake before
 returning `Pending`; an immediate re-poll is no longer an acceptable oracle.

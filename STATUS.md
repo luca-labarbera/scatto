@@ -18,6 +18,8 @@ data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. ADR 0014-ADR 0039 remain provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
+M4.2 has started with an internal monotonic timer reactor under provisional
+ADR 0043; public suspension, scope/timeout APIs and reactor I/O remain open.
 
 ## M0.1 Bootstrap
 
@@ -1902,6 +1904,51 @@ exit 0; warm build 5.42 s (not a benchmark)
 target/release/scatto --version --json
 {"abi":"0.14.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
+
+## M4.2 Internal timer reactor
+
+Status: IN PROGRESS. This slice does not enable resumable source frames or a
+public deadline API.
+
+- Implementation commit: `9d1f081` (`feat: add an internal monotonic timer
+  reactor`).
+- Decision: provisional ADR 0043.
+- A `Running` or `Waiting` task may carry one monotonic one-shot deadline.
+- Deadline order is deterministic; re-arming replaces the old timer, any
+  successful wake clears it and task removal discards it.
+- A due timer uses the existing `publish_wake` transition, so generation and
+  terminal-state checks remain authoritative.
+- Queue saturation restores the due timer; the wake is retried rather than
+  lost.
+- `task_await` drains due timers and sleeps until a future deadline without
+  holding the task-table lock.
+- No runtime ABI, C symbol, Scatto syntax or public standard-library API
+  changed. N greater than one remains disabled.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Monotonic wake | A Pending callback arms 20 ms and completes after the deadline | pass |
+| Deterministic ordering | BTreeMap deadline/sequence order and replacement test | pass |
+| Stale wake prevention | External wake removes the timer before its deadline | pass |
+| Saturation safety | Full runnable queue preserves the due timer | pass |
+| Terminal cleanup | Task removal drops its timer entry | pass |
+| Standalone runtime | Conformance C ABI and rustc harnesses still pass | pass |
+
+Commands and actual outcomes:
+
+```text
+cargo test -p scatto-runtime --locked
+78 passed, 0 failed, 10 ignored
+
+cargo test -p scatto-conformance --tests --locked
+20 passed, 0 failed
+```
+
+Still open for M4.2: compiler-generated source suspension and exact resume,
+public scope/deadline signatures, sibling cancellation, reactor I/O events,
+safepoints and N>1 scheduling.
 
 ## P0 Multicore Decision Package
 

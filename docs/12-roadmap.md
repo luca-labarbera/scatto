@@ -72,7 +72,8 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.5 | IN PROGRESS | Commits `197e4ff`, `e8cfd73`, `1e2aace`, `387f567`, `230c5ef`, `4783958`, `544bd95`, `e399b55` and `180f918`; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read`, ADR 0022 atomic write, ADR 0023 clock intrinsics, ADR 0024 `std.env.get`, ADR 0027 bounded `std.random.secure_bytes`, ADR 0028 bounded five-function `std.json`, ADR 0029 bounded process arguments, the W4 baseline and the full 22-case B0/B1 baseline are implemented and tested. The `e399b55` fix makes Rust/Go comparison fingerprints independent of temporary run paths; two full runs matched all 22 cases. Runtime ABI is `0.12.0`. Remaining work is contract-blocked: `std.path` by G019 and the CLI/testkit subset by G025. |
 | M3.6 | VERIFIED | Commit `f0c9d19`; ADR 0030 local registry, exact/caret bounded resolver, canonical lock, verified gzip-tar archives, dependency module mapping, offline check/build consumption, explicit cache access records and LRU 512 MiB soft limit. Package, cache, CLI, conformance, workspace, fmt and Clippy evidence in `STATUS.md`. |
 | M4.1 | VERIFIED (sequential) | ADR 0031 and ADR 0035: lazy affine `Task<T>`, parser/HIR/checker support, `E5002`/`E5003`, runtime ABI `0.13.0`, generation-safe task table, cancellation-before-start, precise pending-frame roots, exact payload-root metadata checks, nested-await and aggregate native execution, and an async process-entry root are implemented and tested. Source-level resumable suspension is explicitly M4.2, not silently claimed here. |
-| M4.2-M7.4 | PLANNED | Not started. |
+| M4.2 | IN PROGRESS | ADR 0043 adds the internal monotonic timer reactor, deterministic deadline ordering, exactly-once wake and timer cleanup without ABI/source changes. Resumable frames, public scope/timeout APIs, reactor I/O events and N>1 remain open. |
+| M4.3-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
 
