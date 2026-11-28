@@ -306,6 +306,9 @@ Required evidence:
 - The `parallel_contract_model.rs` closure-environment test fixes snapshot and
   root-lifecycle expectations for captured immutable values. It is not a
   closure-conversion implementation and does not satisfy C-01-C-05.
+- The `operations_contract_model.rs` allocator tests cover cache refill,
+  exact accounting, worker flush, freeze flush and explicit OOM. They are
+  accounting contracts, not A-01-A-05 runtime evidence.
 - C-01-C-05 closure roots, rebinding, forced GC, rejection paths and cache
   invalidation.
 - A-01-A-05 allocator accounting, worker exit/restart, pressure, central/cache
@@ -348,6 +351,9 @@ Required evidence:
 - The P7 classification must stay exactly synchronized with
   `docs/22-native-adapter-inventory.md`; run
   `cargo test -p scatto-runtime --test p_ticket_docs`.
+- The `operations_contract_model.rs` configuration and stats tests pin
+  precedence, hard caps, unsupported affinity and non-fabricated stats
+  support. They do not implement CLI/manifest settings.
 - T-P11 blocking/cancel/stale-handle/shutdown adapter cases.
 - T-P12 permission and sandbox parity on child workers.
 - O-01-O-06 configuration, saturation, watchdog, stats, privacy and overhead.
@@ -383,6 +389,9 @@ Required evidence:
 
 - T-P14 mixed requests, cancellation, timeout, retry, idempotency and process
   death.
+- The `operations_contract_model.rs` bridge lifecycle and SQLite/pool lease
+  tests pin one in-flight request, timeout-unknown, process failure, owner
+  serialization and exactly-once lease release. They are model evidence only.
 - P-B8 with exact adapter, pool, transaction and locking configuration.
 - Negative tests for limits, stale responses and cancellation races.
 

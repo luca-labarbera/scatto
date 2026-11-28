@@ -130,14 +130,16 @@ worktree:
 cargo test -p scatto-runtime \
   --test multicore_model \
   --test parallel_contract_model \
+  --test operations_contract_model \
   --test p_ticket_docs
 ```
 
-Result: 33 tests passed (`20 + 12 + 1`), 0 failed. The model covers P2/P3
+Result: 42 tests passed (`20 + 12 + 9 + 1`), 0 failed. The model covers P2/P3
 worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
 interleavings, P4 group/capability/MPSC contracts, P5 chunking/ordered output,
-a P6 closure-snapshot contract and the 54-symbol P7 classification. This is
-not T-P runtime evidence and does not enable N > 1.
+P6 closure/allocator contracts, P7 configuration/stats contracts, P8 bridge/DB
+ownership and the 54-symbol P7 classification. This is not T-P runtime
+evidence and does not enable N > 1.
 
 The full workspace suite and lint gate also passed:
 
