@@ -1345,7 +1345,8 @@ Status: in progress. Implementation commits: `197e4ff`
 (`feat: add restricted environment lookup`), plus `230c5ef`
 (`feat: add secure random bytes`) and `4783958`
 (`feat: add bounded JSON standard library adapter`), plus `544bd95`
-(`feat: add W4 managed data JSON benchmark`).
+(`feat: add W4 managed data JSON benchmark`) and `180f918`
+(`feat: add bounded process arguments`).
 
 ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
 canonicalizes `filesystem_read` manifest values and passes them through bounded
