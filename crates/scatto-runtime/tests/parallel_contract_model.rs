@@ -282,6 +282,7 @@ struct MpscModel {
     pending_senders: VecDeque<PendingSend>,
     pending_receivers: VecDeque<WaitId>,
     woken_senders: BTreeSet<WaitId>,
+    closed_senders: BTreeSet<WaitId>,
     closed_receivers: BTreeSet<WaitId>,
     cancelled_senders: BTreeSet<WaitId>,
     senders_open: usize,
@@ -300,6 +301,7 @@ impl MpscModel {
             pending_senders: VecDeque::new(),
             pending_receivers: VecDeque::new(),
             woken_senders: BTreeSet::new(),
+            closed_senders: BTreeSet::new(),
             closed_receivers: BTreeSet::new(),
             cancelled_senders: BTreeSet::new(),
             senders_open: senders,
@@ -393,7 +395,8 @@ impl MpscModel {
         }
         self.receiver_open = false;
         self.queue.clear();
-        self.pending_senders.clear();
+        self.closed_senders
+            .extend(self.pending_senders.drain(..).map(|pending| pending.waiter));
         self.closed_receivers
             .extend(self.pending_receivers.drain(..));
     }
@@ -473,6 +476,43 @@ fn receiver_cancellation_removes_the_single_registration() {
     assert!(channel.cancel_receiver(waiter));
     assert!(!channel.cancel_receiver(waiter));
     assert!(channel.pending_receivers.is_empty());
+}
+
+#[test]
+fn pending_send_resolves_exactly_once_when_delivered_closed_or_cancelled() {
+    let mut channel = MpscModel::new(1, 1).expect("channel");
+    channel.send(1).expect("fill channel");
+    let SendDisposition::Waiting(woken) = channel.send(2).expect("wait") else {
+        panic!("sender waits");
+    };
+    let SendDisposition::Waiting(cancelled) = channel.send(3).expect("wait") else {
+        panic!("sender waits");
+    };
+    let SendDisposition::Waiting(closed) = channel.send(4).expect("wait") else {
+        panic!("sender waits");
+    };
+
+    assert_eq!(channel.recv(), RecvDisposition::Value(1));
+    assert!(channel.woken_senders.contains(&woken));
+    assert!(channel.cancel_sender(cancelled));
+    channel.close_receiver();
+    assert!(channel.closed_senders.contains(&closed));
+    assert!(!channel.cancel_sender(closed));
+
+    for waiter in [woken, cancelled, closed] {
+        let outcomes = [
+            channel.woken_senders.contains(&waiter),
+            channel.cancelled_senders.contains(&waiter),
+            channel.closed_senders.contains(&waiter),
+        ];
+        assert_eq!(
+            outcomes.into_iter().filter(|resolved| *resolved).count(),
+            1,
+            "pending sender must resolve exactly once"
+        );
+    }
+    assert!(channel.queue.is_empty());
+    assert!(channel.pending_senders.is_empty());
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

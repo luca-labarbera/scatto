@@ -228,6 +228,8 @@ Required evidence:
   FIFO/wake/close/cancel behavior, deterministic chunk planning and ordered
   output publication. It is model evidence only; it does not satisfy T-P09 or
   T-P10.
+- The MPSC model also pins that each parked sender resolves exactly once as
+  delivered/woken, closed or cancelled, with disjoint terminal outcome sets.
 - T-P09 negative fixtures for mutable aliases, non-transferable resources,
   shared captures, lost tasks, duplicate endpoints and effectful callbacks.
 - T-P10 channel full/empty/close/stale-generation/cancellation/ownership

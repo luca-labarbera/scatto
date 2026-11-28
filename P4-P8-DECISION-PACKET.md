@@ -17,7 +17,8 @@ process/database ownership matrix is in
 [`P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md). These artifacts
 reduce implementation ambiguity but do not ratify syntax, APIs or runtime
 behavior. The P5 model additionally pins ordered-only output and
-first-observed error selection without partial publication.
+first-observed error selection without partial publication; the P4 model pins
+exact-once pending-send resolution across delivery, close and cancellation.
 
 ## P4.1 Capability derivation
 

@@ -871,6 +871,8 @@ Channels and groups:
 
 Required tests:
 
+- The shared P4 model pins exact-once resolution of each parked sender as
+  delivered/woken, closed or cancelled. It is not a substitute for T-P10.
 - T-P09 negative source cases with exact spans and stable diagnostics.
 - T-P10 close/full/empty/stale generation/dropped receiver tests.
 - Saturation and cancellation cleanup tests.
