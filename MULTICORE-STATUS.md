@@ -19,7 +19,8 @@ P1 evidence commits:
 `f4ca515`/`7aca309` (waiter handoff contracts), `5e2099c` and `a40cc51`
 (Q-B1/Q-B3 baseline and poll accounting; Q-B2 parked-wait blocked), and
 `54e97d6` (verified async-frame description), with await-boundary
-normalization in `fd795c0` and retained waiter handoff in `042d430`.
+normalization in `fd795c0`, retained waiter handoff in `042d430`, and the
+runtime `Yield` contract in `7291ad2`.
 
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.

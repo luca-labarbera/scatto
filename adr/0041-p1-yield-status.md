@@ -7,8 +7,7 @@ remains required before this is described as a working fairness mechanism.
 
 Date: 2026-11-28
 
-Implementation commit: the commit that adds `TASK_STATUS_YIELD` to
-`scatto-abi` and `scatto-runtime`.
+Implementation commit: `7291ad2`.
 
 ## Context
 
