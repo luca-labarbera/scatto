@@ -375,10 +375,15 @@ Await lowering protocol:
    the result and continues. Otherwise the parent registers itself as the
    child's single waiter, publishes the frame and returns `Pending`; the child
    remains owned by the parent's scope. Child completion retains the `Complete`
-   payload and wakes the parent exactly once.
+   payload and wakes the parent exactly once. Registration is atomic with
+   completion: an already-`Complete` child is consumed immediately, and a
+   lazy child is made `Runnable` before the parent parks. Work-first must not
+   re-enter the legacy synchronous `task_await`.
 4. Poll entry switches on the saved state. The resume block takes the terminal
    child result exactly once, marks the child consumed, removes it only after
    the copy and continues at the exact instruction after the original `await`.
+   An unconsumed `Complete` result is consumable; status `4` is reserved for a
+   terminal invariant.
 5. Cancellation and budget exhaustion at a checkpoint follow the same root
    publication and cleanup path. They do not reuse the `await` result slot
    until cleanup succeeds.
@@ -389,8 +394,10 @@ Await lowering protocol:
 The compiler knows the complete frame size and alignment. Retain the existing
 bounded task-payload cap unless a reviewed ADR changes it; a frame that cannot
 fit is rejected deterministically rather than silently moved to an unrooted
-heap allocation. The runtime still validates size, alignment and descriptor
-metadata independently.
+heap allocation. `TaskNew` currently caps alignment at 64 bytes, so a frame
+requiring more alignment is a compile-time rejection; raising the cap is an
+ABI change. The runtime still validates size, alignment and descriptor metadata
+independently.
 
 To avoid an unnecessary churn in the existing ABI conventions, the initial
 frame extension should preserve payload field `0` as the result and preserve

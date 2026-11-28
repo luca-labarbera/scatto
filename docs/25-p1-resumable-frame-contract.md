@@ -72,6 +72,10 @@ The existing 1 MiB task-payload cap remains. A frame that does not fit is
 rejected at compile time or `TaskNew` validation, never moved to an unrooted
 heap allocation.
 
+`TaskNew` currently accepts power-of-two alignment up to 64 bytes. The compiler
+must reject a frame whose computed alignment exceeds that cap; raising the cap
+is a separate runtime-ABI change.
+
 An async function with no parameters and a `Unit` result still has a frame:
 `source_end` is zero, but the hidden header and any later spill slots make the
 runtime frame non-empty. `TaskNew` and the poll entry must not use a null frame
@@ -144,6 +148,12 @@ At an await edge the compiler performs this sequence:
    result exactly once, clear the handle slot, and continue at the original
    instruction.
 
+Work-first execution must not re-enter the legacy synchronous
+`task_await`. It may poll the child once inline only while preserving the
+scheduler state machine; otherwise it advances the child to `Runnable` and
+returns `Pending` so the same queue can dispatch it. A lazy child is never
+left `New` after its parent parks.
+
 Root publication must not depend on a scheduler lock being held. The task
 record already owns the frame; the runtime must ensure its descriptor covers
 every pointer-bearing slot before the frame can be polled or collected.
@@ -179,6 +189,8 @@ The task record needs one explicit waiter edge with these invariants:
 
 - before the parent returns `Pending`, it registers itself as the child's only
   waiter under the task-table lock and records the child handle in its frame;
+- registration is atomic with completion: if the child is already `Complete`,
+  the parent consumes it immediately and does not park;
 - registration rejects self-await and any edge that would create a waiter
   cycle;
 - child completion sets `Complete`, retires the waiter edge, and publishes
@@ -199,6 +211,10 @@ until consumption. `Complete` is terminal for execution, not an automatic free.
 A parent that never resumes is bounded by scope and admission accounting and
 must be visible to the P3 watchdog; it must not be silently reclaimed while its
 child handle is live.
+
+`Complete` is consumable. A legacy `task_await` called by the single consumer
+may copy the retained result and remove the record; status `4` is reserved for
+a terminal invariant, not for an unconsumed `Complete` result.
 
 ## Yield and cancellation
 
