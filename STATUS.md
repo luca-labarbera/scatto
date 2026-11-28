@@ -1683,6 +1683,8 @@ Limitations:
   not implemented.
 - Dependency code participates in the existing package-wide HIR/checking
   model. Separate package interfaces and partial checking remain future work.
+- `scatto lsp` currently exposes project-local source overlays only; package
+  module navigation and diagnostics are not yet wired into the editor server.
 - Package tree manifests and the executable cache are not authenticated
   against a principal able to rewrite the whole local cache/registry.
 - M3.5 `std.path` and the CLI/testkit contracts remain blocked; M3.6 does not

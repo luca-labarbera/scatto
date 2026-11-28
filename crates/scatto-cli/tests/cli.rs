@@ -320,6 +320,8 @@ fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
         "pub fn answer() -> Int {\n    return 42\n}\n",
     );
     let registry = registry.to_str().unwrap();
+    let invalid_add = project.command(&["add", "not-a-package"]);
+    assert_eq!(invalid_add.status.code(), Some(2));
     let add = project.command_with_env(
         &["add", "scatto-labs/math@^0.1.0"],
         &[("SCATTO_REGISTRY", registry)],
@@ -368,6 +370,20 @@ fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
         fs::read(project.root.join("scatto.lock")).unwrap(),
         first_lock
     );
+
+    let remove = project.command_with_env(
+        &["remove", "scatto-labs/math"],
+        &[("SCATTO_REGISTRY", "/definitely/missing")],
+    );
+    assert_eq!(
+        remove.status.code(),
+        Some(0),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&remove.stdout),
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    let empty_lock = fs::read_to_string(project.root.join("scatto.lock")).unwrap();
+    assert!(!empty_lock.contains("[[package]]"));
 }
 
 #[test]

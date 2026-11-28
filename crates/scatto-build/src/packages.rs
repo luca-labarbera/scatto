@@ -62,7 +62,7 @@ pub(crate) fn prepare_dependencies(
     let mut total_source_bytes = 0u64;
     for package in installed {
         let manifest = Manifest::load(package.root())
-            .map_err(|error| PackageError::InvalidLock(error.to_string()))?;
+            .map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
         if manifest.package().name() != package.alias() {
             return Err(PackageError::InvalidLock(format!(
                 "archive manifest name `{}` does not match package alias `{}`",
@@ -121,7 +121,7 @@ pub fn add_dependency(
     environment: &ResolverEnvironment,
 ) -> Result<Lockfile, PackageError> {
     let manifest =
-        Manifest::load(root).map_err(|error| PackageError::InvalidLock(error.to_string()))?;
+        Manifest::load(root).map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
     let mut dependencies = manifest.dependencies().to_vec();
     dependencies.retain(|existing| existing.package() != dependency.package());
     dependencies.push(dependency);
@@ -138,7 +138,7 @@ pub fn remove_dependency(
     environment: &ResolverEnvironment,
 ) -> Result<Lockfile, PackageError> {
     let manifest =
-        Manifest::load(root).map_err(|error| PackageError::InvalidLock(error.to_string()))?;
+        Manifest::load(root).map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
     let mut dependencies = manifest.dependencies().to_vec();
     let initial_len = dependencies.len();
     dependencies
@@ -149,8 +149,7 @@ pub fn remove_dependency(
             requirement: "manifest dependency".to_owned(),
         });
     }
-    let registry = Registry::open(registry_root())?;
-    let lock = resolve(&dependencies, &registry, environment)?;
+    let lock = resolve_local(&dependencies, environment)?;
     write_manifest_and_lock(root, &manifest, &dependencies, &lock)?;
     Ok(lock)
 }
@@ -160,16 +159,15 @@ pub fn update_dependencies(
     environment: &ResolverEnvironment,
 ) -> Result<Lockfile, PackageError> {
     let manifest =
-        Manifest::load(root).map_err(|error| PackageError::InvalidLock(error.to_string()))?;
-    let registry = Registry::open(registry_root())?;
-    let lock = resolve(manifest.dependencies(), &registry, environment)?;
+        Manifest::load(root).map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
+    let lock = resolve_local(manifest.dependencies(), environment)?;
     write_manifest_and_lock(root, &manifest, manifest.dependencies(), &lock)?;
     Ok(lock)
 }
 
 pub fn fetch_dependencies(root: &Path) -> Result<usize, PackageError> {
     let manifest =
-        Manifest::load(root).map_err(|error| PackageError::InvalidLock(error.to_string()))?;
+        Manifest::load(root).map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
     let lock = Lockfile::load(root)?;
     lock.matches_manifest(manifest.dependencies())?;
     let registry = Registry::open(registry_root())?;
@@ -201,10 +199,21 @@ fn write_manifest_and_lock(
 ) -> Result<(), PackageError> {
     let manifest_text = manifest
         .render_with_dependencies(dependencies)
-        .map_err(|error| PackageError::InvalidLock(error.to_string()))?;
+        .map_err(|error| PackageError::InvalidManifest(error.to_string()))?;
     scatto_package::write_atomic(&root.join(MANIFEST_FILE_NAME), manifest_text.as_bytes())?;
     lock.write(root)?;
     Ok(())
+}
+
+fn resolve_local(
+    dependencies: &[DependencySpec],
+    environment: &ResolverEnvironment,
+) -> Result<Lockfile, PackageError> {
+    if dependencies.is_empty() {
+        return Lockfile::new(Vec::new());
+    }
+    let registry = Registry::open(registry_root())?;
+    resolve(dependencies, &registry, environment)
 }
 
 fn validate_package_dependencies(

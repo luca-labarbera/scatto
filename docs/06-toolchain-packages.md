@@ -73,6 +73,9 @@ lock for non-empty dependencies and read only verified package trees from
 `SCATTO_HOME/packages`. Dependency source `src/x.scatto` is exposed to the
 compiler as `src/<alias>/x.scatto`, so `import alias.x` resolves. The explicit
 alias must currently equal the package's default alias; renaming is deferred.
+The local registry root is `SCATTO_HOME/registry`, or the absolute path in
+`SCATTO_REGISTRY` when set. `scatto lsp` is not yet package-aware and exposes
+only project-local source overlays.
 
 The local `index.toml` is schema version 1 and package archives are gzip tar
 with SHA-256 identity. Extraction rejects links, devices, traversal,

@@ -9,6 +9,7 @@ pub enum PackageError {
     InvalidAlias(String),
     InvalidVersionRequirement(String),
     InvalidVersion(String),
+    InvalidManifest(String),
     InvalidLock(String),
     InvalidRegistry(String),
     DependencyNotFound {
@@ -42,7 +43,16 @@ pub enum PackageError {
 
 impl PackageError {
     pub const fn exit_code(&self) -> u8 {
-        3
+        match self {
+            Self::InvalidPackageId(_)
+            | Self::InvalidAlias(_)
+            | Self::InvalidVersionRequirement(_)
+            | Self::InvalidVersion(_)
+            | Self::InvalidManifest(_)
+            | Self::InvalidLock(_)
+            | Self::InvalidRegistry(_) => 2,
+            _ => 3,
+        }
     }
 }
 
@@ -63,6 +73,9 @@ impl fmt::Display for PackageError {
             ),
             Self::InvalidVersion(value) => {
                 write!(formatter, "invalid semantic package version `{value}`")
+            }
+            Self::InvalidManifest(reason) => {
+                write!(formatter, "invalid package manifest: {reason}")
             }
             Self::InvalidLock(reason) => write!(formatter, "invalid scatto.lock: {reason}"),
             Self::InvalidRegistry(reason) => {
