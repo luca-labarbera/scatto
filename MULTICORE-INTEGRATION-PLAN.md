@@ -420,6 +420,11 @@ produces a poll wrapper that still runs to `Ready`.
    an explicit `StoreLocal` before the boundary, and more generally the async
    lowerer must promote every value live across a suspension to a `Local`. The
    verifier's existing per-block rule fails closed if that is missed.
+   The verifier must also assert that the first instruction of a resume block
+   really is `TaskAwait`. Recording `instruction: 0` from the frame descriptor
+   is normalisation, not evidence: if the check relies on that value it can
+   never fail, and a block with statements before the await would replay them
+   on resume.
 2. Give async functions a second lowered entry with signature
    `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
    (or accept it as an argument), switch to the resume block, and return
