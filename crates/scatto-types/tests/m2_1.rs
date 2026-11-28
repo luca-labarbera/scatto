@@ -143,6 +143,32 @@ fn option_payload_patterns_are_exhaustive() {
 }
 
 #[test]
+fn invalid_pattern_binding_recovers_without_cascading_diagnostics() {
+    let source = "\
+fn recover(input: Option<String>) -> String {
+    return match input {
+        Ok(value) => value,
+        None => \"\",
+    }
+}
+";
+    let result = check_one(source);
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        [DiagnosticCode::E2018]
+    );
+    let span = result.diagnostics[0]
+        .primary
+        .as_ref()
+        .expect("invalid pattern span");
+    assert_eq!(&source[span.start_byte()..span.end_byte()], "Ok(value)");
+}
+
+#[test]
 fn result_propagation_requires_the_exact_error_type() {
     assert_ok(
         "fn twice(value: Result<I32, U8>) -> Result<I32, U8> {\n    let number = value?\n    return Ok(number * 2)\n}\n",

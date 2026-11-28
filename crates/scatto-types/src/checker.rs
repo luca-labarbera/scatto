@@ -2803,7 +2803,8 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             self.close_scope(scope);
             self.scopes.pop();
             checked_arms.push(ArmDraft {
-                pattern,
+                pattern: pattern.pattern,
+                valid: pattern.valid,
                 value,
                 span: arm.span.clone(),
             });
@@ -2825,7 +2826,12 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
     }
 
-    fn check_pattern(&mut self, pattern: &HirPattern, expected: Ty, depth: usize) -> PatternDraft {
+    fn check_pattern(
+        &mut self,
+        pattern: &HirPattern,
+        expected: Ty,
+        depth: usize,
+    ) -> CheckedPatternDraft {
         let span = pattern.span.clone();
         if depth >= 128 {
             self.diagnostics.push(Diagnostic::error(
@@ -2833,12 +2839,14 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 "pattern nesting limit reached",
                 Some(span.clone()),
             ));
-            return PatternDraft {
-                kind: PatternKindDraft::Wildcard,
-                span,
+            self.recover_pattern_bindings(pattern, depth);
+            return CheckedPatternDraft {
+                pattern: wildcard_pattern(&span),
+                valid: false,
             };
         }
         let expected_type = expected.public();
+        let mut valid = true;
         let kind = match &pattern.kind {
             HirPatternKind::Wildcard => {
                 if expected_type.is_some_and(|ty| self.types.contains_resource(ty)) {
@@ -2852,9 +2860,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             }
             HirPatternKind::Binding { local, .. } => {
                 let Some(local) = local else {
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 };
                 let resource = expected_type.is_some_and(|ty| self.types.contains_resource(ty));
@@ -2874,15 +2882,16 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             HirPatternKind::Bool(value) => {
                 if expected != Ty::Bool {
                     self.invalid_pattern(expected, &span);
+                    valid = false;
                 }
                 PatternKindDraft::Bool(*value)
             }
             HirPatternKind::Int(text) => {
                 let Some(ty) = expected_type.filter(|ty| self.types.kind(*ty).is_integer()) else {
                     self.invalid_pattern(expected, &span);
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 };
                 let Some(value) = parse_integer_literal(text, ty, self.types) else {
@@ -2894,9 +2903,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         ),
                         Some(span.clone()),
                     ));
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 };
                 PatternKindDraft::Int(value)
@@ -2911,36 +2920,43 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 });
                 if expected_elements.as_ref().map(Vec::len) != Some(elements.len()) {
                     self.invalid_pattern(expected, &span);
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    self.recover_pattern_bindings(pattern, depth);
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 }
+                let mut child_valid = true;
                 let elements = elements
                     .iter()
                     .enumerate()
                     .map(|(index, element)| {
-                        self.check_pattern(
+                        let checked = self.check_pattern(
                             element,
                             Ty::Known(expected_elements.as_ref().unwrap()[index]),
                             depth + 1,
-                        )
+                        );
+                        child_valid &= checked.valid;
+                        checked.pattern
                     })
                     .collect();
+                valid &= child_valid;
                 PatternKindDraft::Tuple(elements)
             }
             HirPatternKind::Constructor { target, payload } => {
                 let Some(target) = target else {
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    self.recover_pattern_bindings(pattern, depth);
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 };
                 let Some(payload_types) = self.pattern_payload_types(*target, expected, &span)
                 else {
-                    return PatternDraft {
-                        kind: PatternKindDraft::Wildcard,
-                        span,
+                    self.recover_pattern_bindings(pattern, depth);
+                    return CheckedPatternDraft {
+                        pattern: wildcard_pattern(&span),
+                        valid: false,
                     };
                 };
                 if payload.len() != payload_types.len() {
@@ -2953,19 +2969,64 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         ),
                         Some(span.clone()),
                     ));
+                    valid = false;
                 }
+                let mut child_valid = true;
                 let payload = payload
                     .iter()
-                    .zip(payload_types.iter())
-                    .map(|(pattern, ty)| self.check_pattern(pattern, Ty::Known(*ty), depth + 1))
+                    .enumerate()
+                    .map(|(index, pattern)| {
+                        let expected = payload_types
+                            .get(index)
+                            .copied()
+                            .map_or(Ty::Error, Ty::Known);
+                        let checked = self.check_pattern(pattern, expected, depth + 1);
+                        child_valid &= checked.valid;
+                        checked.pattern
+                    })
                     .collect();
+                valid &= child_valid;
                 PatternKindDraft::Constructor {
                     target: *target,
                     payload,
                 }
             }
         };
-        PatternDraft { kind, span }
+        CheckedPatternDraft {
+            pattern: PatternDraft { kind, span },
+            valid,
+        }
+    }
+
+    fn recover_pattern_bindings(&mut self, pattern: &HirPattern, depth: usize) {
+        if depth >= 128 {
+            return;
+        }
+        match &pattern.kind {
+            HirPatternKind::Binding {
+                local: Some(local), ..
+            } => {
+                if let Some(state) = self.local_mut(*local)
+                    && state.ty.is_none()
+                {
+                    state.ty = Some(Ty::Error);
+                }
+            }
+            HirPatternKind::Tuple(elements) => {
+                for element in elements {
+                    self.recover_pattern_bindings(element, depth + 1);
+                }
+            }
+            HirPatternKind::Constructor { payload, .. } => {
+                for element in payload {
+                    self.recover_pattern_bindings(element, depth + 1);
+                }
+            }
+            HirPatternKind::Wildcard
+            | HirPatternKind::Binding { local: None, .. }
+            | HirPatternKind::Bool(_)
+            | HirPatternKind::Int(_) => {}
+        }
     }
 
     fn pattern_payload_types(
@@ -3101,6 +3162,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         let Some(scrutinee) = scrutinee.public() else {
             return;
         };
+        if arms.iter().any(|arm| !arm.valid) {
+            return;
+        }
         let mut rows: Vec<Vec<PatternDraft>> = Vec::with_capacity(arms.len());
         for arm in arms {
             if !rows.is_empty() {
@@ -5299,8 +5363,14 @@ struct FieldDraft {
 
 struct ArmDraft {
     pattern: PatternDraft,
+    valid: bool,
     value: ExprDraft,
     span: Span,
+}
+
+struct CheckedPatternDraft {
+    pattern: PatternDraft,
+    valid: bool,
 }
 
 #[derive(Clone)]
