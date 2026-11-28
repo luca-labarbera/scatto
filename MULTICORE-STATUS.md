@@ -151,13 +151,14 @@ Independent review of `042d430` (retained waiter handoff):
 - `seeded_waiter_frame_state_registration_and_wake_are_deterministic` exists
   in `task.rs` and runs 256 fixed-seed iterations, closing the randomized
   fixture gap recorded above.
-- Open blocker: two defects remain on `main`. `retain_completion` commits the
-  child `Complete`, clears both waiter edges and only then calls
-  `publish_wake`; on `QueueFull` the caller turns that into a failure and
-  removes the child, leaving the parent `Waiting` with no edge and no future
-  wake. Separately, `attach_waiter` accepts a `Running` child without checking
-  `self.active`, so a nested task awaiting an active ancestor is not rejected
-  as a cycle. Both need a fix commit with negative tests before P1 is closed.
+- Both defects were fixed in `3c6245a`. `retain_completion` now reserves the
+  wake before mutating and returns `QueueFull` with the waiter edge intact, and
+  `poll_running` treats that case as a fail-closed runtime failure instead of
+  removing the child. `attach_waiter` rejects any child on the `active` poll
+  stack as a cycle. New tests:
+  `retained_completion_with_full_queue_leaves_the_waiter_edge_intact` and
+  `attach_waiter_rejects_an_ancestor_on_the_active_stack`. Runtime tests report
+  72 passed and 10 ignored, Clippy is clean.
 
 P0 focused verification (after the diagnostic reservation and inventory
 update):
