@@ -17,8 +17,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layouts, LocalId, NumericErrorVariant,
-    NumericOp, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
+    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layout, Layouts, LocalId,
+    NumericErrorVariant, NumericOp, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp,
+    ValueId,
 };
 
 use super::{CodegenError, SUPPORTED_TRIPLE};
@@ -355,6 +356,7 @@ pub fn emit_program_object_with_profile(
             program,
             async_polls: &async_polls,
             runtime_ids: &runtime_ids,
+            root_descriptors: &root_descriptors,
         };
         define_export_wrapper(
             &mut module,
@@ -584,6 +586,8 @@ struct StringData {
 
 struct RootDescriptors {
     ids: BTreeMap<Type, DataId>,
+    frames: BTreeMap<FunctionId, DataId>,
+    zero_frames: BTreeMap<FunctionId, DataId>,
 }
 
 struct ManagedDescriptors {
@@ -678,7 +682,44 @@ fn declare_root_descriptors(
             .map_err(|error| CodegenError::Module(error.to_string()))?;
         ids.insert(ty, data_id);
     }
-    Ok(RootDescriptors { ids })
+    let mut frames = BTreeMap::new();
+    let mut zero_frames = BTreeMap::new();
+    for function in &program.functions {
+        let Some(frame) = &function.async_frame else {
+            continue;
+        };
+        let name = format!("scatto_frame_root_{}", function.id.as_u32());
+        let data_id = module
+            .declare_data(&name, Linkage::Local, false, false)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        let bytes = build_frame_root_descriptor(program, layouts, frame)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(8);
+        module
+            .define_data(data_id, &description)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        frames.insert(function.id, data_id);
+
+        let name = format!("scatto_frame_zero_{}", function.id.as_u32());
+        let data_id = module
+            .declare_data(&name, Linkage::Local, false, false)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        let mut description = DataDescription::new();
+        description.define_zeroinit(frame.size);
+        description.set_align(u64::try_from(frame.align).map_err(|_| {
+            CodegenError::Internal("frame alignment exceeds data alignment".to_owned())
+        })?);
+        module
+            .define_data(data_id, &description)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        zero_frames.insert(function.id, data_id);
+    }
+    Ok(RootDescriptors {
+        ids,
+        frames,
+        zero_frames,
+    })
 }
 
 fn declare_managed_descriptors(
@@ -1536,6 +1577,36 @@ fn build_root_descriptor(
     Ok(blob)
 }
 
+fn build_frame_root_descriptor(
+    program: &Program,
+    layouts: &Layouts,
+    frame: &scatto_mir::AsyncFrame,
+) -> Result<Vec<u8>, CodegenError> {
+    let mut fields = Vec::new();
+    for field in &frame.fields {
+        if contains_managed(program, layouts, field.ty)? {
+            fields.push((
+                field.offset,
+                root_descriptor_node(program, layouts, field.ty, 1)?,
+            ));
+        }
+    }
+    let node = RootDescriptorNode::Struct {
+        size: frame.size,
+        align: frame.align,
+        fields,
+    };
+    let mut blob = Vec::new();
+    let mut headers = Vec::new();
+    append_descriptor(&mut blob, &node, &mut headers)?;
+    let blob_size = u32::try_from(blob.len())
+        .map_err(|_| CodegenError::Internal("root descriptor blob exceeds u32".to_owned()))?;
+    for header in headers {
+        write_u32(&mut blob, header + 36, blob_size)?;
+    }
+    Ok(blob)
+}
+
 fn layout_descriptor_node(
     program: &Program,
     layouts: &Layouts,
@@ -1890,10 +1961,15 @@ fn define_mir_function(
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
-        let root_globals = root_descriptors
-            .ids
+        let frame_globals = root_descriptors
+            .frames
             .iter()
-            .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
+            .map(|(function, data)| (*function, module.declare_data_in_func(*data, builder.func)))
+            .collect::<BTreeMap<_, _>>();
+        let frame_zero_globals = root_descriptors
+            .zero_frames
+            .iter()
+            .map(|(function, data)| (*function, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
         let arguments = builder.block_params(prologue).to_vec();
         initialize_root_frame(&mut builder, &roots)?;
@@ -1981,7 +2057,8 @@ fn define_mir_function(
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
-            root_globals: &root_globals,
+            frame_globals: &frame_globals,
+            frame_zero_globals: &frame_zero_globals,
             roots: &roots,
             return_slot,
             values: BTreeMap::new(),
@@ -2004,6 +2081,7 @@ struct ExportWrapperInputs<'a> {
     program: &'a Program,
     async_polls: &'a AsyncPolls,
     runtime_ids: &'a RuntimeIds,
+    root_descriptors: &'a RootDescriptors,
 }
 
 fn define_export_wrapper(
@@ -2019,6 +2097,7 @@ fn define_export_wrapper(
         program,
         async_polls,
         runtime_ids,
+        root_descriptors,
     } = inputs;
     let target = declared
         .get(target_id.as_u32() as usize)
@@ -2049,6 +2128,42 @@ fn define_export_wrapper(
             }
             NativeExportMode::ProcessMain => {
                 if target_function.is_async {
+                    let frame = target_function.async_frame.as_ref().ok_or_else(|| {
+                        CodegenError::Internal(
+                            "async process entry has no frame description".to_owned(),
+                        )
+                    })?;
+                    let frame_slot =
+                        create_stack_slot(&mut builder, Layout::new(frame.size, frame.align));
+                    let frame_address = builder.ins().stack_addr(types::I64, frame_slot, 0);
+                    let zero_data = root_descriptors
+                        .zero_frames
+                        .get(&target_id)
+                        .copied()
+                        .ok_or_else(|| {
+                            CodegenError::Internal(
+                                "async process entry has no zero frame".to_owned(),
+                            )
+                        })?;
+                    let zero = module.declare_data_in_func(zero_data, builder.func);
+                    let zero = builder.ins().symbol_value(types::I64, zero);
+                    let frame_size = builder.ins().iconst(types::I64, usize_to_i64(frame.size)?);
+                    let copy_bytes =
+                        module.declare_func_in_func(runtime_ids.copy_bytes, builder.func);
+                    builder
+                        .ins()
+                        .call(copy_bytes, &[frame_address, zero, frame_size]);
+                    let descriptor_data = root_descriptors
+                        .frames
+                        .get(&target_id)
+                        .copied()
+                        .ok_or_else(|| {
+                            CodegenError::Internal(
+                                "async process entry has no frame descriptor".to_owned(),
+                            )
+                        })?;
+                    let descriptor = module.declare_data_in_func(descriptor_data, builder.func);
+                    let descriptor = builder.ins().symbol_value(types::I64, descriptor);
                     let poll = async_polls.ids.get(&target_id).copied().ok_or_else(|| {
                         CodegenError::Internal(
                             "async process entry has no poll function".to_owned(),
@@ -2056,12 +2171,12 @@ fn define_export_wrapper(
                     })?;
                     let poll_ref = module.declare_func_in_func(poll, builder.func);
                     let poll = builder.ins().func_addr(types::I64, poll_ref);
-                    let null = builder.ins().iconst(types::I64, 0);
-                    let align = builder.ins().iconst(types::I64, 8);
+                    let align = builder.ins().iconst(types::I64, usize_to_i64(frame.align)?);
                     let task_new = module.declare_func_in_func(runtime_ids.task_new, builder.func);
-                    let call = builder
-                        .ins()
-                        .call(task_new, &[poll, null, null, align, null]);
+                    let call = builder.ins().call(
+                        task_new,
+                        &[poll, frame_address, frame_size, align, descriptor],
+                    );
                     let handle = builder.inst_results(call).first().copied().ok_or_else(|| {
                         CodegenError::Internal(
                             "async process entry task_new returned no handle".to_owned(),
@@ -2080,7 +2195,7 @@ fn define_export_wrapper(
                     builder.switch_to_block(create_ok);
                     let task_await =
                         module.declare_func_in_func(runtime_ids.task_await, builder.func);
-                    let call = builder.ins().call(task_await, &[handle, null, null, null]);
+                    let call = builder.ins().call(task_await, &[handle, zero, zero, zero]);
                     let status = builder.inst_results(call).first().copied().ok_or_else(|| {
                         CodegenError::Internal(
                             "async process entry task_await returned no status".to_owned(),
@@ -2114,7 +2229,8 @@ struct FunctionEmitter<'a, 'b> {
     runtime_refs: &'a RuntimeRefs,
     string_globals: &'a BTreeMap<ValueId, GlobalValue>,
     managed_globals: &'a BTreeMap<Type, GlobalValue>,
-    root_globals: &'a BTreeMap<Type, GlobalValue>,
+    frame_globals: &'a BTreeMap<FunctionId, GlobalValue>,
+    frame_zero_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     roots: &'a FunctionRoots,
     return_slot: Option<StackSlot>,
     values: BTreeMap<ValueId, MachineValue>,
@@ -2379,10 +2495,46 @@ impl FunctionEmitter<'_, '_> {
                 arguments,
                 payload,
             } => {
-                let payload_layout = self.layouts.layout(*payload).ok_or_else(|| {
-                    CodegenError::Internal("task payload has no layout".to_owned())
+                let target = self
+                    .program
+                    .functions
+                    .get(function.as_u32() as usize)
+                    .filter(|candidate| candidate.id == *function)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("task target function is missing".to_owned())
+                    })?;
+                let frame = target.async_frame.as_ref().ok_or_else(|| {
+                    CodegenError::Internal("task target has no async frame".to_owned())
                 })?;
-                let payload_slot = create_stack_slot(self.builder, payload_layout);
+                if frame.payload != *payload {
+                    return Err(CodegenError::Internal(
+                        "task payload does not match the async frame".to_owned(),
+                    ));
+                }
+                if self.layouts.layout(*payload).is_none() {
+                    return Err(CodegenError::Internal(
+                        "task payload has no layout".to_owned(),
+                    ));
+                }
+                let payload_slot =
+                    create_stack_slot(self.builder, Layout::new(frame.size, frame.align));
+                let payload_address = self.builder.ins().stack_addr(types::I64, payload_slot, 0);
+                let zero = self
+                    .frame_zero_globals
+                    .get(function)
+                    .copied()
+                    .ok_or_else(|| {
+                        CodegenError::Internal("task frame zero global is missing".to_owned())
+                    })?;
+                let zero = self.builder.ins().symbol_value(types::I64, zero);
+                let frame_size = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(frame.size)?);
+                self.builder.ins().call(
+                    self.runtime_refs.copy_bytes,
+                    &[payload_address, zero, frame_size],
+                );
                 for (index, argument) in arguments.iter().enumerate() {
                     let offset =
                         self.layouts
@@ -2436,20 +2588,18 @@ impl FunctionEmitter<'_, '_> {
                     CodegenError::Internal("task poll function is missing".to_owned())
                 })?;
                 let poll = self.builder.ins().func_addr(types::I64, poll);
-                let payload_address = self.builder.ins().stack_addr(types::I64, payload_slot, 0);
                 let payload_size = self
                     .builder
                     .ins()
-                    .iconst(types::I64, usize_to_i64(payload_layout.size())?);
+                    .iconst(types::I64, usize_to_i64(frame.size)?);
                 let payload_align = self
                     .builder
                     .ins()
-                    .iconst(types::I64, usize_to_i64(payload_layout.align())?);
-                let descriptor = if let Some(global) = self.root_globals.get(payload).copied() {
-                    self.builder.ins().symbol_value(types::I64, global)
-                } else {
-                    self.builder.ins().iconst(types::I64, 0)
-                };
+                    .iconst(types::I64, usize_to_i64(frame.align)?);
+                let descriptor = self.frame_globals.get(function).copied().ok_or_else(|| {
+                    CodegenError::Internal("task frame descriptor global is missing".to_owned())
+                })?;
+                let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
                 let call = self.builder.ins().call(
                     self.runtime_refs.task_new,
                     &[
@@ -2461,14 +2611,6 @@ impl FunctionEmitter<'_, '_> {
                     ],
                 );
                 let task = self.call_result(call)?;
-                let target = self
-                    .program
-                    .functions
-                    .get(function.as_u32() as usize)
-                    .filter(|candidate| candidate.id == *function)
-                    .ok_or_else(|| {
-                        CodegenError::Internal("task target function is missing".to_owned())
-                    })?;
                 let task_ty = self
                     .program
                     .types

@@ -154,13 +154,15 @@ command tree and flags. M3.6 adds a local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0035 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
+0016-ADR 0037 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
 `await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
-`0.13.0`, a generation-safe task table, cancellation, precise pending-frame
-roots and `async fn main`. Native and CLI tests cover nested awaits, aggregate
-results, managed captures under GC stress and lazy execution order. The
-compiler still returns Ready without saving a resumable source frame in this
-sequential milestone; source-level suspension is explicitly M4.2.
+`0.14.0`, a generation-safe task table, cancellation, precise pending-frame
+roots and `async fn main`. P1 copies a zero-initialised verified async frame,
+including its hidden header and spill storage, and passes its precise root
+descriptor to the runtime for task calls and the process entry. Native and CLI
+tests cover nested awaits, aggregate results, managed captures under GC stress
+and lazy execution order. The compiler still returns Ready without resuming at
+saved source state; source-level suspension is explicitly M4.2.
 
 ```sh
 ./scripts/cargo build --locked

@@ -260,6 +260,16 @@ nonblocking poll, saved resume state and exact local restoration are the M4.2
 runtime/frame gate. The internal Pending callback tests do not claim a public
 suspension API.
 
+P1 frame activation (ADR 0037): runtime ABI `0.14.0` keeps the task symbols
+and Ready/Pending status values unchanged but extends the payload copied by
+`task_new` to the complete verified async frame. `TaskCreate` and the async
+process-entry wrapper both allocate `AsyncFrame::size` at `AsyncFrame::align`,
+zero the hidden header and spill slots, preserve the source result/parameter
+offsets, and pass the target-specific root descriptor. `async fn main() -> Unit`
+therefore has a non-empty frame. The generated poll still executes the
+synchronous MIR body once and returns Ready; it does not inspect the header or
+resume saved state. Executable suspension remains M4.2.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

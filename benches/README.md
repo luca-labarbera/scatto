@@ -354,3 +354,16 @@ SCATTO_QUEUE_BENCH_OUTPUT="$PWD/benches/raw/p1-queue-bench.csv" \
   ./scripts/cargo test --release -p scatto-runtime --locked --offline \
   p1_queue_benchmarks -- --ignored --nocapture
 ```
+
+## P1 async frame activation A/B
+
+Recorded 2026-11-28 after activating ABI `0.14.0` full-frame payloads. Two
+full-profile A/B pairs, with order reversed, ran W0 check/run and W1 10k
+check/build with three warmups and 20 samples per case. Pooled medians stayed
+within the provisional 10% regression gate: -0.70%, +1.33%, +3.43% and
++0.59% respectively. This is regression evidence, not a release or multicore
+claim.
+
+- summary: `raw/p1-frame-activation-full.md`
+- candidate runs: `raw/p1-frame-activation-full*.json`
+- prior `fe4ee75` runs: `raw/p1-frame-activation-prior-full*.json`

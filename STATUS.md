@@ -15,7 +15,7 @@ limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root; resumable source frames remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0035 remain provisional pending owner review.
+recorded. ADR 0014-ADR 0037 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -42,7 +42,7 @@ Acceptance evidence:
 | Conformance tests | 3 tests passed, 0 failed | pass |
 | Release binary | 914,544 bytes, `aarch64-apple-darwin` | pass |
 
-Commands and actual outcomes:
+Earlier P1 queue and thread-affinity evidence:
 
 ```text
 ./scripts/cargo test --workspace --locked
@@ -1799,7 +1799,8 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
-and ADR 0035. Runtime ABI `0.13.0`.
+and ADR 0035. M4.1 shipped at runtime ABI `0.13.0`; the current P1 frame
+payload layout is ABI `0.14.0` under ADR 0037.
 
 - Parser/HIR/checker: `async fn`, `await` and `Task<T>` are enabled; async
   context survives signatures. Operand trivia is excluded from semantic spans.
@@ -1853,7 +1854,7 @@ exit 0; 18 tests passed across the conformance binaries
 exit 0; warm build 5.42 s (not a benchmark)
 
 target/release/scatto --version --json
-{"abi":"0.13.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.14.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 ## P0 Multicore Decision Package
@@ -1870,7 +1871,7 @@ This is a decision/audit package, not an N>1 runtime implementation.
 - ADR 0034 reserves `E8001`-`E8005` for Transfer/Share, suspension, callback
   and unsupported function/closure diagnostics without changing `E5003`.
 - `docs/22-native-adapter-inventory.md` audits all 52 runtime
-  `#[unsafe(no_mangle)] extern "C"` entry points for ABI `0.13.0`, including
+  `#[unsafe(no_mangle)] extern "C"` entry points for ABI `0.14.0`, including
   the global root/task/file tables and the recursive await path.
 - The real single-worker B0/B1 evidence remains under
   `benches/raw/m3.5-full-baseline.{json,md}`; the focused P0 smoke is
@@ -1920,7 +1921,11 @@ Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
 - Every MIR async function now carries ADR 0036 frame metadata: canonical
   payload, source offsets, hidden 16-byte header, conservative local slots and
   deterministic resume points. The verifier recomputes and rejects tampered or
-  missing frames; codegen still emits the Ready-only wrapper.
+  missing frames.
+- ADR 0037 activates that layout in codegen under ABI `0.14.0`: `TaskCreate`
+  and the async process-entry wrapper copy a zero-initialised full frame,
+  preserve source offsets and pass the target-specific root descriptor. The
+  poll wrapper still executes the synchronous body once and returns Ready.
 - Root frame underflow, nested task-context exit, Pending/resume, request-token
   identity, changed/out-of-bounds resume ranges, queue transitions and
   foreign-thread rejection are covered by tests.
@@ -1962,9 +1967,38 @@ SCATTO_QUEUE_BENCH_OUTPUT="$PWD/benches/raw/p1-queue-bench.csv" \
 20 samples after 3 warmup batches; raw and repeat CSVs recorded
 ```
 
-P1 is not complete: Yield and multi-task scheduling, frame payload/state
-storage, root-descriptor emission, executable resume, safepoint hooks and
-native-boundary quiescence remain open. The queue
+Current frame-activation verification:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace test binaries passed, including runtime 66 passed/10
+ignored, thread-affinity 3 passed/3 ignored, CLI 52, native MIR 3,
+native spike 1 and all MIR/type/conformance suites
+
+./scripts/cargo build --release --workspace --locked --offline
+exit 0; warm build 5.49 s (not a benchmark)
+
+target/release/scatto --version --json
+{"abi":"0.14.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+
+./scripts/cargo run -p scatto-bench --release --locked --offline -- run \
+  --profile full --case w0-check --case w0-run \
+  --case w1-10k-check --case w1-10k-build \
+  --scatto target/release/scatto \
+  --output benches/raw/p1-frame-activation-full.json
+4 cases ok; two reversed-order A/B runs against fe4ee75, pooled medians
+-0.70% to +3.43% versus the prior compiler, all within the 10% gate
+```
+
+P1 is not complete: Yield and multi-task scheduling, hidden-header state
+dispatch, exact saved-local resume, safepoint hooks and native-boundary
+quiescence remain open. The queue
 implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
 of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
 cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 and

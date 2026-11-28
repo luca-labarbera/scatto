@@ -1,10 +1,12 @@
 # P1 resumable frame contract
 
-Status: frame-description step implemented under ADR 0036. MIR async functions
-carry a verified versioned layout, hidden-header offsets, conservative spill
-slots and deterministic resume points. Payload extension, state storage,
-root-descriptor emission and source-level suspension are not implemented.
-M4.1 remains a sequential ready-completion slice.
+Status: frame description and full-frame payload/root-descriptor emission are
+implemented under ADR 0036/0037. MIR async functions carry a verified versioned
+layout, hidden-header offsets, conservative spill slots and deterministic
+resume points; codegen copies a zero-initialised full frame and passes its root
+descriptor to the runtime. Hidden-header state dispatch, Pending suspension and
+source-level resume are not implemented. M4.1 remains a sequential
+ready-completion slice.
 
 ## Scope
 
@@ -343,8 +345,9 @@ No production N>1 mode is enabled by this sequence.
 
 ## Implementation evidence
 
-Step 1's metadata half is implemented in
-`crates/scatto-mir/src/frame.rs` and `crates/scatto-mir/src/model.rs`:
+The metadata and frame-materialization halves of steps 1 and 2 are implemented
+in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
+`crates/scatto-cranelift/src/backend.rs`:
 
 - `AsyncFrame` version 1 records the canonical payload, size/alignment,
   `source_end`, result offset, four hidden-header fields, conservative local
@@ -353,5 +356,16 @@ Step 1's metadata half is implemented in
   failures instead of falling back to an inferred payload.
 - The verifier recomputes the frame and rejects missing, tampered or
   inconsistent metadata, including a mismatched `TaskCreate` payload.
-- Current codegen still emits the Ready-only wrapper. Root-descriptor emission,
-  payload extension and state dispatch remain the next step.
+- Codegen emits a zero-filled image and a precise root descriptor for every
+  verified frame. `TaskCreate` and the async process entry copy the complete
+  size/alignment, preserve source offsets and pass that descriptor to
+  `task_new`; `async fn main() -> Unit` therefore has a non-empty frame.
+- A native interposer test checks the process-entry handoff directly: at least
+  16 bytes, zero hidden header, struct descriptor with exact size/alignment and
+  a Ready poll result.
+- Runtime ABI `0.14.0` records the extended payload layout under ADR 0037.
+- Two full-profile W0/W1 A/B runs with pooled 40-sample medians stayed within
+  the provisional 10% gate; raw and summarized evidence is under `benches/raw/`.
+- Current poll code still executes the synchronous body once and returns Ready.
+  Hidden-header state dispatch, Pending suspension, exact local liveness and
+  executable resume remain the next step.

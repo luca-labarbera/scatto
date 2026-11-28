@@ -44,7 +44,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch and a verified MIR async-frame description are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Frame payload/state storage, root emission, executable resume, Yield, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata and ABI `0.14.0` zero-initialised full-frame payload/root-descriptor emission are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Hidden-state dispatch, exact resume, Yield, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -64,7 +64,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | `PollRequest` output is still a native stack destination | High for P1/P3 migration | The task record now keeps only an opaque binding token, but the synchronous driver still copies into the caller's native frame. Before queue-driven parking or migration, the result destination must be a rooted field of the parent task frame/payload. |
 | No waiter edge or retained terminal result for resumable await | Critical for P1/M4.2 | The synchronous driver copies and removes on Ready; the resumable path must register one parent waiter, retain `Complete` payload until consumption, wake once, and reject cycles (F-11-F-13). |
 | Queue Yield and multi-task scheduling are absent | High for P1 | Bounded FIFO, coalescing, queue-full rollback, queued cancellation and one-poll queue dispatch are implemented. Pending requires a wake and cannot busy-repoll; Yield and multiple ready targets remain P3 work. |
-| Resumable frame metadata exists; executable resume does not | Critical for P1/M4.2 | ADR 0036 adds a verified versioned MIR description for source offsets, the hidden header, conservative spill slots and resume points; payload extension, root emission, state dispatch and exact resume remain open. Generated polls still execute the body to Ready. |
+| Resumable frame payload/root descriptor exists; executable resume does not | Critical for P1/M4.2 | ADR 0036/0037 add verified frame metadata, a zero-initialised full payload and a precise root descriptor for TaskCreate/process entry. Hidden-header state dispatch, exact resume and Pending suspension remain open. Generated polls still execute the body to Ready. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
@@ -176,6 +176,15 @@ Raw and generated evidence:
 measurements on the reference host, within the provisional 10% single-worker
 regression gate. They are not an isolated claim-overhead measurement and not a
 multicore benchmark; the dedicated managed hot-path microcase remains P1 work.
+
+The ABI `0.14.0` full-frame activation A/B used the same four B0/B1 cases in
+two full profiles with reversed order and 20 samples per run. Pooled 40-sample
+median deltas versus `fe4ee75` were -0.70% for `w0-check`, +1.33% for
+`w0-run`, +3.43% for `w1-10k-check` and +0.59% for `w1-10k-build`, all within
+the provisional 10% gate. Evidence:
+`benches/raw/p1-frame-activation-full.md` and the four raw JSON reports beside
+it. This remains a regression check, not a release baseline or
+parallel-speedup claim.
 
 ## Integrated revision-1.0 files
 

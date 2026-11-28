@@ -1,8 +1,9 @@
 # ADR 0036: P1 async frame description
 
-Status: PROVISIONAL. The metadata is implemented and verified; executable
-state dispatch, Pending suspension and the root-descriptor emission are not.
-Owner review remains required before this becomes a release claim.
+Status: PROVISIONAL. The metadata is implemented and verified. ADR 0037
+subsequently activates the full-frame payload and root descriptor; executable
+state dispatch and Pending suspension remain absent. Owner review remains
+required before this becomes a release claim.
 
 Date: 2026-11-28
 
@@ -64,8 +65,8 @@ this metadata rather than infer a second layout.
 - The verifier's conservative spill set may reserve storage for locals that
   later liveness analysis can remove. Correctness takes precedence over frame
   size until the exact-resume implementation is benchmarked.
-- The runtime ABI remains `0.13.0`. The first payload-layout change must bump
-  it and update the task-root metadata contract.
+- At the metadata-only stage the runtime ABI remained `0.13.0`. ADR 0037 is
+  the first payload-layout change and advances it to `0.14.0`.
 
 ## Verification
 

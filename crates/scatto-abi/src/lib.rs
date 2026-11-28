@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.13.0";
+pub const ABI_VERSION: &str = "0.14.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -70,7 +70,7 @@ pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
-/// Complete native runtime entry-point inventory for ABI `0.13.0`.
+/// Complete native runtime entry-point inventory for ABI `0.14.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may

@@ -560,7 +560,8 @@ unimplemented.
 ### M4.1 Lazy tasks and sequential runtime
 
 Status: verified for sequential ready completion under provisional ADR 0031
-and ADR 0035. Runtime ABI `0.13.0`.
+and ADR 0035. M4.1 shipped at runtime ABI `0.13.0`; the current P1 frame
+payload layout is ABI `0.14.0` under ADR 0037.
 
 Implemented:
 
