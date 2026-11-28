@@ -72,8 +72,10 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    The M4.1 slice provides lazy
    `Task<T>`, async/await checking, a bounded runtime state machine,
    cancellation-before-start, precise pending roots, nested/aggregate native
-   execution and an async process root. Resumable compiler frames and the
-   reactor are the M4.2 gate. X0.1 and X0.2 are verified.
+   execution and an async process root. M4.2 is in progress with resumable
+   compiler frames, a single-worker queue driver, an internal timer reactor and
+   a per-worker execution budget; compiler-emitted budget checkpoints remain
+   open. X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -154,15 +156,18 @@ command tree and flags. M3.6 adds a local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0037 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
+0016-ADR 0044 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
 `await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
 `0.14.0`, a generation-safe task table, cancellation, precise pending-frame
 roots and `async fn main`. P1 copies a zero-initialised verified async frame,
 including its hidden header and spill storage, and passes its precise root
 descriptor to the runtime for task calls and the process entry. Native and CLI
 tests cover nested awaits, aggregate results, managed captures under GC stress
-and lazy execution order. The compiler still returns Ready without resuming at
-saved source state; source-level suspension is explicitly M4.2.
+and lazy execution order. ABI `0.16.0` and ADR 0042 add compiler-generated
+Pending/resume at saved source state and the single-worker queue driver. ADR
+0044 adds the private 128-unit/1 ms worker budget and transactional `Yield`
+requeue; generated loop checkpoints, public scope/timeout APIs and N>1 remain
+open.
 
 ```sh
 ./scripts/cargo build --locked

@@ -4,9 +4,10 @@ Status: the bounded FIFO queue, single-worker multi-task dispatch and
 nonrecursive nested await are implemented under the task-table lock. Internal
 wake publication is required for Pending. ADR 0042 adds the parent-frame
 handoff and queue driver; ADR 0043 adds an internal monotonic timer wake source.
-Yield remains a runtime contract without generated checkpoint emission; N>1
-remains disabled. This document does not add source syntax or a production
-scheduling policy beyond the bounded N=1 reference.
+ADR 0044 adds the per-worker execution budget and private charge operation.
+Yield remains a runtime contract without compiler-generated checkpoint
+emission; N>1 remains disabled. This document does not add source syntax or a
+production scheduling policy beyond the bounded N=1 reference.
 
 ## Scope
 
@@ -57,6 +58,12 @@ Because `queued` coalesces duplicate requests, the production capacity equals
 the maximum number of live tasks. A correct runtime therefore cannot overflow
 the queue without violating the one-slot-per-task invariant. Unit tests use a
 small parameterized capacity to exercise overflow and rollback explicitly.
+
+The 128-unit budget and 1 ms quantum are recorded by ADR 0044. A new dispatch
+installs a fresh budget; a self-wake, already-ready await or `Yield` completion
+does not. The private charge operation samples the monotonic clock only every
+16 units. `MAX_POLLS_PER_AWAIT` remains a separate await-driver guard and is
+never treated as scheduler budget.
 
 Queue slots are not heap-byte reservations. Task admission, queue membership,
 and GC roots are separate accounting domains and must each release exactly

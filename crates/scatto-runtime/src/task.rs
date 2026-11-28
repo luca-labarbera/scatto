@@ -362,6 +362,36 @@ impl TaskTable {
         }
     }
 
+    fn requeue_yield(&mut self, handle: i64) -> ScheduleResult {
+        let Some((index, generation)) = Self::slot(handle) else {
+            return ScheduleResult::InvalidHandle;
+        };
+        let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
+            return ScheduleResult::InvalidHandle;
+        };
+        if record.generation != generation {
+            return ScheduleResult::InvalidHandle;
+        }
+        if record.state != TaskState::Running || record.queued {
+            return ScheduleResult::InvalidState;
+        }
+        if self.runnable.len() >= self.queue_capacity {
+            return ScheduleResult::QueueFull;
+        }
+
+        let Some(record) = self.slots[index].as_deref_mut() else {
+            return ScheduleResult::InvalidState;
+        };
+        // Yield is runnable, not Waiting: the waiter edge and any retained
+        // terminal result stay exactly as they were.
+        record.state = TaskState::Runnable;
+        record.queued = true;
+        record.notified = false;
+        self.runnable.push_back(handle);
+        self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+        ScheduleResult::Enqueued
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     fn arm_timer(&mut self, handle: i64, deadline: Instant) -> TimerResult {
         let Some((index, generation)) = Self::slot(handle) else {
@@ -1145,7 +1175,7 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
 
     // A callback may await another task or trigger a collection that
     // snapshots task roots, so it must run without the task-table lock.
-    crate::worker::enter_task(handle);
+    crate::worker::begin_dispatch(handle);
     let status = poll_task(poll, payload);
     if !crate::worker::leave_task(handle) {
         runtime_failure("scatto runtime: task context stack underflow\n");
@@ -1222,24 +1252,18 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                 }
                 (PollOutcome::Pending, false)
             }
-            TASK_STATUS_YIELD => {
-                // A yield keeps the task runnable. It must not touch waiter
-                // edges and must not be coalesced away: requeue exactly once.
-                if tasks.runnable.len() >= tasks.queue_capacity {
+            TASK_STATUS_YIELD => match tasks.requeue_yield(handle) {
+                ScheduleResult::Enqueued => (PollOutcome::Yielded, false),
+                ScheduleResult::QueueFull => {
                     runtime_failure("scatto runtime: yield queue is full\n");
                 }
-                {
-                    let Some(record) = tasks.record_mut(handle) else {
-                        return (PollOutcome::Invalid, true);
-                    };
-                    record.state = TaskState::Runnable;
-                    record.queued = true;
-                    record.notified = false;
+                ScheduleResult::InvalidHandle
+                | ScheduleResult::Coalesced
+                | ScheduleResult::AlreadyTerminal
+                | ScheduleResult::InvalidState => {
+                    runtime_failure("scatto runtime: invalid yield state\n");
                 }
-                tasks.runnable.push_back(handle);
-                tasks.queue_high_water = tasks.queue_high_water.max(tasks.runnable.len());
-                (PollOutcome::Yielded, false)
-            }
+            },
             _ => (PollOutcome::Failure, true),
         }
     });
@@ -1413,6 +1437,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
+    static BUDGET_YIELDS: AtomicUsize = AtomicUsize::new(0);
 
     #[repr(C)]
     struct TestRootDescriptor {
@@ -1653,6 +1678,31 @@ mod tests {
         }
         unsafe {
             ptr::write_unaligned(frame as *mut i64, 77);
+        }
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn charges_full_budget_then_ready(frame: *mut u8) -> i32 {
+        assert_eq!(
+            crate::worker::budget_remaining_units(),
+            crate::worker::WORK_UNITS_PER_DISPATCH
+        );
+        assert!(crate::worker::charge_work(128));
+        if BUDGET_YIELDS.load(Ordering::SeqCst) == 0 {
+            BUDGET_YIELDS.fetch_add(1, Ordering::SeqCst);
+            return TASK_STATUS_YIELD;
+        }
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 91);
+        }
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn charges_then_self_wakes_then_ready(frame: *mut u8) -> i32 {
+        assert!(!crate::worker::charge_work(5));
+        publish_current_wake();
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 92);
         }
         TASK_STATUS_READY
     }
@@ -2011,6 +2061,209 @@ mod tests {
         assert_eq!(output, 77);
         assert_eq!(YIELD_POLLS.load(Ordering::SeqCst), 3);
         assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn worker_budget_128_units_requests_one_yield_and_new_dispatch_resets() {
+        let _guard = test_lock();
+        BUDGET_YIELDS.store(0, Ordering::SeqCst);
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                charges_full_budget_then_ready as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        let mut output = 0_i64;
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(output, 91);
+        assert_eq!(BUDGET_YIELDS.load(Ordering::SeqCst), 1);
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn worker_budget_new_dispatch_resets_units_and_self_wake_does_not() {
+        let _guard = test_lock();
+        let first_payload = [0_u8; 8];
+        let first = unsafe {
+            scatto_rt_task_new(
+                charges_then_self_wakes_then_ready as *const () as usize,
+                first_payload.as_ptr(),
+                first_payload.len(),
+                8,
+                0,
+            )
+        };
+        let mut output = 0_i64;
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    first,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(crate::worker::budget_remaining_units(), 123);
+
+        let second_payload = [0_u8; 8];
+        let second = unsafe {
+            scatto_rt_task_new(
+                benchmark_ready as *const () as usize,
+                second_payload.as_ptr(),
+                second_payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    second,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(
+            crate::worker::budget_remaining_units(),
+            crate::worker::WORK_UNITS_PER_DISPATCH
+        );
+    }
+
+    #[test]
+    fn yield_requeues_one_task_and_preserves_waiter_and_terminal_state() {
+        let _guard = test_lock();
+        YIELD_POLLS.store(0, Ordering::SeqCst);
+        let child_payload = [0_u8; 8];
+        let child = unsafe {
+            scatto_rt_task_new(
+                yields_twice_then_ready as *const () as usize,
+                child_payload.as_ptr(),
+                child_payload.len(),
+                8,
+                0,
+            )
+        };
+        AWAIT_CHILD.store(child, Ordering::SeqCst);
+
+        let mut parent_payload = [0_u8; 16];
+        parent_payload[..8].copy_from_slice(&child.to_ne_bytes());
+        let parent = unsafe {
+            scatto_rt_task_new(
+                awaits_child_into as *const () as usize,
+                parent_payload.as_ptr(),
+                parent_payload.len(),
+                8,
+                &AWAIT_PARENT_ROOT as *const TestRootBlob as usize,
+            )
+        };
+        let mut output = 0_i64;
+        let request = PollRequest::new(
+            &mut output as *mut i64 as *mut u8,
+            0,
+            std::mem::size_of::<i64>(),
+        );
+
+        dispatch_task(parent);
+        assert!(matches!(
+            unsafe { poll_running(parent, &request) },
+            PollOutcome::Pending
+        ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(child));
+        assert!(matches!(
+            unsafe { poll_running(child, &PollRequest::internal()) },
+            PollOutcome::Yielded
+        ));
+        with_tasks(|tasks| {
+            assert_eq!(
+                tasks.record(child).map(|record| record.state),
+                Some(TaskState::Runnable)
+            );
+            assert_eq!(
+                tasks.record(child).and_then(|record| record.waiter),
+                Some(parent)
+            );
+            assert_eq!(
+                tasks.record(parent).map(|record| record.state),
+                Some(TaskState::Waiting)
+            );
+            assert_eq!(
+                tasks.record(parent).and_then(|record| record.waiting_on),
+                Some(child)
+            );
+        });
+
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(child));
+        assert!(matches!(
+            unsafe { poll_running(child, &PollRequest::internal()) },
+            PollOutcome::Yielded
+        ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(child));
+        assert!(matches!(
+            unsafe { poll_running(child, &PollRequest::internal()) },
+            PollOutcome::Retained(_)
+        ));
+        with_tasks(|tasks| {
+            assert_eq!(
+                tasks.record(child).map(|record| record.state),
+                Some(TaskState::Complete)
+            );
+            assert_eq!(tasks.record(child).and_then(|record| record.waiter), None);
+            assert_eq!(
+                tasks.record(parent).map(|record| record.state),
+                Some(TaskState::Runnable)
+            );
+            assert_eq!(
+                tasks.record(parent).and_then(|record| record.waiting_on),
+                None
+            );
+        });
+
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(parent));
+        assert!(matches!(
+            unsafe { poll_running(parent, &request) },
+            PollOutcome::Ready
+        ));
+        assert_eq!(output, 77);
+        assert_eq!(task_state(parent), None);
+        assert_eq!(task_state(child), None);
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn budget_failure_does_not_mark_a_task_cancelled_or_complete() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(1);
+        let running = insert_queue_task(&mut table);
+        let queued = insert_queue_task(&mut table);
+
+        assert_eq!(table.enqueue_first(running), ScheduleResult::Enqueued);
+        assert_eq!(table.dequeue_next(), Some(running));
+        assert_eq!(table.enqueue_first(queued), ScheduleResult::Enqueued);
+        assert_eq!(table.requeue_yield(running), ScheduleResult::QueueFull);
+
+        let record = table.record(running).expect("running task remains live");
+        assert_eq!(record.state, TaskState::Running);
+        assert!(!record.queued);
     }
 
     #[test]

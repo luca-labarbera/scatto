@@ -9,8 +9,9 @@ completion, one-wake handoff and waiting-subtree cancellation used by nested
 awaits. ADR 0042 adds the first compiler-generated Pending/resume path: async
 functions are poll bodies, the hidden state selects the exact resume block,
 locals are frame-relative, and awaited results are copied into a validated
-parent-frame destination. Scoped tasks, public timeout APIs, reactor I/O and
-N>1 scheduling remain open.
+parent-frame destination. ADR 0044 adds the per-worker execution budget used by
+the queue driver, but no generated backedge emits a budget `Yield` yet. Scoped
+tasks, public timeout APIs, reactor I/O and N>1 scheduling remain open.
 
 ## Scope
 
@@ -400,3 +401,8 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   entry, and copy a retained child result into the parent frame. The native
   conformance cases cover one await, two awaits, nested aggregates, a managed
   local across an await under GC stress, and the C ABI handoff.
+- ADR 0044 adds the per-worker 128-unit budget and 1 ms soft quantum. A new
+  dispatch resets it; self-wakes and `Yield` completions do not. A synthetic
+  poll proves the runtime requeue path and the transactional queue-full
+  failure. Compiler-generated loop checkpoints, liveness splitting and the
+  actual budget `Yield` remain the next suspension gate.

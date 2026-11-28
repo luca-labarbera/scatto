@@ -398,6 +398,9 @@ were closed by `d170d5e`. Item 7 remains the next runtime budget ticket.
 7. Poll budget currently lives only in `MAX_POLLS_PER_AWAIT`. A per-worker
    budget must be separate state in `WorkerContext`, must not reset on a
    self-yield, and must not be conflated with the await guard.
+   Closed by ADR 0044: `WorkerContext` carries 128 units and a 1 ms monotonic
+   anchor, samples time every 16 units and keeps a sticky reschedule flag.
+   Generated checkpoint consumers remain open.
 8. Benchmark provenance: resolved in `ca27948`. `scatto-bench` now writes a
    `compiler` block with path, `--version --json`, ABI, byte size and mtime,
    and the generated Markdown prints the ABI plus an explicit note that
@@ -407,8 +410,8 @@ were closed by `d170d5e`. Item 7 remains the next runtime budget ticket.
 
 #### P1 worker-budget ticket (runtime state before codegen checkpoints)
 
-This ticket is deliberately narrower than compiler-emitted preemption. It
-establishes the per-worker budget state required by revision 1.0/35 without
+Implemented under ADR 0044. This ticket was deliberately narrower than
+compiler-emitted preemption: it establishes the per-worker budget state without
 pretending that synchronous code is preemptible.
 
 - Owner: main runtime agent; the integration reviewer may add tests and

@@ -1,16 +1,24 @@
-#[cfg(test)]
-use std::cell::Cell;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[cfg(test)]
 use std::sync::Mutex;
 #[cfg(not(test))]
 use std::sync::OnceLock;
 use std::thread::{self, ThreadId};
+use std::time::{Duration, Instant};
 
 use crate::RootEntry;
 
+pub(crate) const WORK_UNITS_PER_DISPATCH: u32 = 128;
+const SOFT_QUANTUM: Duration = Duration::from_millis(1);
+const QUANTUM_CHECK_UNITS: u32 = 16;
+
 #[cfg(not(test))]
 static MANAGED_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+#[cfg(not(test))]
+thread_local! {
+    static MANAGED_ACCESS: Cell<bool> = const { Cell::new(false) };
+}
 
 // Libtest can run each unit test on a different OS thread. The serialized test
 // guard rebinds this owner only inside a managed test scope; helper threads do
@@ -26,22 +34,23 @@ thread_local! {
 
 #[cfg(not(test))]
 pub(crate) fn claim_managed_thread() {
+    if MANAGED_ACCESS.with(Cell::get) {
+        return;
+    }
     let current = thread::current().id();
     let owner = MANAGED_THREAD.get_or_init(|| current);
     if owner != &current {
         crate::runtime_failure("scatto runtime: managed call from a foreign thread\n");
     }
+    MANAGED_ACCESS.with(|access| access.set(true));
 }
 
 #[cfg(test)]
 pub(crate) fn claim_managed_thread() {
-    let current = thread::current().id();
     if TEST_MANAGED_SCOPE.with(Cell::get) {
-        *MANAGED_THREAD
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
         return;
     }
+    let current = thread::current().id();
     let owner = *MANAGED_THREAD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -52,8 +61,11 @@ pub(crate) fn claim_managed_thread() {
 
 #[cfg(test)]
 pub(crate) fn begin_test_managed_scope() {
+    let current = thread::current().id();
+    *MANAGED_THREAD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
     TEST_MANAGED_SCOPE.with(|scope| scope.set(true));
-    claim_managed_thread();
 }
 
 #[cfg(test)]
@@ -107,9 +119,42 @@ impl RootStack {
     }
 }
 
+struct ExecutionBudget {
+    remaining_units: u32,
+    quantum_started: Instant,
+    reschedule_requested: bool,
+}
+
+impl ExecutionBudget {
+    fn new(now: Instant) -> Self {
+        Self {
+            remaining_units: WORK_UNITS_PER_DISPATCH,
+            quantum_started: now,
+            reschedule_requested: false,
+        }
+    }
+
+    fn charge(&mut self, units: u32) -> bool {
+        if units >= self.remaining_units {
+            self.remaining_units = 0;
+            self.reschedule_requested = true;
+            return true;
+        }
+
+        self.remaining_units -= units;
+        if self.remaining_units.is_multiple_of(QUANTUM_CHECK_UNITS)
+            && self.quantum_started.elapsed() >= SOFT_QUANTUM
+        {
+            self.reschedule_requested = true;
+        }
+        self.reschedule_requested
+    }
+}
+
 struct WorkerContext {
     roots: RootStack,
     tasks: Vec<i64>,
+    budget: Option<ExecutionBudget>,
 }
 
 impl WorkerContext {
@@ -117,6 +162,7 @@ impl WorkerContext {
         Self {
             roots: RootStack { frames: Vec::new() },
             tasks: Vec::new(),
+            budget: None,
         }
     }
 
@@ -138,6 +184,32 @@ impl WorkerContext {
         }
         self.tasks.pop();
         true
+    }
+
+    fn begin_dispatch(&mut self, handle: i64, now: Instant) {
+        self.enter_task(handle);
+        self.budget = Some(ExecutionBudget::new(now));
+    }
+
+    fn charge_work(&mut self, units: u32) -> Option<bool> {
+        if self.tasks.is_empty() {
+            return None;
+        }
+        self.budget.as_mut().map(|budget| budget.charge(units))
+    }
+
+    #[cfg(test)]
+    fn budget_yield_requested(&self) -> bool {
+        self.budget
+            .as_ref()
+            .is_none_or(|budget| budget.reschedule_requested)
+    }
+
+    #[cfg(test)]
+    fn budget_remaining_units(&self) -> u32 {
+        self.budget
+            .as_ref()
+            .map_or(0, |budget| budget.remaining_units)
     }
 }
 
@@ -167,10 +239,6 @@ pub(crate) fn root_snapshot() -> Vec<RootEntry> {
     with_worker(|worker| worker.roots.snapshot())
 }
 
-pub(crate) fn enter_task(handle: i64) {
-    with_worker(|worker| worker.enter_task(handle));
-}
-
 pub(crate) fn current_task() -> Option<i64> {
     with_worker(|worker| worker.tasks.last().copied())
 }
@@ -179,10 +247,41 @@ pub(crate) fn leave_task(handle: i64) -> bool {
     with_worker(|worker| worker.leave_task(handle))
 }
 
+pub(crate) fn begin_dispatch(handle: i64) {
+    let now = Instant::now();
+    with_worker(|worker| worker.begin_dispatch(handle, now));
+}
+
+// Generated checkpoints are the first non-test caller; the compiler gate is
+// deliberately separate from this runtime-state ticket.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn charge_work(units: u32) -> bool {
+    with_worker(|worker| {
+        worker.charge_work(units).unwrap_or_else(|| {
+            crate::runtime_failure("scatto runtime: work charge outside a dispatch\n")
+        })
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn budget_yield_requested() -> bool {
+    with_worker(|worker| worker.budget_yield_requested())
+}
+
+#[cfg(test)]
+pub(crate) fn budget_remaining_units() -> u32 {
+    with_worker(|worker| worker.budget_remaining_units())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::test_lock;
+    use std::hint::black_box;
+    use std::process::Command;
+
+    const FOREIGN_THREAD_MESSAGE: &str = "scatto runtime: managed call from a foreign thread";
+    const OWNER_READY_MARKER: &str = "owner-ready";
 
     #[test]
     fn root_frames_are_lifo_and_snapshotted() {
@@ -205,12 +304,147 @@ mod tests {
     #[test]
     fn task_context_is_nested_and_requires_lifo_exit() {
         let _guard = test_lock();
-        enter_task(41);
-        enter_task(42);
+        begin_dispatch(41);
+        begin_dispatch(42);
 
         assert!(!leave_task(41));
         assert!(leave_task(42));
         assert!(leave_task(41));
         assert!(!leave_task(41));
+    }
+
+    #[test]
+    fn worker_budget_charges_128_units_before_requesting_yield() {
+        let _guard = test_lock();
+        begin_dispatch(1);
+        for _ in 0..127 {
+            assert!(!charge_work(1));
+        }
+        assert!(charge_work(1));
+        assert!(budget_yield_requested());
+        assert!(leave_task(1));
+    }
+
+    #[test]
+    fn worker_budget_soft_quantum_requests_yield() {
+        let now = Instant::now();
+        let mut budget = ExecutionBudget::new(now);
+        assert!(!budget.charge(16));
+        budget.quantum_started = now
+            .checked_sub(Duration::from_millis(2))
+            .expect("test monotonic anchor");
+        assert!(budget.charge(16));
+        assert!(budget.charge(16));
+    }
+
+    #[test]
+    fn worker_budget_new_dispatch_resets_units() {
+        let _guard = test_lock();
+        begin_dispatch(1);
+        assert!(!charge_work(5));
+        begin_dispatch(2);
+        assert_eq!(budget_remaining_units(), WORK_UNITS_PER_DISPATCH);
+        assert!(leave_task(2));
+        assert!(leave_task(1));
+    }
+
+    #[test]
+    #[ignore = "child process test"]
+    fn foreign_thread_budget_child() {
+        let _guard = test_lock();
+        begin_dispatch(1);
+        eprintln!("{OWNER_READY_MARKER}");
+        let _ = thread::spawn(|| {
+            charge_work(1);
+        })
+        .join();
+    }
+
+    #[test]
+    fn foreign_thread_budget_is_rejected() {
+        let output = Command::new(std::env::current_exe().expect("test executable path"))
+            .args([
+                "--exact",
+                "worker::tests::foreign_thread_budget_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .expect("fatal child process");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
+        assert!(stderr.contains(FOREIGN_THREAD_MESSAGE), "stderr: {stderr}");
+        assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");
+    }
+
+    #[test]
+    #[ignore = "release-only P1 worker budget microbenchmark"]
+    fn p1_worker_budget_charge_microbenchmark() {
+        const QUANTA_PER_SAMPLE: usize = 1_000;
+        const SAMPLES: usize = 20;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        let _guard = test_lock();
+        let mut baseline = Vec::with_capacity(SAMPLES);
+        let mut direct = Vec::with_capacity(SAMPLES);
+        let mut runtime = Vec::with_capacity(SAMPLES);
+
+        for _ in 0..SAMPLES + 3 {
+            let started = Instant::now();
+            let mut baseline_accumulator = 0_u64;
+            for _ in 0..QUANTA_PER_SAMPLE {
+                for unit in 0..WORK_UNITS_PER_DISPATCH {
+                    baseline_accumulator =
+                        baseline_accumulator.wrapping_add(black_box(u64::from(unit)));
+                }
+            }
+            black_box(baseline_accumulator);
+            baseline.push(started.elapsed().as_nanos() as f64);
+
+            let now = Instant::now();
+            let started = Instant::now();
+            let mut direct_accumulator = 0_u64;
+            for _ in 0..QUANTA_PER_SAMPLE {
+                let mut budget = ExecutionBudget::new(now);
+                for _ in 0..WORK_UNITS_PER_DISPATCH {
+                    direct_accumulator =
+                        direct_accumulator.wrapping_add(u64::from(budget.charge(1)));
+                }
+            }
+            black_box(direct_accumulator);
+            direct.push(started.elapsed().as_nanos() as f64);
+
+            let started = Instant::now();
+            let mut runtime_accumulator = 0_u64;
+            for _ in 0..QUANTA_PER_SAMPLE {
+                begin_dispatch(1);
+                for _ in 0..WORK_UNITS_PER_DISPATCH {
+                    runtime_accumulator =
+                        runtime_accumulator.wrapping_add(u64::from(charge_work(1)));
+                }
+                assert!(budget_yield_requested());
+                assert!(leave_task(1));
+            }
+            black_box(runtime_accumulator);
+            runtime.push(started.elapsed().as_nanos() as f64);
+        }
+
+        baseline.drain(..3);
+        direct.drain(..3);
+        runtime.drain(..3);
+        let units = (QUANTA_PER_SAMPLE * WORK_UNITS_PER_DISPATCH as usize) as f64;
+        let baseline_ns_per_unit = median(&mut baseline) / units;
+        let direct_ns_per_unit = median(&mut direct) / units;
+        let runtime_ns_per_unit = median(&mut runtime) / units;
+
+        println!(
+            "samples={SAMPLES} units_per_sample={units:.0} baseline_ns_per_unit={baseline_ns_per_unit:.3} direct_ns_per_unit={direct_ns_per_unit:.3} runtime_ns_per_unit={runtime_ns_per_unit:.3} overhead_ns_per_unit={:.3} runtime_units_per_second={:.0}",
+            runtime_ns_per_unit - baseline_ns_per_unit,
+            1_000_000_000.0 / runtime_ns_per_unit,
+        );
     }
 }

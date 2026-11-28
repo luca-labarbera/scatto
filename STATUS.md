@@ -17,12 +17,13 @@ process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 safepoints and N>1 remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0039 remain provisional pending owner review.
+recorded. ADR 0014-ADR 0044 remain provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
-M4.2 has an internal monotonic timer reactor under provisional ADR 0043 and a
-resumable await/queue driver under provisional ADR 0042. Public scope/timeout
-APIs, sibling cancellation and reactor I/O remain open.
+M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
+resumable await/queue driver under provisional ADR 0042 and a per-worker
+execution budget under provisional ADR 0044. Public scope/timeout APIs, sibling
+cancellation and reactor I/O remain open.
 
 ## M0.1 Bootstrap
 
@@ -2024,6 +2025,45 @@ Still open for M4.2/P1: compiler-emitted Yield at checkpoints, public
 scope/deadline signatures, sibling cancellation, reactor I/O events, safepoint
 hooks, native-boundary quiescence and N>1 scheduling.
 
+## M4.2 Per-worker execution budget
+
+Status: IMPLEMENTED for the runtime state under provisional ADR 0044. This
+does not claim compiler-generated preemption, fairness or cancellation.
+
+- Implementation commit: pending this turn's landing commit.
+- No runtime ABI or source API change.
+- `WorkerContext` now carries `remaining_units`, a monotonic quantum anchor and
+  `reschedule_requested`.
+- A new dispatch installs 128 units and anchors the 1 ms soft quantum. A
+  self-wake, an already-ready await and a `Yield` completion do not reset it.
+- The private charge operation samples `Instant` only every 16 charged units.
+  Exhausting either the unit budget or the soft quantum requests one
+  reschedule.
+- `Yield` requeue is transactional: a full queue fails the runtime before any
+  task-state mutation. Waiter edges and retained terminal results survive
+  yielding and are consumed exactly once.
+- The synthetic runtime `Yield` test exercises one requeue and a fresh budget
+  on the next dispatch; generated loop checkpoints remain unimplemented.
+
+Verification:
+
+```text
+cargo test -p scatto-runtime --locked
+89 passed, 0 failed, 12 ignored
+
+cargo test --release -p scatto-runtime \
+  p1_worker_budget_charge_microbenchmark -- --ignored --nocapture
+exit 0
+
+cargo test --release -p scatto-conformance --test native_mir \
+  p1_yield_dispatch_microbenchmark -- --ignored --nocapture
+exit 0
+```
+
+The budget benchmark reports the real charge-loop cost and the existing C
+`Yield` benchmark reports the dispatch overhead separately. Raw observations
+are under `benches/raw/`.
+
 ## P0 Multicore Decision Package
 
 Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.
@@ -2213,8 +2253,9 @@ target/release/scatto --version --json
 P1 is not complete: compiler-emitted Yield at checkpoints, safe-point hooks,
 native-boundary quiescence and N>1 remain open. Hidden-header state dispatch,
 exact saved-local resume and single-worker multi-task dispatch are implemented
-under ADR 0042. The queue implementation covers Q-01 through Q-06, Q-09, Q-10,
-Q-12 and the Ready-wins portion of Q-08 from
+under ADR 0042; the per-worker budget and private charge operation are
+implemented under ADR 0044. The queue implementation covers Q-01 through Q-06,
+Q-09, Q-10, Q-12 and the Ready-wins portion of Q-08 from
 `docs/24-p1-runnable-queue-contract.md`; Q-07 and the remaining cancellation
 states still need explicit acceptance. Q-B1 and Q-B3 have reference-host timing
 evidence in `benches/baselines/aarch64-apple-darwin/p1/`. Native evidence now
