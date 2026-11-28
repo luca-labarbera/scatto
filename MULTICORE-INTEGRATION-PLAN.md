@@ -24,7 +24,8 @@ P1 evidence commits:
 `522af00` (bounded runnable queue core), `98ab2ec` (one-poll dispatch),
 `f4ca515`/`7aca309` (waiter handoff contracts), `5e2099c` and `a40cc51`
 (Q-B1/Q-B3 baseline and poll accounting), and `54e97d6` (verified async-frame
-description), with the runtime `Yield` contract in `7291ad2`.
+description), with the runtime `Yield` contract in `7291ad2` and its
+microbenchmark in `6b2e43a`.
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 

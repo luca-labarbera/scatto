@@ -9,6 +9,8 @@ Date: 2026-11-28
 
 Implementation commit: `7291ad2`.
 
+Benchmark commit: `6b2e43a`.
+
 ## Context
 
 ADR 0033 defines three distinct control results: `Ready`, `Pending` and

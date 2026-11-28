@@ -20,7 +20,8 @@ P1 evidence commits:
 (Q-B1/Q-B3 baseline and poll accounting; Q-B2 parked-wait blocked), and
 `54e97d6` (verified async-frame description), with await-boundary
 normalization in `fd795c0`, retained waiter handoff in `042d430`, and the
-runtime `Yield` contract in `7291ad2`.
+runtime `Yield` contract in `7291ad2`; the synthetic yield microbenchmark is
+`6b2e43a`.
 
 The worktree was dirty when analyzed. M4.1 changes were already present and
 were not edited by this analysis. No production N-greater-than-1 path exists.
