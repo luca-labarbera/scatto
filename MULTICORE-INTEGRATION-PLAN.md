@@ -103,7 +103,7 @@ evolution, not a new runtime and not an isolate-only workaround.
 | MIR | `crates/scatto-mir/src/model.rs`, `lower.rs`, `verify.rs`, `layout.rs` | Keep structure and verifier discipline | Add task frame layout, resume states, strict safepoints, root publication invariants, and frame-local migration metadata |
 | Types | `crates/scatto-types/src/model.rs`, `checker.rs`, `layout.rs` | Keep nominal types and existing ownership analysis | Add closed Transfer/Share derivation, suspension eligibility, function-value types, and new diagnostics |
 | Effects | `crates/scatto-effects/src/lib.rs` | Keep closed effect set | Add no new effect for M:N scheduling; capability checks are type-derived, not a new public effect |
-| ABI | `crates/scatto-abi/src/lib.rs`, currently `0.15.0` | Keep names and compatibility rules | Add versioned internal poll/worker/scheduler symbols only with the first incompatible runtime change |
+| ABI | `crates/scatto-abi/src/lib.rs`, currently `0.17.0` | Keep names and compatibility rules | Add versioned internal poll/worker/scheduler symbols only with the first incompatible runtime change |
 | Heap | `crates/scatto-runtime/src/lib.rs` around `HeapState`, `HEAP`, `collect_locked`, `alloc_raw` | Keep mark/sweep and descriptors | Split heap state from worker state; add registry, epoch, rendezvous, frozen root snapshot, and allocator slow path |
 | Roots | `scatto_rt_roots_push`/`pop` and `RootFrame` in `lib.rs` | Keep descriptor format | Replace the global frame vector with per-worker root stacks; make publication and transfer explicit |
 | Tasks | `crates/scatto-runtime/src/task.rs` | Keep generation-safe handles and payload rooting | Replace recursive await with state transitions, queue IDs, scope ownership, wake/notify bits, cancellation, and terminal result handoff |
@@ -157,7 +157,7 @@ an application `Err` into a scheduler error.
 
 ### 4.3 ABI
 
-The current runtime ABI is `0.15.0`. Existing task symbols can be retained for
+The current runtime ABI is `0.17.0`. Existing task symbols can be retained for
 the N=1 reference path, but any new public runtime symbol, changed poll
 signature, or changed frame layout requires a minor ABI bump. The exact new
 version must be assigned in the ABI ADR, not guessed in a fixture.
