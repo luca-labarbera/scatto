@@ -443,12 +443,14 @@ produces a poll wrapper that still runs to `Ready`.
    a mismatched reload/await pair and multiple awaits, otherwise statements
    before the await would replay on resume. ADR 0038 records this exact
    invariant.
-2. Give async functions a second lowered entry with signature
-   `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
-   (or accept it as an argument), switch to the resume block, and return
-   `Pending`/`Yield` without unwinding. The existing sync body stays for
-   non-async callers; the poll wrapper tail-calls the resumable entry instead
-   of the sync body.
+2. Convert the async body's own entry to `(frame: ptr) -> status` instead of
+   adding a second entry. Async bodies are never called directly: every call
+   site emits `TaskCreate` with the poll address, and only
+   `define_async_poll` references the body symbol
+   (`crates/scatto-cranelift/src/backend.rs:2167`). One in-place conversion
+   therefore avoids both a duplicated lowering and two conflicting slot
+   strategies. The poll thunk becomes a thin wrapper, or is dropped entirely
+   once the body itself loads the hidden state.
 3. Map async locals to frame offsets instead of native stack slots. Add a
    per-function mode so `slot()` yields a frame offset for async functions and
    a `StackSlot` otherwise, and make `LoadLocal`/`StoreLocal` use
