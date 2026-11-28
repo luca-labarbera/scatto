@@ -435,6 +435,35 @@ Implementation commit `c8e7862`; ADR 0051, runtime ABI `0.18.0`:
 - Targeted runtime suite: 97 passed, 14 ignored; native checkpoint probes:
   2 passed; Clippy all targets passed.
 
+## P1 await ownership cleanup evidence
+
+Isolated branch `p1-checkpoint-cancellation`, implementation commits
+`da383a0`, `c1eb316`, `8bc51cd`, `d013b06` and `20ba92c`; pending integration
+with the active compiler cleanup work.
+
+- Cancelling a `Runnable` parent after a child has become retained `Complete`
+  releases both records. A child handle can no longer survive without the
+  parent edge that would consume it.
+- A `Ready` task with no structured waiter is consumed instead of remaining
+  `Complete` without a consumer.
+- A lost wake or pre-resume failure releases the complete await-owned subtree,
+  including a child that is still `Waiting`.
+- The ownership walk is iterative, so cleanup depth is bounded by the task
+  table limit rather than the native stack.
+- Regression tests:
+  `cancelling_a_runnable_parent_releases_the_retained_child`,
+  `internal_ready_without_a_waiter_is_consumed`,
+  `lost_wake_releases_the_full_waiting_subtree` and
+  `deep_await_ownership_chain_is_removed_iteratively`.
+- Release microbenchmark: depth 1/64/512/8192 measured 42/1000/8000/134834 ns
+  median removal time, or 15.6-16.5 ns marginal cost per owned task. Raw
+  evidence is in `benches/raw/p1-await-cleanup-microbench.md`.
+- Runtime suite on the isolated branch: 109 passed, 19 ignored; release
+  workspace Clippy, conformance and all-target workspace tests are green.
+
+This slice does not change public timeout admission, live `using` cleanup,
+worker registration, a multi-worker GC rendezvous or N>1 availability.
+
 ## P1 internal deadline evidence
 
 Implementation commit `44a9718`; ADR 0052, runtime ABI remains `0.18.0`:
