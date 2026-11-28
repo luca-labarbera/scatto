@@ -777,11 +777,40 @@ fn verify_instruction(
                 })?;
             define_value(function, block, *result, task_type, values, seen_values)
         }
-        Inst::TaskAwait { result, task } => {
+        Inst::TaskAwait {
+            result,
+            task,
+            destination,
+        } => {
+            if !function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TaskAwait is only valid in an async function",
+                ));
+            }
             let task_type = value_type(function, block, *task, values)?;
             let payload = program.types.task_payload(task_type).ok_or_else(|| {
                 function_error(function, Some(block), "TaskAwait operand is not a Task")
             })?;
+            let destination = function
+                .locals
+                .get(destination.as_u32() as usize)
+                .filter(|local| local.id == *destination)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "TaskAwait destination does not name a frame local",
+                    )
+                })?;
+            if destination.ty != payload {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TaskAwait destination type does not match the awaited result",
+                ));
+            }
             define_value(function, block, *result, payload, values, seen_values)
         }
         Inst::ConsolePrintInt { result, argument } => {

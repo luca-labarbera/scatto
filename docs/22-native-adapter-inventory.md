@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.15.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.16.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 
 This inventory is machine-checked against `scatto_abi::ALL_RUNTIME_SYMBOLS`;
@@ -80,6 +80,7 @@ source code.
 | `scatto_rt_gc_live_bytes` | H | N | read | internal/test | P2: coordinator-only accounting |
 | `scatto_rt_task_new` | T | A | root/copy | Task | P1/P3: frame publication and bounded scheduler admission |
 | `scatto_rt_task_await` | T | R | root/copy | Task | P3: replace recursive polling with suspend/resume |
+| `scatto_rt_task_await_into` | T | N | root/copy | Task | P3: scheduler-owned per-worker dispatch |
 | `scatto_rt_task_cancel` | T | N | none | Task | P3: full cancellation state machine |
 
 ## Immediate blockers revealed by the inventory

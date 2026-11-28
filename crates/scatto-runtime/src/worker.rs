@@ -171,7 +171,6 @@ pub(crate) fn enter_task(handle: i64) {
     with_worker(|worker| worker.enter_task(handle));
 }
 
-#[cfg(test)]
 pub(crate) fn current_task() -> Option<i64> {
     with_worker(|worker| worker.tasks.last().copied())
 }

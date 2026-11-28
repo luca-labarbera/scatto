@@ -1,12 +1,12 @@
 # P1 runnable queue contract
 
-Status: bounded FIFO queue and one-poll-at-a-time target dispatch are
-implemented under the task-table lock. Internal wake publication is required
-for Pending. Yield, multi-task scheduling and nonrecursive nested await remain
-pending. ADR 0043 adds an internal monotonic timer wake source without a
-public API; N>1 remains disabled. This document does not add source syntax, a
-public runtime symbol, or a production scheduling policy beyond the bounded
-N=1 reference.
+Status: the bounded FIFO queue, single-worker multi-task dispatch and
+nonrecursive nested await are implemented under the task-table lock. Internal
+wake publication is required for Pending. ADR 0042 adds the parent-frame
+handoff and queue driver; ADR 0043 adds an internal monotonic timer wake source.
+Yield remains a runtime contract without generated checkpoint emission; N>1
+remains disabled. This document does not add source syntax or a production
+scheduling policy beyond the bounded N=1 reference.
 
 ## Scope
 
@@ -27,12 +27,14 @@ claim parallel execution.
 
 ## Prerequisites and known debt
 
-The current synchronous `task_await` creates a `PollRequest` whose output
-points to a Cranelift stack slot in the caller's native frame. That pointer
-remains valid only while the synchronous call keeps the frame alive. The
-global task record stores only the request token and range. The queue may poll
-a child several times inside that call, but it must not treat the pointer as
-persistent task ownership.
+The legacy root `task_await` still creates a `PollRequest` whose output points
+to a native caller frame. That pointer is valid only while the synchronous root
+call keeps the frame alive and is never stored as parent ownership. A nested
+resumable await uses `task_await_into`: the runtime records only the active
+parent handle, a descriptor-validated frame offset and the result size. The
+child completion is retained in its own payload, the parent is woken once and
+the resumed poll copies the result into the parent frame before removing the
+child.
 
 Before a parent can return to a scheduler loop while its child is parked, the
 result request and destination must move into the parent task frame/payload and
@@ -156,20 +158,25 @@ become `Waiting`. Repeated yields must still allow other ready work to run.
 
 P1 uses a bounded nonblocking loop:
 
-1. Ensure the target task is scheduled if it is `New`.
-2. Dequeue the next runnable handle.
-3. Poll once without the task-table lock.
-4. Apply the outcome under the task-table lock.
-5. If the target is terminal, return its result.
-6. If no runnable task exists and the target is not terminal, fail with a
-   lost-wake diagnostic unless the target has an armed monotonic timer. In
-   that case sleep until the deadline without holding the task-table lock,
-   then re-check. This is a timer wait, not an I/O reactor, a scheduler park,
-   or a claim of low-latency concurrency.
+1. Ensure the root target is scheduled if it is `New`.
+2. If the root is terminal, return its result; if it is `Running`, fail closed.
+3. Dequeue any runnable handle. A root handle uses the legacy checked output
+   request; any other handle uses an internal request with no caller-stack
+   destination.
+4. Poll once without the task-table lock.
+5. Apply the outcome under the task-table lock. A retained child completion
+   wakes exactly one parent; a Ready internal child stays `Complete` until its
+   parent copies it through `task_await_into`.
+6. If no runnable task exists and the root is `Waiting`, fail with a lost-wake
+   diagnostic unless it has an armed monotonic timer. In that case sleep until
+   the deadline without holding the task-table lock, then re-check. This is a
+   timer wait, not an I/O reactor, a scheduler park, or a claim of low-latency
+   concurrency.
 
-The loop must not recursively invoke `task_await` on the child's native stack.
-It may poll a nested child through the same queue while the parent's synchronous
-call remains active.
+The generated async poll returns `Pending` from `task_await_into`; it does not
+recursively invoke the legacy driver. The single-worker loop dispatches the
+child and resumes the parent at its saved block. No more than one poll runs at
+a time and no second managed worker is created.
 
 The queue must not hold any lock across:
 
@@ -318,11 +325,11 @@ Steps 1 and 2 are implemented in `crates/scatto-runtime/src/task.rs`:
   Tests use a small parameterized capacity; production capacity remains
   `MAX_TASKS`.
 
-`task_await` now schedules the target, dequeues one handle, polls once, and
-requires an internal wake before retrying `Pending`. It does not busy-repoll a
-lost wake. Tests cover Q-04, Q-05, Q-06 and the existing native/CLI suite
-(Q-12). Nested await still re-enters `task_await` on the parent's native stack,
-so Q-09 requires the resumable frame work in `docs/25-p1-resumable-frame-contract.md`.
-Yield (Q-07), the cancellation part of Q-08, the remaining cancellation states
-(Q-11) remain open. Q-B1 and Q-B3 have reference-host timing evidence; Q-B2
-parked-wait remains blocked.
+`task_await` now schedules the root, dispatches any queued handle, and uses an
+internal request for non-root tasks. `task_await_into` provides the
+frame-offset destination and returns Pending without a caller-stack pointer, so
+the generated parent resumes through the same queue. Tests cover Q-04, Q-05,
+Q-06 and the existing native/CLI suite (Q-12), plus the two-await and nested
+async native cases. Yield requeue is implemented, but no generated checkpoint
+emits it (Q-07 remains open). Q-B1 and Q-B3 have reference-host timing evidence;
+Q-B2 parked-wait remains blocked.

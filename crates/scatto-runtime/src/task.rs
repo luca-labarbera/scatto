@@ -22,6 +22,8 @@ pub const TASK_STATUS_PENDING: i32 = 1;
 /// `--extern getrandom`. Both definitions must stay equal; see the ABI `0.15.0`
 /// checklist in `MULTICORE-INTEGRATION-PLAN.md`.
 pub const TASK_STATUS_YIELD: i32 = 2;
+/// Internal failure status used by the resumable await handoff.
+pub const TASK_STATUS_FAILURE: i32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -90,16 +92,25 @@ struct TaskRecord {
     poll: usize,
     payload: AlignedPayload,
     payload_size: usize,
+    payload_align: usize,
     root_descriptor: usize,
     result_binding: Option<ResultBinding>,
     queued: bool,
     notified: bool,
     waiter: Option<i64>,
     waiting_on: Option<i64>,
+    await_destination: Option<AwaitDestination>,
     // One internal one-shot reactor deadline. M4.2 has no public sleep or
     // timeout syntax yet; timers become reachable through reviewed adapters.
     timer: Option<(Instant, u64)>,
     poll_count: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AwaitDestination {
+    child: i64,
+    offset: usize,
+    size: usize,
 }
 
 impl TaskRecord {
@@ -148,6 +159,7 @@ impl ResultBinding {
 struct PollRequest {
     output: *mut u8,
     binding: Option<ResultBinding>,
+    copy_result: bool,
 }
 
 impl PollRequest {
@@ -157,7 +169,19 @@ impl PollRequest {
         } else {
             ResultBinding::new(offset, size)
         };
-        Self { output, binding }
+        Self {
+            output,
+            binding,
+            copy_result: true,
+        }
+    }
+
+    fn internal() -> Self {
+        Self {
+            output: ptr::null_mut(),
+            binding: None,
+            copy_result: false,
+        }
     }
 }
 
@@ -593,6 +617,86 @@ impl TaskTable {
         Ok(())
     }
 
+    fn clear_await_destination(&mut self, parent: i64) {
+        if let Some(record) = self.record_mut(parent) {
+            record.await_destination = None;
+        }
+    }
+
+    fn consume_awaited_result(
+        &mut self,
+        parent: i64,
+        child: i64,
+        offset: usize,
+        size: usize,
+    ) -> Result<(), WaiterError> {
+        let Some((child_index, child_generation)) = Self::slot(child) else {
+            return Err(WaiterError::InvalidChild);
+        };
+        let Some((parent_index, parent_generation)) = Self::slot(parent) else {
+            return Err(WaiterError::InvalidParent);
+        };
+        let (child_pointer, child_payload_size) = {
+            let Some(child_record) = self.slots.get(child_index).and_then(Option::as_deref) else {
+                return Err(WaiterError::InvalidChild);
+            };
+            if child_record.generation != child_generation {
+                return Err(WaiterError::InvalidChild);
+            }
+            if child_record.state != TaskState::Complete || child_record.waiter.is_some() {
+                return Err(WaiterError::ChildNotComplete);
+            }
+            (child_record.payload.as_ptr(), child_record.payload_size)
+        };
+        if size > child_payload_size {
+            return Err(WaiterError::InvalidChild);
+        }
+        let parent_pointer = {
+            let Some(parent_record) = self.slots.get(parent_index).and_then(Option::as_deref)
+            else {
+                return Err(WaiterError::InvalidParent);
+            };
+            if parent_record.generation != parent_generation
+                || parent_record.state != TaskState::Running
+                || parent_record.waiting_on.is_some()
+            {
+                return Err(WaiterError::InvalidParent);
+            }
+            let Some(destination) = parent_record.await_destination else {
+                return Err(WaiterError::InvalidParent);
+            };
+            if destination.child != child
+                || destination.offset != offset
+                || destination.size != size
+            {
+                return Err(WaiterError::InvalidParent);
+            }
+            let end = offset.checked_add(size).ok_or(WaiterError::InvalidParent)?;
+            if end > parent_record.payload_size {
+                return Err(WaiterError::InvalidParent);
+            }
+            parent_record.payload.as_ptr()
+        };
+        if size == 0 || child_pointer.is_null() || parent_pointer.is_null() {
+            if size != 0 {
+                return Err(WaiterError::InvalidChild);
+            }
+        } else {
+            // SAFETY: The child result starts at payload offset zero and both
+            // ranges were validated while the task-table lock is held. Both
+            // payloads stay allocated until the child is removed below.
+            unsafe {
+                ptr::copy_nonoverlapping(child_pointer, parent_pointer.add(offset), size);
+            }
+        }
+        let Some(parent_record) = self.slots[parent_index].as_deref_mut() else {
+            return Err(WaiterError::InvalidParent);
+        };
+        parent_record.await_destination = None;
+        self.remove(child);
+        Ok(())
+    }
+
     fn cancel_task(&mut self, handle: i64) -> CancelResult {
         let Some((index, generation)) = Self::slot(handle) else {
             return CancelResult::Invalid;
@@ -815,12 +919,14 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 poll,
                 payload,
                 payload_size,
+                payload_align,
                 root_descriptor,
                 result_binding: None,
                 queued: false,
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                await_destination: None,
                 timer: None,
                 poll_count: 0,
             })
@@ -845,10 +951,128 @@ impl PollOutcome {
             Self::Invalid => 1,
             // `Yielded` never escapes `task_await`; mapping it to a failure
             // keeps an escape loud rather than silently returning success.
-            Self::Yielded | Self::Failure => 3,
+            Self::Yielded | Self::Failure => TASK_STATUS_FAILURE,
             Self::Retained(_) | Self::Terminal => 4,
         }
     }
+}
+
+/// Registers a resumable await whose result is copied into the active parent
+/// task's frame after the child completes.
+///
+/// The operation never accepts a raw destination pointer. `parent_result_offset`
+/// and `result_size` must name one exact field in the parent's validated frame
+/// descriptor.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_task_await_into(
+    child: i64,
+    parent_result_offset: usize,
+    result_size: usize,
+) -> i32 {
+    crate::worker::claim_managed_thread();
+    let Some(parent) = crate::worker::current_task() else {
+        return TASK_STATUS_FAILURE;
+    };
+    if parent == child {
+        return TASK_STATUS_FAILURE;
+    }
+
+    with_tasks(|tasks| {
+        let (parent_state, waiting_on, destination, root_descriptor, payload_size, payload_align) = {
+            let Some(record) = tasks.record(parent) else {
+                return TASK_STATUS_FAILURE;
+            };
+            (
+                record.state,
+                record.waiting_on,
+                record.await_destination,
+                record.root_descriptor,
+                record.payload_size,
+                record.payload_align,
+            )
+        };
+        if parent_state != TaskState::Running {
+            return TASK_STATUS_FAILURE;
+        }
+        if let Some(existing) = destination {
+            if existing.child != child
+                || existing.offset != parent_result_offset
+                || existing.size != result_size
+            {
+                return TASK_STATUS_FAILURE;
+            }
+            let child_state = match tasks.record(child) {
+                Some(record) => record.state,
+                None => return TASK_STATUS_FAILURE,
+            };
+            if child_state == TaskState::Complete {
+                return if tasks
+                    .consume_awaited_result(parent, child, parent_result_offset, result_size)
+                    .is_ok()
+                {
+                    TASK_STATUS_READY
+                } else {
+                    TASK_STATUS_FAILURE
+                };
+            }
+            return if waiting_on == Some(child) {
+                TASK_STATUS_PENDING
+            } else {
+                TASK_STATUS_FAILURE
+            };
+        }
+        if waiting_on.is_some()
+            || !crate::validate_frame_destination(
+                root_descriptor,
+                payload_size,
+                payload_align,
+                parent_result_offset,
+                result_size,
+            )
+        {
+            return TASK_STATUS_FAILURE;
+        }
+        let child_state = match tasks.record(child) {
+            Some(record) => record.state,
+            None => return TASK_STATUS_FAILURE,
+        };
+        let new_destination = AwaitDestination {
+            child,
+            offset: parent_result_offset,
+            size: result_size,
+        };
+        let Some(parent_record) = tasks.record_mut(parent) else {
+            return TASK_STATUS_FAILURE;
+        };
+        parent_record.await_destination = Some(new_destination);
+
+        match child_state {
+            TaskState::Complete => {
+                if tasks
+                    .consume_awaited_result(parent, child, parent_result_offset, result_size)
+                    .is_ok()
+                {
+                    TASK_STATUS_READY
+                } else {
+                    tasks.clear_await_destination(parent);
+                    TASK_STATUS_FAILURE
+                }
+            }
+            TaskState::New | TaskState::Runnable | TaskState::Running | TaskState::Waiting => {
+                match tasks.attach_waiter(parent, child) {
+                    Ok(()) => TASK_STATUS_PENDING,
+                    Err(_) => {
+                        tasks.clear_await_destination(parent);
+                        TASK_STATUS_FAILURE
+                    }
+                }
+            }
+            TaskState::Cancelled => {
+                tasks.clear_await_destination(parent);
+                TASK_STATUS_FAILURE
+            }
+        }
+    })
 }
 
 /// Polls one dispatched task using a validated, task-bound result request.
@@ -869,20 +1093,22 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
         if record.state != TaskState::Running {
             return Err(PollOutcome::Invalid);
         }
-        let Some(binding) = request.binding else {
-            tasks.remove(handle);
-            return Err(PollOutcome::Failure);
-        };
-        if !binding.is_valid_for(record.payload_size) {
-            tasks.remove(handle);
-            return Err(PollOutcome::Failure);
-        }
-        match record.result_binding {
-            None => record.result_binding = Some(binding),
-            Some(bound) if bound == binding => {}
-            Some(_) => {
+        if request.copy_result {
+            let Some(binding) = request.binding else {
                 tasks.remove(handle);
                 return Err(PollOutcome::Failure);
+            };
+            if !binding.is_valid_for(record.payload_size) {
+                tasks.remove(handle);
+                return Err(PollOutcome::Failure);
+            }
+            match record.result_binding {
+                None => record.result_binding = Some(binding),
+                Some(bound) if bound == binding => {}
+                Some(_) => {
+                    tasks.remove(handle);
+                    return Err(PollOutcome::Failure);
+                }
             }
         }
         Ok(())
@@ -953,28 +1179,30 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                 let Some(record) = tasks.record_mut(handle) else {
                     return (PollOutcome::Invalid, true);
                 };
-                let Some(binding) = record.result_binding else {
-                    runtime_failure("scatto runtime: missing bound task result request\n");
-                };
-                if request.binding != Some(binding) {
-                    runtime_failure("scatto runtime: mismatched task result request\n");
-                }
-                if binding.size > 0 {
-                    debug_assert!(binding.is_valid_for(record.payload_size));
-                    // SAFETY: The request output and result range were
-                    // validated and bound before the first poll. The caller
-                    // reuses the same request, and the payload record remains
-                    // live until after this copy.
-                    unsafe {
-                        ptr::copy(
-                            record.payload.as_ptr().add(binding.offset),
-                            request.output,
-                            binding.size,
-                        );
+                if request.copy_result {
+                    let Some(binding) = record.result_binding else {
+                        runtime_failure("scatto runtime: missing bound task result request\n");
+                    };
+                    if request.binding != Some(binding) {
+                        runtime_failure("scatto runtime: mismatched task result request\n");
+                    }
+                    if binding.size > 0 {
+                        debug_assert!(binding.is_valid_for(record.payload_size));
+                        // SAFETY: The request output and result range were
+                        // validated and bound before the first poll. The caller
+                        // reuses the same request, and the payload record remains
+                        // live until after this copy.
+                        unsafe {
+                            ptr::copy(
+                                record.payload.as_ptr().add(binding.offset),
+                                request.output,
+                                binding.size,
+                            );
+                        }
                     }
                 }
                 record.state = TaskState::Complete;
-                (PollOutcome::Ready, true)
+                (PollOutcome::Ready, request.copy_result)
             }
             TASK_STATUS_PENDING => {
                 let notified = {
@@ -1037,12 +1265,13 @@ pub unsafe extern "C" fn scatto_rt_task_await(
     result_size: usize,
 ) -> i32 {
     enum AwaitStep {
-        Dequeue(Option<i64>),
+        Dispatch(i64),
         Wait(Duration),
     }
 
     let mut polls = 0usize;
     let request = PollRequest::new(output, result_offset, result_size);
+    let internal_request = PollRequest::internal();
     loop {
         if polls >= MAX_POLLS_PER_AWAIT {
             with_tasks(|tasks| {
@@ -1060,6 +1289,24 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 None => return Err((PollOutcome::Invalid, false)),
             };
             match state {
+                (TaskState::Complete | TaskState::Cancelled, _) => {
+                    return Err((PollOutcome::Terminal, false));
+                }
+                (TaskState::Waiting, _) => {
+                    if tasks.runnable.is_empty() {
+                        let Some(deadline) = tasks
+                            .record(handle)
+                            .and_then(|record| record.timer)
+                            .map(|(deadline, _)| deadline)
+                        else {
+                            return Err((PollOutcome::Failure, true));
+                        };
+                        if deadline <= now {
+                            return Err((PollOutcome::Failure, true));
+                        }
+                        return Ok(AwaitStep::Wait(deadline - now));
+                    }
+                }
                 (TaskState::New, false) => match tasks.enqueue_first(handle) {
                     ScheduleResult::Enqueued => {}
                     ScheduleResult::AlreadyTerminal => {
@@ -1076,38 +1323,24 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                     }
                 },
                 (TaskState::Runnable, true) => {}
-                (TaskState::Complete | TaskState::Cancelled, _) => {
-                    return Err((PollOutcome::Terminal, false));
-                }
-                (TaskState::Waiting, _) => {
-                    let Some(deadline) = tasks
-                        .record(handle)
-                        .and_then(|record| record.timer)
-                        .map(|(deadline, _)| deadline)
-                    else {
-                        return Err((PollOutcome::Failure, true));
-                    };
-                    if deadline <= now {
-                        return Err((PollOutcome::Failure, true));
-                    }
-                    return Ok(AwaitStep::Wait(deadline - now));
-                }
-                (TaskState::Runnable, false) => {
+                (TaskState::Runnable, false) | (TaskState::New, true) => {
                     return Err((PollOutcome::Failure, true));
                 }
-                (TaskState::New, true) => return Err((PollOutcome::Invalid, true)),
                 (TaskState::Running, _) => {
                     return Err((PollOutcome::Invalid, false));
                 }
             }
-            Ok(AwaitStep::Dequeue(tasks.dequeue_next()))
+            let Some(next) = tasks.dequeue_next() else {
+                return Err((PollOutcome::Failure, true));
+            };
+            Ok(AwaitStep::Dispatch(next))
         });
         let next = match step {
             Ok(AwaitStep::Wait(duration)) => {
                 std::thread::sleep(duration);
                 continue;
             }
-            Ok(AwaitStep::Dequeue(next)) => next,
+            Ok(AwaitStep::Dispatch(next)) => next,
             Err((outcome, remove)) => {
                 if remove {
                     with_tasks(|tasks| {
@@ -1117,34 +1350,42 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 return outcome.status();
             }
         };
-        let Some(next) = next else {
-            with_tasks(|tasks| {
-                tasks.remove(handle);
-            });
-            return 3;
-        };
-        // P1 drives one synchronous await target. Any other queued handle
-        // means the one-slot-per-live-task scheduler invariant is broken.
-        if next != handle {
-            runtime_failure("scatto runtime: unexpected runnable task\n");
-        }
         polls += 1;
-        match unsafe { poll_running(handle, &request) } {
-            PollOutcome::Ready => return 0,
-            PollOutcome::Retained(parent) => {
-                let consumed = with_tasks(|tasks| unsafe {
-                    tasks.consume_waiter_result(parent, handle, output, result_offset, result_size)
-                });
-                if consumed.is_err() {
-                    with_tasks(|tasks| {
-                        tasks.remove(handle);
-                    });
-                    return 3;
+        let is_root = next == handle;
+        let request = if is_root { &request } else { &internal_request };
+        match unsafe { poll_running(next, request) } {
+            PollOutcome::Ready => {
+                if is_root {
+                    return 0;
                 }
-                return 0;
+            }
+            PollOutcome::Retained(parent) => {
+                if is_root {
+                    let consumed = with_tasks(|tasks| unsafe {
+                        tasks.consume_waiter_result(
+                            parent,
+                            handle,
+                            output,
+                            result_offset,
+                            result_size,
+                        )
+                    });
+                    if consumed.is_err() {
+                        with_tasks(|tasks| {
+                            tasks.remove(handle);
+                        });
+                        return TASK_STATUS_FAILURE;
+                    }
+                    return 0;
+                }
             }
             PollOutcome::Pending | PollOutcome::Yielded => continue,
-            outcome => return outcome.status(),
+            outcome => {
+                with_tasks(|tasks| {
+                    tasks.remove(handle);
+                });
+                return outcome.status();
+            }
         }
     }
 }
@@ -1246,6 +1487,32 @@ mod tests {
         scalar: descriptor(crate::ROOT_KIND_SCALAR, 8, 8),
     };
 
+    static AWAIT_PARENT_ROOT: TestRootBlob = TestRootBlob {
+        root: TestRootDescriptor {
+            field_count: 2,
+            fields_offset: 48,
+            ..descriptor(crate::ROOT_KIND_STRUCT, 16, 8)
+        },
+        fields: [
+            TestFieldRecord {
+                offset: 0,
+                reserved: 0,
+                nested_offset: 128,
+                reserved_tail: 0,
+            },
+            TestFieldRecord {
+                offset: 8,
+                reserved: 0,
+                nested_offset: 128,
+                reserved_tail: 0,
+            },
+        ],
+        pointer: descriptor(crate::ROOT_KIND_POINTER, 8, 8),
+        scalar: descriptor(crate::ROOT_KIND_SCALAR, 8, 8),
+    };
+
+    static AWAIT_CHILD: AtomicI64 = AtomicI64::new(0);
+
     fn insert_queue_task(table: &mut TaskTable) -> i64 {
         let payload =
             AlignedPayload::copy_from(ptr::null(), 0, 8).expect("empty test task payload");
@@ -1256,12 +1523,14 @@ mod tests {
                 poll: 1,
                 payload,
                 payload_size: 0,
+                payload_align: 8,
                 root_descriptor: 0,
                 result_binding: None,
                 queued: false,
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                await_destination: None,
                 timer: None,
                 poll_count: 0,
             })
@@ -1279,12 +1548,14 @@ mod tests {
                 poll: 1,
                 payload,
                 payload_size: bytes.len(),
+                payload_align: 8,
                 root_descriptor: 0,
                 result_binding: None,
                 queued: false,
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                await_destination: None,
                 timer: None,
                 poll_count: 0,
             })
@@ -1304,12 +1575,14 @@ mod tests {
                 poll: 1,
                 payload,
                 payload_size: bytes.len(),
+                payload_align: 8,
                 root_descriptor: 0,
                 result_binding: None,
                 queued: false,
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                await_destination: None,
                 timer: None,
                 poll_count: 0,
             })
@@ -1416,6 +1689,38 @@ mod tests {
         TASK_STATUS_READY
     }
 
+    unsafe extern "C" fn completes_with_forty_two(frame: *mut u8) -> i32 {
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 42);
+        }
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn awaits_child_into(frame: *mut u8) -> i32 {
+        let child = AWAIT_CHILD.load(Ordering::SeqCst);
+        let status = scatto_rt_task_await_into(child, 8, std::mem::size_of::<i64>());
+        if status == TASK_STATUS_PENDING {
+            return TASK_STATUS_PENDING;
+        }
+        if status != TASK_STATUS_READY {
+            return TASK_STATUS_FAILURE;
+        }
+        let value = unsafe { ptr::read_unaligned(frame.add(8) as *const i64) };
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, value);
+        }
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn awaits_child_into_invalid_destination(_frame: *mut u8) -> i32 {
+        let child = AWAIT_CHILD.load(Ordering::SeqCst);
+        if scatto_rt_task_await_into(child, 16, std::mem::size_of::<i64>()) == TASK_STATUS_FAILURE {
+            TASK_STATUS_FAILURE
+        } else {
+            9
+        }
+    }
+
     unsafe extern "C" fn cancels_self_while_running(frame: *mut u8) -> i32 {
         let handle = RUNNING_HANDLE.load(Ordering::SeqCst);
         let status = scatto_rt_task_cancel(handle);
@@ -1497,6 +1802,85 @@ mod tests {
             },
             1
         );
+    }
+
+    #[test]
+    fn await_into_parks_the_parent_and_resumes_with_an_exact_frame_result() {
+        let _guard = test_lock();
+        let child_payload = [0_u8; 8];
+        let child = unsafe {
+            scatto_rt_task_new(
+                completes_with_forty_two as *const () as usize,
+                child_payload.as_ptr(),
+                child_payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(child, 0);
+        AWAIT_CHILD.store(child, Ordering::SeqCst);
+
+        let mut parent_payload = [0_u8; 16];
+        parent_payload[..8].copy_from_slice(&child.to_ne_bytes());
+        let parent = unsafe {
+            scatto_rt_task_new(
+                awaits_child_into as *const () as usize,
+                parent_payload.as_ptr(),
+                parent_payload.len(),
+                8,
+                &AWAIT_PARENT_ROOT as *const TestRootBlob as usize,
+            )
+        };
+        assert_ne!(parent, 0);
+
+        let mut output = 0_i64;
+        let status = unsafe {
+            scatto_rt_task_await(
+                parent,
+                &mut output as *mut i64 as *mut u8,
+                0,
+                std::mem::size_of::<i64>(),
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(output, 42);
+        assert_eq!(task_state(parent), None);
+        assert_eq!(task_state(child), None);
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn await_into_requires_an_active_parent() {
+        let _guard = test_lock();
+        assert_eq!(scatto_rt_task_await_into(1, 0, 0), TASK_STATUS_FAILURE);
+    }
+
+    #[test]
+    fn await_into_rejects_a_destination_outside_the_frame_descriptor() {
+        let _guard = test_lock();
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
+        let parent_payload = [0_u8; 16];
+        let parent = unsafe {
+            scatto_rt_task_new(
+                awaits_child_into_invalid_destination as *const () as usize,
+                parent_payload.as_ptr(),
+                parent_payload.len(),
+                8,
+                &AWAIT_PARENT_ROOT as *const TestRootBlob as usize,
+            )
+        };
+        assert_ne!(parent, 0);
+        let mut output = 0_i64;
+        let status = unsafe {
+            scatto_rt_task_await(
+                parent,
+                &mut output as *mut i64 as *mut u8,
+                0,
+                std::mem::size_of::<i64>(),
+            )
+        };
+        assert_eq!(status, TASK_STATUS_FAILURE);
+        assert_eq!(task_state(parent), None);
     }
 
     #[test]

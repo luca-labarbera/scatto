@@ -6,9 +6,11 @@ layout, hidden-header offsets, conservative spill slots and deterministic
 resume points; codegen copies a zero-initialised full frame and passes its root
 descriptor to the runtime. ADR 0039 adds the runtime waiter edge, retained
 completion, one-wake handoff and waiting-subtree cancellation used by nested
-awaits. Hidden-header state dispatch, compiler-generated Pending suspension and
-source-level resume are not implemented. M4.1 remains a sequential
-ready-completion slice.
+awaits. ADR 0042 adds the first compiler-generated Pending/resume path: async
+functions are poll bodies, the hidden state selects the exact resume block,
+locals are frame-relative, and awaited results are copied into a validated
+parent-frame destination. Scoped tasks, public timeout APIs, reactor I/O and
+N>1 scheduling remain open.
 
 ## Scope
 
@@ -392,8 +394,9 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   10% gate. The cold-build case stayed within +2.5%; the check case is
   noise-dominated and is not used for fine-grained decisions. Raw and
   summarized evidence, including both compiler hashes, is under `benches/raw/`.
-- Current poll code still executes the synchronous body once and returns Ready.
-  The waiter edge is exercised by the nested synchronous driver but is not yet
-  called by compiler-generated suspension. Hidden-header state dispatch,
-  Pending suspension, exact local liveness and executable resume remain the
-  next step.
+- ABI `0.16.0` adds `scatto_rt_task_await_into` and the single-worker queue
+  driver. Generated polls dispatch on the hidden state, store a resume state
+  before returning Pending, resume at the next block rather than the function
+  entry, and copy a retained child result into the parent frame. The native
+  conformance cases cover one await, two awaits, nested aggregates, a managed
+  local across an await under GC stress, and the C ABI handoff.

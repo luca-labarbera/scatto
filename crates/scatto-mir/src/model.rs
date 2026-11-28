@@ -245,6 +245,7 @@ pub enum Inst {
     TaskAwait {
         result: ValueId,
         task: ValueId,
+        destination: LocalId,
     },
     ConsolePrintInt {
         result: ValueId,

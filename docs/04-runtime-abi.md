@@ -268,8 +268,9 @@ process-entry wrapper both allocate `AsyncFrame::size` at `AsyncFrame::align`,
 zero the hidden header and spill slots, preserve the source result/parameter
 offsets, and pass the target-specific root descriptor. `async fn main() -> Unit`
 therefore has a non-empty frame. The generated poll still executes the
-synchronous MIR body once and returns Ready; it does not inspect the header or
-resume saved state. Executable suspension remains M4.2.
+verified body as a state-dispatched poll under ADR 0042: the hidden header
+selects the start or exact resume block, locals are frame-relative, and a
+parked parent returns Pending without replaying the prefix of its await block.
 
 P1 yield status (ADR 0041): runtime ABI `0.15.0` adds
 `TASK_STATUS_YIELD = 2` without renumbering Ready or Pending. On `Yield` the
@@ -280,6 +281,18 @@ resumable poll entry remains open, so this is a runtime contract with a
 synthetic-callback test, not a working fairness mechanism. The runtime keeps
 its own copy of the constant because the conformance and CLI harnesses compile
 it standalone with `rustc` and only `--extern getrandom`.
+
+P1 resumable await (ADR 0042): runtime ABI `0.16.0` adds
+`scatto_rt_task_await_into(child, parent_result_offset, result_size) -> i32`.
+The active parent is obtained from the worker task context; the operation never
+retains a caller stack pointer. It validates the destination against the
+parent's exact frame descriptor, attaches the existing single waiter edge,
+returns `TASK_STATUS_PENDING = 1` after queueing a lazy child, and copies a
+retained completion into the parent frame before returning
+`TASK_STATUS_READY = 0`. `TASK_STATUS_FAILURE = 3` is the internal failure
+result. The single-worker queue driver dispatches child handles while the root
+is parked; `task_await` retains its legacy signature for process entry and
+other root callers. No source API or N>1 mode is added.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

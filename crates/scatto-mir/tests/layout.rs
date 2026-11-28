@@ -207,7 +207,7 @@ async fn main() -> Unit effects [Task] {
         .find(|function| function.name == "main")
         .expect("main function");
     let frame = main.async_frame.as_ref().expect("main frame");
-    assert_eq!(frame.size, 40);
+    assert_eq!(frame.size, 48);
     assert_eq!(frame.resume_state_count, 1);
     assert_eq!(frame.resume_points[0].state, 1);
     assert_eq!(
@@ -219,7 +219,7 @@ async fn main() -> Unit effects [Task] {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        vec![(0, 16), (1, 24), (2, 32)]
+        vec![(0, 16), (1, 24), (2, 32), (3, 40)]
     );
 }
 

@@ -828,6 +828,52 @@ async fn main() -> Unit effects [Console, Task] {
             false,
         ),
         (
+            "two-awaits",
+            "\
+import std.io
+
+async fn delayed_add(value: Int) -> Int {
+    return value + 2
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = delayed_add(20)
+    let value = await first
+    let second = delayed_add(value)
+    let result = await second
+    io.print_int(result)
+}
+",
+            "24\n",
+            false,
+        ),
+        (
+            "nested-aggregate",
+            "\
+import std.io
+
+struct Inner {
+    value: Int,
+}
+
+struct Outer {
+    inner: Inner,
+}
+
+async fn make() -> Outer {
+    return Outer { inner: Inner { value: 42 } }
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = make()
+    let outer = await task
+    io.print_int(outer.inner.value)
+}
+",
+            "42\n",
+            false,
+        ),
+        (
             "managed-capture",
             "\
 import std.io
@@ -843,6 +889,26 @@ async fn main() -> Unit effects [Console, Task] {
 }
 ",
             "rooted\n",
+            true,
+        ),
+        (
+            "managed-local-across-await",
+            "\
+import std.io
+
+async fn identity(value: String) -> String {
+    return value
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let prefix = \"rooted\"
+    let task = identity(\"value\")
+    let value = await task
+    io.print(prefix)
+    io.print(value)
+}
+",
+            "rooted\nvalue\n",
             true,
         ),
     ];
@@ -1009,6 +1075,46 @@ fn yield_status_requeues_across_the_c_abi() {
     assert!(run.stdout.is_empty());
     assert!(run.stderr.is_empty());
     fs::remove_dir_all(directory).expect("remove yield status probe directory");
+}
+
+#[test]
+fn await_into_hands_a_child_result_to_the_parent_frame_across_the_c_abi() {
+    let directory = work_dir_for("await-into-probe");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create await-into probe directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/await_into_probe.c");
+    let probe_object = directory.join("probe.o");
+    let compile = Command::new(&linker)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(&fixture)
+        .arg("-o")
+        .arg(&probe_object)
+        .output()
+        .expect("compile await-into probe");
+    assert!(
+        compile.status.success(),
+        "probe compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+
+    let executable = directory.join("await-into-probe");
+    SystemLinker::new(&linker)
+        .link(&probe_object, &runtime_archive, &executable)
+        .expect("link await-into probe");
+    let run = Command::new(&executable)
+        .output()
+        .expect("execute await-into probe");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "probe failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.stdout.is_empty());
+    assert!(run.stderr.is_empty());
+    fs::remove_dir_all(directory).expect("remove await-into probe directory");
 }
 
 #[test]

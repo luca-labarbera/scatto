@@ -1271,11 +1271,13 @@ async fn main() -> Unit effects [Task] {
         .iter_mut()
         .find(|block| block.id == resume_block)
         .expect("resume block");
-    let task = block
+    let (task, destination) = block
         .instructions
         .iter()
         .find_map(|instruction| match instruction {
-            Inst::TaskAwait { task, .. } => Some(*task),
+            Inst::TaskAwait {
+                task, destination, ..
+            } => Some((*task, *destination)),
             _ => None,
         })
         .expect("task await");
@@ -1284,6 +1286,7 @@ async fn main() -> Unit effects [Task] {
         Inst::TaskAwait {
             result: ValueId::new(next_value),
             task,
+            destination,
         },
     );
     assert!(

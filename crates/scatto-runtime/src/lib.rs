@@ -1741,6 +1741,71 @@ pub(crate) fn validate_task_root_descriptor(
     size == storage_size && align == storage_align
 }
 
+/// Checks that a frame offset/size pair names one exact field in a validated
+/// frame descriptor, rather than an arbitrary slice of the task payload.
+pub(crate) fn validate_frame_destination(
+    descriptor: usize,
+    frame_size: usize,
+    frame_align: usize,
+    destination_offset: usize,
+    destination_size: usize,
+) -> bool {
+    if descriptor == 0
+        || frame_align == 0
+        || !frame_align.is_power_of_two()
+        || destination_offset > frame_size
+        || destination_size > frame_size.saturating_sub(destination_offset)
+    {
+        return false;
+    }
+    let Some((validated_size, validated_align)) =
+        validate_root_descriptor_node(descriptor, descriptor, 0, frame_size, frame_size)
+    else {
+        return false;
+    };
+    if validated_size != frame_size
+        || validated_align != frame_align
+        || read_root_u16(descriptor, 6) != Some(ROOT_KIND_STRUCT)
+    {
+        return false;
+    }
+    let Some(field_count) = read_root_u32(descriptor, 20) else {
+        return false;
+    };
+    let Some(fields_offset) = read_root_u32(descriptor, 24) else {
+        return false;
+    };
+    let Some(fields_start) = descriptor.checked_add(fields_offset as usize) else {
+        return false;
+    };
+    for index in 0..field_count as usize {
+        let Some(field) = fields_start.checked_add(index.saturating_mul(ROOT_FIELD_RECORD_SIZE))
+        else {
+            return false;
+        };
+        if read_root_u32(field, 0) != Some(destination_offset as u32) {
+            continue;
+        }
+        let Some(nested_offset) = read_root_u32(field, 8) else {
+            continue;
+        };
+        let Some(nested) = descriptor.checked_add(nested_offset as usize) else {
+            continue;
+        };
+        let Some((nested_size, nested_align)) =
+            validate_root_descriptor_node(descriptor, nested, 1, frame_size, frame_size)
+        else {
+            continue;
+        };
+        if nested_size == destination_size
+            && (destination_size == 0 || destination_offset.is_multiple_of(nested_align))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn validate_root_descriptor_node(
     blob: usize,
     node: usize,

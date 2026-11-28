@@ -56,10 +56,10 @@ The implementation order is:
 11. M3.3: closed effects and restricted permission preflight.
 12. M3.4-M3.6: resources, standard I/O and packages.
 13. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
-    verified for sequential ready completion; M4.2 must add compiler-generated
-    frames that preserve and restore source locals across Pending. Its
-    internal monotonic timer reactor is implemented under ADR 0043; public
-    scope/timeout APIs and reactor I/O remain open.
+    verified for sequential ready completion. M4.2 now has compiler-generated
+    frame-relative polls, exact resume, the internal monotonic timer reactor and
+    the single-worker queue handoff under ADR 0042/0043; public scope/timeout
+    APIs, sibling cancellation, reactor I/O and N>1 remain open.
 14. X1/X2/X3/X4/X5 as their documented prerequisites become available.
 15. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
@@ -567,8 +567,10 @@ unimplemented.
 
 Status: verified for sequential ready completion under provisional ADR 0031
 and ADR 0035. M4.1 shipped at runtime ABI `0.13.0`; the P1 frame payload
-layout was introduced at ABI `0.14.0` under ADR 0037, and ABI `0.15.0` adds
-the runtime `Yield` status under ADR 0041 without changing the payload layout.
+layout was introduced at ABI `0.14.0` under ADR 0037, ABI `0.15.0` added the
+runtime `Yield` status under ADR 0041, and ABI `0.16.0` adds the resumable
+await handoff under ADR 0042. The first compiler-generated Pending/resume path
+is implemented; scoped tasks, public timeouts and N>1 remain open.
 
 Implemented:
 
@@ -593,12 +595,13 @@ Implemented:
 - Native and CLI tests cover lazy side-effect order, nested tasks, aggregate
   results, managed String capture under GC stress and `async fn main`.
 
-The M4.1 poll bodies execute the source body to Ready. That is the documented
-sequential boundary: no public source operation can create a Pending task
-before the M4.2 reactor. M4.2 must add a nonblocking poll, saved resume state,
-frame-local roots, a wake protocol and the scoped-task/reactor path before it
-can claim source-level suspension. The runtime Pending tests are retained as
-internal evidence for that next step, not as an M4.1 suspension claim.
+The M4.1 poll body executed the source body to Ready. The M4.2 first slice now
+compiles async bodies as state-dispatched polls, keeps locals in the frame,
+returns Pending after registering `task_await_into`, and resumes at the exact
+await block after the child completion. The runtime Pending and conformance
+tests cover one and two awaits, nested aggregates, a managed local across an
+await under GC stress, and the C ABI handoff. Scoped tasks, public timeouts,
+reactor I/O, sibling cancellation and N>1 remain open.
 
 ### X0.1 Read-only doctor
 
@@ -655,9 +658,10 @@ FIFO queue, wake coalescing, rollback, queued cancellation and one-poll
 dispatch are implemented under the task-table lock. The dispatch, wake, Yield
 and lost-wake contract is in
 `docs/24-p1-runnable-queue-contract.md`; the frame state, root and exact-resume
-contract is in `docs/25-p1-resumable-frame-contract.md`. Yield, multi-task
-scheduling, resumable-frame implementation, safepoint hooks and native-boundary
-quiescence remain open, so P1 is not verified. ADR 0036 adds the versioned MIR
+contract is in `docs/25-p1-resumable-frame-contract.md`. The first compiler-
+generated Pending/resume path and multi-task single-worker dispatch are
+implemented under ADR 0042. Compiler-emitted Yield, safepoint hooks and
+native-boundary quiescence remain open, so P1 is not verified. ADR 0036 adds the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime
 waiter edge, retained completion, single wake and waiting-subtree cancellation.

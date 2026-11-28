@@ -605,7 +605,12 @@ impl<'a> FunctionLowerer<'a> {
                 self.switch_to(resume_block);
                 let task = self.load_temporary(task_local)?;
                 let result = self.new_value();
-                self.emit_value(Inst::TaskAwait { result, task })
+                let destination = self.allocate_temporary(expression.ty);
+                self.emit_value(Inst::TaskAwait {
+                    result,
+                    task,
+                    destination,
+                })
             }
             CheckedExprKind::Try(operand) => self.lower_try(operand, expression.ty),
             CheckedExprKind::Match { scrutinee, arms } => {

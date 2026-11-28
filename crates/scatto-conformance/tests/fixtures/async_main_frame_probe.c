@@ -50,6 +50,9 @@ int64_t scatto_rt_task_new(
     if (((poll_fn)(uintptr_t)poll)(frame) != 0) {
         return -6;
     }
+    if (((poll_fn)(uintptr_t)poll)(frame) != 3) {
+        return -7;
+    }
     return 7;
 }
 
