@@ -41,7 +41,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and bounded runnable-queue dispatch are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Yield, resumable frame, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and bounded runnable-queue dispatch are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass, and Q-B1-Q-B3 have a reference-host baseline. Yield, resumable frame, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -135,7 +135,7 @@ tracking around poll callbacks, and a private `poll_running` dispatch boundary
 with one validated, task-bound result request token. A bounded FIFO queue core,
 coalescing, queue-full rollback, queued cancellation and one-poll dispatch are
 implemented. A process-global owner-thread claim rejects helper-thread GC, root
-and task operations. Runtime library tests pass (66 passed, 9 ignored), the
+and task operations. Runtime library tests pass (66 passed, 10 ignored), the
 strict affinity integration suite passes (3 passed, 3 ignored),
 conformance and the 52-case CLI suite pass, and
 `cargo clippy -p scatto-runtime --all-targets -- -D warnings` passes. This is
@@ -145,6 +145,16 @@ exposed.
 
 Release checks for the same slice: native MIR 2/2 and the async/aggregate CLI
 filter 6/6 passed with `--release --locked --offline`.
+
+Q-B1 through Q-B3 were recorded on 2026-11-28 with the release test profile,
+three warmup batches and 20 samples. The benchmark covers enqueue, dequeue and
+wake at 1/1,000/10,000 tasks, ready-task await at the same sizes, and 1,000
+Pending/wake cycles. Queue high-water reached 1, 1,000 and 10,000 with 32,
+8,192 and 131,072 bytes of observed `VecDeque` storage. The Pending case used
+exactly 2,000 polls for 1,000 tasks with a CPU/wall ratio of 1.001. Reviewed
+evidence:
+`benches/baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`; raw first and
+repeat runs are under `benches/raw/`.
 
 P1 thread-affinity quick regression smoke on commit `542a82b`:
 

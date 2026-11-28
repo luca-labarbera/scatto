@@ -313,3 +313,41 @@ Reproduce with:
   --input benches/raw/m3.5-full-baseline.json --format markdown \
   --output benches/raw/m3.5-full-baseline.md
 ```
+
+## P1 runnable queue benchmark
+
+Recorded 2026-11-28 from `f4ca515-dirty` with the release test profile, three
+warmup batches and 20 samples per case. This measures the runtime queue
+primitives and public `task_await`, not compiler throughput or multicore
+scaling.
+
+| Case | N | Median wall ns/op | Median CPU ns/op | p95 wall ns/op |
+|---|---:|---:|---:|---:|
+| enqueue | 1 | 11 | 12 | 12 |
+| dequeue | 1 | 3 | 3 | 3 |
+| wake | 1 | 11 | 12 | 13 |
+| enqueue | 1,000 | 2,508 | 2,600 | 2,983 |
+| dequeue | 1,000 | 3,033 | 3,100 | 3,400 |
+| wake | 1,000 | 2,450 | 2,600 | 3,358 |
+| enqueue | 10,000 | 36,833 | 40,000 | 43,917 |
+| dequeue | 10,000 | 30,333 | 32,000 | 34,916 |
+| wake | 10,000 | 24,334 | 27,000 | 29,042 |
+| ready task await | 1 | 84 | 85 | 87 |
+| ready task await | 1,000 | 87,350 | 87,100 | 90,254 |
+| ready task await | 10,000 | 875,542 | 877,000 | 913,625 |
+| Pending/wake cycle | 1,000 | 168,345 | 168,500 | 177,095 |
+
+The Pending case performs exactly two polls per task and has a CPU/wall ratio
+of 1.001. Queue high-water reaches the configured task count; observed
+`VecDeque` storage is 32, 8,192 and 131,072 bytes for the 1, 1,000 and
+10,000-task batches. Task records, payloads and allocator overhead are excluded.
+
+Reviewed summary:
+`baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`. Raw first and repeat runs:
+`raw/p1-queue-bench.csv` and `raw/p1-queue-bench-repeat.csv`.
+
+```sh
+SCATTO_QUEUE_BENCH_OUTPUT="$PWD/benches/raw/p1-queue-bench.csv" \
+  ./scripts/cargo test --release -p scatto-runtime --locked --offline \
+  p1_queue_benchmarks -- --ignored --nocapture
+```

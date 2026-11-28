@@ -716,6 +716,7 @@ mod tests {
     use super::*;
     use crate::tests::test_lock;
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
 
@@ -907,6 +908,26 @@ mod tests {
 
     unsafe extern "C" fn fails_polling(_frame: *mut u8) -> i32 {
         9
+    }
+
+    unsafe extern "C" fn benchmark_ready(frame: *mut u8) -> i32 {
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 7);
+        }
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn benchmark_pending_then_ready(frame: *mut u8) -> i32 {
+        let polls = unsafe { &*(frame as *const AtomicUsize) };
+        if polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            publish_current_wake();
+            TASK_STATUS_PENDING
+        } else {
+            unsafe {
+                ptr::write_unaligned(frame.add(std::mem::size_of::<usize>()) as *mut i64, 7);
+            }
+            TASK_STATUS_READY
+        }
     }
 
     #[test]
@@ -1450,5 +1471,356 @@ mod tests {
             unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), 0, 8, descriptor) },
             0
         );
+    }
+
+    #[derive(Clone, Copy)]
+    struct QueueBenchObservation {
+        elapsed: Duration,
+        cpu_elapsed: Option<Duration>,
+        iterations: usize,
+        high_water: Option<usize>,
+        queue_bytes: Option<usize>,
+        polls_per_sample: usize,
+    }
+
+    fn measure_queue_bench(
+        warmups: usize,
+        samples: usize,
+        mut operation: impl FnMut() -> QueueBenchObservation,
+    ) -> Vec<QueueBenchObservation> {
+        for _ in 0..warmups {
+            std::hint::black_box(operation());
+        }
+        (0..samples).map(|_| operation()).collect()
+    }
+
+    fn nearest_rank(values: &[u128], numerator: usize, denominator: usize) -> u128 {
+        let mut sorted = values.to_vec();
+        sorted.sort_unstable();
+        let rank = sorted
+            .len()
+            .saturating_mul(numerator)
+            .div_ceil(denominator)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        sorted[rank]
+    }
+
+    fn process_cpu_time() -> Option<Duration> {
+        #[cfg(unix)]
+        {
+            let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+            // SAFETY: `getrusage` initializes the supplied `rusage` on success.
+            if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            // SAFETY: The successful call above initialized `usage`.
+            let usage = unsafe { usage.assume_init() };
+            let seconds = u64::try_from(usage.ru_utime.tv_sec)
+                .unwrap_or(0)
+                .saturating_add(u64::try_from(usage.ru_stime.tv_sec).unwrap_or(0));
+            let micros = u64::try_from(usage.ru_utime.tv_usec)
+                .unwrap_or(0)
+                .saturating_add(u64::try_from(usage.ru_stime.tv_usec).unwrap_or(0));
+            Some(Duration::from_secs(seconds).saturating_add(Duration::from_micros(micros)))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    fn queue_benchmark_row(
+        case: &str,
+        task_count: usize,
+        samples: &[QueueBenchObservation],
+    ) -> String {
+        let durations = samples
+            .iter()
+            .map(|sample| sample.elapsed.as_nanos() / sample.iterations as u128)
+            .collect::<Vec<_>>();
+        let median_ns = nearest_rank(&durations, 1, 2);
+        let p95_ns = nearest_rank(&durations, 95, 100);
+        let min_ns = *durations.iter().min().expect("benchmark samples");
+        let max_ns = *durations.iter().max().expect("benchmark samples");
+        let cpu_durations = samples
+            .iter()
+            .filter_map(|sample| {
+                sample
+                    .cpu_elapsed
+                    .map(|elapsed| elapsed.as_nanos() / sample.iterations as u128)
+            })
+            .collect::<Vec<_>>();
+        let (median_cpu_ns, cpu_to_wall_ratio) = if cpu_durations.is_empty() {
+            ("-".to_owned(), "-".to_owned())
+        } else {
+            let median_cpu_ns = nearest_rank(&cpu_durations, 1, 2);
+            let ratio = if median_ns == 0 {
+                0.0
+            } else {
+                median_cpu_ns as f64 / median_ns as f64
+            };
+            (median_cpu_ns.to_string(), format!("{ratio:.3}"))
+        };
+        let operations_per_second = if median_ns == 0 {
+            0.0
+        } else {
+            task_count as f64 * 1_000_000_000.0 / median_ns as f64
+        };
+        let high_water = samples
+            .iter()
+            .filter_map(|sample| sample.high_water)
+            .max()
+            .map_or_else(|| "-".to_owned(), |value| value.to_string());
+        let queue_bytes = samples
+            .iter()
+            .filter_map(|sample| sample.queue_bytes)
+            .max()
+            .map_or_else(|| "-".to_owned(), |value| value.to_string());
+        let polls_per_sample = samples.first().expect("benchmark samples").polls_per_sample;
+        let iterations_per_sample = samples.first().expect("benchmark samples").iterations;
+        format!(
+            "p1-queue,{case},{task_count},{iterations_per_sample},{},{median_ns},{median_cpu_ns},{cpu_to_wall_ratio},{p95_ns},{min_ns},{max_ns},{operations_per_second:.3},{polls_per_sample},{high_water},{queue_bytes}",
+            durations.len()
+        )
+    }
+
+    #[derive(Clone, Copy)]
+    enum QueueBenchmarkOperation {
+        Enqueue,
+        Dequeue,
+        Wake,
+    }
+
+    fn queue_benchmark_iterations(task_count: usize) -> usize {
+        (10_000 / task_count).clamp(1, 1_000)
+    }
+
+    fn run_queue_primitive_benchmark(
+        operation: QueueBenchmarkOperation,
+        task_count: usize,
+        iterations: usize,
+    ) -> QueueBenchObservation {
+        let mut batches = (0..iterations)
+            .map(|_| {
+                let mut table = TaskTable::with_queue_capacity(task_count);
+                let handles = (0..task_count)
+                    .map(|_| insert_queue_task(&mut table))
+                    .collect::<Vec<_>>();
+                match operation {
+                    QueueBenchmarkOperation::Enqueue => {}
+                    QueueBenchmarkOperation::Dequeue => {
+                        for handle in &handles {
+                            assert_eq!(table.enqueue_first(*handle), ScheduleResult::Enqueued);
+                        }
+                    }
+                    QueueBenchmarkOperation::Wake => {
+                        for handle in &handles {
+                            table.record_mut(*handle).expect("benchmark task").state =
+                                TaskState::Waiting;
+                        }
+                    }
+                }
+                (table, handles)
+            })
+            .collect::<Vec<_>>();
+
+        let cpu_started = process_cpu_time();
+        let started = Instant::now();
+        for (table, handles) in &mut batches {
+            match operation {
+                QueueBenchmarkOperation::Enqueue => {
+                    for handle in handles {
+                        std::hint::black_box(table.enqueue_first(*handle));
+                    }
+                }
+                QueueBenchmarkOperation::Dequeue => {
+                    for _ in 0..task_count {
+                        std::hint::black_box(table.dequeue_next());
+                    }
+                }
+                QueueBenchmarkOperation::Wake => {
+                    for handle in handles {
+                        std::hint::black_box(table.publish_wake(*handle));
+                    }
+                }
+            }
+        }
+        let elapsed = started.elapsed();
+        let cpu_elapsed = cpu_started
+            .zip(process_cpu_time())
+            .map(|(start, end)| end.saturating_sub(start));
+        let high_water = batches
+            .iter()
+            .map(|(table, _)| table.queue_high_water)
+            .max()
+            .expect("benchmark batch");
+        let queue_bytes = batches
+            .iter()
+            .map(|(table, _)| table.runnable.capacity() * std::mem::size_of::<i64>())
+            .max()
+            .expect("benchmark batch");
+        assert_eq!(high_water, task_count);
+        for (table, _) in &mut batches {
+            if matches!(operation, QueueBenchmarkOperation::Dequeue) {
+                assert_eq!(table.dequeue_next(), None);
+            }
+        }
+        QueueBenchObservation {
+            elapsed,
+            cpu_elapsed,
+            iterations,
+            high_water: Some(high_water),
+            queue_bytes: Some(queue_bytes),
+            polls_per_sample: 0,
+        }
+    }
+
+    fn benchmark_ready_tasks(
+        task_count: usize,
+        warmups: usize,
+        samples: usize,
+    ) -> Vec<QueueBenchObservation> {
+        let iterations = queue_benchmark_iterations(task_count);
+        let total_tasks = task_count * iterations;
+        measure_queue_bench(warmups, samples, || {
+            let payload = [0_u8; 8];
+            let handles = (0..total_tasks)
+                .map(|_| unsafe {
+                    scatto_rt_task_new(
+                        benchmark_ready as *const () as usize,
+                        payload.as_ptr(),
+                        payload.len(),
+                        8,
+                        0,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut outputs = vec![0_i64; total_tasks];
+            let cpu_started = process_cpu_time();
+            let started = Instant::now();
+            for (handle, output) in handles.iter().zip(outputs.iter_mut()) {
+                assert_eq!(
+                    unsafe {
+                        scatto_rt_task_await(
+                            *handle,
+                            output as *mut i64 as *mut u8,
+                            0,
+                            std::mem::size_of::<i64>(),
+                        )
+                    },
+                    0
+                );
+            }
+            let elapsed = started.elapsed();
+            let cpu_elapsed = cpu_started
+                .zip(process_cpu_time())
+                .map(|(start, end)| end.saturating_sub(start));
+            assert!(outputs.iter().all(|output| *output == 7));
+            QueueBenchObservation {
+                elapsed,
+                cpu_elapsed,
+                iterations,
+                high_water: None,
+                queue_bytes: None,
+                polls_per_sample: task_count,
+            }
+        })
+    }
+
+    fn benchmark_pending_wake_cycles(
+        task_count: usize,
+        warmups: usize,
+        samples: usize,
+    ) -> Vec<QueueBenchObservation> {
+        let iterations = queue_benchmark_iterations(task_count);
+        let total_tasks = task_count * iterations;
+        measure_queue_bench(warmups, samples, || {
+            let payload = [0_u8; 16];
+            let handles = (0..total_tasks)
+                .map(|_| unsafe {
+                    scatto_rt_task_new(
+                        benchmark_pending_then_ready as *const () as usize,
+                        payload.as_ptr(),
+                        payload.len(),
+                        8,
+                        0,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut outputs = vec![0_i64; total_tasks];
+            let cpu_started = process_cpu_time();
+            let started = Instant::now();
+            for (handle, output) in handles.iter().zip(outputs.iter_mut()) {
+                assert_eq!(
+                    unsafe {
+                        scatto_rt_task_await(
+                            *handle,
+                            output as *mut i64 as *mut u8,
+                            8,
+                            std::mem::size_of::<i64>(),
+                        )
+                    },
+                    0
+                );
+            }
+            let elapsed = started.elapsed();
+            let cpu_elapsed = cpu_started
+                .zip(process_cpu_time())
+                .map(|(start, end)| end.saturating_sub(start));
+            assert!(outputs.iter().all(|output| *output == 7));
+            QueueBenchObservation {
+                elapsed,
+                cpu_elapsed,
+                iterations,
+                high_water: None,
+                queue_bytes: None,
+                polls_per_sample: task_count * 2,
+            }
+        })
+    }
+
+    #[test]
+    #[ignore = "release-only P1 runnable queue benchmark"]
+    fn p1_queue_benchmarks() {
+        let _guard = test_lock();
+        const WARMUPS: usize = 3;
+        const SAMPLES: usize = 20;
+        let mut rows = vec![
+            "suite,case,n,iterations_per_sample,samples,median_ns_per_operation,median_cpu_ns_per_operation,cpu_to_wall_ratio,p95_ns_per_operation,min_ns_per_operation,max_ns_per_operation,operations_per_second,polls_per_sample,queue_high_water,vecdeque_capacity_bytes_per_batch"
+                .to_owned(),
+        ];
+
+        for task_count in [1, 1_000, 10_000] {
+            let iterations = queue_benchmark_iterations(task_count);
+            for (case, operation) in [
+                ("queue-enqueue", QueueBenchmarkOperation::Enqueue),
+                ("queue-dequeue", QueueBenchmarkOperation::Dequeue),
+                ("queue-wake", QueueBenchmarkOperation::Wake),
+            ] {
+                let samples = measure_queue_bench(WARMUPS, SAMPLES, || {
+                    run_queue_primitive_benchmark(operation, task_count, iterations)
+                });
+                rows.push(queue_benchmark_row(case, task_count, &samples));
+            }
+        }
+
+        for task_count in [1, 1_000, 10_000] {
+            let samples = benchmark_ready_tasks(task_count, WARMUPS, SAMPLES);
+            rows.push(queue_benchmark_row(
+                "ready-task-await",
+                task_count,
+                &samples,
+            ));
+        }
+
+        let pending = benchmark_pending_wake_cycles(1_000, WARMUPS, SAMPLES);
+        rows.push(queue_benchmark_row("pending-wake-cycle", 1_000, &pending));
+
+        let output = rows.join("\n") + "\n";
+        print!("{output}");
+        if let Ok(path) = std::env::var("SCATTO_QUEUE_BENCH_OUTPUT") {
+            std::fs::write(path, output).expect("write queue benchmark evidence");
+        }
     }
 }

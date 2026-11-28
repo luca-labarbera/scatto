@@ -1925,7 +1925,7 @@ Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -q -p scatto-runtime --locked --offline
-66 library tests passed, 0 failed, 9 ignored
+66 library tests passed, 0 failed, 10 ignored
 3 production affinity integration tests passed, 0 failed, 3 ignored
 
 ./scripts/cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
@@ -1948,14 +1948,21 @@ exit 0
   --scatto target/release/scatto \
   --output benches/raw/p1-thread-affinity-quick.json
 4 cases ok; within the provisional 10% single-worker regression gate
+
+SCATTO_QUEUE_BENCH_OUTPUT="$PWD/benches/raw/p1-queue-bench.csv" \
+  ./scripts/cargo test --release -p scatto-runtime --locked --offline \
+  p1_queue_benchmarks -- --ignored --nocapture
+20 samples after 3 warmup batches; raw and repeat CSVs recorded
 ```
 
 P1 is not complete: Yield and multi-task scheduling, resumable frame layout,
 safepoint hooks and native-boundary quiescence remain open. The queue
 implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
 of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
-cancellation part of Q-08, Q-11 (other states) and all
-F-01 through F-10 evidence from `docs/25-p1-resumable-frame-contract.md` remain
+cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 through
+Q-B3 have reference-host evidence in
+`benches/baselines/aarch64-apple-darwin/p1/`. All
+F-01 through F-13 evidence from `docs/25-p1-resumable-frame-contract.md` remain
 required.
 
 ## Audit follow-up

@@ -238,14 +238,25 @@ returning `Pending`; an immediate re-poll is no longer an acceptable oracle.
 
 ## Benchmarks
 
-Record raw samples on the reference host:
+Q-B1 through Q-B3 are recorded on the reference host:
 
 - Q-B1: enqueue, dequeue, poll and wake overhead for 1, 1k and 10k tasks.
 - Q-B2: 1k Pending/wake cycles; assert CPU time does not indicate busy polling.
 - Q-B3: queue high-water, memory and throughput at N=1.
 - Existing B0/B1 quick cases to detect compiler and runtime regression.
 
-These are N=1 measurements. They are not a multicore speedup claim.
+The benchmark uses independent batches per sample so the N=1 case cannot
+disappear below timer resolution. Queue setup is outside the timed region.
+The Pending case executes exactly two polls per task and records 2,000 polls
+for 1,000 tasks; it therefore exercises the required wake gate rather than a
+busy loop. Its measured CPU/wall ratio is 1.001, consistent with bounded work.
+Queue memory is the observed `VecDeque` capacity without task-record or
+allocator overhead.
+
+The reviewed baseline is
+`benches/baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`; the raw first run
+and repeat are under `benches/raw/p1-queue-bench*.csv`. These are N=1
+measurements, not a multicore speedup claim.
 
 ## Implementation order
 
@@ -288,4 +299,4 @@ lost wake. Tests cover Q-04, Q-05, Q-06 and the existing native/CLI suite
 (Q-12). Nested await still re-enters `task_await` on the parent's native stack,
 so Q-09 requires the resumable frame work in `docs/25-p1-resumable-frame-contract.md`.
 Yield (Q-07), the cancellation part of Q-08, the remaining cancellation states
-(Q-11) and Q-B benchmarks remain open.
+(Q-11) remain open. Q-B1 through Q-B3 have recorded reference-host evidence.
