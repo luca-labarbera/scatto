@@ -184,6 +184,12 @@ impl Registry {
         }
         Ok(canonical)
     }
+
+    pub fn verify_archive(&self, package: &RegistryPackage) -> Result<PathBuf, PackageError> {
+        let path = self.archive_path(package)?;
+        crate::archive::inspect_archive(&path, package.sha256())?;
+        Ok(path)
+    }
 }
 
 fn parse_package(raw: RawRegistryPackage) -> Result<RegistryPackage, PackageError> {

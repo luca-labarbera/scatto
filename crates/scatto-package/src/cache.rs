@@ -67,6 +67,17 @@ impl PackageCache {
         Ok(Self { root })
     }
 
+    pub fn open_read_only(root: impl AsRef<Path>) -> Result<Self, PackageError> {
+        let requested = root.as_ref().to_path_buf();
+        let root = fs::canonicalize(&requested).map_err(|source| PackageError::Io {
+            operation: "resolve package cache root",
+            path: requested,
+            source,
+        })?;
+        require_real_directory(&root)?;
+        Ok(Self { root })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -158,6 +169,51 @@ impl PackageCache {
             installed.push(self.verify_locked(package)?);
         }
         Ok(installed)
+    }
+
+    pub fn inspect_locked(
+        &self,
+        package: &LockedPackage,
+    ) -> Result<InstalledPackage, PackageError> {
+        let entry = self.entry_path(
+            package.package(),
+            package.version(),
+            package.archive_sha256(),
+        );
+        if fs::symlink_metadata(&entry).is_err() {
+            return Err(PackageError::PackageNotFetched {
+                package: package.package().to_string(),
+                version: package.version().to_string(),
+            });
+        }
+        self.verify_entry_path(&entry, package.archive_sha256())?;
+
+        let archive = self.archive_path(package.archive_sha256());
+        let metadata = fs::symlink_metadata(&archive).map_err(|source| PackageError::Io {
+            operation: "inspect cached package archive",
+            path: archive.clone(),
+            source,
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(PackageError::CacheCorrupt {
+                path: archive,
+                reason: "cached archive is not a regular file".to_owned(),
+            });
+        }
+        let actual = sha256_file(&archive)?;
+        if actual != package.archive_sha256() {
+            return Err(PackageError::CacheCorrupt {
+                path: archive,
+                reason: "cached archive SHA-256 does not match the lock".to_owned(),
+            });
+        }
+
+        Ok(InstalledPackage {
+            package: package.package().clone(),
+            version: package.version().clone(),
+            alias: package.alias().to_owned(),
+            root: entry.join("tree"),
+        })
     }
 
     pub fn verify_locked(&self, package: &LockedPackage) -> Result<InstalledPackage, PackageError> {

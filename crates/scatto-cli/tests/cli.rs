@@ -293,6 +293,56 @@ fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) ->
     registry
 }
 
+fn add_malicious_registry_package(root: &Path, name: &str, version: &str) -> PathBuf {
+    let registry = root.join("registry");
+    let archives = registry.join("archives");
+    fs::create_dir_all(&archives).unwrap();
+    let archive_path = archives.join(format!("{name}-{version}.tar.gz"));
+    let file = fs::File::create(&archive_path).unwrap();
+    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    let mut builder = tar::Builder::new(encoder);
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2026\"\nkind = \"lib\"\n"
+    );
+    let mut manifest_header = tar::Header::new_gnu();
+    manifest_header.set_mode(0o644);
+    manifest_header.set_size(manifest.len() as u64);
+    manifest_header.set_cksum();
+    builder
+        .append_data(
+            &mut manifest_header,
+            "scatto.toml",
+            Cursor::new(manifest.as_bytes()),
+        )
+        .unwrap();
+
+    let mut link_header = tar::Header::new_gnu();
+    link_header.set_entry_type(tar::EntryType::Symlink);
+    link_header.set_mode(0o644);
+    link_header.set_size(0);
+    link_header.set_link_name("../escape").unwrap();
+    link_header.set_cksum();
+    builder
+        .append_data(&mut link_header, "src/lib.sctt", Cursor::new([]))
+        .unwrap();
+
+    let encoder = builder.into_inner().unwrap();
+    encoder.finish().unwrap();
+    let archive_bytes = fs::read(&archive_path).unwrap();
+    let hash = Sha256::digest(&archive_bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    fs::write(
+        registry.join("index.toml"),
+        format!(
+            "schema = 1\n[[package]]\nname = \"scatto-labs/{name}\"\nversion = \"{version}\"\narchive = \"archives/{name}-{version}.tar.gz\"\nsha256 = \"{hash}\"\n"
+        ),
+    )
+    .unwrap();
+    registry
+}
+
 #[test]
 fn version_json_is_machine_readable_and_clean() {
     let output = scatto(&["--version", "--json"]);
@@ -438,8 +488,8 @@ fn plain_version_and_help_succeed() {
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
     for command in [
-        "check", "build", "run", "fmt", "test", "new", "doctor", "cli", "add", "remove", "update",
-        "fetch", "cache",
+        "check", "build", "run", "fmt", "test", "new", "doctor", "audit", "cli", "add", "remove",
+        "update", "fetch", "cache",
     ] {
         assert!(help_text.contains(command), "help omits {command}");
     }
@@ -453,6 +503,7 @@ fn invalid_commands_exit_two() {
         vec!["--version", "--unexpected"],
         vec!["--version", "check"],
         vec!["doctor", "--unexpected"],
+        vec!["audit", "--unexpected"],
         vec!["cli"],
         vec!["cli", "search"],
     ] {
@@ -1924,6 +1975,205 @@ fn doctor_outside_a_project_reports_manifest_not_run() {
 }
 
 #[test]
+fn audit_json_is_deterministic_read_only_and_reports_incomplete_coverage() {
+    let project = TempProject::new("audit");
+    project.source(HELLO);
+    let cache = project.root.join("home/cache");
+    fs::create_dir_all(&cache).unwrap();
+
+    let audit = project.command(&["audit", "--json"]);
+
+    assert_eq!(
+        audit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    assert!(audit.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["rule_version"], 1);
+    assert_eq!(report["offline"], true);
+    assert_eq!(report["strict"], false);
+    assert_eq!(report["overall"], "pass");
+    assert_eq!(report["findings"].as_array().unwrap().len(), 0);
+    assert_eq!(report["coverage"]["status"], "incomplete");
+    assert_eq!(
+        fs::read_dir(&cache).unwrap().count(),
+        0,
+        "audit must not create cache entries"
+    );
+
+    let repeated = project.command(&["audit", "--json"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(audit.stdout, repeated.stdout);
+}
+
+#[test]
+fn audit_strict_fails_explicit_incomplete_coverage() {
+    let project = TempProject::new("audit-strict");
+    project.source(HELLO);
+
+    let audit = project.command(&["audit", "--strict", "--json"]);
+
+    assert_eq!(audit.status.code(), Some(1));
+    assert!(audit.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert_eq!(report["strict"], true);
+    assert_eq!(report["overall"], "fail");
+    assert_eq!(report["coverage"]["status"], "incomplete");
+}
+
+#[test]
+fn audit_reports_a_dependency_lock_missing() {
+    let project = TempProject::new("audit-lock");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[dependencies]\n\"scatto-labs/math\" = \"^0.1.0\"\n",
+    );
+    project.source(HELLO);
+
+    let audit = project.command(&["audit", "--json"]);
+
+    assert_eq!(audit.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert_eq!(report["overall"], "fail");
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["rule"] == "lock.missing")
+    );
+}
+
+#[test]
+fn audit_rejects_a_malicious_registry_archive_offline() {
+    let project = TempProject::new("audit-archive");
+    project.source(HELLO);
+    let registry = add_malicious_registry_package(&project.root, "unsafe", "0.1.0");
+    let add = project.command_with_env(
+        &["add", "scatto-labs/unsafe@0.1.0"],
+        &[("SCATTO_REGISTRY", registry.to_str().unwrap())],
+    );
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let audit = project.command_with_env(
+        &["audit", "--json"],
+        &[("SCATTO_REGISTRY", registry.to_str().unwrap())],
+    );
+
+    assert_eq!(audit.status.code(), Some(1));
+    assert!(audit.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["rule"] == "registry.archive_unsafe")
+    );
+}
+
+#[test]
+fn audit_detects_cached_archive_hash_corruption_without_repairing_it() {
+    let project = TempProject::new("audit-cache");
+    project.source(HELLO);
+    let registry = add_registry_package(
+        &project.root,
+        "math",
+        "0.1.0",
+        "fn answer() -> Int {\n    return 42\n}\n",
+    );
+    let registry_value = registry.to_str().unwrap();
+    let add = project.command_with_env(
+        &["add", "scatto-labs/math@0.1.0"],
+        &[("SCATTO_REGISTRY", registry_value)],
+    );
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let fetch = project.command_with_env(&["fetch"], &[("SCATTO_REGISTRY", registry_value)]);
+    assert_eq!(
+        fetch.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&fetch.stderr)
+    );
+
+    let archives = project.root.join("home/packages/archives");
+    let cached = fs::read_dir(&archives)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&cached, b"tampered").unwrap();
+
+    let audit =
+        project.command_with_env(&["audit", "--json"], &[("SCATTO_REGISTRY", registry_value)]);
+
+    assert_eq!(audit.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["rule"] == "cache.corrupt")
+    );
+    assert_eq!(fs::read(cached).unwrap(), b"tampered");
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_rejects_a_permission_root_that_escapes_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let project = TempProject::new("audit-permission-escape");
+    project.source(HELLO);
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./shared\"]\n",
+    );
+    let outside = project
+        .root
+        .parent()
+        .unwrap()
+        .join(format!("outside-{}", std::process::id()));
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, project.root.join("shared")).unwrap();
+
+    let audit = project.command(&["audit", "--json"]);
+
+    assert_eq!(audit.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&report);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["rule"] == "permissions.root_escape")
+    );
+
+    fs::remove_dir_all(outside).unwrap();
+}
+
+#[test]
 fn cli_search_json_uses_the_live_registry_and_schema() {
     let output = scatto(&["cli", "search", "grant filesystem access", "--json"]);
 
@@ -2035,6 +2285,17 @@ fn validate_cli_search_schema(value: &Value) {
     let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
     validator.validate(value).unwrap();
+}
+
+fn validate_audit_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/audit-report.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "audit report does not match schema: {value:#}"
+    );
 }
 
 #[test]

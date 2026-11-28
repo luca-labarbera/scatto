@@ -1,3 +1,4 @@
+mod audit;
 mod discovery;
 mod doctor;
 mod metadata;
@@ -42,6 +43,7 @@ const ARG_LOCKED: &str = "locked";
 const ARG_PACKAGE: &str = "package";
 const ARG_BYTES: &str = "bytes";
 const ARG_DRY_RUN: &str = "dry-run";
+const ARG_STRICT: &str = "strict";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -60,6 +62,7 @@ const COMMAND_CACHE: &str = "cache";
 const COMMAND_STATS: &str = "stats";
 const COMMAND_LIMIT: &str = "limit";
 const COMMAND_PRUNE: &str = "prune";
+const COMMAND_AUDIT: &str = "audit";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -154,6 +157,22 @@ pub fn command() -> Command {
                         .long("verbose")
                         .action(ArgAction::SetTrue)
                         .help("Include detailed evidence in human output"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_AUDIT)
+                .about("Audit local locks, package hashes, cache integrity and permission roots")
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write the schema-v1 offline audit report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_STRICT)
+                        .long("strict")
+                        .action(ArgAction::SetTrue)
+                        .help("Fail on any local finding or unsupported audit coverage"),
                 ),
         )
         .subcommand(
@@ -325,6 +344,18 @@ where
             matches.get_flag(ARG_VERBOSE),
             stdout,
         ),
+        Some((COMMAND_AUDIT, matches)) => {
+            let Some(project) = open_project(stderr)? else {
+                return Ok(EXIT_USAGE);
+            };
+            audit::run(
+                project.root(),
+                project.manifest(),
+                matches.get_flag(ARG_STRICT),
+                matches.get_flag(ARG_JSON),
+                stdout,
+            )
+        }
         Some((COMMAND_CLI, matches)) => match matches.subcommand() {
             Some((COMMAND_SEARCH, matches)) => discovery::run(
                 matches.get_one::<String>(ARG_QUERY).map(String::as_str),

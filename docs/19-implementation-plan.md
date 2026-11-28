@@ -9,8 +9,9 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-28 after the M4.5 Linux preflight, the first M3.5 slices, X0.1
-and X0.2. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1 and X0.2 are
+Updated 2026-11-28 after the M4.5 Linux preflight, the first M3.5 slices, X0.1,
+X0.2 and the X1.1 local audit slice. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5,
+M3.1-M3.4, X0.1 and X0.2 are
 verified; M3.5 and M4.2 are in progress, and M4.5 has verified host
 compile/link/conformance evidence while target-kit packaging remains open. The
 workspace now has a reproducible Rust build, isolated
@@ -24,8 +25,9 @@ snapshot, an initial stdio LSP and a precise non-moving managed heap with the
 initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
 preflight, affine file handles, canonical bounded file reads, atomic writes,
-clock intrinsics, restricted `std.env.get`, the read-only doctor extension and
-local CLI command discovery, bounded secure random and the five-function
+clock intrinsics, restricted `std.env.get`, the read-only doctor extension,
+local CLI command discovery and the offline package/permission audit, bounded
+secure random and the five-function
 `std.json` slice and bounded process arguments. ADR 0030 adds a local package
 registry, canonical lock, verified archives, dependency module loading and
 cache limits. ADR 0031 starts M4.1 with lazy `Task<T>` values, async ownership
@@ -52,7 +54,8 @@ The implementation order is:
 6. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache, semantic
    queries and checked numeric helpers.
 7. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
-8. X0.1/X0.2: small read-only doctor and command-discovery slices.
+8. X0.1/X0.2/X1.1: read-only doctor, command-discovery and offline local-audit
+   slices.
 9. M3.1: managed heap, precise roots and initial text.
 10. M3.2: immutable Array/Map and variable-length managed descriptors.
 11. M3.3: closed effects and restricted permission preflight.
@@ -645,6 +648,34 @@ command is not catalogued. CLI tests validate the JSON schema, exact `run`
 flags, deterministic output, English/Italian ranking, `no_match`, query and
 limit bounds and usage exits. Search never executes a result, contacts the
 network or writes an index.
+
+### X1.1 Offline local audit
+
+ADR 0047 defines `scatto audit [--json] [--strict]` for the X1.1 local slice.
+The command validates the project manifest, `scatto.lock` presence, canonical
+parse and manifest reachability, exact registry package identity and archive
+SHA-256, cache entry/tree/archive integrity, and canonical filesystem
+permission roots. It rejects roots that escape the project, grant the project
+root, use a non-directory write root or overlap `src/` and `.scatto/`.
+
+Registry archive inspection shares the extraction scanner and remains
+read-only. It rejects links, devices, traversal, duplicate/case-colliding
+paths, executable bits, configured size/count overruns and packages without a
+manifest or `.sctt` source. The command does not refresh a registry, execute
+project or linker code, fetch packages, repair caches or use the network.
+
+Schema version 1 and rule version 1 are in
+`schemas/extensions/audit-report.schema.json`. Normal audit exits 1 for a
+high-severity finding and 0 for no findings or medium warnings. `--strict`
+fails any finding and always fails while coverage is incomplete. Advisory,
+license, SBOM, native-adapter, effect, network-policy and source-secret checks
+remain listed as not performed rather than silently passing.
+
+Tests cover deterministic schema-valid output, no cache mutation, strict
+coverage failure, missing lock, malicious registry symlink archive, cached
+archive hash corruption without repair and a symlink permission-root escape.
+Existing package tests retain traversal, executable-bit, duplicate/case
+collision and checksum-mismatch archive coverage.
 
 ### Multicore integration fence
 

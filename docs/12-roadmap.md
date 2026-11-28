@@ -90,7 +90,7 @@ full acceptance criteria and safety boundaries live in
 | B1 | B0 | VERIFIED | Cold/warm cache, phase, RSS, disk, startup and comparison evidence. |
 | X0.1 | M2.5-M3 | VERIFIED | Read-only doctor extension from actual local state; five implemented checks, explicit unsupported SDK status and missing-cache/linker fixtures. |
 | X0.2 | M2.5-M3 | VERIFIED | Live Clap command/flag registry in schema v1 with deterministic local `scatto cli search`. |
-| X1.1 | M3.6 | PLANNED | Offline audit of lock, hashes and permissions. |
+| X1.1 | M3.6 | VERIFIED | `scatto audit` schema/rule v1 with offline lock, registry archive-hash/structure, read-only cache and filesystem permission-root checks; explicit incomplete advisory/license/native/effect/network/secret coverage under ADR 0047. |
 | X1.2 | M3.6+ | PLANNED | Deterministic public documentation generator. |
 | X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |
 | X2.2 | M5.2 | PLANNED | Explain, schema, skills export and retrieval-only ask. |

@@ -74,7 +74,8 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    cancellation-before-start, precise pending roots, nested/aggregate native
    execution and an async process root. M4.2 is in progress with resumable
    compiler frames, a single-worker queue driver, an internal timer reactor and
-   generated per-worker budget checkpoints. X0.1 and X0.2 are verified.
+   generated per-worker budget checkpoints. X0.1, X0.2 and the X1.1 offline
+   local audit are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -151,11 +152,16 @@ execution and 455.597 ms under per-allocation GC stress on the reference host.
 X0.1 adds read-only `scatto doctor` with schema-v1 JSON checks for compiler
 identity, runtime archive, linker, SDK status, cache state and the optional
 project manifest. X0.2 adds deterministic `scatto cli search` over the actual
-command tree and flags. M3.6 adds a local package registry, bounded resolver,
+command tree and flags. X1.1 adds offline `scatto audit [--json] [--strict]`
+for lock consistency, local registry archive hashes and structure, read-only
+cache integrity and filesystem permission-root policy, with explicit
+incomplete coverage for advisories and later security surfaces. M3.6 adds a
+local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0045 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
+0016-ADR 0047 remain provisional except the locked source-extension decision
+in ADR 0040. M4.1 adds lazy `Task<T>` and `async fn`/
 `await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
 `0.14.0`, a generation-safe task table, cancellation, precise pending-frame
 roots and `async fn main`. P1 copies a zero-initialised verified async frame,
@@ -176,6 +182,7 @@ release build under ADR 0046; target-kit packaging remains G029.
 target/debug/scatto --version --json
 target/debug/scatto --help
 target/debug/scatto doctor --json
+target/debug/scatto audit --json
 target/debug/scatto cli search "run only affected tests" --json
 target/debug/scatto cache stats --json
 target/debug/scatto new hello

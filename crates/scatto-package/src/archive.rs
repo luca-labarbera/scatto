@@ -60,6 +60,68 @@ pub(crate) fn extract_archive(
     expected_sha256: &str,
     destination: &Path,
 ) -> Result<(), PackageError> {
+    if destination.exists() {
+        return Err(PackageError::UnsafeArchive(format!(
+            "extraction destination already exists: {}",
+            destination.display()
+        )));
+    }
+    scan_archive(
+        archive_path,
+        expected_sha256,
+        |relative| {
+            let target = destination.join(relative);
+            fs::create_dir_all(&target).map_err(|source| PackageError::Io {
+                operation: "create package directory",
+                path: target,
+                source,
+            })
+        },
+        |relative, input| {
+            let target = destination.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|source| PackageError::Io {
+                    operation: "create package parent directory",
+                    path: parent.to_path_buf(),
+                    source,
+                })?;
+            }
+            let mut output = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&target)
+                .map_err(|source| PackageError::Io {
+                    operation: "create package file",
+                    path: target.clone(),
+                    source,
+                })?;
+            io::copy(input, &mut output).map_err(|source| PackageError::Io {
+                operation: "write package file",
+                path: target.clone(),
+                source,
+            })?;
+            output.sync_all().map_err(|source| PackageError::Io {
+                operation: "sync package file",
+                path: target,
+                source,
+            })
+        },
+    )
+}
+
+pub(crate) fn inspect_archive(
+    archive_path: &Path,
+    expected_sha256: &str,
+) -> Result<(), PackageError> {
+    scan_archive(archive_path, expected_sha256, |_| Ok(()), |_, _| Ok(()))
+}
+
+fn scan_archive(
+    archive_path: &Path,
+    expected_sha256: &str,
+    mut on_directory: impl FnMut(&Path) -> Result<(), PackageError>,
+    mut on_file: impl FnMut(&Path, &mut dyn Read) -> Result<(), PackageError>,
+) -> Result<(), PackageError> {
     let metadata = fs::symlink_metadata(archive_path).map_err(|source| PackageError::Io {
         operation: "inspect package archive",
         path: archive_path.to_path_buf(),
@@ -77,17 +139,6 @@ pub(crate) fn extract_archive(
         )));
     }
     verify_sha256(archive_path, expected_sha256)?;
-    if destination.exists() {
-        return Err(PackageError::UnsafeArchive(format!(
-            "extraction destination already exists: {}",
-            destination.display()
-        )));
-    }
-    fs::create_dir(destination).map_err(|source| PackageError::Io {
-        operation: "create extraction root",
-        path: destination.to_path_buf(),
-        source,
-    })?;
 
     let file = File::open(archive_path).map_err(|source| PackageError::Io {
         operation: "open package archive",
@@ -106,6 +157,7 @@ pub(crate) fn extract_archive(
     let mut total_bytes = 0u64;
     let mut source_count = 0usize;
     let mut entry_count = 0usize;
+    let mut has_manifest = false;
     for entry in entries {
         entry_count += 1;
         if entry_count > MAX_ARCHIVE_ENTRIES {
@@ -113,7 +165,7 @@ pub(crate) fn extract_archive(
                 "archive has more than {MAX_ARCHIVE_ENTRIES} entries"
             )));
         }
-        let mut entry = entry.map_err(|source| PackageError::Io {
+        let entry = entry.map_err(|source| PackageError::Io {
             operation: "read package archive entry",
             path: archive_path.to_path_buf(),
             source,
@@ -143,13 +195,8 @@ pub(crate) fn extract_archive(
             path: archive_path.to_path_buf(),
             source,
         })?;
-        let target = destination.join(&normalized);
         if entry_type.is_dir() {
-            fs::create_dir_all(&target).map_err(|source| PackageError::Io {
-                operation: "create package directory",
-                path: target,
-                source,
-            })?;
+            on_directory(&normalized)?;
             continue;
         }
         if !entry_type.is_file() {
@@ -168,65 +215,31 @@ pub(crate) fn extract_archive(
                 "entry `{key}` exceeds {MAX_FILE_BYTES} bytes"
             )));
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|source| PackageError::Io {
-                operation: "create package parent directory",
-                path: parent.to_path_buf(),
-                source,
-            })?;
+        if key == "scatto.toml" {
+            has_manifest = true;
         }
-        let mut output = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&target)
-            .map_err(|source| PackageError::Io {
-                operation: "create package file",
-                path: target.clone(),
-                source,
-            })?;
-        let mut remaining = MAX_FILE_BYTES + 1;
-        let mut buffer = [0u8; COPY_BUFFER_BYTES];
-        loop {
-            let read = entry.read(&mut buffer).map_err(|source| PackageError::Io {
-                operation: "read package file",
-                path: archive_path.to_path_buf(),
-                source,
-            })?;
-            if read == 0 {
-                break;
-            }
-            total_bytes = total_bytes.checked_add(read as u64).ok_or_else(|| {
-                PackageError::UnsafeArchive("uncompressed size overflow".to_owned())
-            })?;
-            if total_bytes > MAX_TREE_BYTES {
-                return Err(PackageError::UnsafeArchive(format!(
-                    "uncompressed archive exceeds {MAX_TREE_BYTES} bytes"
-                )));
-            }
-            remaining = remaining.saturating_sub(read as u64);
-            if remaining == 0 {
-                return Err(PackageError::UnsafeArchive(format!(
-                    "entry `{key}` exceeds {MAX_FILE_BYTES} bytes"
-                )));
-            }
-            output
-                .write_all(&buffer[..read])
-                .map_err(|source| PackageError::Io {
-                    operation: "write package file",
-                    path: target.clone(),
-                    source,
-                })?;
-        }
-        output.sync_all().map_err(|source| PackageError::Io {
-            operation: "sync package file",
-            path: target,
-            source,
-        })?;
         if key.ends_with(".sctt") && key.starts_with("src/") {
             source_count += 1;
         }
+        let mut reader = BoundedReader {
+            inner: entry,
+            file_read: 0,
+            total_read: &mut total_bytes,
+            limit_exceeded: None,
+        };
+        if let Err(error) = on_file(&normalized, &mut reader) {
+            return Err(reader_error(archive_path, &reader, error));
+        }
+        if let Err(source) = io::copy(&mut reader, &mut io::sink()) {
+            let error = PackageError::Io {
+                operation: "read package file",
+                path: archive_path.to_path_buf(),
+                source,
+            };
+            return Err(reader_error(archive_path, &reader, error));
+        }
     }
-    if !destination.join("scatto.toml").is_file() {
+    if !has_manifest {
         return Err(PackageError::UnsafeArchive(
             "archive is missing scatto.toml".to_owned(),
         ));
@@ -237,6 +250,56 @@ pub(crate) fn extract_archive(
         ));
     }
     Ok(())
+}
+
+struct BoundedReader<'a, R> {
+    inner: R,
+    file_read: u64,
+    total_read: &'a mut u64,
+    limit_exceeded: Option<&'static str>,
+}
+
+impl<R: Read> Read for BoundedReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        if read == 0 {
+            return Ok(0);
+        }
+        let next_file = self.file_read.checked_add(read as u64).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "package file size overflow")
+        })?;
+        if next_file > MAX_FILE_BYTES {
+            self.limit_exceeded = Some("package entry exceeds the file size limit");
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "package entry exceeds the file size limit",
+            ));
+        }
+        let next_total = (*self.total_read).checked_add(read as u64).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "package tree size overflow")
+        })?;
+        if next_total > MAX_TREE_BYTES {
+            self.limit_exceeded = Some("uncompressed package archive exceeds the size limit");
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "uncompressed package archive exceeds the size limit",
+            ));
+        }
+        self.file_read = next_file;
+        *self.total_read = next_total;
+        Ok(read)
+    }
+}
+
+fn reader_error<R: Read>(
+    archive_path: &Path,
+    reader: &BoundedReader<'_, R>,
+    error: PackageError,
+) -> PackageError {
+    if let Some(reason) = reader.limit_exceeded {
+        return PackageError::UnsafeArchive(format!("{reason}: {}", archive_path.display()));
+    }
+    error
 }
 
 pub(crate) fn tree_digest(root: &Path) -> Result<String, PackageError> {

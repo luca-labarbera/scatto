@@ -17,6 +17,7 @@
 | `scatto context/inspect/references/impact/fix/mcp/lsp` | semantic tooling (07) |
 | `scatto rewrite ...` | migration pipeline (08) |
 | `scatto doctor` | versions, host/target, linker/SDK, ABI, cache; no secrets |
+| `scatto audit [--json] [--strict]` | offline lock, archive hash, cache and permission-root audit; no network |
 
 Exit conventions 0 success, 1 user diagnostic/test failure, 2 invalid CLI/config, 3 dependency/network failure, 4 unsupported target/feature, 70 compiler internal error. `run` propagates application exit code after successful build. JSON mode emits only JSON or NDJSON explicitly documented; human diagnostics stderr, executable output stdout. Ctrl-C clean cancellation and temp cleanup. `--locked` refuses lock modification; default check/build require complete matching lock if nonempty dependencies; no implicit fetch. `--offline` no network even if cache miss. Build from root discovers manifest by nearest ancestor; no accidental traversal outside workspace. `--target` explicit triple, installed target kit required. `--release` initially moderate Cranelift opt settings only, never silently slower LLVM. `--version --json` includes compiler, ABI, std, schema and target. `scatto new` targets currently supported phase and must not emit future syntax.
 
@@ -112,6 +113,22 @@ at 1-50 with a default of 10, and empty matches return `no_match` with exit 0.
 Search is local and read-only, never executes the returned command and accepts
 only the flags implemented by this slice. The versioned output is validated
 against `schemas/extensions/cli-search.schema.json`.
+
+X1.1 adds the local offline subset of `scatto audit [--json] [--strict]`.
+ADR 0047 defines schema version 1 and rule version 1. The command validates the
+project manifest, lock presence/staleness, exact local-registry package
+identity, registry archive SHA-256 and structural safety, read-only cache
+archive/tree integrity, and canonical filesystem permission roots. It rejects
+roots that escape the project, grant the project root, are non-directory write
+roots, or overlap `src/` and `.scatto/`.
+
+The command never contacts the network, executes project or toolchain code,
+fetches packages or repairs cache state. Normal mode exits 1 for high-severity
+findings and 0 for only medium warnings; `--strict` also fails on any finding
+or incomplete coverage. Advisory, license, SBOM, native-adapter, effect,
+network-policy and source-secret coverage remains explicitly `incomplete` in
+the JSON report. Archive inspection shares the bounded extraction scanner and
+does not create an extraction tree.
 
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below
