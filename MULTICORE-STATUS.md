@@ -157,8 +157,13 @@ Independent review of `042d430` (retained waiter handoff):
   removing the child. `attach_waiter` rejects any child on the `active` poll
   stack as a cycle. New tests:
   `retained_completion_with_full_queue_leaves_the_waiter_edge_intact` and
-  `attach_waiter_rejects_an_ancestor_on_the_active_stack`. Runtime tests report
-  72 passed and 10 ignored, Clippy is clean.
+  `attach_waiter_rejects_an_ancestor_on_the_active_stack`.
+  `2db45f8` adds the seeded randomized coverage that the scheduler-state rule
+  requires: `seeded_saturated_completion_never_mutates_waiter_state` runs 128
+  fixed-seed iterations across capacities 1-4 and asserts the invariant in
+  both the saturated and the successful branch, with a guard that fails if
+  either branch is never generated. Runtime tests report 73 passed and 10
+  ignored, Clippy is clean.
 
 P0 focused verification (after the diagnostic reservation and inventory
 update):
