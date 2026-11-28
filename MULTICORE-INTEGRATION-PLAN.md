@@ -97,7 +97,7 @@ evolution, not a new runtime and not an isolate-only workaround.
 | MIR | `crates/scatto-mir/src/model.rs`, `lower.rs`, `verify.rs`, `layout.rs` | Keep structure and verifier discipline | Add task frame layout, resume states, strict safepoints, root publication invariants, and frame-local migration metadata |
 | Types | `crates/scatto-types/src/model.rs`, `checker.rs`, `layout.rs` | Keep nominal types and existing ownership analysis | Add closed Transfer/Share derivation, suspension eligibility, function-value types, and new diagnostics |
 | Effects | `crates/scatto-effects/src/lib.rs` | Keep closed effect set | Add no new effect for M:N scheduling; capability checks are type-derived, not a new public effect |
-| ABI | `crates/scatto-abi/src/lib.rs`, currently `0.14.0` | Keep names and compatibility rules | Add versioned internal poll/worker/scheduler symbols only with the first incompatible runtime change |
+| ABI | `crates/scatto-abi/src/lib.rs`, currently `0.15.0` | Keep names and compatibility rules | Add versioned internal poll/worker/scheduler symbols only with the first incompatible runtime change |
 | Heap | `crates/scatto-runtime/src/lib.rs` around `HeapState`, `HEAP`, `collect_locked`, `alloc_raw` | Keep mark/sweep and descriptors | Split heap state from worker state; add registry, epoch, rendezvous, frozen root snapshot, and allocator slow path |
 | Roots | `scatto_rt_roots_push`/`pop` and `RootFrame` in `lib.rs` | Keep descriptor format | Replace the global frame vector with per-worker root stacks; make publication and transfer explicit |
 | Tasks | `crates/scatto-runtime/src/task.rs` | Keep generation-safe handles and payload rooting | Replace recursive await with state transitions, queue IDs, scope ownership, wake/notify bits, cancellation, and terminal result handoff |
@@ -151,7 +151,7 @@ an application `Err` into a scheduler error.
 
 ### 4.3 ABI
 
-The current runtime ABI is `0.14.0`. Existing task symbols can be retained for
+The current runtime ABI is `0.15.0`. Existing task symbols can be retained for
 the N=1 reference path, but any new public runtime symbol, changed poll
 signature, or changed frame layout requires a minor ABI bump. The exact new
 version must be assigned in the ABI ADR, not guessed in a fixture.
@@ -340,19 +340,16 @@ Review of `crates/scatto-runtime/src/task.rs` at `d380c9c`. Each item below
 must be closed before the hidden-header poll entry is enabled; they are ordered
 by dependency.
 
-1. Poll status set is incomplete. `scatto-abi` defines
-   `TASK_STATUS_READY = 0` and `TASK_STATUS_PENDING = 1` but no
-   `TASK_STATUS_YIELD` and no done/terminal resume-state constant. Adding the
-   yield status and the `u32::MAX` done header state is an ABI change; bump to
-   `0.15.0` with its own ADR entry and update every exhaustive status match in
-   runtime, codegen and conformance.
-   Bump checklist, verified at `b57fa12`: `ABI_VERSION` in
-   `crates/scatto-abi/src/lib.rs`, the `"0.14.0"` assertion in
-   `crates/scatto-cli/src/metadata.rs:61`, the inventory heading in
-   `docs/22-native-adapter-inventory.md`, and the 19 `TASK_STATUS_*` references
-   spread across `scatto-abi`, `scatto-runtime/src/task.rs` and
-   `scatto-cranelift/src/backend.rs`. Keep `READY = 0` and `PENDING = 1` stable
-   and add `YIELD = 2` rather than renumbering.
+1. Poll status set: `TASK_STATUS_YIELD = 2` and ABI `0.15.0` are implemented
+   under ADR 0041. `READY = 0` and `PENDING = 1` keep their values. The done
+   resume-state constant for the hidden header (`u32::MAX`) is still
+   outstanding and lands with the resumable poll entry.
+   Bump checklist, verified at `b57fa12` and applied in the ADR 0041 commit:
+   `ABI_VERSION` in `crates/scatto-abi/src/lib.rs`, the version assertions in
+   `crates/scatto-cli/src/metadata.rs` and `crates/scatto-cli/tests/cli.rs`,
+   the inventory heading in `docs/22-native-adapter-inventory.md`, and the
+   `TASK_STATUS_*` references across `scatto-abi`,
+   `scatto-runtime/src/task.rs` and `scatto-cranelift/src/backend.rs`.
    The runtime keeps its own `TASK_STATUS_READY = 0` and
    `TASK_STATUS_PENDING = 1`, and `YIELD = 2` must be added in both places.
    Do not make `scatto-runtime` depend on `scatto-abi`: the conformance and CLI
@@ -362,7 +359,9 @@ by dependency.
    is also what generated programs link. Sharing the constants would require
    rewriting those harnesses; the cheaper guard is behavioural, asserting that
    generated code returning the yield status is interpreted as `Yield` by the
-   runtime.
+   runtime. The C ABI probe
+   `crates/scatto-conformance/tests/fixtures/yield_status_probe.c` now calls
+   `task_new`/`task_await` directly with a poll that yields twice.
 2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
    only safe because `task_await` never crosses the ABI with an ambiguous
    value. The native poll callback must keep using the distinct

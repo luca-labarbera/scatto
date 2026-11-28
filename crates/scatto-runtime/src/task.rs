@@ -12,6 +12,13 @@ const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
 
 pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
+/// The poll exhausted its per-poll work budget but the task stays runnable.
+///
+/// Declared here as well as in `scatto-abi` because the conformance and CLI
+/// harnesses compile the runtime standalone with `rustc` and only
+/// `--extern getrandom`. Both definitions must stay equal; see the ABI `0.15.0`
+/// checklist in `MULTICORE-INTEGRATION-PLAN.md`.
+pub const TASK_STATUS_YIELD: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -711,6 +718,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
 enum PollOutcome {
     Ready,
     Retained(i64),
+    Yielded,
     Pending,
     Invalid,
     Failure,
@@ -722,7 +730,9 @@ impl PollOutcome {
         match self {
             Self::Ready | Self::Pending => 0,
             Self::Invalid => 1,
-            Self::Failure => 3,
+            // `Yielded` never escapes `task_await`; mapping it to a failure
+            // keeps an escape loud rather than silently returning success.
+            Self::Yielded | Self::Failure => 3,
             Self::Retained(_) | Self::Terminal => 4,
         }
     }
@@ -871,6 +881,24 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                 }
                 (PollOutcome::Pending, false)
             }
+            TASK_STATUS_YIELD => {
+                // A yield keeps the task runnable. It must not touch waiter
+                // edges and must not be coalesced away: requeue exactly once.
+                if tasks.runnable.len() >= tasks.queue_capacity {
+                    runtime_failure("scatto runtime: yield queue is full\n");
+                }
+                {
+                    let Some(record) = tasks.record_mut(handle) else {
+                        return (PollOutcome::Invalid, true);
+                    };
+                    record.state = TaskState::Runnable;
+                    record.queued = true;
+                    record.notified = false;
+                }
+                tasks.runnable.push_back(handle);
+                tasks.queue_high_water = tasks.queue_high_water.max(tasks.runnable.len());
+                (PollOutcome::Yielded, false)
+            }
             _ => (PollOutcome::Failure, true),
         }
     });
@@ -976,7 +1004,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 }
                 return 0;
             }
-            PollOutcome::Pending => continue,
+            PollOutcome::Pending | PollOutcome::Yielded => continue,
             outcome => return outcome.status(),
         }
     }
@@ -1182,6 +1210,19 @@ mod tests {
         TASK_STATUS_PENDING
     }
 
+    static YIELD_POLLS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn yields_twice_then_ready(frame: *mut u8) -> i32 {
+        let poll = YIELD_POLLS.fetch_add(1, Ordering::SeqCst);
+        if poll < 2 {
+            return TASK_STATUS_YIELD;
+        }
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 77);
+        }
+        TASK_STATUS_READY
+    }
+
     unsafe extern "C" fn wakes_then_ready(frame: *mut u8) -> i32 {
         publish_current_wake();
         unsafe {
@@ -1357,6 +1398,39 @@ mod tests {
             },
             3
         );
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn yield_requeues_the_same_task_until_it_completes() {
+        let _guard = test_lock();
+        YIELD_POLLS.store(0, Ordering::SeqCst);
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                yields_twice_then_ready as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        let mut output = 0_i64;
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(output, 77);
+        assert_eq!(YIELD_POLLS.load(Ordering::SeqCst), 3);
         assert_eq!(task_state(handle), None);
     }
 

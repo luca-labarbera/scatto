@@ -237,7 +237,8 @@ A task handle is a nonzero low-32-bit slot plus one and a nonzero high-32-bit
 generation. `task_new` copies an aligned payload of at most 1 MiB, validates
 the payload root descriptor against the exact size and alignment, and returns
 zero on invalid metadata or table exhaustion. The callback returns
-`TASK_STATUS_READY = 0` or `TASK_STATUS_PENDING = 1`.
+`TASK_STATUS_READY = 0` or `TASK_STATUS_PENDING = 1`; ABI `0.15.0` adds
+`TASK_STATUS_YIELD = 2` (ADR 0041).
 
 The bounded table holds at most 65,536 live tasks. `New`, `Runnable`, `Running`,
 `Waiting`, `Complete` and `Cancelled` transitions are monotonic; terminal
@@ -269,6 +270,16 @@ offsets, and pass the target-specific root descriptor. `async fn main() -> Unit`
 therefore has a non-empty frame. The generated poll still executes the
 synchronous MIR body once and returns Ready; it does not inspect the header or
 resume saved state. Executable suspension remains M4.2.
+
+P1 yield status (ADR 0041): runtime ABI `0.15.0` adds
+`TASK_STATUS_YIELD = 2` without renumbering Ready or Pending. On `Yield` the
+runtime requeues the same task once, keeps it runnable, leaves waiter edges
+untouched and does not reset the await poll guard; a full queue at that moment
+is a fail-closed runtime failure. No generated poll emits `Yield` yet: the
+resumable poll entry remains open, so this is a runtime contract with a
+synthetic-callback test, not a working fairness mechanism. The runtime keeps
+its own copy of the constant because the conformance and CLI harnesses compile
+it standalone with `rustc` and only `--extern getrandom`.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

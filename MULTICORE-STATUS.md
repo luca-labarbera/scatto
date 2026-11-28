@@ -30,7 +30,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
 | MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
-| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch and mandatory Pending wake exist; Yield, resumable frames and cooperative cancellation checkpoints remain absent |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch and mandatory Pending wake exist; the runtime can re-dispatch a `Yield` (ADR 0041), but no generated poll emits one, and resumable frames, budgeted checkpoints and cooperative cancellation remain absent |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
 | MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
@@ -45,7 +45,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.14.0` zero-initialised full-frame payload/root-descriptor emission, canonical await resume blocks and the waiter/retained-completion protocol are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Hidden-state dispatch, compiler-wired exact resume, Yield, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.15.0` zero-initialised full-frame payload/root-descriptor emission with the `Yield` status, canonical await resume blocks and the waiter/retained-completion protocol are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; a C ABI probe covers two synthetic yields followed by Ready. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Hidden-state dispatch, compiler-wired exact resume, compiler-emitted Yield at checkpoints, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -312,7 +312,9 @@ the staged integration did not alter or reword any supplied specification.
 2. D013 first-class managed M:N scheduler amendment: accepted for staged
    implementation by owner direction; `adr/0033-d013-managed-mn-scheduler.md`
    remains provisional for release wording.
-3. ABI version and internal poll callback shape: still open.
+3. ABI `0.15.0` and the runtime `Yield` contract in ADR 0041: implementation
+   and conformance evidence are in progress; owner review and compiler-emitted
+   Yield remain open.
 4. Concurrency diagnostics: proposed `E8001`-`E8005` in
    `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` unchanged.
 5. Grammar for named function values, options, and later capturing closures.

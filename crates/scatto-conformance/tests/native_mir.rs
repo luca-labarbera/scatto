@@ -970,3 +970,43 @@ fn async_process_entry_passes_zeroed_verified_frame() {
     assert!(run.stderr.is_empty());
     fs::remove_dir_all(directory).expect("remove async frame probe directory");
 }
+
+#[test]
+fn yield_status_requeues_across_the_c_abi() {
+    let directory = work_dir_for("yield-status-probe");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create yield status probe directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/yield_status_probe.c");
+    let probe_object = directory.join("probe.o");
+    let compile = Command::new(&linker)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(&fixture)
+        .arg("-o")
+        .arg(&probe_object)
+        .output()
+        .expect("compile yield status probe");
+    assert!(
+        compile.status.success(),
+        "probe compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+
+    let executable = directory.join("yield-status-probe");
+    SystemLinker::new(&linker)
+        .link(&probe_object, &runtime_archive, &executable)
+        .expect("link yield status probe");
+    let run = Command::new(&executable)
+        .output()
+        .expect("execute yield status probe");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "probe failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.stdout.is_empty());
+    assert!(run.stderr.is_empty());
+    fs::remove_dir_all(directory).expect("remove yield status probe directory");
+}

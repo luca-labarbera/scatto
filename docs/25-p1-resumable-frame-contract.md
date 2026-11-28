@@ -378,7 +378,9 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
 - A native interposer test checks the process-entry handoff directly: at least
   16 bytes, zero hidden header, struct descriptor with exact size/alignment and
   a Ready poll result.
-- Runtime ABI `0.14.0` records the extended payload layout under ADR 0037.
+- Runtime ABI `0.14.0` records the extended payload layout under ADR 0037;
+  the current ABI `0.15.0` adds the `Yield` status under ADR 0041 without
+  changing that layout.
 - Two rounds of two full-profile W0/W1 A/B runs (pre-commit and post-commit
   confirmation) with pooled 40-sample medians stayed within the provisional
   10% gate. The cold-build case stayed within +2.5%; the check case is
