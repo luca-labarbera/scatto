@@ -38,6 +38,8 @@ file extensions.
 - The project metadata directory `.scatto/`, the default user data directory
   `$HOME/.scatto`, `scatto.toml`, `scatto.lock`, the `scatto` command and the
   Scatto brand are unchanged.
+- The LSP `language_id` remains `scatto`, the language name, independently of
+  the source-file suffix.
 - Historical benchmark reports and audit evidence keep their original recorded
   paths. They are historical data, not source inputs.
 
