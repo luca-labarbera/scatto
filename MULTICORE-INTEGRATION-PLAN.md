@@ -7,9 +7,10 @@ Date: 2026-11-28
 
 Baseline commit: `e4649405d5b3dc04278b26cc9b1d3c0368d250b9`
 
-Baseline worktree: dirty. M4.1 is present but uncommitted; the analyzer did not
-modify Rust core files. The worktree already contained modified and untracked
-files at the time of analysis.
+Baseline worktree: dirty. M4.1 was present but uncommitted at the time of the
+initial analysis. The P0 analysis did not modify Rust core files; after owner
+direction, the P1 Yield slice added runtime/ABI changes in `7291ad2` and the
+benchmark in `6b2e43a`. This plan does not own the lowering/backend work.
 
 P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
 
@@ -24,7 +25,8 @@ P1 evidence commits:
 `522af00` (bounded runnable queue core), `98ab2ec` (one-poll dispatch),
 `f4ca515`/`7aca309` (waiter handoff contracts), `5e2099c` and `a40cc51`
 (Q-B1/Q-B3 baseline and poll accounting), and `54e97d6` (verified async-frame
-description), with the runtime `Yield` contract in `7291ad2`.
+description), with the runtime `Yield` contract in `7291ad2` and its
+microbenchmark in `6b2e43a`.
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
@@ -361,7 +363,9 @@ by dependency.
    generated code returning the yield status is interpreted as `Yield` by the
    runtime. The C ABI probe
    `crates/scatto-conformance/tests/fixtures/yield_status_probe.c` now calls
-   `task_new`/`task_await` directly with a poll that yields twice.
+   `task_new`/`task_await` directly with a poll that yields twice. The ignored
+   `p1_yield_dispatch_microbenchmark` measures 0/1/2/4 yields; raw observations
+   are in `benches/raw/p1-yield-dispatch-microbench.md`.
 2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
    only safe because `task_await` never crosses the ABI with an ambiguous
    value. The native poll callback must keep using the distinct
@@ -397,6 +401,72 @@ by dependency.
    `revision` is the harness checkout. Reports from older harness builds still
    need both binary hashes stated by hand, as
    `benches/raw/p1-frame-activation-full.md` does.
+
+#### P1 worker-budget ticket (runtime state before codegen checkpoints)
+
+This ticket is deliberately narrower than compiler-emitted preemption. It
+establishes the per-worker budget state required by revision 1.0/35 without
+pretending that synchronous code is preemptible.
+
+- Owner: main runtime agent; the integration reviewer may add tests and
+  documentation but must not edit `crates/scatto-runtime/src/worker.rs` or
+  `task.rs` concurrently.
+- Files: `crates/scatto-runtime/src/worker.rs`,
+  `crates/scatto-runtime/src/task.rs`,
+  `crates/scatto-runtime/tests/` (or the existing task unit-test module), and
+  `MULTICORE-STATUS.md`.
+- State: add `remaining_units: u32`, a monotonic quantum anchor, a
+  `reschedule_requested` flag, and the existing current-task stack. Start with
+  128 work units and a soft 1 ms quantum; these are engineering defaults from
+  extension 35, not guarantees.
+- Lifecycle: reset the budget only at a new scheduler dispatch, never inside
+  the `Yield` completion handler, on a self-wake, or on an already-ready await
+  within one poll. A `Yield` is requeued exactly once and remains charged to
+  its original task/admission. `Instant`/monotonic time is the only clock.
+- Charging boundary: P1 may expose a private runtime charge operation for
+  runtime-controlled bounded work and tests. Generated loop backedges and
+  library I/O checkpoints use the same operation only after the checkpoint
+  ADR/lowering lands; no public source API and no signal-based preemption.
+- Checkpoint order, when codegen is admitted: publish roots and observe the GC
+  epoch, check cancellation/deadline, evaluate the budget/reschedule flag,
+  publish resumable state and return `Yield`, otherwise continue.
+- Negative behavior: a full queue on yield is a fail-closed runtime failure;
+  an expired budget without a legal resumable boundary is not turned into an
+  unsafe suspension or fake cancellation.
+
+Tests for this ticket:
+
+- `worker_budget_new_dispatch_resets_units_and_self_wake_does_not`.
+- `worker_budget_128_units_or_soft_quantum_requests_one_yield`.
+- `yield_requeues_one_task_and_preserves_waiter_and_terminal_state`.
+- `budget_failure_does_not_mark_a_task_cancelled_or_complete`.
+- A foreign-thread budget call exits 70 before mutating managed state.
+
+Benchmark for this ticket: rerun
+`benches/raw/p1-yield-dispatch-microbench.md` with the runtime commit pinned,
+plus a charge-loop case that records units/second and the overhead of the
+private charge operation. Do not compare this case to the current synthetic
+yield numbers as a multicore speedup.
+
+#### P1 resumable await handoff (blocking source suspension)
+
+`adr/0042-p1-resumable-await-handoff.md` records the missing ABI boundary. The
+current recursive `task_await` cannot resume a parent that returns `Pending`,
+and its output pointer is a worker-stack address for the top-level caller. The
+next implementation ticket must jointly add:
+
+1. an internal `task_await_into` operation that stores only the active parent's
+   validated frame offset and result size;
+2. a single-worker queue driver that dispatches any ready child while the root
+   parent is parked;
+3. the hidden-state write before the parent returns `Pending`;
+4. the first compiler-generated `Pending`/resume path behind the existing
+   Ready-only fallback.
+
+Do not implement only the generated poll return or only the queue driver: that
+would strand the parent or replay the synchronous body. The ABI addition is
+proposed as `0.16.0`; `task_await` remains compatible. F-01/F-02/F-05/F-11 and
+the managed-capture GC case are the exit gate. No N>1 mode is enabled.
 
 #### Implementation shape of a resumable body
 
@@ -995,7 +1065,7 @@ multicore speedup claim.
 | T-P13 | Failed thread, limit, allocation, stuck safepoint | P2/P3 |
 | T-P14 | Go process bridge mixed requests, cancellation, process death | P8 |
 | T-P15 | Deterministic scheduler versus real scheduler; pure output equality | P3 |
-| F-01-F-04 | Resumable loops, forced yields, non-resumable boundaries, dispatch diagnostics | P3 |
+| F-01-F-04 | Resumable loops, forced yields, non-resumable boundaries, dispatch diagnostics | P1 for the frame slice; P3 for actual M:N fairness |
 | C-01-C-05 | Capturing closure roots, rejection paths, force GC, cache invalidation | P6 |
 | A-01-A-05 | Allocator/reference differential and accounting | P2/P6 |
 | O-01-O-06 | Configuration, saturation, watchdog, stats, privacy, overhead | P7 |
@@ -1054,7 +1124,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, F-11-F-13 waiter/retention cases, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |
