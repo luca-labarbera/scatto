@@ -29,6 +29,8 @@ description), with the runtime `Yield` contract in `7291ad2` and its
 microbenchmark in `6b2e43a`. The resumable await handoff, generated state
 dispatch and single-worker queue driver are implemented in `d170d5e` at ABI
 `0.16.0` under ADR 0042.
+Generated async-loop checkpoints are implemented in `567a29e` at ABI `0.17.0`
+under ADR 0045.
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 

@@ -24,7 +24,8 @@ runtime `Yield` contract in `7291ad2`; the synthetic yield microbenchmark is
 `6b2e43a`. The resumable await handoff, generated state dispatch and
 single-worker queue driver are implemented in `d170d5e` under ABI `0.16.0`.
 The per-worker 128-unit/1 ms execution budget is implemented in `db176f1`
-under ADR 0044 without an ABI change.
+under ADR 0044 without an ABI change. Generated async-loop checkpoints are
+implemented in `567a29e` under ADR 0045 at ABI `0.17.0`.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
 present at that point. After owner direction, the P1 Yield slice added the
@@ -332,7 +333,7 @@ Implementation commit `db176f1` under ADR 0044; no ABI change:
 
 ## P1 generated budget-checkpoint evidence
 
-Implementation under ADR 0045 and runtime ABI `0.17.0`:
+Implementation commit `567a29e` under ADR 0045 and runtime ABI `0.17.0`:
 
 - Each eligible async `while` loop lowers to an empty checkpoint block before
   its condition. Initial entry, the backedge and `continue` target it.

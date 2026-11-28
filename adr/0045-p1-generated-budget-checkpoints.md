@@ -9,6 +9,8 @@ Date: 2026-11-28
 
 Runtime ABI: `0.17.0`.
 
+Implementation commit: `567a29e` (`feat: emit async loop budget checkpoints`).
+
 ## Context
 
 ADR 0044 added a private 128-unit/1 ms execution budget and the transactional

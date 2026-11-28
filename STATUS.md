@@ -2079,6 +2079,8 @@ slice claims cooperative budget yielding at eligible async loop boundaries,
 not cancellation, fairness, safepoints or preemption.
 
 - Runtime ABI: `0.17.0`.
+- Implementation commit: `567a29e` (`feat: emit async loop budget
+  checkpoints`).
 - New internal entry point: `scatto_rt_task_checkpoint() -> i32`.
 - An async `while` loop entered with no active `using` resource gets an empty
   checkpoint block before the condition. Initial entry, the backedge and
