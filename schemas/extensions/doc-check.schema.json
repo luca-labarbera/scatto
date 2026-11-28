@@ -13,6 +13,7 @@
     "public_items",
     "documented",
     "missing",
+    "broken_references",
     "coverage"
   ],
   "properties": {
@@ -51,6 +52,12 @@
         "$ref": "#/$defs/missing"
       }
     },
+    "broken_references": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/broken_reference"
+      }
+    },
     "coverage": {
       "type": "object",
       "additionalProperties": false,
@@ -64,7 +71,7 @@
           "const": "complete"
         },
         "broken_references": {
-          "const": "not_implemented"
+          "const": "complete"
         },
         "stale_examples": {
           "const": "not_implemented"
@@ -113,6 +120,44 @@
         "line": {
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "broken_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "source_path",
+        "line",
+        "target",
+        "reason"
+      ],
+      "properties": {
+        "item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "enum": [
+            "source path has no parent",
+            "reference escapes the project root",
+            "reference target does not exist",
+            "reference target cannot be resolved",
+            "reference resolves outside the project root"
+          ]
         }
       }
     }

@@ -31,9 +31,15 @@ described as available.
 
 ADR 0050 adds the narrow `scatto doc --check [--json] [--strict]` coverage
 slice. It reports public functions, structs, enums, public fields and enum
-variants with empty attached docs, with advisory exit 0 and strict exit 1.
-Broken references and stale examples are explicitly `not_implemented` in the
-schema-v1 report; no doctest or link-resolution claim is made.
+variants with empty attached docs, with advisory exit 0 and strict exit 1. It
+also validates local Markdown link and image targets: relative paths resolve
+from the source `.sctt` directory, `/`-prefixed paths from the project root,
+query/fragment suffixes are ignored for filesystem resolution, percent escapes
+are decoded, duplicates are collapsed per item, and the canonical target must
+exist under the project root after symlink resolution. External links and pure
+fragments are not fetched. The schema-v1 report marks broken local references
+as complete and stale examples as `not_implemented`; no doctest execution or
+external-link claim is made.
 
 ## Agent-oriented diagnostics and safe repair
 

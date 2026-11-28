@@ -10,7 +10,7 @@
 | `scatto run [--restricted] [--allow ...] -- ARGS` | build then execute current artifact only |
 | `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
 | `scatto fmt [--check]` | canonical formatter, no semantics changes |
-| `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only missing-doc coverage |
+| `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -144,10 +144,17 @@ Doctest execution, API diffing, deprecation/platform metadata, tested-example
 extraction and `scatto explain` integration are not implemented. ADR 0050 adds
 the narrow `scatto doc --check [--json]
 [--strict]` slice: it counts public functions, structs, enums, public fields
-and enum variants with nonempty attached docs. Advisory mode exits 0;
-`--strict` exits 1 when an item is undocumented. The report marks broken
-references and stale examples as `not_implemented`. Doctest execution, API
-diffing and richer metadata still need explicit source contracts.
+and enum variants with nonempty attached docs and validates local Markdown
+link and image targets in those docs. Relative targets resolve from the source
+`.sctt` directory and `/`-prefixed targets from the project root. Query and
+fragment suffixes do not participate in filesystem resolution; percent escapes
+are decoded. The target must exist and its canonical path must remain under
+the project root, including after symlink resolution. Duplicate targets in one
+item are reported once. External links and pure fragments are not fetched.
+Advisory mode exits 0; `--strict` exits 1 when an item is undocumented or has
+a broken local reference. The report marks stale examples as
+`not_implemented`. Doctest execution, API diffing and richer metadata still
+need explicit source contracts.
 
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below

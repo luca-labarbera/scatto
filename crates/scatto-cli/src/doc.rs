@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
+use pulldown_cmark::{Event, Parser, Tag};
 use scatto_build::{Project, PublicApi, PublicFunction, PublicModule, PublicType};
 use serde_json::{Value, json};
 
@@ -103,7 +105,7 @@ pub(crate) fn check(
         ApiAttempt::Ready(api) => api,
         ApiAttempt::Exit(code) => return Ok(code),
     };
-    let report = check_report(&api, strict);
+    let report = check_report(project.root(), &api, strict);
     if json {
         let value = report.to_json();
         let value = serde_json::to_string(&value)
@@ -117,13 +119,21 @@ pub(crate) fn check(
                 item.kind, item.id, item.source_path, item.line
             )?;
         }
+        for item in &report.broken_references {
+            writeln!(
+                stdout,
+                "warning: broken documentation reference `{}` in `{}` ({}:{}): {}",
+                item.target, item.item, item.source_path, item.line, item.reason
+            )?;
+        }
         writeln!(
             stdout,
-            "documentation check: {} ({} public items, {} documented, {} missing, {})",
+            "documentation check: {} ({} public items, {} documented, {} missing, {} broken, {})",
             report.status(),
             report.public_items,
             report.documented(),
             report.missing.len(),
+            report.broken_references.len(),
             if strict { "strict" } else { "advisory" }
         )?;
     }
@@ -232,6 +242,7 @@ struct CheckReport<'a> {
     strict: bool,
     public_items: usize,
     missing: Vec<MissingDocumentation>,
+    broken_references: Vec<BrokenReference>,
 }
 
 struct MissingDocumentation {
@@ -243,13 +254,21 @@ struct MissingDocumentation {
     line: usize,
 }
 
+struct BrokenReference {
+    item: String,
+    source_path: String,
+    line: usize,
+    target: String,
+    reason: &'static str,
+}
+
 impl CheckReport<'_> {
     fn documented(&self) -> usize {
         self.public_items.saturating_sub(self.missing.len())
     }
 
     fn status(&self) -> &'static str {
-        if self.missing.is_empty() {
+        if self.missing.is_empty() && self.broken_references.is_empty() {
             "pass"
         } else if self.strict {
             "fail"
@@ -259,7 +278,7 @@ impl CheckReport<'_> {
     }
 
     fn is_failure(&self) -> bool {
-        self.strict && !self.missing.is_empty()
+        self.strict && !(self.missing.is_empty() && self.broken_references.is_empty())
     }
 
     fn to_json(&self) -> Value {
@@ -279,21 +298,36 @@ impl CheckReport<'_> {
                 "source_path": item.source_path,
                 "line": item.line,
             })).collect::<Vec<_>>(),
+            "broken_references": self.broken_references.iter().map(|item| json!({
+                "item": item.item,
+                "source_path": item.source_path,
+                "line": item.line,
+                "target": item.target,
+                "reason": item.reason,
+            })).collect::<Vec<_>>(),
             "coverage": {
                 "missing_docs": "complete",
-                "broken_references": "not_implemented",
+                "broken_references": "complete",
                 "stale_examples": "not_implemented",
             },
         })
     }
 }
 
-fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
+fn check_report<'a>(project_root: &Path, api: &'a PublicApi, strict: bool) -> CheckReport<'a> {
     let mut public_items = 0;
     let mut missing = Vec::new();
+    let mut broken_references = Vec::new();
     for module in &api.modules {
         for function in &module.functions {
             public_items += 1;
+            broken_references.extend(check_docs(
+                project_root,
+                &function.id,
+                &function.source_path,
+                function.line,
+                function.docs.as_deref(),
+            ));
             if missing_docs(function.docs.as_deref()) {
                 missing.push(MissingDocumentation {
                     id: function.id.clone(),
@@ -307,6 +341,13 @@ fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
         }
         for declaration in &module.types {
             public_items += 1;
+            broken_references.extend(check_docs(
+                project_root,
+                &declaration.id,
+                &declaration.source_path,
+                declaration.line,
+                declaration.docs.as_deref(),
+            ));
             if missing_docs(declaration.docs.as_deref()) {
                 missing.push(MissingDocumentation {
                     id: declaration.id.clone(),
@@ -319,9 +360,17 @@ fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
             }
             for field in &declaration.fields {
                 public_items += 1;
+                let id = format!("{}::field::{}", declaration.id, field.name);
+                broken_references.extend(check_docs(
+                    project_root,
+                    &id,
+                    &declaration.source_path,
+                    declaration.line,
+                    field.docs.as_deref(),
+                ));
                 if missing_docs(field.docs.as_deref()) {
                     missing.push(MissingDocumentation {
-                        id: format!("{}::field::{}", declaration.id, field.name),
+                        id,
                         kind: "field".to_owned(),
                         module: module.path.clone(),
                         name: field.name.clone(),
@@ -332,9 +381,17 @@ fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
             }
             for variant in &declaration.variants {
                 public_items += 1;
+                let id = format!("{}::variant::{}", declaration.id, variant.name);
+                broken_references.extend(check_docs(
+                    project_root,
+                    &id,
+                    &declaration.source_path,
+                    declaration.line,
+                    variant.docs.as_deref(),
+                ));
                 if missing_docs(variant.docs.as_deref()) {
                     missing.push(MissingDocumentation {
-                        id: format!("{}::variant::{}", declaration.id, variant.name),
+                        id,
                         kind: "variant".to_owned(),
                         module: module.path.clone(),
                         name: variant.name.clone(),
@@ -350,11 +407,173 @@ fn check_report(api: &PublicApi, strict: bool) -> CheckReport<'_> {
         strict,
         public_items,
         missing,
+        broken_references,
     }
 }
 
 fn missing_docs(docs: Option<&str>) -> bool {
     docs.is_none_or(|docs| docs.trim().is_empty())
+}
+
+fn check_docs(
+    project_root: &Path,
+    item: &str,
+    source_path: &str,
+    line: usize,
+    docs: Option<&str>,
+) -> Vec<BrokenReference> {
+    let Some(docs) = docs else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    let mut broken = Vec::new();
+    for event in Parser::new(docs) {
+        let destination = match event {
+            Event::Start(Tag::Link { dest_url, .. })
+            | Event::Start(Tag::Image { dest_url, .. }) => dest_url,
+            _ => continue,
+        };
+        let Some(target) = local_reference(&destination) else {
+            continue;
+        };
+        if !seen.insert(target.clone()) {
+            continue;
+        }
+        if let Err(reason) = resolve_doc_reference(project_root, source_path, &target) {
+            broken.push(BrokenReference {
+                item: item.to_owned(),
+                source_path: source_path.to_owned(),
+                line,
+                target,
+                reason,
+            });
+        }
+    }
+    broken
+}
+
+fn local_reference(destination: &str) -> Option<String> {
+    let destination = destination.trim();
+    if destination.is_empty()
+        || destination.starts_with('#')
+        || destination.starts_with("//")
+        || has_uri_scheme(destination)
+    {
+        return None;
+    }
+    let path = destination
+        .split(['#', '?'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    (!path.is_empty()).then(|| percent_decode(path))
+}
+
+fn has_uri_scheme(destination: &str) -> bool {
+    let Some(colon) = destination.find(':') else {
+        return false;
+    };
+    let scheme = &destination[..colon];
+    !scheme.is_empty()
+        && scheme.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic()
+                || (index > 0 && (byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.')))
+        })
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            output.push((high << 4) | low);
+            index += 3;
+            continue;
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(output).unwrap_or_else(|_| input.to_owned())
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn resolve_doc_reference(
+    project_root: &Path,
+    source_path: &str,
+    target: &str,
+) -> Result<(), &'static str> {
+    let source_directory = project_root
+        .join(source_path)
+        .parent()
+        .ok_or("source path has no parent")?
+        .to_path_buf();
+    let joined = if let Some(root_relative) = target.strip_prefix('/') {
+        project_root.join(root_relative)
+    } else {
+        source_directory.join(target)
+    };
+    let normalized = normalize_path(&joined);
+    if !normalized.starts_with(project_root) {
+        return Err("reference escapes the project root");
+    }
+    let resolved = match fs::canonicalize(&joined) {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let ancestor = canonicalize_existing_ancestor(&joined)
+                .map_err(|_| "reference target cannot be resolved")?;
+            if !ancestor.starts_with(project_root) {
+                return Err("reference resolves outside the project root");
+            }
+            return Err("reference target does not exist");
+        }
+        Err(_) => return Err("reference target cannot be resolved"),
+    };
+    if !resolved.starts_with(project_root) {
+        return Err("reference resolves outside the project root");
+    }
+    Ok(())
+}
+
+fn canonicalize_existing_ancestor(path: &Path) -> io::Result<PathBuf> {
+    let mut candidate = path;
+    loop {
+        match fs::canonicalize(candidate) {
+            Ok(resolved) => return Ok(resolved),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                candidate = candidate.parent().ok_or(error)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                normalized.push(component.as_os_str());
+            }
+        }
+    }
+    normalized
 }
 
 fn render_json(api: &PublicApi) -> Value {
@@ -809,5 +1028,21 @@ mod tests {
             ),
             "../../src/main.sctt"
         );
+    }
+
+    #[test]
+    fn local_reference_classifies_markdown_destinations() {
+        assert_eq!(
+            local_reference("../docs/guide.md#start"),
+            Some("../docs/guide.md".to_owned())
+        );
+        assert_eq!(
+            local_reference("images/with%20space.png?raw=1"),
+            Some("images/with space.png".to_owned())
+        );
+        assert_eq!(local_reference("#section"), None);
+        assert_eq!(local_reference("//example.com/guide.md"), None);
+        assert_eq!(local_reference("https://example.com/guide.md"), None);
+        assert_eq!(local_reference("mailto:docs@example.com"), None);
     }
 }

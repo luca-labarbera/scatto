@@ -8,7 +8,7 @@ JSON Schema Draft 2020-12, additive extension contracts. Syntax/metaschema check
 malicious-archive/hash findings. `public-api.schema.json`,
 `doc-search.schema.json` and `doc-check.schema.json` are validated against
 real X1.2 `scatto doc` output, including advisory and strict check reports with
-explicit broken-reference/stale-example gaps. `benchmark-report.schema.json`
-retains its benchmark-harness validation; `search-result.schema.json` and
-`sandbox-plan.schema.json` remain draft-only until their respective tickets
-emit and test them.
+broken local Markdown reference findings and an explicit stale-example gap.
+`benchmark-report.schema.json` retains its benchmark-harness validation;
+`search-result.schema.json` and `sandbox-plan.schema.json` remain draft-only
+until their respective tickets emit and test them.

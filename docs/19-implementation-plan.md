@@ -711,9 +711,16 @@ byte-identical repeated generation.
 
 ADR 0050 adds `scatto doc --check [--json] [--strict]`. The read-only check
 counts public functions, structs, enums, public fields and variants whose
-attached docs are empty. Advisory mode exits 0; strict mode exits 1. The
-schema-v1 report in `schemas/extensions/doc-check.schema.json` marks broken
-references and stale examples as `not_implemented`. Doctest execution,
+attached docs are empty. It also validates local Markdown link and image
+targets attached to those items: relative paths use the source `.sctt`
+directory, `/`-prefixed paths use the project root, query/fragment suffixes are
+ignored for filesystem lookup, percent escapes are decoded, duplicates are
+collapsed per item, and the canonical target must exist under the project root
+after symlink resolution. External links and pure fragments are ignored.
+Advisory mode exits 0; strict mode exits 1 when docs are missing or a local
+reference is broken. The schema-v1 report in
+`schemas/extensions/doc-check.schema.json` marks broken local references as
+complete and stale examples as `not_implemented`. Doctest execution,
 `doc diff`, deprecation/platform metadata and tested-example extraction remain
 deferred because their source contracts do not exist.
 

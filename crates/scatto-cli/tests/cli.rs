@@ -287,7 +287,7 @@ fn hidden() -> Int {
 ";
 
 const DOC_CHECK_LIBRARY: &str = "\
-/// Documented function.
+/// Documented function. See [guide](../docs/guide.md).
 pub fn documented() -> Int {
     return 1
 }
@@ -296,7 +296,7 @@ pub fn missing_function() -> Int {
     return 2
 }
 
-/// Partly documented.
+/// Partly documented. See [missing](docs/missing.md).
 pub struct Item {
     /// Known field.
     pub known: Int,
@@ -312,6 +312,16 @@ pub enum Choice {
 
 fn hidden() -> Int {
     return 3
+}
+";
+
+const DOC_REFERENCES_LIBRARY: &str = "\
+/// See [guide](../docs/guide.md#start), [encoded](../docs/with%20space.md),
+/// [root](/docs/root.md), [web](https://example.com/missing), [anchor](#local),
+/// [missing](../docs/missing.md?raw=1#fragment), [again](../docs/missing.md),
+/// and [escape](../../outside.md).
+pub fn references() -> Int {
+    return 1
 }
 ";
 
@@ -2441,6 +2451,7 @@ fn doc_check_reports_missing_public_documentation_advisories() {
         "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
     );
     project.write("src/lib.sctt", DOC_CHECK_LIBRARY);
+    project.write("docs/guide.md", "# Guide\n");
 
     let human = project.command(&["doc", "--check"]);
     assert_eq!(human.status.code(), Some(0));
@@ -2451,7 +2462,8 @@ fn doc_check_reports_missing_public_documentation_advisories() {
     assert!(text.contains("::field::unknown"));
     assert!(text.contains("::variant::Bad"));
     assert!(!text.contains("hidden"));
-    assert!(text.contains("8 public items, 5 documented, 3 missing, advisory"));
+    assert!(text.contains("broken documentation reference `docs/missing.md`"));
+    assert!(text.contains("8 public items, 5 documented, 3 missing, 1 broken, advisory"));
     assert!(text.contains("documentation check: warning"));
 
     let json = project.command(&["doc", "--check", "--json"]);
@@ -2464,7 +2476,9 @@ fn doc_check_reports_missing_public_documentation_advisories() {
     assert_eq!(report["public_items"], 8);
     assert_eq!(report["documented"], 5);
     assert_eq!(report["missing"].as_array().unwrap().len(), 3);
-    assert_eq!(report["coverage"]["broken_references"], "not_implemented");
+    assert_eq!(report["broken_references"].as_array().unwrap().len(), 1);
+    assert_eq!(report["broken_references"][0]["target"], "docs/missing.md");
+    assert_eq!(report["coverage"]["broken_references"], "complete");
 
     let repeated = project.command(&["doc", "--check", "--json"]);
     assert_eq!(json.stdout, repeated.stdout);
@@ -2478,6 +2492,7 @@ fn doc_check_strict_fails_for_missing_docs_and_passes_when_clean() {
         "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
     );
     project.write("src/lib.sctt", DOC_CHECK_LIBRARY);
+    project.write("docs/guide.md", "# Guide\n");
 
     let strict = project.command(&["doc", "--check", "--strict", "--json"]);
     assert_eq!(strict.status.code(), Some(1));
@@ -2496,6 +2511,78 @@ fn doc_check_strict_fails_for_missing_docs_and_passes_when_clean() {
     assert_eq!(report["status"], "pass");
     assert_eq!(report["missing"].as_array().unwrap().len(), 0);
     assert_eq!(report["public_items"], report["documented"]);
+}
+
+#[test]
+fn doc_check_resolves_local_markdown_references_and_reports_broken_targets() {
+    let project = TempProject::new("doc-check-references");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_REFERENCES_LIBRARY);
+    project.write("docs/guide.md", "# Guide\n");
+    project.write("docs/with space.md", "# Encoded\n");
+    project.write("docs/root.md", "# Root\n");
+
+    let human = project.command(&["doc", "--check"]);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(human.stderr.is_empty());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("broken documentation reference `../docs/missing.md`"));
+    assert!(text.contains("broken documentation reference `../../outside.md`"));
+    assert!(!text.contains("example.com"));
+    assert!(text.contains("1 public items, 1 documented, 0 missing, 2 broken, advisory"));
+
+    let json = project.command(&["doc", "--check", "--json"]);
+    assert_eq!(json.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(report["status"], "warning");
+    assert_eq!(report["broken_references"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        report["broken_references"][0]["reason"],
+        "reference target does not exist"
+    );
+    assert_eq!(
+        report["broken_references"][1]["reason"],
+        "reference escapes the project root"
+    );
+
+    let strict = project.command(&["doc", "--check", "--strict", "--json"]);
+    assert_eq!(strict.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(report["status"], "fail");
+    assert_eq!(report["missing"].as_array().unwrap().len(), 0);
+    assert_eq!(report["broken_references"].as_array().unwrap().len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn doc_check_rejects_a_reference_that_escapes_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let project = TempProject::new("doc-check-reference-symlink");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    let outside = TempProject::new("doc-check-reference-outside");
+    symlink(&outside.root, project.root.join("linked")).unwrap();
+    project.write(
+        "src/lib.sctt",
+        "/// See [secret](../linked/missing.md).\npub fn references() -> Int {\n    return 1\n}\n",
+    );
+
+    let json = project.command(&["doc", "--check", "--json"]);
+    assert_eq!(json.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+    validate_doc_check_schema(&report);
+    assert_eq!(
+        report["broken_references"][0]["reason"],
+        "reference resolves outside the project root"
+    );
 }
 
 #[test]

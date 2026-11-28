@@ -91,7 +91,7 @@ full acceptance criteria and safety boundaries live in
 | X0.1 | M2.5-M3 | VERIFIED | Read-only doctor extension from actual local state; five implemented checks, explicit unsupported SDK status and missing-cache/linker fixtures. |
 | X0.2 | M2.5-M3 | VERIFIED | Live Clap command/flag registry in schema v1 with deterministic local `scatto cli search`. |
 | X1.1 | M3.6 | VERIFIED | `scatto audit` schema/rule v1 with offline lock, registry archive-hash/structure, read-only cache and filesystem permission-root checks; explicit incomplete advisory/license/native/effect/network/secret coverage under ADR 0047. |
-| X1.2 | M3.6+ | VERIFIED (core) | Deterministic public API docs and local search index from checked HIR under ADR 0048; Markdown/HTML/schema-v1 JSON, public filtering, effects/resources, relative source links and atomic writes. ADR 0050 adds advisory/strict missing-doc checking. Doctests, doc diff and richer metadata remain deferred. |
+| X1.2 | M3.6+ | VERIFIED (core) | Deterministic public API docs and local search index from checked HIR under ADR 0048; Markdown/HTML/schema-v1 JSON, public filtering, effects/resources, relative source links and atomic writes. ADR 0050 adds advisory/strict missing-doc checking and local Markdown link/image validation with project-root containment. Doctests, external-link checks, doc diff and richer metadata remain deferred. |
 | X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |
 | X2.2 | M5.2 | PLANNED | Explain, schema, skills export and retrieval-only ask. |
 | X2.3 | M5.2 | PLANNED | Read-only MCP tools with CLI parity. |
