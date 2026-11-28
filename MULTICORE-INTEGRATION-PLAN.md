@@ -452,9 +452,11 @@ Keep it behind the Ready-only fallback until F-01 through F-13 pass.
 Step 1 is implemented: MIR lowering now makes every await a CFG boundary,
 stores the task handle in a frame-backed temporary, and records the resume
 point at instruction 0 of the new block. The verifier rejects a resume point
-inside a block or a block with multiple awaits. The remaining steps are the
-resumable poll entry, frame-relative locals, root publication and the runtime
-parking protocol.
+whose declared index is not 0 and a block with more than one await. It does
+not yet prove that the await is the first real instruction of the block, so a
+hand-built block with statements before the await would still verify. The
+remaining steps are that check, the resumable poll entry, frame-relative
+locals, root publication and the runtime parking protocol.
 
 #### Test targets for F-01 through F-13
 
