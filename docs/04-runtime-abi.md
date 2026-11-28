@@ -338,7 +338,7 @@ terminal status or resume reason is introduced. Completion still wins if the
 task returns `Ready` first. Deadline admission is internal-only: no C ABI
 symbol or public timeout API is exposed. ADR 0054 supplies direct live-`using`
 cleanup before the same terminal state; composite cleanup, public
-scope/timeout admission, worker registration, a real multi-worker rendezvous,
+scope/timeout admission, the P2 multi-worker registry, a real rendezvous,
 fairness and N>1 remain open.
 
 P1 native transition quiescence (ADR 0053): runtime ABI remains `0.18.0` and
@@ -363,9 +363,13 @@ The first managed heap, root-stack or task operation claims one process-global
 owner OS thread. Subsequent root push/pop, task creation/await/cancel, allocation
 or collection from another thread exits with runtime failure code `70` before
 the shared managed state is touched. A TLS `WorkerContext` is not by itself an
-affinity check. Native-only adapters that do not access the managed heap are
-outside this claim. Enabling more than one managed worker requires the P2/P3
-registry, epoch and rendezvous gates; no override exists.
+affinity check. ADR 0055 assigns that context a stable nonzero identity on its
+first successful claim and tracks `Starting`, `Managed` and
+`NativeQuiescent`; native entry/exit changes only this local lifecycle state.
+Native-only adapters that do not access the managed heap are outside this
+claim. The local identity is not a P2 GC registration record. Enabling more
+than one managed worker requires the P2/P3 registry, epoch and rendezvous
+gates; no override exists.
 
 ## GC algorithm
 

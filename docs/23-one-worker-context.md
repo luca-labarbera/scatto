@@ -9,12 +9,14 @@ The runtime now has a thread-local `WorkerContext` in
 `crates/scatto-runtime/src/worker.rs`. Exactly one context exists on the
 managed execution thread. It owns:
 
+- a stable local worker identity and lifecycle state;
 - the LIFO root-frame stack used by generated code;
 - the nested task-context stack used while a runtime poll callback runs;
 - native-transition state and the observed GC epoch for the current owner.
 
 The heap remains process-global and single-worker. Splitting the heap and
-adding worker registration, epochs and rendezvous is P2 work.
+adding a multi-worker registry, shared root enumeration, epochs and rendezvous
+is P2 work. The local identity is not a GC registration record.
 
 ## Invariants
 
@@ -37,6 +39,10 @@ adding worker registration, epochs and rendezvous is P2 work.
   thread with an immutable production `OnceLock`. Root push/pop, task polling
   and collection from another OS thread exit with runtime failure code 70
   before touching shared managed state.
+- ADR 0055 assigns a nonzero stable `u64` identity to the TLS context on that
+  first claim. The context moves from `Starting` to `Managed`; native
+  transition entry/exit moves it between `Managed` and `NativeQuiescent`.
+  Invalid transitions fail closed.
 - The current `PollRequest` output points to a Cranelift stack slot in the
   caller's native frame. That is valid only while the recursive sequential
   await keeps the frame alive. It is no longer retained in the global task
@@ -54,8 +60,9 @@ adapters that do not touch the managed heap are outside this affinity claim.
 
 ## Not implemented yet
 
-- worker registration, stable worker IDs beyond the single TLS context, a real
-  per-worker GC rendezvous and parking;
+- a multi-worker registry, shared root enumeration, a real per-worker GC
+  rendezvous and parking; the single TLS identity from ADR 0055 is not enough
+  to register another worker with the collector;
 - public scope/timeout APIs and cleanup for composite resource ownership;
 - owned native completion queues and the remaining console/JSON adapter policy;
 - N>1 managed workers or any public worker configuration.
@@ -67,6 +74,8 @@ root underflow, existing GC-stress roots, nested await and native process
 entry. It also covers Pending/resume, request-token identity, rejection of a
 changed result range or output pointer before a resumed callback runs, native
 transition rejection, epoch refresh and adapter transition accounting. The
+worker identity/state tests check stable identity across native transition and
+the `Starting -> Managed -> NativeQuiescent -> Managed` lifecycle. The
 integration suite verifies
 strict production rejection of helper-thread GC, root pop and task await with
 exit code 70. The conformance and CLI suites remain green after the refactor.

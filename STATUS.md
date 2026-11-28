@@ -21,11 +21,12 @@ running cancellation at eligible loop checkpoints; ADR 0052 adds internal
 monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
 native transition quiescence for the current blocking filesystem and entropy
 adapters. ADR 0054 adds ordered direct-resource cleanup at cancellation and
-deadline checkpoints. The W4 managed
+deadline checkpoints. ADR 0055 adds a stable local managed-worker identity and
+explicit lifecycle state without registering additional workers. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0054 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0055 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -38,7 +39,7 @@ cancellation deadlines for parked and running tasks; ADR 0053 adds a native
 transition for blocking filesystem and entropy adapters; ADR 0054 adds ordered
 direct-resource cleanup at cancellation/deadline checkpoints. Public
 scope/timeout admission, sibling cancellation, reactor I/O, composite resource
-cleanup, worker registration and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
+cleanup, a multi-worker registry and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
 GC-epoch observation at checkpoints without an ABI change; a real multi-worker
 rendezvous remains open.
 
@@ -2611,6 +2612,41 @@ exit 0; all workspace test binaries passed
 native MIR 8 passed, 1 ignored; all other conformance binaries passed
 ```
 
+## P1 worker identity and state
+
+Status: IMPLEMENTED for the single TLS managed worker under provisional ADR
+0055 and unchanged runtime ABI `0.18.0`. Implementation commit: `88b0a10`.
+
+- The first successful managed owner claim assigns a nonzero stable `u64`
+  identity; repeated calls and native transitions retain it.
+- The context lifecycle is `Starting`, `Managed` or `NativeQuiescent`.
+  Native entry/exit validates the expected state after the owner, native
+  reentry and Rust non-`Send` guard checks.
+- Test scope rebinding clears the local identity; no identity is transferred
+  to a helper thread.
+- No global worker record, shared root enumeration, GC rendezvous or N>1 mode
+  is introduced. The P2 registry remains required before another managed
+  worker can exist.
+
+Verification on `88b0a10`:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed
+
+./scripts/cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+105 passed, 0 failed, 17 ignored
+
+./scripts/cargo test -p scatto-conformance --locked
+native MIR 8 passed, 1 ignored; all other conformance binaries passed
+```
+
 ## P1 branch integration
 
 Status: MERGED into `main` at `b6cc23d`. This integrates the six P1 commits
@@ -2698,7 +2734,8 @@ ADR 0039 implementation commit: `042d430` (`feat: add retained async waiter
 handoff`).
 
 - `crates/scatto-runtime/src/worker.rs` now owns a TLS `WorkerContext` with a
-  LIFO root-frame stack and nested task-context stack.
+  stable local identity, lifecycle state, LIFO root-frame stack and nested
+  task-context stack.
 - Root frames were removed from `HeapState`; collection snapshots the worker's
   root stack.
 - Poll callbacks enter and leave the worker task context; mismatched LIFO exit
@@ -2829,7 +2866,7 @@ target/release/scatto --version --json
 ```
 
 P1 is not complete: public timeout admission, composite resource cleanup,
-worker registration, a real multi-worker rendezvous and N>1 remain open.
+the P2 multi-worker registry, a real multi-worker rendezvous and N>1 remain open.
 Cancellation, internal deadline delivery, current blocking-adapter native
 transitions and direct `using` cleanup at checkpoints are implemented under
 ADR 0051/0052/0053/0054. Hidden-header
@@ -2955,9 +2992,10 @@ under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
 observation, cooperative checkpoint cancellation under ADR 0051, internal
 deadline delivery under ADR 0052, native transition quiescence under ADR 0053
-and direct-resource cleanup at cancellation checkpoints under ADR 0054. The
-next unblocked P1 work is worker registration; composite resource cleanup
-requires its own contract. Public
+direct-resource cleanup at cancellation checkpoints under ADR 0054 and stable
+local worker identity/state under ADR 0055. No additional P1 runtime slice is
+currently unblocked: composite resource cleanup requires its own contract and
+the multi-worker registry is P2. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and

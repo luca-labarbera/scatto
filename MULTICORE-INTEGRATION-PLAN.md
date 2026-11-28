@@ -345,11 +345,12 @@ Internal monotonic cancellation deadlines for parked and running tasks are
 implemented under ADR 0052 without an ABI change. ADR 0053 adds the
 fail-closed native transition used by the current blocking filesystem and
 entropy adapters. ADR 0054 adds ordered direct-resource cleanup to
-cancellation/deadline checkpoints. Remaining P1 items are public timeout
-admission, composite resource cleanup, worker registration and a real
-multi-worker rendezvous; generated async-loop budget checkpoints are
-implemented under ADR 0045, and the P1 scheduler race matrix T-P02 is covered
-by `c67a207`.
+cancellation/deadline checkpoints. ADR 0055 adds a stable local identity and
+Starting/Managed/NativeQuiescent state to the single TLS worker. Remaining P1
+items are public timeout admission and composite resource cleanup; the
+multi-worker registry and real rendezvous remain P2. Generated async-loop
+budget checkpoints are implemented under ADR 0045, and the P1 scheduler race
+matrix T-P02 is covered by `c67a207`.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
@@ -486,8 +487,9 @@ a managed local across await under GC stress, the C ABI handoff and generated
 async-loop checkpoints. ADR 0049 adds N=1 GC-epoch observation at those
 checkpoints without changing ABI `0.17.0`. ADR 0054 closes the direct `using`
 resources live at a cancellation/deadline checkpoint. The remaining P1 work is
-public timeout admission and composite resource cleanup, worker registration,
-and a real multi-worker rendezvous. No N>1 mode is enabled.
+public timeout admission and composite resource cleanup. ADR 0055 supplies the
+stable local worker identity/state; the multi-worker registry and a real
+rendezvous remain P2. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the

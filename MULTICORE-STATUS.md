@@ -32,7 +32,8 @@ running tasks are implemented in `44a9718` under ADR 0052 without an ABI
 change. Fail-closed native transition quiescence for the current blocking
 filesystem and entropy adapters is implemented under ADR 0053. Ordered direct
 resource cleanup at cancellation/deadline checkpoints is implemented under ADR
-0054.
+0054. Stable identity and lifecycle state for the single TLS managed worker are
+implemented under ADR 0055 without adding a multi-worker registry.
 P1 integration commit: `b6cc23d`.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
@@ -62,7 +63,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, composite resource cleanup, worker registration and a real multi-worker GC rendezvous remain. |
+| P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, composite resource cleanup, the multi-worker registry and a real multi-worker GC rendezvous remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -77,7 +78,7 @@ N-greater-than-1 path exists.
 |---|---|---|
 | Poll protocol distinguishes internal `Yield`, `Pending` and scheduler `Waiting`; checkpoint order is root publication, GC epoch/rendezvous, cancellation/deadline, budget, then reschedule publication | Resolved in ADR 0033 pending owner review | ADR 0033 defines the protocol; executable MC03 tests remain P3 |
 | Root frames and heap state are global | Critical for MC02 | P1 now uses a TLS root stack at N=1; the heap and epoch remain global until P2 |
-| Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
+| Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS with a stable local identity under ADR 0055; the P2 registry remains open |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | `PollRequest` output is still a native stack destination | Resolved for source suspension | The legacy root `task_await` still copies into the root caller's native frame by design. `task_await_into` stores only a descriptor-validated parent-frame offset and result size; internal child polls use no caller-stack destination. |
 | No waiter edge or retained terminal result for resumable await | Resolved | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. ADR 0042 connects it to compiler-generated Pending/resume. |
@@ -218,8 +219,9 @@ Raw and generated evidence:
 `benches/raw/multicore-p0-baseline.md`. These numbers are a single-worker
 regression baseline, not a parallel-speedup result.
 
-P1 partial slice: TLS N=1 `WorkerContext`, worker-owned
-LIFO root frames, collector snapshot from the worker, nested current-task
+P1 partial slice: TLS N=1 `WorkerContext` with stable local identity/lifecycle
+state, worker-owned LIFO root frames, collector snapshot from the worker,
+nested current-task
 tracking around poll callbacks, and a private `poll_running` dispatch boundary
 with one validated, task-bound result request token. A bounded FIFO queue core,
 coalescing, queue-full rollback, queued cancellation and one-poll dispatch are
@@ -501,6 +503,23 @@ Implementation commit `635dac4`; ADR 0054, runtime ABI remains `0.18.0`:
   passed and 17 ignored; `scatto-conformance` native MIR reported 8 passed and
   1 ignored; formatter and full-workspace Clippy exited 0.
 
+## P1 worker identity and state evidence
+
+Implementation commit `88b0a10`; ADR 0055, runtime ABI remains `0.18.0`:
+
+- The first successful managed owner claim assigns a nonzero stable `u64`
+  identity to the TLS `WorkerContext`; repeated calls and native transitions
+  retain it.
+- The local lifecycle is `Starting`, `Managed` or `NativeQuiescent`. Native
+  entry/exit validates the expected state after owner, reentry and non-`Send`
+  guard checks.
+- The P2 multi-worker registry is not implemented. No helper thread can acquire
+  the identity, no roots are enumerated from a registry and N>1 remains
+  disabled.
+- Verification: workspace all-target tests passed; runtime serial reported 105
+  passed and 17 ignored; `scatto-conformance` native MIR reported 8 passed and
+  1 ignored; formatter and full-workspace Clippy exited 0.
+
 ## P1 integration verification
 
 The six P1 commits were merged into `main` at `b6cc23d`; the N=1 limitation
@@ -587,14 +606,19 @@ the staged integration did not alter or reword any supplied specification.
     and live `using` cleanup remain open at that point.
 15. P1 internal deadline in ADR 0052: parked and running tasks receive
     monotonic cancellation requests at eligible checkpoints under unchanged
-    ABI `0.18.0`; public timeout admission and live `using` cleanup remain open.
+    ABI `0.18.0`; public timeout admission and live `using` cleanup remained
+    open at that point.
 16. P1 native transitions in ADR 0053: blocking filesystem and entropy adapters
     reject managed access while native-quiescent and materialize results after
-    exit; worker registration and a real multi-worker rendezvous remain P2.
+    exit; multi-worker registration and a real rendezvous remain P2.
 17. P1 checkpoint cleanup in ADR 0054: cancellation and internal deadlines
     close live direct `using` resources in reverse lexical order before the
     terminal state; public timeout admission, composite resource cleanup and
-    worker registration remain open.
+    the P2 multi-worker registry remain open.
+18. P1 worker identity in ADR 0055: the single TLS managed worker has a stable
+    nonzero identity and explicit Starting/Managed/NativeQuiescent lifecycle.
+    This is local context state; the P2 multi-worker registry, shared root
+    enumeration, GC rendezvous and N>1 remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

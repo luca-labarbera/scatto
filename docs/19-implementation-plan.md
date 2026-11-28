@@ -69,7 +69,8 @@ The implementation order is:
     observation at checkpoints under ADR 0049. ADR 0054 adds ordered
     direct-resource cleanup to cancellation/deadline checkpoints. Public
     scope/timeout APIs, sibling cancellation, composite resource cleanup,
-    reactor I/O, worker registration, real GC rendezvous and N>1 remain open.
+    reactor I/O, the multi-worker registry, real GC rendezvous and N>1 remain
+    open. ADR 0055 supplies only a stable local TLS worker identity/state.
     Current blocking filesystem and entropy adapters use the ADR 0053 native
     transition. M4.3 remains blocked by missing normative network API
     signatures. M4.5 has passed the
@@ -630,7 +631,9 @@ and running tasks while reusing the same terminal path and ABI. ADR 0053 adds
 a fail-closed native transition for blocking filesystem and entropy adapters:
 managed inputs are copied before entry and managed results are materialized
 after the epoch-refreshing exit. Public timeout admission, composite resource
-cleanup and a real multi-worker rendezvous remain open.
+cleanup and a real multi-worker rendezvous remain open. ADR 0055 adds the
+stable local worker identity and Starting/Managed/NativeQuiescent state; it
+does not add the P2 multi-worker registry.
 
 ### X0.1 Read-only doctor
 
@@ -771,9 +774,10 @@ for parked and running tasks without changing that ABI. ADR 0054 closes the
 direct `using` resources live at a cancellation/deadline checkpoint. ADR 0053 adds the
 internal native-quiescent guard used by the current blocking filesystem and
 entropy adapters; managed allocation, GC, roots and task operations are
-rejected while it is active. Public timeout admission, composite resource
-cleanup, the worker registry and a real multi-worker rendezvous
-remain open, so P1 is not verified. ADR 0036 adds
+rejected while it is active. ADR 0055 adds a stable local TLS identity and
+lifecycle state but no collector registration. Public timeout admission,
+composite resource cleanup, the multi-worker registry and a real multi-worker
+rendezvous remain open, so P1 is not verified. ADR 0036 adds
 the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime

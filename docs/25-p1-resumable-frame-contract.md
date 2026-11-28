@@ -21,7 +21,7 @@ transition quiescence for the current blocking filesystem and entropy
 adapters. ADR 0054 adds ordered affine-resource cleanup to
 cancellation/deadline checkpoints, so loops with live `using` bindings no
 longer skip the checkpoint. Composite ownership, public timeout admission, a
-real concurrent GC rendezvous, worker registration, reactor I/O and N>1
+real concurrent GC rendezvous, the multi-worker registry, reactor I/O and N>1
 scheduling remain open.
 
 ## Scope

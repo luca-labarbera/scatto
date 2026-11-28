@@ -83,8 +83,9 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    The integrated P1 slice adds cooperative running-task cancellation,
    internal monotonic cancellation deadlines, fail-closed quiescence for the
    current blocking filesystem/entropy adapters and ordered `using` cleanup at
-   cancellation/deadline checkpoints under provisional ADR 0051-0054; N=1
-   remains the only managed mode.
+   cancellation/deadline checkpoints under provisional ADR 0051-0054, plus a
+   stable local worker identity and lifecycle under ADR 0055; N=1 remains the
+   only managed mode.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -169,7 +170,7 @@ local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0054 remain provisional except the locked source-extension decision
+0016-ADR 0055 remain provisional except the locked source-extension decision
 in ADR 0040. X1.2 adds isolated `scatto doc` generation from checked HIR:
 deterministic Markdown, HTML and schema-v1 JSON/search outputs, public-field
 and variant filtering, adjacent `///` documentation, effect/resource facts,
@@ -198,8 +199,11 @@ tasks while reusing that terminal path. ADR 0054 closes the direct `using`
 resources live at a cancellation/deadline checkpoint before the terminal
 state. ADR 0053 adds a fail-closed native transition for the current blocking
 filesystem and entropy adapters; managed results are allocated only after the
-epoch-refreshing exit. Public scope/timeout admission, composite resource
-cleanup, worker registration, real GC rendezvous and N>1 remain open.
+epoch-refreshing exit. ADR 0055 assigns the single TLS worker a stable local
+identity and explicit Starting/Managed/NativeQuiescent lifecycle state without
+claiming collector registration. Public scope/timeout admission, composite
+resource cleanup, a multi-worker registry, real GC rendezvous and N>1 remain
+open.
 M4.5 now has continuous
 Linux x86_64 host verification for the workspace, native conformance and
 release build under ADR 0046; target-kit packaging remains G029.
