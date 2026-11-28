@@ -2,11 +2,23 @@ name: ci
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'brand/**'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'brand/**'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_HOME: ${{ github.workspace }}/.cache/cargo
@@ -17,7 +29,7 @@ jobs:
   linux-x86_64:
     name: Linux x86_64
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -44,8 +56,6 @@ jobs:
         run: cargo test -p scatto-runtime --lib --locked -- --test-threads=1 --nocapture
       - name: Workspace tests
         run: cargo test --workspace --all-targets --locked
-      - name: Native conformance
-        run: cargo test -p scatto-conformance --locked
       - name: Release build
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: cargo build --release --workspace --locked
