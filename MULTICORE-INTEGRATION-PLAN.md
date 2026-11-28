@@ -7,9 +7,10 @@ Date: 2026-11-28
 
 Baseline commit: `e4649405d5b3dc04278b26cc9b1d3c0368d250b9`
 
-Baseline worktree: dirty. M4.1 is present but uncommitted; the analyzer did not
-modify Rust core files. The worktree already contained modified and untracked
-files at the time of analysis.
+Baseline worktree: dirty. M4.1 was present but uncommitted at the time of the
+initial analysis. The P0 analysis did not modify Rust core files; after owner
+direction, the P1 Yield slice added runtime/ABI changes in `7291ad2` and the
+benchmark in `6b2e43a`. This plan does not own the lowering/backend work.
 
 P0 integration commit: `15bdf11faf11ba0d20a01ef76f91bc3544159ec4`.
 

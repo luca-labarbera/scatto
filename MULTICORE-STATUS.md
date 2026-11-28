@@ -23,8 +23,11 @@ normalization in `fd795c0`, retained waiter handoff in `042d430`, and the
 runtime `Yield` contract in `7291ad2`; the synthetic yield microbenchmark is
 `6b2e43a`.
 
-The worktree was dirty when analyzed. M4.1 changes were already present and
-were not edited by this analysis. No production N-greater-than-1 path exists.
+The worktree was dirty when initially analyzed. M4.1 changes were already
+present at that point. After owner direction, the P1 Yield slice added the
+runtime/ABI changes in `7291ad2` and the benchmark in `6b2e43a`; the
+lowering/backend work remains owned by the main agent. No production
+N-greater-than-1 path exists.
 
 ## Requirement ledger
 
