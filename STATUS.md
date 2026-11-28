@@ -1849,6 +1849,71 @@ exit 0
 exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 ```
 
+## X1.1 Offline local audit
+
+Status: VERIFIED against provisional ADR 0047 in commit `0e2304e`.
+
+- Implementation slice: read-only `scatto audit [--json] [--strict]`.
+- Manifest/project boundary: requires a valid current project and manifest;
+  does not compile or execute project source.
+- Lock: detects a missing required lock, non-regular lock, parse failure and a
+  lock that is stale against direct/transitive manifest dependencies.
+- Registry: resolves each locked package exactly in the local registry,
+  compares the lock/index SHA-256 and validates archive structure without
+  extraction.
+- Cache: verifies cache-entry metadata, tree digest and cached archive SHA-256
+  without creating, deleting or repairing an entry.
+- Permissions: canonical filesystem roots must remain below the project;
+  project-root grants, non-directory write roots and write roots overlapping
+  `src/` or `.scatto/` are rejected.
+- Output: schema/rule version 1 at
+  `schemas/extensions/audit-report.schema.json`, with stable findings,
+  `offline: true` and explicit incomplete coverage.
+- Safety: no network, registry refresh, project/toolchain execution, package
+  fetch or automatic repair.
+- Limits: advisories, licenses, SBOM, native adapters, declared-versus-used
+  effects, network endpoint policy and opt-in source secret scanning are not
+  implemented and remain machine-visible as incomplete coverage.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Deterministic schema | Two clean JSON runs are byte-identical and validate against schema v1 | pass |
+| Read-only state | A clean empty build cache remains empty; a tampered package archive remains byte-identical after audit | pass |
+| Strict coverage | `--strict` fails while the six documented coverage gaps remain | pass |
+| Lock integrity | Declared dependencies without `scatto.lock` produce `lock.missing`, overall `fail`, exit 1 | pass |
+| Registry integrity | A malicious symlink archive with a matching index hash produces `registry.archive_unsafe`, exit 1 | pass |
+| Cache integrity | A modified cached archive produces `cache.corrupt`, exit 1 and is not repaired | pass |
+| Permission policy | A read root resolving outside the project through a symlink produces `permissions.root_escape`, exit 1 | pass |
+| CLI discovery | `audit` is present in help, invalid flags exit 2 and the live Clap catalog completeness test passes | pass |
+| Workspace | fmt, Clippy with `-D warnings`, all-target tests and conformance pass | pass |
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -p scatto-cli --test cli audit --locked
+6 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --locked
+CLI library 9 passed; CLI integration 60 passed; LSP 1 passed
+
+./scripts/cargo test -p scatto-package --locked
+15 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0
+
+./scripts/cargo test -p scatto-conformance --locked
+exit 0; native MIR 6 passed/1 ignored and native spike 1 passed
+```
+
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
@@ -2474,7 +2539,7 @@ work is safepoint, cancellation/deadline and native-boundary policy. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and
-release packaging. X1.1 is the next base-extension ticket whose dependency
-(M3.6) is already verified.
+release packaging. X1.1 is verified under ADR 0047. X1.2 is the next
+base-extension ticket whose M3.6 dependency is met; it has not started.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.
