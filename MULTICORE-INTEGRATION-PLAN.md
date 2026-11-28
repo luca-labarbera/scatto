@@ -412,9 +412,13 @@ produces a poll wrapper that still runs to `Ready`.
    MIR values are block-local: `verify.rs` resets the `ValueId` map per block
    and rejects "used before definition in this block", and terminators carry
    no block parameters. A split therefore cuts any `ValueId` that crosses it.
-   The async lowerer must first promote every value live across an await to a
-   `Local`, which is extra scope on top of codegen, and the verifier's
-   existing per-block rule will fail closed if it is missed.
+   `TaskAwait` itself yields a `ValueId`
+   (`crates/scatto-mir/src/lower.rs:602`), and the next instruction is usually
+   `StoreLocal`, so an unqualified split would cut the awaited value in two.
+   The split must either give `TaskAwait` a destination `Local` slot, or insert
+   an explicit `StoreLocal` before the boundary, and more generally the async
+   lowerer must promote every value live across a suspension to a `Local`. The
+   verifier's existing per-block rule fails closed if that is missed.
 2. Give async functions a second lowered entry with signature
    `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
    (or accept it as an argument), switch to the resume block, and return
