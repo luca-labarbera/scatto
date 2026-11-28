@@ -1,10 +1,13 @@
 # ADR 0042: P1 resumable await handoff and single-worker queue driver
 
-Status: PROVISIONAL. This records a required design decision; the implementation
-in `task.rs`, the compiler lowering and the ABI symbol list must be reviewed and
-landed together. No source-level syntax is added and no N>1 mode is enabled.
+Status: PROVISIONAL (implemented; owner review pending). The runtime handoff,
+compiler lowering and ABI symbol list landed together. No source-level syntax
+is added and no N>1 mode is enabled.
 
 Date: 2026-11-28
+
+Implementation commit: `d170d5e` (`feat: resume async frames through the queue
+driver`). Runtime ABI: `0.16.0`.
 
 ## Context
 
@@ -77,8 +80,9 @@ The top-level runtime driver must become a **single-worker queue driver**:
 
 ## ABI and compatibility
 
-- The new symbol is an internal runtime ABI addition. The next compatible
-  version is `0.16.0`; ABI `0.15.0` and the `Yield = 2` value remain stable.
+- The new symbol is an internal runtime ABI addition. Version `0.16.0` was
+  assigned in the implementation; ABI `0.15.0` and the `Yield = 2` value remain
+  stable.
 - Update `ALL_RUNTIME_SYMBOLS`, `docs/22-native-adapter-inventory.md`, version
   assertions, cache keys and the raw C harnesses together.
 - Keep `scatto_rt_task_await` available for existing process entries; changing
@@ -121,7 +125,20 @@ The top-level runtime driver must become a **single-worker queue driver**:
 
 ## Release gate
 
-This ADR is not a claim that source-level `Pending`/resume works. The generated
-state dispatch, frame-relative locals, root publication and the queue driver
-must pass F-01, F-02, F-05, F-11 and the aggregate/GC cases before the
-Ready-only fallback is removed. N>1 remains blocked until P2/P3.
+The generated state dispatch, frame-relative locals, root publication and queue
+driver replaced the Ready-only async body path. F-01, F-02, F-05, F-11 and the
+aggregate/GC cases pass, including a managed local across an await under
+`SCATTO_GC_STRESS=1` and the C ABI handoff. N>1 remains blocked until P2/P3.
+
+## Verification
+
+At `d170d5e`:
+
+- `cargo test --workspace --locked` exits 0; the runtime reports 81 passed and
+  10 ignored, and CLI reports 53 passed.
+- `cargo test -p scatto-conformance --tests --locked` exits 0; native MIR runs
+  5 passed and 1 ignored, including one/two awaits, nested aggregates, managed
+  capture across an await under GC stress, terminal resume rejection and
+  `scatto_rt_task_await_into` from C.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` exit 0.

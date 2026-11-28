@@ -13,13 +13,16 @@ process arguments, are implemented. M3.6 adds local package resolution,
 canonical locking, verified archives, dependency module loading and cache
 limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
-process root; resumable source frames remain open. The W4 managed
+process root. The first compiler-generated Pending/resume path is implemented
+under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
+safepoints and N>1 remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. ADR 0014-ADR 0039 remain provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
-M4.2 has started with an internal monotonic timer reactor under provisional
-ADR 0043; public suspension, scope/timeout APIs and reactor I/O remain open.
+M4.2 has an internal monotonic timer reactor under provisional ADR 0043 and a
+resumable await/queue driver under provisional ADR 0042. Public scope/timeout
+APIs, sibling cancellation and reactor I/O remain open.
 
 ## M0.1 Bootstrap
 
@@ -1960,6 +1963,67 @@ Still open for M4.2: compiler-generated source suspension and exact resume,
 public scope/deadline signatures, sibling cancellation, reactor I/O events,
 safepoints and N>1 scheduling.
 
+## M4.2 Resumable await and queue driver
+
+Status: IN PROGRESS. The first compiler-generated Pending/resume slice is
+implemented under provisional ADR 0042. This does not close M4.2 or P1.
+
+- Implementation commit: `d170d5e` (`feat: resume async frames through the
+  queue driver`).
+- Runtime ABI: `0.16.0`.
+- New internal entry point: `scatto_rt_task_await_into(child,
+  parent_result_offset, result_size) -> i32`.
+- Async MIR functions are compiled directly as `(frame) -> status` polls. The
+  hidden state dispatches to the start block or the exact resume block; locals
+  are frame-relative and the awaited result is stored in a frame local.
+- `TaskAwait` records its destination `LocalId`; the verifier checks that the
+  destination is a frame local with the awaited result type.
+- The runtime validates the destination against the parent frame descriptor,
+  attaches the single waiter edge, preserves a retained `Complete` payload and
+  copies it into the parent frame exactly once.
+- The single-worker driver dispatches any ready child handle while the root is
+  parked. Non-root polls use an internal request with no caller-stack
+  destination; the legacy root `task_await` signature is unchanged.
+- The generated poll stores `u32::MAX` at the hidden state on success and
+  returns failure for terminal or unknown resume states.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| One await parks and resumes | `nested-lazy` native conformance case | pass |
+| Two awaits use distinct resume states | `two-awaits` native conformance case | pass |
+| Aggregate result across await | `aggregate-result` and `nested-aggregate` | pass |
+| Managed local live across await | `managed-local-across-await` with `SCATTO_GC_STRESS=1` | pass |
+| Nested await through the queue | `nested-lazy` and CLI async task case | pass |
+| Terminal resume state fails closed | async-frame interposer second poll returns `3` | pass |
+| Frame destination rejection | `await_into_rejects_a_destination_outside_the_frame_descriptor` | pass |
+| Retained completion and one wake | runtime waiter tests and `await_into` park/resume test | pass |
+| C ABI handoff | `await_into_probe.c` | pass |
+
+Commands and actual outcomes:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --locked
+exit 0
+
+cargo test -p scatto-runtime --locked
+81 passed, 0 failed, 10 ignored
+
+cargo test -p scatto-conformance --tests --locked
+21 passed, 1 ignored
+```
+
+Still open for M4.2/P1: compiler-emitted Yield at checkpoints, public
+scope/deadline signatures, sibling cancellation, reactor I/O events, safepoint
+hooks, native-boundary quiescence and N>1 scheduling.
+
 ## P0 Multicore Decision Package
 
 Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.
@@ -2146,16 +2210,17 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: Yield and multi-task scheduling, hidden-header state
-dispatch, exact saved-local resume, safepoint hooks and native-boundary
-quiescence remain open. The queue
-implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
-of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
-cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 and
-Q-B3 have reference-host timing evidence in
-`benches/baselines/aarch64-apple-darwin/p1/`. All
-F-01 through F-13 evidence from `docs/25-p1-resumable-frame-contract.md` remain
-required.
+P1 is not complete: compiler-emitted Yield at checkpoints, safe-point hooks,
+native-boundary quiescence and N>1 remain open. Hidden-header state dispatch,
+exact saved-local resume and single-worker multi-task dispatch are implemented
+under ADR 0042. The queue implementation covers Q-01 through Q-06, Q-09, Q-10,
+Q-12 and the Ready-wins portion of Q-08 from
+`docs/24-p1-runnable-queue-contract.md`; Q-07 and the remaining cancellation
+states still need explicit acceptance. Q-B1 and Q-B3 have reference-host timing
+evidence in `benches/baselines/aarch64-apple-darwin/p1/`. Native evidence now
+covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including a managed local
+across await under GC stress and the C ABI handoff; the remaining F cases still
+need an explicit acceptance mapping.
 
 ## Audit follow-up
 
@@ -2179,7 +2244,9 @@ the live checkout:
 
 M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
 M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
-under ADR 0035. M4.2 starts with a resumable nonblocking poll and exact frame
-restoration; only then can the reactor, scoped tasks and timeouts be claimed.
+under ADR 0035. M4.2 now has the first Pending/resume path and queue handoff;
+the next unblocked slice is the per-worker budget/Yield checkpoint work.
+Public scope/timeout signatures remain contract-blocked until their exact API
+is specified.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

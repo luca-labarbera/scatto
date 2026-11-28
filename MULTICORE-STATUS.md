@@ -21,7 +21,8 @@ P1 evidence commits:
 `54e97d6` (verified async-frame description), with await-boundary
 normalization in `fd795c0`, retained waiter handoff in `042d430`, and the
 runtime `Yield` contract in `7291ad2`; the synthetic yield microbenchmark is
-`6b2e43a`.
+`6b2e43a`. The resumable await handoff, generated state dispatch and
+single-worker queue driver are implemented in `d170d5e` under ABI `0.16.0`.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
 present at that point. After owner direction, the P1 Yield slice added the
@@ -50,7 +51,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.15.0` zero-initialised full-frame payload/root-descriptor emission with the `Yield` status, canonical await resume blocks and the waiter/retained-completion protocol are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; a C ABI probe covers two synthetic yields followed by Ready, and the ignored microbenchmark has real 0/1/2/4-yield samples in `benches/raw/p1-yield-dispatch-microbench.md`. ADR 0042 records the remaining handoff/driver blocker. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Hidden-state dispatch, compiler-wired exact resume, compiler-emitted Yield at checkpoints, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals and compiler-generated Pending/resume are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Compiler-emitted Yield at checkpoints, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -67,12 +68,12 @@ N-greater-than-1 path exists.
 | Root frames and heap state are global | Critical for MC02 | P1 now uses a TLS root stack at N=1; the heap and epoch remain global until P2 |
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
-| `PollRequest` output is still a native stack destination | Critical for P1 source suspension | The task record keeps an opaque binding token, but the synchronous driver still copies into the caller's native frame. ADR 0042 proposes an internal `task_await_into` operation using a validated parent-frame offset and a single-worker queue driver; implementation and owner review remain open. |
-| No waiter edge or retained terminal result for resumable await | Resolved at runtime; compiler wiring open | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. Nested synchronous await exercises it; compiler-generated suspension still uses the Ready-only path. |
-| Queue Yield exists; multi-task scheduling remains absent | Critical for P1 source suspension | Bounded FIFO, coalescing, queue-full rollback, queued cancellation, one-poll dispatch and runtime `Yield` requeue are implemented. Pending requires a wake and cannot busy-repoll; the target-only `task_await` driver still cannot dispatch a parked parent's child. ADR 0042 defines the required single-worker driver. |
-| Resumable frame payload/root descriptor exists; executable resume does not | Critical for P1/M4.2 | ADR 0036/0037 add verified frame metadata, a zero-initialised full payload and a precise root descriptor for TaskCreate/process entry. ADR 0038 splits every awaited expression into a resume block and enforces one task reload immediately followed by its await. Hidden-header state dispatch, exact resume and Pending suspension remain open. Generated polls still execute the body to Ready. |
-| Recursive await on the caller's native stack | Critical for MC01/MC03 | ADR 0042 requires a frame-offset handoff and a single-worker queue driver; no raw parent pointer is permitted |
-| Generated polls execute the body to Ready | Critical for M4.2/P1 | ADR 0042, the hidden-state dispatch and frame-relative locals are the gate; M4.1 remains explicitly sequential under ADR 0035 |
+| `PollRequest` output is still a native stack destination | Resolved for source suspension | The legacy root `task_await` still copies into the root caller's native frame by design. `task_await_into` stores only a descriptor-validated parent-frame offset and result size; internal child polls use no caller-stack destination. |
+| No waiter edge or retained terminal result for resumable await | Resolved | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. ADR 0042 connects it to compiler-generated Pending/resume. |
+| Queue Yield exists; multi-task scheduling remains absent | Resolved for N=1; checkpoints open | Bounded FIFO, coalescing, queue-full rollback, queued cancellation and single-worker multi-task dispatch are implemented. A parked parent's child is dispatched through the same queue. Generated Yield checkpoints remain open. |
+| Resumable frame payload/root descriptor exists; executable resume does not | Resolved for the first slice | ADR 0036/0037 add verified frame metadata and exact frame descriptors. ADR 0038 normalizes resume blocks. ADR 0042 compiles async bodies as state-dispatched polls with frame-relative locals, exact resume and Pending suspension. |
+| Recursive await on the caller's native stack | Resolved for compiler-generated await | The generated path uses `task_await_into`; the legacy root driver remains only for process entry and other synchronous root callers. |
+| Generated polls execute the body to Ready | Resolved | Generated async polls inspect the hidden state, start at the exact resume block and return Pending/Yield/Ready. M4.1 remains explicitly sequential under ADR 0035. |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
 | Function values and capturing closures are absent | High for MC05/P5-P6 | Grammar ADR, then named mapper, then closure conversion |
 | No runtime configuration, stats schema, or watchdog | High for MC08/MC10 | P1 resolver, P3 basic metrics, P7 operational schema |
@@ -284,6 +285,28 @@ provisional 10% regression gate. Evidence:
 beside it. This remains a regression check, not a release baseline or
 parallel-speedup claim.
 
+## P1 resumable await evidence
+
+Implementation commit `d170d5e` under ADR 0042 and runtime ABI `0.16.0`:
+
+- Async MIR functions compile as state-dispatched poll bodies. `TaskAwait`
+  records a frame-local destination; the verifier checks its type and the
+  generated poll stores the exact resume state before returning Pending.
+- `scatto_rt_task_await_into` validates the destination against the parent
+  frame descriptor, attaches the existing waiter edge, retains a completed
+  child and copies the result into the parent frame exactly once.
+- The single-worker driver dispatches any queued child while the root is
+  parked; non-root polls use an internal request with no caller-stack pointer.
+- Native conformance covers one await, two awaits, aggregate and nested
+  aggregate results, a managed local across await under `SCATTO_GC_STRESS=1`,
+  terminal resume rejection, and the C ABI handoff.
+- `cargo test --workspace --locked`, conformance tests, fmt and workspace
+  Clippy all exit 0. Runtime: 81 passed, 10 ignored. CLI: 53 passed.
+  Conformance integration suite: 21 passed, 1 ignored.
+
+This is still N=1. Compiler-emitted Yield checkpoints, safepoints, native
+boundary quiescence, public scope/timeout APIs and N>1 remain open.
+
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
@@ -317,8 +340,8 @@ the staged integration did not alter or reword any supplied specification.
 2. D013 first-class managed M:N scheduler amendment: accepted for staged
    implementation by owner direction; `adr/0033-d013-managed-mn-scheduler.md`
    remains provisional for release wording.
-3. ABI `0.15.0` and the runtime `Yield` contract in ADR 0041: implementation
-   and conformance evidence are in progress; owner review and compiler-emitted
+3. ABI `0.15.0` and the runtime `Yield` contract in ADR 0041: the runtime
+   requeue and conformance evidence exist; owner review and compiler-emitted
    Yield remain open.
 4. Concurrency diagnostics: proposed `E8001`-`E8005` in
    `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` unchanged.
@@ -329,11 +352,11 @@ the staged integration did not alter or reword any supplied specification.
 9. P1 await-boundary normalization in ADR 0038: canonical reload/await prefix,
    replay rejection and verifier ownership; release approval remains open.
 10. P1 waiter handoff in ADR 0039: one retained completion, one wake,
-    consume-once and waiting-subtree cancellation; compiler wiring and release
-    approval remain open.
+    consume-once and waiting-subtree cancellation are connected to the
+    compiler-generated await path; release approval remains open.
 11. P1 resumable await handoff in ADR 0042: parent-frame offset, single-worker
-    queue driver and ABI `0.16.0` proposal; implementation and owner review
-    remain open.
+    queue driver, hidden-state dispatch and frame-relative locals are
+    implemented at ABI `0.16.0`; owner review remains open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

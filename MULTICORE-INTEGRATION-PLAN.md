@@ -26,7 +26,9 @@ P1 evidence commits:
 `f4ca515`/`7aca309` (waiter handoff contracts), `5e2099c` and `a40cc51`
 (Q-B1/Q-B3 baseline and poll accounting), and `54e97d6` (verified async-frame
 description), with the runtime `Yield` contract in `7291ad2` and its
-microbenchmark in `6b2e43a`.
+microbenchmark in `6b2e43a`. The resumable await handoff, generated state
+dispatch and single-worker queue driver are implemented in `d170d5e` at ABI
+`0.16.0` under ADR 0042.
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 
@@ -334,20 +336,21 @@ The runtime `Yield` contract is implemented under ADR 0041, and the
 single-worker monotonic timer reactor is integrated under ADR 0043.
 Hidden-state dispatch and executable resume are not implemented yet.
 The contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable
-frame contract in `docs/25-p1-resumable-frame-contract.md`. The remaining P1
-items are multi-task scheduling, resumable frame implementation, safepoint
-hooks and native-boundary quiescence.
+frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
+implements multi-task N=1 dispatch and the first resumable frame path. The
+remaining P1 items are compiler-emitted Yield checkpoints, safepoint hooks and
+native-boundary quiescence.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
-Review of `crates/scatto-runtime/src/task.rs` at `d380c9c`. Each item below
-must be closed before the hidden-header poll entry is enabled; they are ordered
-by dependency.
+Review of `crates/scatto-runtime/src/task.rs` at `d380c9c`; items 1 and 3-6
+were closed by `d170d5e`. Item 7 remains the next runtime budget ticket.
 
 1. Poll status set: `TASK_STATUS_YIELD = 2` and ABI `0.15.0` are implemented
    under ADR 0041. `READY = 0` and `PENDING = 1` keep their values. The done
    resume-state constant for the hidden header (`u32::MAX`) is still
-   outstanding and lands with the resumable poll entry.
+   outstanding at `d380c9c`; `TASK_RESUME_DONE = u32::MAX` and ABI `0.16.0`
+   now land with the resumable poll entry.
    Bump checklist, verified at `b57fa12` and applied in the ADR 0041 commit:
    `ABI_VERSION` in `crates/scatto-abi/src/lib.rs`, the version assertions in
    `crates/scatto-cli/src/metadata.rs` and `crates/scatto-cli/tests/cli.rs`,
@@ -373,27 +376,25 @@ by dependency.
    value. The native poll callback must keep using the distinct
    `TASK_STATUS_*` constants, and no new caller may read the collapsed
    `task_await` status as a poll result.
-3. `scatto_rt_task_await` keeps its worker-stack destination for the legacy
+3. Closed by `d170d5e`: `scatto_rt_task_await` keeps its worker-stack destination for the legacy
    top-level driver. The waiter path no longer copies or frees a child in the
    child's Ready poll: it retains a `Complete` payload, wakes the parent once,
    and the parent consumes it into its own storage under ADR 0039 (F-11).
+   `task_await_into` supplies the frame-offset path for compiler-generated
+   parents.
 4. The task table now has an explicit generation-checked waiter edge under the
    task-table lock. Nested await registers the active parent before polling;
    self-await, multiple waiters and cycles are rejected; cancellation of a
    non-active waiting subtree removes the edge and queued entries once
    (F-11/F-12/F-13). `notified` remains only for the Wake-during-Running race.
-   Compiler-generated suspension still has to call the same runtime protocol.
-5. Multi-target dispatch is still forbidden by construction:
-   `task_await` calls `runtime_failure` when `dequeue_next()` returns a handle
-   other than its target, and the queue comment states a one-slot-per-live-task
-   invariant. Yield and `Pending` on a second task cannot be added until that
-   invariant is replaced by real scheduler ownership of the deque, not by
-   loosening the assert.
-6. Codegen still enters the synchronous body at state 0 and runs to `Ready`
-   (`crates/scatto-cranelift/src/backend.rs`). The emitted hidden header and
-   root descriptor are unused by the poll entry. The dispatch table, the
-   pre-suspension state store and frame-relative local loads are the actual
-   remaining work; do not treat the descriptor emission as resume support.
+   Closed by `d170d5e`: compiler-generated suspension calls the same runtime
+   protocol through `task_await_into`.
+5. Closed by `d170d5e`: `task_await` dispatches any queued child through the
+   single-worker queue, uses the legacy request only for the root target and an
+   internal request for children. The target-only assertion is removed.
+6. Closed by `d170d5e`: async bodies are state-dispatched poll functions.
+   The hidden header selects the exact resume block, `TaskAwait` stores its
+   frame destination, and locals use frame-relative loads/stores.
 7. Poll budget currently lives only in `MAX_POLLS_PER_AWAIT`. A per-worker
    budget must be separate state in `WorkerContext`, must not reset on a
    self-yield, and must not be conflated with the await guard.
@@ -450,108 +451,25 @@ plus a charge-loop case that records units/second and the overhead of the
 private charge operation. Do not compare this case to the current synthetic
 yield numbers as a multicore speedup.
 
-#### P1 resumable await handoff (blocking source suspension)
+#### P1 resumable await handoff (implemented)
 
-`adr/0042-p1-resumable-await-handoff.md` records the missing ABI boundary. The
-current recursive `task_await` cannot resume a parent that returns `Pending`,
-and its output pointer is a worker-stack address for the top-level caller. The
-next implementation ticket must jointly add:
+`adr/0042-p1-resumable-await-handoff.md` is implemented in `d170d5e` at ABI
+`0.16.0`. Async functions now compile as `(frame) -> status` polls:
 
-1. an internal `task_await_into` operation that stores only the active parent's
-   validated frame offset and result size;
-2. a single-worker queue driver that dispatches any ready child while the root
-   parent is parked;
-3. the hidden-state write before the parent returns `Pending`;
-4. the first compiler-generated `Pending`/resume path behind the existing
-   Ready-only fallback.
+- the hidden state selects state 0 or the exact resume block;
+- `TaskAwait` records a frame-local destination and calls
+  `task_await_into`, which stores no caller-stack pointer;
+- the single-worker driver dispatches any ready child while the root is
+  parked and reuses a stable internal request for non-root tasks;
+- source locals are frame-relative; the frame descriptor covers all non-header
+  fields, and local root entries are omitted for async polls;
+- Ready, Pending and terminal resume states are distinct, with `u32::MAX` as
+  the done marker.
 
-The child's result binding must also remain stable across dispatches. A fresh
-`PollRequest` on every loop iteration changes the token and is rejected; store
-or derive the binding from the await destination and test the unchanged-token
-path.
-
-Do not implement only the generated poll return or only the queue driver: that
-would strand the parent or replay the synchronous body. The ABI addition is
-proposed as `0.16.0`; `task_await` remains compatible. F-01/F-02/F-05/F-11 and
-the managed-capture GC case are the exit gate. No N>1 mode is enabled.
-
-#### Implementation shape of a resumable body
-
-Reading the current lowering changes the estimate: resume is not a wrapper
-change. Three structural facts constrain the design.
-
-- The poll entry is a thunk. `define_async_poll` calls the ordinary compiled
-  body with source parameters loaded from the payload, stores the scalar
-  result, and returns `TASK_STATUS_READY` unconditionally
-  (`crates/scatto-cranelift/src/backend.rs:432`). It has no access to the
-  body's blocks, so it cannot dispatch into a resume point.
-- Locals live in native activation slots. `LoadLocal`/`StoreLocal` use
-  Cranelift `StackSlot`s (`crates/scatto-cranelift/src/backend.rs:2315`), and
-  those slots die when the poll returns. A resumed poll would read garbage.
-- Resume points are recorded mid-block. `AsyncResumePoint` stores
-  `{ state, block, instruction }` (`crates/scatto-mir/src/model.rs:132`,
-  built in `crates/scatto-mir/src/frame.rs:164`), but MIR blocks lower
-  one-to-one into CFG blocks, so an instruction index inside a block is not an
-  entry point.
-
-Therefore the next slice must do all of the following; doing a subset
-produces a poll wrapper that still runs to `Ready`.
-
-1. Split every block at each `TaskAwait` in MIR normalization so every resume
-   point starts a block. The verifier should reject a resume point whose
-   `instruction` is not the first index of its block. This keeps
-   `AsyncResumePoint` unchanged on the wire and makes `{ state -> block }`
-   directly lowerable.
-   MIR values are block-local: `verify.rs` resets the `ValueId` map per block
-   and rejects "used before definition in this block", and terminators carry
-   no block parameters. A split therefore cuts any `ValueId` that crosses it.
-   `TaskAwait` itself yields a `ValueId`
-   (`crates/scatto-mir/src/lower.rs:602`), and the next instruction is usually
-   `StoreLocal`, so an unqualified split would cut the awaited value in two.
-   The split must either give `TaskAwait` a destination `Local` slot, or insert
-   an explicit `StoreLocal` before the boundary, and more generally the async
-   lowerer must promote every value live across a suspension to a `Local`. The
-   verifier's existing per-block rule fails closed if that is missed.
-   The verifier must also assert the complete resume-block prefix. A
-   `TaskAwait` cannot be the first instruction because its value operand is
-   block-local: the canonical prefix is one pure `LoadLocal` of the
-   frame-backed task handle immediately followed by the `TaskAwait` that uses
-   that reloaded value. Recording `instruction: 0` from the frame descriptor
-   is normalisation, not evidence: the verifier must reject any other prefix,
-   a mismatched reload/await pair and multiple awaits, otherwise statements
-   before the await would replay on resume. ADR 0038 records this exact
-   invariant.
-2. Convert the async body's own entry to `(frame: ptr) -> status` instead of
-   adding a second entry. Async bodies are never called directly: every call
-   site emits `TaskCreate` with the poll address, and only
-   `define_async_poll` references the body symbol
-   (`crates/scatto-cranelift/src/backend.rs:2167`). One in-place conversion
-   therefore avoids both a duplicated lowering and two conflicting slot
-   strategies. The poll thunk becomes a thin wrapper, or is dropped entirely
-   once the body itself loads the hidden state.
-3. Map async locals to frame offsets instead of native stack slots. Add a
-   per-function mode so `slot()` yields a frame offset for async functions and
-   a `StackSlot` otherwise, and make `LoadLocal`/`StoreLocal` use
-   `load`/`store` against the payload pointer in async mode.
-4. Disable `roots.local_entries` root publication for async functions. The
-   frame descriptor emitted by `build_frame_root_descriptor`
-   (`crates/scatto-cranelift/src/backend.rs:695`) already describes the
-   persistent frame, and the runtime scans it while the task is parked.
-   Keeping native-stack root entries alive in parallel would give GC two
-   root sets that disagree once the poll returns.
-5. Preserve the existing source-level semantics: `await` still consumes the
-   child, `E5002/E5003` keep their meaning, and the first slice may still
-   complete a non-suspending body in one poll.
-6. Ordering: write the hidden state before the poll returns its status. At N=1
-   the same thread performs both, and at N>1 the task-table mutex acquired in
-   `dequeue_next` gives the happens-before edge from the previous worker's
-   state write to the next worker's read. That argument only holds while every
-   dispatch takes the mutex; a future lock-free dequeue must add an explicit
-   release/acquire pair around the state and status.
-
-This is a larger change than the last ticket and it touches MIR normalization,
-the verifier, the Cranelift lowering and the runtime entry protocol together.
-Keep it behind the Ready-only fallback until F-01 through F-13 pass.
+The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
+a managed local across await under GC stress and the C ABI handoff. The
+remaining P1 work is compiler-emitted Yield at checkpoints, safepoint hooks and
+native-boundary quiescence. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the
