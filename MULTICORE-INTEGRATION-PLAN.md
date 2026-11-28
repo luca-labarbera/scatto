@@ -449,6 +449,13 @@ This is a larger change than the last ticket and it touches MIR normalization,
 the verifier, the Cranelift lowering and the runtime entry protocol together.
 Keep it behind the Ready-only fallback until F-01 through F-13 pass.
 
+Step 1 is implemented: MIR lowering now makes every await a CFG boundary,
+stores the task handle in a frame-backed temporary, and records the resume
+point at instruction 0 of the new block. The verifier rejects a resume point
+inside a block or a block with multiple awaits. The remaining steps are the
+resumable poll entry, frame-relative locals, root publication and the runtime
+parking protocol.
+
 #### Test targets for F-01 through F-13
 
 Concrete destinations for the cases named in
@@ -602,6 +609,44 @@ Exit gate:
 ### P2 - Worker registry, synchronized heap, and STW rendezvous
 
 Dependency: P1.
+
+#### P2 pre-review: what the current heap already provides
+
+Audited `crates/scatto-runtime/src/lib.rs` at `859a2cb`. The heap is closer to
+multi-worker ready than the "global mutex" summary suggests.
+
+- Objects live in an intrusive linked list with a `mark` bit in the header and
+  are swept by unlinking. Sweep never moves a live object
+  (`collect_locked`, line 1487). Generated code holds raw payload pointers, so
+  a non-moving collector is a hard requirement, and the current design already
+  satisfies it.
+- Handles are not reused: `head` only advances and there is no free list, so a
+  stale handle cannot alias a fresh object. Generational handles are therefore
+  unnecessary for heap objects at this stage.
+- `objects: HashMap<usize, usize>` maps payload to header and is used for root
+  validation during marking. It is the single global structure most likely to
+  become the allocation bottleneck, not the object storage itself.
+- Allocation, marking and sweeping all run under one
+  `static HEAP: Mutex<Option<HeapState>>`, and `with_heap` also claims the
+  process-global managed thread. That mutex, not the data layout, is the P2
+  blocker.
+
+Minimal P2 path that keeps the collector simple:
+
+1. Keep non-moving mark-sweep and keep marking/sweeping under a single lock.
+   Do not introduce atomic mark bits or concurrent marking in P2; the spec
+   only requires a worker-safe STW reference.
+2. Move allocation out of the global mutex into per-worker bump regions or
+   free lists carved from a shared block source. This is the change that
+   removes the lock from the hot path.
+3. Shard or replace the payload-to-header map, or rely on the header list plus
+   an answer cache during marking. Measure before choosing.
+4. Extend `root_snapshot` from one worker plus tasks to every registered
+   worker, after the rendezvous, with the same descriptor-driven scan.
+
+Explicit non-goals for P2: compaction, moving objects, atomic mark bits,
+per-worker generations, and weak references. Any of these changes the ABI
+contract that generated code already relies on.
 
 Implementation:
 
