@@ -376,11 +376,12 @@ by dependency.
 7. Poll budget currently lives only in `MAX_POLLS_PER_AWAIT`. A per-worker
    budget must be separate state in `WorkerContext`, must not reset on a
    self-yield, and must not be conflated with the await guard.
-8. Benchmark provenance: `scatto-bench` records the harness checkout revision
-   in `revision`, which is not the compiler under test. Until the harness
-   records compiler ABI plus sha256 inside the JSON, every report must state
-   both binary hashes in its Markdown summary, as
-   `benches/raw/p1-frame-activation-full.md` now does.
+8. Benchmark provenance: resolved in `ca27948`. `scatto-bench` now writes a
+   `compiler` block with path, `--version --json`, ABI, byte size and mtime,
+   and the generated Markdown prints the ABI plus an explicit note that
+   `revision` is the harness checkout. Reports from older harness builds still
+   need both binary hashes stated by hand, as
+   `benches/raw/p1-frame-activation-full.md` does.
 
 #### Implementation shape of a resumable body
 
