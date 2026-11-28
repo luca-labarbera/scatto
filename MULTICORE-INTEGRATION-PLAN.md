@@ -409,6 +409,12 @@ produces a poll wrapper that still runs to `Ready`.
    `instruction` is not the first index of its block. This keeps
    `AsyncResumePoint` unchanged on the wire and makes `{ state -> block }`
    directly lowerable.
+   MIR values are block-local: `verify.rs` resets the `ValueId` map per block
+   and rejects "used before definition in this block", and terminators carry
+   no block parameters. A split therefore cuts any `ValueId` that crosses it.
+   The async lowerer must first promote every value live across an await to a
+   `Local`, which is extra scope on top of codegen, and the verifier's
+   existing per-block rule will fail closed if it is missed.
 2. Give async functions a second lowered entry with signature
    `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
    (or accept it as an argument), switch to the resume block, and return
