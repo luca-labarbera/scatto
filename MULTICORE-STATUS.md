@@ -113,6 +113,13 @@ Independent review at `b731fb9`:
 - Open P1 items are enumerated in
   `MULTICORE-INTEGRATION-PLAN.md` under "P1 next-slice review gate".
 
+Recorded compliance gap: the plan requires at least 100 seeded randomized
+iterations for any change touching task frame layout. `d380c9c` touched the
+frame layout and descriptor but added only deterministic layout and
+interposer tests. The gap is assigned to the waiter and terminal retention
+ticket, which must ship the seeded randomized fixture covering frame state,
+registration and wake together. It is not waived.
+
 P0 focused verification (after the diagnostic reservation and inventory
 update):
 
