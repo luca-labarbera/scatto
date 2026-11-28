@@ -1,5 +1,5 @@
 use scatto_hir::{ModuleSource, analyze};
-use scatto_mir::{Layouts, Type, TypeKind, lower, verify};
+use scatto_mir::{AsyncFrameFieldKind, Layouts, Type, TypeKind, lower, verify};
 use scatto_types::check;
 
 fn program(source: &str) -> scatto_mir::Program {
@@ -159,4 +159,136 @@ fn main() -> Unit {
     for variant in 0..6 {
         assert_eq!(layouts.variant_field_offset(error, variant, 0), Some(8));
     }
+}
+
+#[test]
+fn async_frames_preserve_payload_offsets_and_reserve_the_hidden_header() {
+    let program = program(
+        "\
+async fn delayed(value: Int) -> Int {
+    return value
+}
+async fn main() -> Unit effects [Task] {
+    let task = delayed(41)
+    let _value = await task
+}
+",
+    );
+    let delayed = program
+        .functions
+        .iter()
+        .find(|function| function.name == "delayed")
+        .expect("delayed function");
+    let frame = delayed.async_frame.as_ref().expect("delayed frame");
+    assert_eq!(frame.size, 32);
+    assert_eq!(frame.align, 8);
+    assert_eq!(frame.source_end, 16);
+    assert_eq!(frame.result_offset, 0);
+    assert_eq!(frame.resume_state_count, 0);
+    assert_eq!(frame.fields[0].kind, AsyncFrameFieldKind::Result);
+    assert_eq!(frame.fields[1].offset, 8);
+    assert!(matches!(
+        frame.fields[1].kind,
+        AsyncFrameFieldKind::Parameter { .. }
+    ));
+    assert_eq!(
+        frame
+            .fields
+            .iter()
+            .filter(|field| matches!(field.kind, AsyncFrameFieldKind::Header { .. }))
+            .map(|field| field.offset)
+            .collect::<Vec<_>>(),
+        vec![16, 20, 24, 28]
+    );
+
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let frame = main.async_frame.as_ref().expect("main frame");
+    assert_eq!(frame.size, 32);
+    assert_eq!(frame.resume_state_count, 1);
+    assert_eq!(frame.resume_points[0].state, 1);
+    assert_eq!(
+        frame
+            .fields
+            .iter()
+            .filter_map(|field| match field.kind {
+                AsyncFrameFieldKind::Local { local } => Some((local.as_u32(), field.offset)),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        vec![(0, 16), (1, 24)]
+    );
+}
+
+#[test]
+fn async_resume_points_and_managed_locals_are_deterministic() {
+    let program = program(
+        "\
+async fn one() -> Int {
+    return 1
+}
+async fn two() -> Int {
+    return 2
+}
+async fn echo(value: String) -> String {
+    let copy = value
+    return copy
+}
+async fn main() -> Unit effects [Task] {
+    let first = one()
+    let _a = await first
+    let second = two()
+    let _b = await second
+}
+",
+    );
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let frame = main.async_frame.as_ref().expect("main frame");
+    assert_eq!(frame.resume_state_count, 2);
+    assert_eq!(
+        frame
+            .resume_points
+            .iter()
+            .map(|point| point.state)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_ne!(
+        (
+            frame.resume_points[0].block,
+            frame.resume_points[0].instruction
+        ),
+        (
+            frame.resume_points[1].block,
+            frame.resume_points[1].instruction
+        )
+    );
+
+    let echo = program
+        .functions
+        .iter()
+        .find(|function| function.name == "echo")
+        .expect("echo function");
+    let frame = echo.async_frame.as_ref().expect("echo frame");
+    let copy = frame
+        .fields
+        .iter()
+        .find(|field| {
+            matches!(
+                field.kind,
+                AsyncFrameFieldKind::Local { local } if local.as_u32() > 0
+            )
+        })
+        .expect("spilled copy local");
+    assert_eq!(copy.ty, Type::String);
+    assert_eq!(copy.offset, 32);
+    assert_eq!(frame.size, 40);
+    assert_eq!(frame.align, 8);
 }

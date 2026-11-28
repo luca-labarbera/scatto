@@ -4627,6 +4627,7 @@ mod tests {
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
                 is_async: false,
+                async_frame: None,
                 signature: Signature {
                     parameters: Vec::new(),
                     return_type: Type::Int,
@@ -4659,6 +4660,7 @@ mod tests {
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
                 is_async: false,
+                async_frame: None,
                 signature: Signature {
                     parameters: Vec::new(),
                     return_type: Type::Unit,

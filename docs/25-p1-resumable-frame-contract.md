@@ -1,8 +1,10 @@
 # P1 resumable frame contract
 
-Status: design contract for P1. Source-level suspension is not implemented.
-M4.1 remains a sequential ready-completion slice. This document fixes the frame
-layout and poll semantics required before the queue can resume generated code.
+Status: frame-description step implemented under ADR 0036. MIR async functions
+carry a verified versioned layout, hidden-header offsets, conservative spill
+slots and deterministic resume points. Payload extension, state storage,
+root-descriptor emission and source-level suspension are not implemented.
+M4.1 remains a sequential ready-completion slice.
 
 ## Scope
 
@@ -338,3 +340,18 @@ These measure the resumable substrate, not parallel speedup.
 8. Publish raw quick benchmark data and update the ledger.
 
 No production N>1 mode is enabled by this sequence.
+
+## Implementation evidence
+
+Step 1's metadata half is implemented in
+`crates/scatto-mir/src/frame.rs` and `crates/scatto-mir/src/model.rs`:
+
+- `AsyncFrame` version 1 records the canonical payload, size/alignment,
+  `source_end`, result offset, four hidden-header fields, conservative local
+  slots and deterministic resume points.
+- The lowerer attaches a frame to every async function and rejects layout
+  failures instead of falling back to an inferred payload.
+- The verifier recomputes the frame and rejects missing, tampered or
+  inconsistent metadata, including a mismatched `TaskCreate` payload.
+- Current codegen still emits the Ready-only wrapper. Root-descriptor emission,
+  payload extension and state dispatch remain the next step.

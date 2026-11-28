@@ -103,6 +103,13 @@ pub struct Layouts {
 
 impl Layouts {
     pub fn new(program: &Program) -> Result<Self, LayoutError> {
+        Self::with_extra_roots(program, std::iter::empty())
+    }
+
+    pub fn with_extra_roots(
+        program: &Program,
+        extra_roots: impl IntoIterator<Item = Type>,
+    ) -> Result<Self, LayoutError> {
         let declarations = program
             .type_declarations
             .iter()
@@ -137,6 +144,9 @@ impl Layouts {
             roots.insert(function.signature.return_type);
             roots.extend(function.signature.parameters.iter().copied());
             roots.extend(function.locals.iter().map(|local| local.ty));
+            if let Some(frame) = &function.async_frame {
+                roots.insert(frame.payload);
+            }
             for block in &function.blocks {
                 for instruction in &block.instructions {
                     if let crate::Inst::TaskCreate { payload, .. } = instruction {
@@ -145,6 +155,7 @@ impl Layouts {
                 }
             }
         }
+        roots.extend(extra_roots);
         for ty in roots {
             layouts.compute(ty, 0, &mut BTreeSet::new())?;
         }

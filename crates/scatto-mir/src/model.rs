@@ -1,5 +1,9 @@
 use scatto_hir::{HirTypeDecl, Type, TypeTable};
 
+pub const ASYNC_FRAME_VERSION: u16 = 1;
+pub const ASYNC_FRAME_HEADER_SIZE: usize = 16;
+pub const ASYNC_FRAME_MAX_ALIGN: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FunctionId(u32);
 
@@ -88,11 +92,47 @@ pub struct Function {
     pub module_path: String,
     pub name: String,
     pub is_async: bool,
+    pub async_frame: Option<AsyncFrame>,
     pub signature: Signature,
     pub params: Vec<LocalId>,
     pub locals: Vec<Local>,
     pub entry: BlockId,
     pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsyncFrame {
+    pub version: u16,
+    pub payload: Type,
+    pub size: usize,
+    pub align: usize,
+    pub source_end: usize,
+    pub result_offset: usize,
+    pub resume_state_count: u32,
+    pub fields: Vec<AsyncFrameField>,
+    pub resume_points: Vec<AsyncResumePoint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsyncFrameField {
+    pub offset: usize,
+    pub ty: Type,
+    pub kind: AsyncFrameFieldKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsyncFrameFieldKind {
+    Result,
+    Parameter { local: LocalId },
+    Header { index: u8 },
+    Local { local: LocalId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsyncResumePoint {
+    pub state: u32,
+    pub block: BlockId,
+    pub instruction: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,15 +1,19 @@
 //! Verified typed control-flow MIR for the M1 Scatto subset.
 
+mod frame;
 mod layout;
 mod lower;
 mod model;
 mod verify;
 
+pub use frame::FrameError;
 pub use layout::{Layout, LayoutError, Layouts};
 pub use lower::{LowerError, lower};
 pub use model::{
-    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, Terminator, TrapCode, UnaryOp, ValueId,
+    ASYNC_FRAME_HEADER_SIZE, ASYNC_FRAME_MAX_ALIGN, ASYNC_FRAME_VERSION, AsyncFrame,
+    AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
+    Function, FunctionId, Inst, Local, LocalId, LocalKind, NumericOp, Program, Signature,
+    Terminator, TrapCode, UnaryOp, ValueId,
 };
 pub use scatto_hir::{NumericErrorVariant, Span, Type, TypeKind, TypeTable};
 pub use verify::{VerifyError, verify};

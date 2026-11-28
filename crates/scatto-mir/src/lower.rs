@@ -19,6 +19,7 @@ use crate::model::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LowerError {
     InvalidCheckedAst { message: String, span: Option<Span> },
+    InvalidAsyncFrame(String),
 }
 
 impl fmt::Display for LowerError {
@@ -34,6 +35,9 @@ impl fmt::Display for LowerError {
                 ),
                 None => write!(formatter, "invalid checked AST: {message}"),
             },
+            Self::InvalidAsyncFrame(message) => {
+                write!(formatter, "invalid async frame: {message}")
+            }
         }
     }
 }
@@ -79,11 +83,33 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
             functions.push(lowerer.lower()?);
         }
     }
-    Ok(Program {
+    let mut frame_payloads = BTreeMap::new();
+    for function in functions.iter().filter(|function| function.is_async) {
+        let mut fields = vec![function.signature.return_type];
+        fields.extend(function.signature.parameters.iter().copied());
+        frame_payloads.insert(function.id, types.tuple(fields));
+    }
+    let mut program = Program {
         types,
         type_declarations: program.type_declarations.clone(),
         functions,
-    })
+    };
+    let layouts =
+        crate::layout::Layouts::with_extra_roots(&program, frame_payloads.values().copied())
+            .map_err(|error| LowerError::InvalidAsyncFrame(error.to_string()))?;
+    for function in &mut program.functions {
+        if !function.is_async {
+            continue;
+        }
+        let payload = frame_payloads
+            .get(&function.id)
+            .copied()
+            .ok_or_else(|| LowerError::InvalidAsyncFrame("payload type is missing".to_owned()))?;
+        let frame = crate::frame::describe(function, payload, &layouts)
+            .map_err(|error| LowerError::InvalidAsyncFrame(error.to_string()))?;
+        function.async_frame = Some(frame);
+    }
+    Ok(program)
 }
 
 struct FunctionLowerer<'a> {
@@ -227,6 +253,7 @@ impl<'a> FunctionLowerer<'a> {
             module_path: self.module_path.to_owned(),
             name: self.checked.name.clone(),
             is_async: self.checked.signature.is_async,
+            async_frame: None,
             signature: Signature {
                 parameters: self
                     .checked

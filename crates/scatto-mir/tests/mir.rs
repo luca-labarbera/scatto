@@ -123,6 +123,7 @@ fn single_function(
             module_path: "main".to_owned(),
             name: "main".to_owned(),
             is_async: false,
+            async_frame: None,
             signature,
             params: Vec::new(),
             locals,
@@ -607,6 +608,7 @@ fn verifier_rejects_values_crossing_block_edges() {
             module_path: "main".to_owned(),
             name: "main".to_owned(),
             is_async: false,
+            async_frame: None,
             signature: Signature {
                 parameters: Vec::new(),
                 return_type: Type::Bool,
@@ -856,6 +858,7 @@ fn verifier_rejects_wrong_call_arity() {
         module_path: "main".to_owned(),
         name: "id".to_owned(),
         is_async: false,
+        async_frame: None,
         signature: Signature {
             parameters: vec![Type::Int],
             return_type: Type::Int,
@@ -883,6 +886,7 @@ fn verifier_rejects_wrong_call_arity() {
         module_path: "main".to_owned(),
         name: "main".to_owned(),
         is_async: false,
+        async_frame: None,
         signature: Signature {
             parameters: Vec::new(),
             return_type: Type::Unit,
@@ -1142,4 +1146,52 @@ fn propagate() -> Result<Unit, FsError> effects [FileRead] {
 
     assert!(closes.iter().filter(|local| **local == file.id).count() >= 2);
     verify(&program).expect("verified cleanup paths");
+}
+
+#[test]
+fn verifier_rejects_tampered_or_missing_async_frames() {
+    let source = "\
+async fn delayed(value: Int) -> Int {
+    return value
+}
+async fn main() -> Unit effects [Task] {
+    let task = delayed(41)
+    let _value = await task
+}
+";
+    let mut tampered = lower_source(source);
+    tampered.functions[0]
+        .async_frame
+        .as_mut()
+        .expect("async frame")
+        .fields[0]
+        .offset = 1;
+    assert!(
+        verify(&tampered)
+            .unwrap_err()
+            .to_string()
+            .contains("async frame description does not match")
+    );
+
+    let mut missing = lower_source(source);
+    missing.functions[0].async_frame = None;
+    assert!(
+        verify(&missing)
+            .unwrap_err()
+            .to_string()
+            .contains("async function has no frame description")
+    );
+
+    let mut invalid_payload = lower_source(source);
+    invalid_payload.functions[0]
+        .async_frame
+        .as_mut()
+        .expect("async frame")
+        .payload = Type::Int;
+    assert!(
+        verify(&invalid_payload)
+            .unwrap_err()
+            .to_string()
+            .contains("async frame cannot be recomputed")
+    );
 }

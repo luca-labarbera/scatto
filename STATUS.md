@@ -1917,6 +1917,10 @@ Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
 - The task table now has a bounded FIFO runnable queue, `Runnable` state,
   coalesced wake metadata, queue-full rollback, queued cancellation and
   one-poll-at-a-time dispatch.
+- Every MIR async function now carries ADR 0036 frame metadata: canonical
+  payload, source offsets, hidden 16-byte header, conservative local slots and
+  deterministic resume points. The verifier recomputes and rejects tampered or
+  missing frames; codegen still emits the Ready-only wrapper.
 - Root frame underflow, nested task-context exit, Pending/resume, request-token
   identity, changed/out-of-bounds resume ranges, queue transitions and
   foreign-thread rejection are covered by tests.
@@ -1930,6 +1934,9 @@ Commands and actual outcomes:
 
 ./scripts/cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
 exit 0
+
+./scripts/cargo test -p scatto-mir --locked --offline
+43 tests passed across the MIR test binaries, including 3 async-frame cases
 
 ./scripts/cargo test -q -p scatto-conformance --locked --offline
 18 tests passed across the conformance binaries
@@ -1955,8 +1962,9 @@ SCATTO_QUEUE_BENCH_OUTPUT="$PWD/benches/raw/p1-queue-bench.csv" \
 20 samples after 3 warmup batches; raw and repeat CSVs recorded
 ```
 
-P1 is not complete: Yield and multi-task scheduling, resumable frame layout,
-safepoint hooks and native-boundary quiescence remain open. The queue
+P1 is not complete: Yield and multi-task scheduling, frame payload/state
+storage, root-descriptor emission, executable resume, safepoint hooks and
+native-boundary quiescence remain open. The queue
 implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
 of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
 cancellation part of Q-08 and Q-11 (other states) remain required. Q-B1 and

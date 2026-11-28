@@ -649,8 +649,10 @@ and lost-wake contract is in
 `docs/24-p1-runnable-queue-contract.md`; the frame state, root and exact-resume
 contract is in `docs/25-p1-resumable-frame-contract.md`. Yield, multi-task
 scheduling, resumable-frame implementation, safepoint hooks and native-boundary
-quiescence remain open, so P1 is not verified. Q-B1 through Q-B3 now have
-reference-host queue evidence; the yield microcase and managed alloc/root/claim
+quiescence remain open, so P1 is not verified. ADR 0036 adds the versioned MIR
+frame description; payload extension, root emission and executable resume remain
+open. Q-B1 and Q-B3 now have reference-host queue evidence, while Q-B2
+parked-wait remains blocked; the yield microcase and managed alloc/root/claim
 overhead required by the P1 gate remain open.
 
 The existing W0-W3, W4 and B0/B1 measurements remain the single-worker

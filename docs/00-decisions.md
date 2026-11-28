@@ -72,6 +72,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D066 | OPEN | D013 extension for one managed M:N scheduler with bounded queues, work stealing, resumable stackless frames, structured cancellation and explicit admission; no N>1 mode is enabled and ADR 0033 is provisional until owner review |
 | D067 | OPEN | Concurrency diagnostics reserve `E8001`-`E8005` for Transfer/Share, suspension eligibility, callbacks and unsupported function/closure forms without changing `E5003` or adding a diagnostic-schema field; ADR 0034 is provisional until owner review |
 | D068 | OPEN | M4.1 is verified for sequential ready completion only; source-level resumable frames, a nonblocking poll, wake and reactor are the M4.2 boundary, with no invented `yield`/`sleep` API; ADR 0035 is provisional until owner review |
+| D069 | OPEN | P1 async functions carry a versioned MIR frame description with preserved source-payload offsets, a 16-byte hidden header, conservative spill slots, deterministic resume states and verifier recomputation; payload layout, poll dispatch and source suspension are not changed, and ADR 0036 is provisional until owner review |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

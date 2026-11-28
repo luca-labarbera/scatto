@@ -6,8 +6,8 @@ use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind};
 
 use crate::layout::Layouts;
 use crate::model::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId, NumericOp, Program,
-    Terminator, UnaryOp, ValueId,
+    ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId,
+    NumericOp, Program, Terminator, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,10 +91,54 @@ fn verify_function(
 ) -> Result<(), VerifyError> {
     verify_locals(function)?;
     verify_params(function)?;
+    verify_async_frame(layouts, function)?;
     verify_blocks_shape(function)?;
     verify_reachability(function)?;
     let initialized = definite_initialization(function);
     verify_blocks(program, layouts, function, &initialized)?;
+    Ok(())
+}
+
+fn verify_async_frame(layouts: &Layouts, function: &Function) -> Result<(), VerifyError> {
+    let Some(frame) = &function.async_frame else {
+        return if function.is_async {
+            Err(function_error(
+                function,
+                None,
+                "async function has no frame description",
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    if !function.is_async {
+        return Err(function_error(
+            function,
+            None,
+            "synchronous function has an async frame description",
+        ));
+    }
+    if !frame.align.is_power_of_two() || frame.align > ASYNC_FRAME_MAX_ALIGN {
+        return Err(function_error(
+            function,
+            None,
+            "async frame alignment is outside the runtime ABI",
+        ));
+    }
+    let expected = crate::frame::describe(function, frame.payload, layouts).map_err(|error| {
+        function_error(
+            function,
+            None,
+            format!("async frame cannot be recomputed: {error}"),
+        )
+    })?;
+    if *frame != expected {
+        return Err(function_error(
+            function,
+            None,
+            "async frame description does not match its function",
+        ));
+    }
     Ok(())
 }
 
@@ -648,6 +692,17 @@ fn verify_instruction(
                     function,
                     Some(block),
                     "task payload fields do not match parameters plus result",
+                ));
+            }
+            if target_function
+                .async_frame
+                .as_ref()
+                .is_none_or(|frame| frame.payload != *payload)
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "task payload type does not match the target async frame",
                 ));
             }
             let task_type = program

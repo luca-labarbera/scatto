@@ -1,6 +1,6 @@
 # P1 runnable queue benchmark
 
-Recorded 2026-11-28 from `8515a19-dirty`. This is a single-worker reference
+Recorded 2026-11-28 from `a40cc51`. This is a single-worker reference
 measurement for Q-B1 and Q-B3, not a multicore speedup claim. Q-B2 parked-wait
 CPU is blocked until a real scheduler park and external wake source exist.
 

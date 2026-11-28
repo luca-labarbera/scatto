@@ -43,7 +43,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion and bounded runnable-queue dispatch are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Yield, resumable frame, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch and a verified MIR async-frame description are implemented. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Q-B1/Q-B3 have a single-worker baseline; Q-B2 parked-wait is blocked. Frame payload/state storage, root emission, executable resume, Yield, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -63,7 +63,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | `PollRequest` output is still a native stack destination | High for P1/P3 migration | The task record now keeps only an opaque binding token, but the synchronous driver still copies into the caller's native frame. Before queue-driven parking or migration, the result destination must be a rooted field of the parent task frame/payload. |
 | No waiter edge or retained terminal result for resumable await | Critical for P1/M4.2 | The synchronous driver copies and removes on Ready; the resumable path must register one parent waiter, retain `Complete` payload until consumption, wake once, and reject cycles (F-11-F-13). |
 | Queue Yield and multi-task scheduling are absent | High for P1 | Bounded FIFO, coalescing, queue-full rollback, queued cancellation and one-poll queue dispatch are implemented. Pending requires a wake and cannot busy-repoll; Yield and multiple ready targets remain P3 work. |
-| Resumable frame layout is specified but not implemented | Critical for P1/M4.2 | `docs/25-p1-resumable-frame-contract.md` fixes state slots, extended roots, resume edges and frame-owned result storage; generated polls still execute the body to Ready. |
+| Resumable frame metadata exists; executable resume does not | Critical for P1/M4.2 | ADR 0036 adds a verified versioned MIR description for source offsets, the hidden header, conservative spill slots and resume points; payload extension, root emission, state dispatch and exact resume remain open. Generated polls still execute the body to Ready. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
@@ -155,8 +155,8 @@ sizes. Queue high-water reached 1, 1,000 and 10,000 with 32, 8,192 and 131,072
 bytes of observed `VecDeque` storage. The `pending-wake-requeue` case records
 immediate wake/requeue overhead; it is not Q-B2. Q-B2 parked-wait CPU is
 blocked until P2/P3 provides a real scheduler park and external wake source.
-The raw CSV poll column currently undercounts ready/pending polls and must be
-regenerated before it is used as a gate. Reviewed evidence:
+The CSV poll column records per-sample counts including batch iterations.
+Reviewed evidence:
 `benches/baselines/aarch64-apple-darwin/p1/p1-queue-bench.md`; raw first and
 repeat runs are under `benches/raw/`.
 

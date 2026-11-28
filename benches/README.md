@@ -316,7 +316,7 @@ Reproduce with:
 
 ## P1 runnable queue benchmark
 
-Recorded 2026-11-28 from `8515a19-dirty` with the release test profile, three
+Recorded 2026-11-28 from `a40cc51` with the release test profile, three
 warmup batches and 20 samples per case. This measures the runtime queue
 primitives and public `task_await`, not compiler throughput or multicore
 scaling.
