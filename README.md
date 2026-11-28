@@ -49,6 +49,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/21-m2-feature-gates.md` | Provisional M2.1 availability matrix |
 | `docs/22-native-adapter-inventory.md` | P0 audit of native entry points and their N>1 safety gates |
 | `docs/23-one-worker-context.md` | P1 TLS worker context, root stack and task-context invariants |
+| `docs/24-p1-runnable-queue-contract.md` | P1 bounded queue, wake, yield and lost-wake contract |
 | `SCATTO-AUDIT.md` | Independent point-in-time audit; live fixes are tracked in `STATUS.md` |
 | `AGENTS-ADDENDUM.md` | Additive extension working rules; subordinate to `AGENTS.md` |
 | `AGENTS-MULTICORE.md` | Multicore implementation rules; subordinate to the complete revision-1.0 addendum |

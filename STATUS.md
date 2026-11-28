@@ -1948,7 +1948,9 @@ exit 0
 
 P1 is not complete: the bounded runnable queue, scheduler-neutral task
 transition, resumable frame layout, safepoint hooks and native-boundary
-quiescence remain open.
+quiescence remain open. The queue and wake contract is specified in
+`docs/24-p1-runnable-queue-contract.md`; implementation and Q-01 through Q-12
+evidence are still required.
 
 ## Audit follow-up
 

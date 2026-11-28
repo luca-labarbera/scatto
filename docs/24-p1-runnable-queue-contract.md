@@ -1,0 +1,260 @@
+# P1 runnable queue contract
+
+Status: design contract for P1. Queue behavior is not implemented yet. N>1
+remains disabled. This document does not add source syntax, a public runtime
+symbol, or a production scheduling policy beyond the bounded N=1 reference.
+
+## Scope
+
+The P1 queue replaces the recursive `task_await` driving loop with a
+scheduler-neutral transition boundary that:
+
+- carries only generation-checked task handles;
+- polls at most one task at a time;
+- never holds the task-table lock across a poll callback;
+- coalesces repeated scheduling requests;
+- parks `Pending` work until an explicit wake;
+- keeps `Yield`, `Pending`, cancellation and GC rendezvous distinct.
+
+At P1 there is one managed OS thread and one bounded FIFO reference queue. The
+queue abstraction must be usable unchanged by the P3 local deque and work
+stealing implementation. P1 must not create worker threads, steal tasks, or
+claim parallel execution.
+
+## Prerequisites and known debt
+
+The current synchronous `task_await` binds a result pointer to a Cranelift
+stack slot in the caller's native frame. That pointer remains valid only while
+the synchronous call keeps the frame alive. The queue may poll a child several
+times inside that call, but it must not treat the pointer as persistent task
+ownership.
+
+Before a parent can return to a scheduler loop while its child is parked, the
+result destination must move into the parent task frame/payload and be covered
+by its root descriptor. The current raw `TaskResultSlot` must not become the
+parked-frame representation.
+
+## Constants and accounting
+
+Initial design values, not public promises:
+
+| Item | P1 value | Rule |
+|---|---:|---|
+| Managed workers | 1 | No executor thread is created |
+| Queue capacity | `MAX_TASKS` (65,536) | At most one slot per live task |
+| Admission limit | `MAX_TASKS` | Existing task-table bound remains authoritative |
+| Poll budget | 128 work units | Reset only on a new dispatch |
+| Soft quantum | 1 ms monotonic | Check periodically, never in wall-clock time |
+| Queue order | FIFO reference | Fairness is best effort, not deterministic |
+
+Because `queued` coalesces duplicate requests, the production capacity equals
+the maximum number of live tasks. A correct runtime therefore cannot overflow
+the queue without violating the one-slot-per-task invariant. Unit tests use a
+small parameterized capacity to exercise overflow and rollback explicitly.
+
+Queue slots are not heap-byte reservations. Task admission, queue membership,
+and GC roots are separate accounting domains and must each release exactly
+once.
+
+## State model
+
+`New` is lazy and has no queue slot. It becomes `Runnable` only when the task
+is first scheduled.
+
+```text
+New --schedule--> Runnable --dispatch--> Running
+Running --Pending+wake_required--> Waiting
+Running --Yield--> Runnable
+Running --Ready--> Complete
+New|Runnable|Waiting --cancel--> Cancelled
+Waiting --wake--> Runnable
+```
+
+`Complete` and `Cancelled` are terminal. A stale handle or wake must not revive
+them. An application `Err` remains a `Complete` payload and is not a scheduler
+failure.
+
+The task record gains scheduler metadata:
+
+```text
+queued: bool
+notified: bool
+cancel_requested: bool
+poll_count: u64
+```
+
+`queued` means exactly one queue slot exists. `notified` records a wake that
+arrived while the task was `Running`. `poll_count` counts dispatches, not the
+number of source awaits.
+
+## Queue API
+
+The names are internal design names; the implementation may choose equivalents
+as long as the transitions remain identical.
+
+```text
+ScheduleResult::Enqueued
+ScheduleResult::Coalesced
+ScheduleResult::AlreadyTerminal
+ScheduleResult::InvalidHandle
+ScheduleResult::InvalidState
+ScheduleResult::QueueFull
+
+enqueue_first(handle) -> ScheduleResult
+publish_wake(handle) -> ScheduleResult
+dequeue_next() -> Option<QueuedTask>
+```
+
+`enqueue_first` is used when `New` work becomes runnable. It accepts only a
+live `New` task and performs `New -> Runnable` plus one enqueue.
+
+`publish_wake` is used by a completion, timer, reactor, channel, or test
+driver. It follows this table:
+
+| Current state | Action |
+|---|---|
+| `New` | Reject as `InvalidState`; first scheduling uses `enqueue_first` |
+| `Runnable` | Coalesce into the existing queue slot; no extra notification |
+| `Running` | Set `notified`; do not enqueue |
+| `Waiting` | `Waiting -> Runnable`, enqueue once |
+| `Complete` | Ignore, return `AlreadyTerminal` |
+| `Cancelled` | Ignore, return `AlreadyTerminal` |
+| Invalid generation | Return `InvalidHandle` |
+
+`dequeue_next` removes the oldest queued handle, verifies the generation and
+state, clears `queued`, and performs `Runnable -> Running`. The transition and
+the single poll ownership are committed under the task-table lock. The lock is
+released before invoking the poll callback.
+
+No poll may run twice concurrently. No scheduling method may enqueue a task
+whose `queued` bit is already set.
+
+## Poll outcomes
+
+The queue distinguishes:
+
+| Outcome | Queue action | Task state |
+|---|---|---|
+| `Ready` | No requeue; terminal publication | `Complete` |
+| `Pending` | Require a recorded wake source; no immediate re-poll | `Waiting` |
+| `Yield` | Requeue once at the tail; retain the admission ticket | `Runnable` |
+| `Fault` | Fail closed; remove or quarantine per runtime policy | terminal failure |
+| `Invalid` | Reject the transition without a second poll | unchanged or failed |
+
+`Pending` without a wake source is a lost-wake defect, not permission to spin.
+An immediately-ready await may be executed work-first without creating a
+`Pending` state.
+
+`Yield` does not reset the budget, does not create a new admission, and does not
+become `Waiting`. Repeated yields must still allow other ready work to run.
+
+## Dispatch loop
+
+P1 uses a bounded nonblocking loop:
+
+1. Ensure the target task is scheduled if it is `New`.
+2. Dequeue the next runnable handle.
+3. Poll once without the task-table lock.
+4. Apply the outcome under the task-table lock.
+5. If the target is terminal, return its result.
+6. If no runnable task exists and the target is not terminal, fail with a
+   lost-wake diagnostic. At N=1 there is no reactor or OS wait to invent.
+
+The loop must not recursively invoke `task_await` on the child's native stack.
+It may poll a nested child through the same queue while the parent's synchronous
+call remains active.
+
+The queue must not hold any lock across:
+
+- a poll callback;
+- managed allocation or collection;
+- a native adapter call;
+- a future GC rendezvous;
+- a future blocking OS wait.
+
+## Wake while running
+
+A wake that arrives during a poll sets `notified`. After the callback returns,
+the transition is resolved under the same task-table lock:
+
+- `Ready` wins terminal publication; the notification is discarded.
+- `Yield` requeues once regardless of `notified`, then clears the consumed
+  reschedule flag.
+- `Pending` moves to `Waiting`; if `notified` is set, it immediately moves back
+  to `Runnable` and is enqueued once.
+- `Fault` discards notifications and fails closed.
+
+This is the lost-wake prevention point. A wake must never be dropped when it
+races with `Running -> Waiting`.
+
+## Result slot boundary
+
+For the P1 synchronous driver, the first poll still validates and binds the
+caller-provided result slot. The queue may reuse that slot across dequeues
+because the caller's frame remains alive.
+
+The implementation must add a comment and test that parking the parent is not
+allowed while the result slot points outside the parent's rooted frame. When
+parent parking is introduced, `poll_once` must receive a frame-owned result
+descriptor and the raw stack pointer must disappear from `TaskRecord`.
+
+## Cancellation
+
+Cancellation requests are recorded, not executed from an arbitrary thread:
+
+- `New` or `Runnable`: transition to `Cancelled`, remove its queue slot if
+  present, and release accounting once.
+- `Waiting`: transition to `Cancelled` and remove any wake reservation.
+- `Running`: set `cancel_requested`; the task must reach an approved checkpoint
+  and run cleanup before publishing `Cancelled`.
+- `Complete`/`Cancelled`: ignore stale cancellation.
+
+A stale wake after cancellation must not enqueue the task. Cancellation is not
+a GC rendezvous and does not imply an immediate native-stack unwind.
+
+## Required tests
+
+| ID | Test | Oracle |
+|---|---|---|
+| Q-01 | Enqueue the same handle twice | One queue slot, state remains `Runnable` |
+| Q-02 | Queue capacity 2, three distinct handles | Third enqueue is `QueueFull`; no partial state |
+| Q-03 | Enqueue a terminal or stale handle | Rejected, no queue mutation |
+| Q-04 | Wake during a `Running` poll, callback returns `Pending` | Single immediate requeue, no loss |
+| Q-05 | Repeated wake while `Waiting` or `Runnable` | Coalesced, one poll |
+| Q-06 | `Pending` with no wake | No re-poll; deterministic lost-wake failure |
+| Q-07 | Consecutive `Yield` outcomes | Tail rotation, budget not reset, eventual progress |
+| Q-08 | Ready and wake/cancel race | Exactly one terminal transition; stale wake ignored |
+| Q-09 | Nested await through the queue | No task-table lock in callback; GC stress passes |
+| Q-10 | Queue-full rollback | Task count, queue count and flags return to baseline |
+| Q-11 | Cancellation in every nonterminal state | State, slot and wake accounting release exactly once |
+| Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
+
+The old deterministic Pending callback test must publish a wake before
+returning `Pending`; an immediate re-poll is no longer an acceptable oracle.
+
+## Benchmarks
+
+Record raw samples on the reference host:
+
+- Q-B1: enqueue, dequeue, poll and wake overhead for 1, 1k and 10k tasks.
+- Q-B2: 1k Pending/wake cycles; assert CPU time does not indicate busy polling.
+- Q-B3: queue high-water, memory and throughput at N=1.
+- Existing B0/B1 quick cases to detect compiler and runtime regression.
+
+These are N=1 measurements. They are not a multicore speedup claim.
+
+## Implementation order
+
+1. Add the bounded queue and metadata under the task-table lock.
+2. Add queue, coalescing and lost-wake unit tests without changing source
+   behavior.
+3. Add internal wake publication and update Pending callbacks to use it.
+4. Route `task_await` through one-poll-at-a-time queue dispatch.
+5. Remove the `MAX_POLLS_PER_AWAIT` busy-repoll loop.
+6. Add cancellation and queue rollback tests.
+7. Record B0/B1 plus Q-B1 through Q-B3 evidence.
+
+Do not add public syntax, a public admission error, or N>1 configuration in
+this sequence. The P3 scheduler replaces the FIFO reference queue with the
+local deque, injector and stealing implementation while preserving these
+transitions.

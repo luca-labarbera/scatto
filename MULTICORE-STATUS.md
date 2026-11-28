@@ -40,7 +40,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, an immutable result-slot poll/resume boundary and the process-global N=1 owner-thread assertion are implemented; runtime, integration, conformance and CLI tests plus Clippy pass. Resumable frame, runnable queue, safepoint and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, an immutable result-slot poll/resume boundary and the process-global N=1 owner-thread assertion are implemented; the bounded queue/wake contract is specified in `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass. Queue implementation, resumable frame, safepoint and native-boundary work remain. |
 | P2 | Blocked | Depends on P1 |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -58,6 +58,7 @@ were not edited by this analysis. No production N-greater-than-1 path exists.
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS; registration and worker IDs remain P2 |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | `poll_once` binds a native stack result pointer in `TaskRecord` | High for P1/P3 migration | Valid only for the current recursive sequential await. Before queue-driven parking or task migration, the result destination must be a rooted field of the parent task frame/payload; never retain a worker-stack pointer across a parked poll. |
+| Queue/wake transitions are specified but not implemented | High for P1 | `docs/24-p1-runnable-queue-contract.md` defines coalescing, wake-while-running, lost-wake failure, Yield and rollback tests; `task_await` still re-polls Pending synchronously. |
 | Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
 | Generated polls execute the body to Ready | Critical for M4.2/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states; M4.1 is explicitly sequential under ADR 0035 |
 | No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
