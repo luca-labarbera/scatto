@@ -18,9 +18,7 @@ fn scatto(args: &[&str]) -> Output {
 fn runtime_archive() -> &'static Path {
     static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
     ARCHIVE.get_or_init(|| {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/tmp")
-            .join("cli-m1.5-runtime");
+        let directory = target_root().join("tmp").join("cli-m1.5-runtime");
         fs::create_dir_all(&directory).unwrap();
         let archive = directory.join("libscatto_runtime.a");
         let runtime_source_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -56,7 +54,11 @@ fn runtime_archive() -> &'static Path {
         let temporary = directory.join(format!(".libscatto_runtime.{}.a", std::process::id()));
         let _ = fs::remove_file(&temporary);
         let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let dependencies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/deps");
+        let dependencies = std::env::current_exe()
+            .expect("test executable path")
+            .parent()
+            .expect("test dependency directory")
+            .to_path_buf();
         let getrandom = find_getrandom_rlib(&dependencies);
         let output = Command::new(rustc)
             .arg("--crate-type=staticlib")
@@ -82,6 +84,16 @@ fn runtime_archive() -> &'static Path {
         fs::rename(temporary, &archive).unwrap();
         archive
     })
+}
+
+fn target_root() -> PathBuf {
+    std::env::current_exe()
+        .expect("test executable path")
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
 }
 
 fn find_getrandom_rlib(dependencies: &Path) -> PathBuf {
@@ -133,8 +145,8 @@ impl TempProject {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/tmp")
+        let root = target_root()
+            .join("tmp")
             .join(format!("cli-{label}-{}-{unique}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
