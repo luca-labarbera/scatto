@@ -1,9 +1,13 @@
 # Example fixtures and stage requirements
 
-All files in `examples/` are design fixtures, not tested executable code. The eventual implementation must promote them to conformance fixtures only when stage gates pass. Do not copy future features into `scatto new` for an earlier stage.
+Most files in `examples/` are design fixtures, not tested executable code. The
+eventual implementation must promote them to conformance fixtures only when
+stage gates pass. Do not copy future features into `scatto new` for an earlier
+stage.
 
 | Example | Minimum phase | Purpose |
 |---|---|---|
+| `getting-started/checked-arithmetic.sctt` | M2.5 | Executable `std.num` checked-addition and `Result` match example used by `docs/26-getting-started.md` and CI |
 | `hello.sctt` | M1 | Console effect and integer result |
 | `result.sctt` | M2 | Tagged errors, exact propagation, exhaustive match |
 | `refinement.sctt` | M5 | Distinct/refined values and validation |

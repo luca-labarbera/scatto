@@ -253,6 +253,9 @@ fn main() -> Unit effects [Console] {
 }
 ";
 
+const GETTING_STARTED_CHECKED_ARITHMETIC: &str =
+    include_str!("../../../examples/getting-started/checked-arithmetic.sctt");
+
 const DOC_LIBRARY: &str = "\
 import std.io
 
@@ -623,6 +626,51 @@ fn check_json_and_hello_build_run_work_end_to_end() {
     );
     assert_eq!(run.stdout, b"42\n");
     assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn getting_started_examples_build_and_run_through_the_public_cli() {
+    let workspace = TempProject::new("getting-started");
+    let created = workspace.command(&["new", "hello"]);
+    assert_eq!(created.status.code(), Some(0));
+    assert_eq!(created.stdout, b"created hello\n");
+    assert!(created.stderr.is_empty());
+
+    let project = workspace.root.join("hello");
+    let first_run = workspace.command_at(&project, &["run"], runtime_archive());
+    assert_eq!(
+        first_run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first_run.stderr)
+    );
+    assert_eq!(first_run.stdout, b"42\n");
+    assert!(first_run.stderr.is_empty());
+
+    fs::write(
+        project.join("src/main.sctt"),
+        GETTING_STARTED_CHECKED_ARITHMETIC,
+    )
+    .unwrap();
+    for args in [&["check"][..], &["fmt", "--check"][..], &["test"][..]] {
+        let output = workspace.command_at(&project, args, runtime_archive());
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let second_run = workspace.command_at(&project, &["run"], runtime_archive());
+    assert_eq!(
+        second_run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&second_run.stderr)
+    );
+    assert_eq!(second_run.stdout, b"42\n");
+    assert!(second_run.stderr.is_empty());
 }
 
 #[test]

@@ -1,0 +1,10 @@
+import std.io
+import std.num
+
+fn main() -> Unit effects [Console] {
+    let sum = match num.checked_add(20, 22) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+    io.print_int(sum)
+}

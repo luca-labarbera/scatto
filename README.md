@@ -20,6 +20,13 @@ This repository contains the **design specification and a partial implementation
 
 Scatto combines a Rust-like surface language, a strict nominal type system, exhaustive algebraic data types, explicit failure, immutable value semantics, bounded compilation work, a small native toolchain, shared build artifacts, and a compiler-backed agent interface. It is designed primarily for CLI tools, HTTP services, automation, data processing, developer tools, and safe network applications. It is not a kernel language, a Python interpreter, or a Rust-compatible compiler. The first release is intentionally small; the final architecture is documented so early implementations do not paint themselves into a corner.
 
+## Current build
+
+For the reproducible CLI/runtime-sidecar build, current ABI, executable project
+loop and two CI-run programs, start from
+[`docs/26-getting-started.md`](docs/26-getting-started.md). The current ABI is
+`0.18.0`; `scatto --version --json` remains authoritative for a local build.
+
 ## Reading order
 
 | File | Authority and contents |
@@ -51,6 +58,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/23-one-worker-context.md` | P1 TLS worker context, root stack and task-context invariants |
 | `docs/24-p1-runnable-queue-contract.md` | P1 bounded queue, wake, yield and lost-wake contract |
 | `docs/25-p1-resumable-frame-contract.md` | P1 frame layout, poll state, roots and exact-resume contract |
+| `docs/26-getting-started.md` | Canonical build, ABI, project-loop and verified getting-started examples |
 | `SCATTO-AUDIT.md` | Independent point-in-time audit; live fixes are tracked in `STATUS.md` |
 | `AGENTS-ADDENDUM.md` | Additive extension working rules; subordinate to `AGENTS.md` |
 | `AGENTS-MULTICORE.md` | Multicore implementation rules; subordinate to the complete revision-1.0 addendum |

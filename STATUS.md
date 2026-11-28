@@ -2977,11 +2977,18 @@ the live checkout:
 - A08 is fixed in `d4bb880`: the benchmark harness builds the runtime
   staticlib through Cargo with `--locked --offline --message-format=json`, so
   it uses the same toolchain/target directory and no longer searches for a
-  debug `getrandom` rlib. A03, A05, A07 and A09 remain open. They require
-  incremental-query integration, TOCTOU hardening, persistent-container
-  complexity work and a consolidated status/start page respectively. The
-  current O(n^2) repeated-container-append cost remains documented and is not
-  silently marked complete.
+  debug `getrandom` rlib. A03, A05 and A07 remain open and require
+  incremental-query integration, TOCTOU hardening and persistent-container
+  complexity work respectively. The current O(n^2) repeated-container-append
+  cost remains documented and is not silently marked complete.
+
+- A09 is fixed by `docs/26-getting-started.md`: it records the verified
+  compiler/runtime revision and ABI, gives the two-step selective build that
+  produces the runtime sidecar, and links two examples exercised through the
+  public CLI. The checked-arithmetic source is
+  `examples/getting-started/checked-arithmetic.sctt`; a workspace CLI test
+  runs generated `hello`, then replaces its source with the checked example
+  and executes `check`, `fmt --check`, `test` and `run`.
 
 A04 verification on `8ac156a`:
 
@@ -3018,6 +3025,49 @@ exit 0
 CARGO_TARGET_DIR=<empty SSD directory> target/debug/scatto-bench run \
   --profile quick --case startup --scatto target/release/scatto
 status ok; ABI 0.18.0; runtime archive built under that target directory
+```
+
+A09 verification (compiler/runtime `71676f1`, A09 working tree):
+
+```text
+CARGO_TARGET_DIR=<empty SSD directory> \
+  ./scripts/cargo build -p scatto-runtime --locked
+CARGO_TARGET_DIR=<same empty SSD directory> \
+  ./scripts/cargo build -p scatto-cli --bin scatto --locked
+exit 0; libscatto_runtime.a and scatto created beside each other
+
+target/debug/scatto --version --json
+{"abi":"0.18.0","compiler":"0.1.0","edition":"2026","schema":1,
+ "std":"0.1.0","target":"aarch64-apple-darwin"}
+
+target/debug/scatto new hello
+created hello
+target/debug/scatto check
+target/debug/scatto fmt --check
+target/debug/scatto test
+test tests.smoke::test_smoke ... ok
+1 tests passed
+target/debug/scatto run
+42
+
+# Replace src/main.sctt with the checked-arithmetic example.
+target/debug/scatto check
+target/debug/scatto fmt --check
+target/debug/scatto test
+test tests.smoke::test_smoke ... ok
+1 tests passed
+target/debug/scatto run
+42
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 71 CLI tests
+and the A09 getting-started test
 ```
 
 ## Next ticket
