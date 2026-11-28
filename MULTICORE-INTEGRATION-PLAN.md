@@ -341,7 +341,9 @@ The contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable
 frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
 implements multi-task N=1 dispatch and the first resumable frame path. The
 basic N=1 GC-epoch safepoint observation is implemented under ADR 0049.
-Remaining P1 items are deadline delivery, native-boundary
+Internal monotonic cancellation deadlines for parked and running tasks are
+implemented under ADR 0052 without an ABI change. Remaining P1 items are
+public timeout admission, cleanup routing for live `using`, native-boundary
 quiescence and a real multi-worker rendezvous; generated async-loop budget
 checkpoints are implemented under ADR 0045, and the P1 scheduler race matrix
 T-P02 is covered by `c67a207`.
@@ -480,8 +482,8 @@ The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
 a managed local across await under GC stress, the C ABI handoff and generated
 async-loop checkpoints. ADR 0049 adds N=1 GC-epoch observation at those
 checkpoints without changing ABI `0.17.0`. The remaining P1 work is
-deadline delivery with cleanup routing, native-boundary
-quiescence, and a real multi-worker rendezvous. No N>1 mode is enabled.
+public timeout admission and cleanup routing, native-boundary quiescence, and a
+real multi-worker rendezvous. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the
@@ -1122,7 +1124,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, F-01/F-02/F-05/F-11-F-13, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, checkpoint-deadline overhead, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |

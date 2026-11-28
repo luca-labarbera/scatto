@@ -1,8 +1,9 @@
 # ADR 0051: cooperative cancellation at P1 checkpoints
 
 Status: PROVISIONAL. Runtime and generated async-loop checkpoint delivery are
-implemented and tested. Deadline delivery, cleanup across live `using`
-resources, native-boundary quiescence, fairness and N>1 remain open.
+implemented and tested. Internal deadline delivery is added by ADR 0052.
+Public timeout admission, cleanup across live `using` resources,
+native-boundary quiescence, fairness and N>1 remain open.
 
 Date: 2026-11-28
 
@@ -45,8 +46,9 @@ reviewed cleanup route for a non-resumable resource.
 - A task that returns `Ready`, `Pending`, or budget `Yield` before its next
   checkpoint observes no immediate cancellation. Running cancellation remains
   cooperative, not asynchronous preemption.
-- No deadline field or source timeout API is introduced. Deadline delivery
-  remains blocked until a reviewed admission/timeout surface exists.
+- No deadline field or source timeout API is introduced in this slice.
+  Deadline delivery remains blocked until a reviewed admission/timeout surface
+  exists; ADR 0052 later adds the internal runtime field only.
 - No cleanup path is added for a live `using` resource. Those loops remain
   checkpoint-ineligible, so this slice does not claim cancellation across
   affine resource cleanup.
@@ -97,7 +99,7 @@ sequential await driver and is not reused as a poll status.
 
 ## Open gates
 
-- Deadline delivery and a reviewed timeout admission API.
+- Public timeout admission and deadlines outside the internal ADR 0052 slice.
 - Cleanup routing for cancellation with live affine/native resources.
 - Native-boundary quiescence.
 - Fairness and real multi-worker rendezvous.

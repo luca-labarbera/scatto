@@ -67,7 +67,7 @@ The implementation order is:
     frame-relative polls, exact resume, the internal monotonic timer reactor and
     the single-worker queue handoff under ADR 0042/0043, plus N=1 GC-epoch
     observation at checkpoints under ADR 0049. Public scope/timeout APIs,
-    sibling cancellation, deadline delivery, reactor I/O,
+    sibling cancellation, public timeout admission, reactor I/O,
     native-boundary quiescence, real GC rendezvous and N>1 remain open. M4.3 remains
     blocked by missing normative network API signatures. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
@@ -621,8 +621,10 @@ resume state, records `resume_reason = 2` and returns `Yield`. A live `using`
 at loop entry skips the checkpoint until resource quiescence is specified.
 ADR 0051 and ABI `0.18.0` add cooperative running cancellation at eligible
 checkpoints, with checkpoint result `2`, `resume_reason = 3` and terminal poll
-status `5`. Deadline delivery, cleanup across live `using` resources and
-native-boundary quiescence remain open.
+status `5`. ADR 0052 adds internal monotonic cancellation deadlines for parked
+and running tasks while reusing the same terminal path and ABI. Public timeout
+admission, cleanup across live `using` resources and native-boundary quiescence
+remain open.
 
 ### X0.1 Read-only doctor
 
@@ -758,8 +760,10 @@ generated async-loop checkpoints and ABI `0.17.0`, including exact checkpoint
 resume and hidden-header reason `2`; loops with a live outer `using` remain
 intentionally non-yielding. ADR 0051 and ABI `0.18.0` add cooperative running
 cancellation at eligible checkpoints, with checkpoint result `2` and
-`resume_reason = 3`. Deadline delivery, cleanup across live `using` resources
-and native-boundary quiescence remain open, so P1 is not verified. ADR 0036 adds
+`resume_reason = 3`. ADR 0052 adds internal monotonic cancellation deadlines
+for parked and running tasks without changing that ABI. Public timeout
+admission, cleanup across live `using` resources and native-boundary quiescence
+remain open, so P1 is not verified. ADR 0036 adds
 the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime

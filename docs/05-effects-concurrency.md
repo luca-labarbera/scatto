@@ -92,11 +92,15 @@ compiler-generated poll bodies drain Ready. Source-level Pending/Ready
 resumption, a waker and the reactor are the M4.2 gate, not an M4.1 claim.
 
 The first M4.2 slice now implements an internal monotonic timer reactor under
-ADR 0043. A Waiting task may carry one deadline; due timers use the existing
-single-wake protocol, any successful wake cancels the timer, and queue
-saturation preserves the due entry instead of losing it. `task_await` sleeps
-until the deadline without holding the task-table lock. There is still no
-public `sleep`, timeout, scope or I/O event API, and source-level resumable
-frames remain open.
+ADR 0043. A Running or Waiting task may carry one wake timer; due timers use
+the existing single-wake protocol, any successful wake cancels that timer, and
+queue saturation preserves the due entry instead of losing it. ADR 0052 adds a
+separate optional cancellation deadline. A due deadline sets the sticky
+cancellation request and wakes a Waiting task; a Running task observes the
+request at an eligible generated checkpoint. The two timer kinds are
+independent, so an ordinary wake does not cancel a task deadline. `task_await`
+sleeps until the earliest timer or deadline on the waiting chain without
+holding the task-table lock. There is still no public `sleep`, timeout, scope
+or I/O event API, and source-level resumable frames remain open.
 
 Later isolated workers: explicit serialize/deserialize typed values, no shared managed heap, resource/Task cannot cross. Use bounded mailboxes, backpressure, join, cancellation. Race-free language-level values by immutability/isolation, but native adapters and external resources still can race; never claim universal race freedom. No goroutine clone or arbitrary shared-memory atomics until separate design.

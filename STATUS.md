@@ -17,11 +17,12 @@ process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 a real concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
 observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
-running cancellation at eligible loop checkpoints. The W4 managed
+running cancellation at eligible loop checkpoints; ADR 0052 adds internal
+monotonic cancellation deadlines without an ABI change. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0051 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0052 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -29,8 +30,9 @@ M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
 resumable await/queue driver under provisional ADR 0042 and a per-worker
 execution budget under provisional ADR 0044. ADR 0045 adds generated async-loop
 checkpoints at ABI `0.17.0`. ADR 0051 and ABI `0.18.0` add cooperative running
-cancellation at eligible loop checkpoints. Public scope/timeout APIs, sibling
-cancellation, reactor I/O, deadline delivery, cleanup across live `using`
+cancellation at eligible loop checkpoints; ADR 0052 adds internal monotonic
+cancellation deadlines for parked and running tasks. Public scope/timeout
+admission, sibling cancellation, reactor I/O, cleanup across live `using`
 resources and native-boundary quiescence remain open. ADR 0049 adds N=1
 GC-epoch observation at checkpoints without an ABI change; a real multi-worker
 rendezvous remains open.
@@ -2470,6 +2472,54 @@ The native probe forces real generated code through checkpoint result `2` and
 checks `TASK_STATUS_CANCELLED = 5`, `state = u32::MAX` and
 `resume_reason = 3`.
 
+## P1 internal checkpoint deadline
+
+Status: IMPLEMENTED for internal monotonic deadline delivery at eligible
+checkpoints under provisional ADR 0052 and unchanged runtime ABI `0.18.0`.
+Implementation commit: `44a9718`. This is not a public timeout API, hard
+preemption, cleanup across a live `using` resource, fairness or N>1.
+
+- `TaskRecord` carries one optional absolute cancellation deadline separate
+  from its wake timer. Re-arming replaces the deadline; task removal discards
+  both timer state and the cancellation deadline.
+- The bounded reactor map distinguishes wake timers and cancellation
+  deadlines. A due deadline sets the same sticky cancellation request used by
+  `task_cancel`; a `Waiting` task is enqueued, a `Runnable` task remains
+  queued, and a `Running` task observes the request at its next checkpoint.
+- Queue saturation restores the deadline entry. `task_await` finds the
+  earliest timer or deadline on the `waiting_on` chain and sleeps without
+  holding the task-table lock.
+- Deadline delivery reuses checkpoint result `2`, `TASK_STATUS_CANCELLED = 5`
+  and `resume_reason = 3`. Completion wins if it returns `Ready` before the
+  next checkpoint.
+- Tests cover parked deadline wake/resume, running checkpoint cancellation,
+  completion-wins, replacement/removal and queue-saturation rollback.
+
+Evidence:
+
+```text
+cargo test -p scatto-runtime --locked
+runtime lib: 101 passed, 0 failed, 15 ignored
+thread affinity: 3 passed, 0 failed, 3 ignored
+
+cargo test -p scatto-conformance --test native_mir async_checkpoint --locked
+2 passed, 0 failed
+
+cargo test -p scatto-runtime --release --lib \
+  p1_checkpoint_deadline_microbenchmark -- --ignored --nocapture
+samples=20 checkpoints_per_sample=128000 without_deadline_ns=16.016 \
+with_deadline_ns=25.497 overhead_ns=9.481 ratio=1.592
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+exit 0
+```
+
+The benchmark is a single reference-host checkpoint microbenchmark, not a
+multicore speedup or real-time guarantee. Raw evidence is in
+`benches/raw/p1-checkpoint-deadline-microbench.md`.
+
 ## P0 Multicore Decision Package
 
 Status: ACCEPTED for staged implementation by owner direction on 2026-11-28.
@@ -2656,9 +2706,9 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: deadline delivery, native-boundary quiescence and N>1
-remain open. Cancellation delivery at eligible checkpoints is implemented under
-ADR 0051. Hidden-header
+P1 is not complete: public timeout admission, native-boundary quiescence and
+N>1 remain open. Cancellation and internal deadline delivery at eligible
+checkpoints are implemented under ADR 0051/0052. Hidden-header
 state dispatch, exact saved-local resume and single-worker multi-task dispatch
 are implemented under ADR 0042; the per-worker budget and private charge
 operation are implemented under ADR 0044; generated async-loop checkpoints are
@@ -2754,9 +2804,9 @@ M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
 M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
 under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
-observation and cooperative checkpoint cancellation under ADR 0051; the next
-unblocked P1 work is internal deadline delivery and native-boundary policy.
-Public
+observation, cooperative checkpoint cancellation under ADR 0051 and internal
+deadline delivery under ADR 0052; the next unblocked P1 work is cleanup routing
+and native-boundary policy. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and

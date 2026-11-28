@@ -306,8 +306,8 @@ for await and `2` for a budget yield; `state = u32::MAX` remains the completed
 marker. The function fails closed outside a dispatched managed task. Under ADR
 0049 the checkpoint also observes a process-global monotonic GC epoch before
 charging its work unit. N=1 has no concurrent collector, so this is not a
-stop-the-world rendezvous; deadline delivery and native-boundary quiescence
-remain separate open gates.
+stop-the-world rendezvous; public deadline admission and native-boundary
+quiescence remain separate open gates.
 
 P1 checkpoint cancellation (ADR 0051): runtime ABI `0.18.0` extends
 `scatto_rt_task_checkpoint() -> i32` with result `2`, meaning the current task
@@ -321,7 +321,20 @@ verifies the request, marks the task `Cancelled` and removes it after the poll
 callback returns. Checkpoint result `0` continues and `1` is the existing
 budget `Yield`. Completion still wins over a late cancellation request.
 Loops with a live `using` resource remain checkpoint-ineligible, so cleanup
-across an affine resource and deadline delivery remain open.
+across an affine resource remains open.
+
+P1 internal checkpoint deadlines (ADR 0052): runtime ABI remains `0.18.0`.
+`TaskRecord` carries one optional absolute monotonic cancellation deadline,
+separate from the internal wake timer. A due deadline sets the same sticky
+cancellation request, wakes a `Waiting` task through the bounded runnable
+queue and is observed by a `Running` task at its next eligible checkpoint.
+The generated code consequently reuses `TASK_CHECKPOINT_CANCELLED`,
+`TASK_STATUS_CANCELLED = 5` and `TASK_RESUME_REASON_CANCEL = 3`; no new
+terminal status or resume reason is introduced. Completion still wins if the
+task returns `Ready` first. Deadline admission is internal-only: no C ABI
+symbol or public timeout API is exposed. Cleanup across a live `using`,
+public scope/timeout admission, native-boundary quiescence, fairness and N>1
+remain open.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

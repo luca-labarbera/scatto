@@ -107,6 +107,10 @@ result and terminal status introduced by ADR 0051.
   retry on queue saturation.
 - The existing timer, cancellation, waiter, queue and budget suites remain
   green.
+- The release microbenchmark records 16.016 ns/checkpoint without a deadline
+  and 25.497 ns/checkpoint with a future deadline armed on the reference
+  Apple M4 Pro host. Raw evidence is in
+  `benches/raw/p1-checkpoint-deadline-microbench.md`.
 
 ## Migration
 
