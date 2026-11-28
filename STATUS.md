@@ -1906,6 +1906,9 @@ resumable-frame substrate for M4.2 and is not claiming source suspension.
 
 Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
 
+ADR 0038 implementation commit: `fd795c0` (`feat: normalize await resume
+blocks`).
+
 - `crates/scatto-runtime/src/worker.rs` now owns a TLS `WorkerContext` with a
   LIFO root-frame stack and nested task-context stack.
 - Root frames were removed from `HeapState`; collection snapshots the worker's

@@ -7,6 +7,8 @@ becomes a release claim.
 
 Date: 2026-11-28
 
+Implementation commit: `fd795c0` (`feat: normalize await resume blocks`).
+
 ## Context
 
 The P1 resumable-frame contract requires every `await` to start a CFG block so
