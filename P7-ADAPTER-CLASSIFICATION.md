@@ -59,7 +59,8 @@ P7 decision packet:
 - P-B4, P-B6 and P-B9 once the corresponding adapter or profiling path exists.
 - ABI inventory test plus
   `cargo test -p scatto-runtime --test p_ticket_docs`, which checks that this
-  classification covers exactly the symbols in the native inventory.
+  classification covers exactly the symbols in the native inventory and that
+  both documents match the compiled ABI version.
 
 ## Non-goals
 

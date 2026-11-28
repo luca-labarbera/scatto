@@ -365,6 +365,8 @@ Required evidence:
 - The P7 classification must stay exactly synchronized with
   `docs/22-native-adapter-inventory.md`; run
   `cargo test -p scatto-runtime --test p_ticket_docs`.
+- The same gate must match the compiled `ABI_VERSION` in both the inventory and
+  classification, so an ABI bump cannot leave P7 documentation stale.
 - The `operations_contract_model.rs` configuration and stats tests pin
   precedence, hard caps, unsupported affinity and non-fabricated stats
   support. They do not implement CLI/manifest settings.

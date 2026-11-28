@@ -16,6 +16,21 @@ fn runtime_symbols(path: &Path) -> Vec<String> {
         .collect()
 }
 
+fn source_abi_version(text: &str) -> Option<&str> {
+    text.lines()
+        .find(|line| line.starts_with("pub const ABI_VERSION"))
+        .and_then(|line| line.split('"').nth(1))
+}
+
+fn documented_abi_version(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).expect("read ABI document");
+    let marker = "runtime ABI `";
+    let start = text.find(marker)? + marker.len();
+    let rest = &text[start..];
+    let end = rest.find('`')?;
+    Some(rest[..end].to_owned())
+}
+
 #[test]
 fn p7_classification_covers_the_complete_native_inventory() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -30,5 +45,23 @@ fn p7_classification_covers_the_complete_native_inventory() {
     assert_eq!(
         inventory_unique, classified_unique,
         "P7 classification and native inventory disagree"
+    );
+}
+
+#[test]
+fn p7_documents_match_the_compiled_abi_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let abi_source = std::fs::read_to_string(root.join("crates/scatto-abi/src/lib.rs"))
+        .expect("read ABI source");
+    let compiled = source_abi_version(&abi_source).expect("ABI_VERSION declaration");
+    let inventory = documented_abi_version(&root.join("docs/22-native-adapter-inventory.md"))
+        .expect("inventory ABI version");
+    let classification = documented_abi_version(&root.join("P7-ADAPTER-CLASSIFICATION.md"))
+        .expect("classification ABI version");
+
+    assert_eq!(inventory, compiled, "inventory ABI version is stale");
+    assert_eq!(
+        classification, compiled,
+        "classification ABI version is stale"
     );
 }
