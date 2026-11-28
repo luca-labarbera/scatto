@@ -1077,12 +1077,39 @@ fn async_checkpoint_cancellation_returns_the_terminal_status() {
     );
 }
 
-fn run_async_checkpoint_probe(name: &str, fixture_name: &str) {
-    let directory = work_dir_for(name);
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("create async checkpoint probe directory");
+#[test]
+fn async_checkpoint_cancellation_closes_live_resources_once() {
+    run_async_checkpoint_probe_with_source(
+        "async-checkpoint-cleanup-cancel-probe",
+        "async_checkpoint_cleanup_cancel_probe.c",
+        "\
+import std.fs
 
-    let program = lower_source(
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    using _file = fs.open(\"input.txt\")?
+    let mut active = true
+    while active {
+        active = false
+    }
+    return Ok(())
+}
+
+async fn main() -> Unit effects [FileRead, Task] {
+    let task = consume()
+    let result = await task
+    let _ = match result {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+",
+    );
+}
+
+fn run_async_checkpoint_probe(name: &str, fixture_name: &str) {
+    run_async_checkpoint_probe_with_source(
+        name,
+        fixture_name,
         "\
 async fn main() -> Unit {
     let mut active = true
@@ -1092,6 +1119,14 @@ async fn main() -> Unit {
 }
 ",
     );
+}
+
+fn run_async_checkpoint_probe_with_source(name: &str, fixture_name: &str, source: &str) {
+    let directory = work_dir_for(name);
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create async checkpoint probe directory");
+
+    let program = lower_source(source);
     let main = program
         .functions
         .iter()

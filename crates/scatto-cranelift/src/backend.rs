@@ -3360,7 +3360,7 @@ impl FunctionEmitter<'_, '_> {
                     }
                 }
             }
-            Terminator::Checkpoint { next } => {
+            Terminator::Checkpoint { next, cleanup } => {
                 let current_block = self.current_block.ok_or_else(|| {
                     CodegenError::Internal("checkpoint has no current block".to_owned())
                 })?;
@@ -3412,6 +3412,7 @@ impl FunctionEmitter<'_, '_> {
                 self.emit_poll_return(yielded)?;
 
                 self.builder.switch_to_block(cancelled_block);
+                self.emit_checkpoint_cleanup(cleanup)?;
                 self.store_async_state(scatto_abi::TASK_RESUME_DONE)?;
                 self.store_async_resume_reason(scatto_abi::TASK_RESUME_REASON_CANCEL)?;
                 let cancelled = self
@@ -3512,6 +3513,34 @@ impl FunctionEmitter<'_, '_> {
             .ins()
             .iconst(types::I32, i64::from(scatto_abi::TASK_STATUS_READY));
         self.emit_poll_return(ready)
+    }
+
+    fn emit_checkpoint_cleanup(&mut self, locals: &[LocalId]) -> Result<(), CodegenError> {
+        for local in locals {
+            let target = find_local(self.function, *local)?;
+            if !self.program.types.is_direct_resource(target.ty) {
+                return Err(CodegenError::Internal(format!(
+                    "checkpoint cleanup local {} is not a resource",
+                    local.as_u32()
+                )));
+            }
+            let offset = self.async_local_offset(*local)?;
+            let address = self.async_address(offset);
+            let machine_type = machine_type(self.program, target.ty).ok_or_else(|| {
+                CodegenError::Internal(format!(
+                    "checkpoint cleanup local {} has no machine type",
+                    local.as_u32()
+                ))
+            })?;
+            let resource =
+                self.builder
+                    .ins()
+                    .load(machine_type, MemFlagsData::trusted(), address, 0);
+            self.builder
+                .ins()
+                .call(self.runtime_refs.fs_close_read, &[resource]);
+        }
+        Ok(())
     }
 
     fn emit_async_await(

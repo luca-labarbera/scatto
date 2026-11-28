@@ -451,8 +451,8 @@ impl<'a> FunctionLowerer<'a> {
         span: &Span,
     ) -> Result<(), LowerError> {
         let header = self.new_block();
-        let checkpoint = (self.checked.signature.is_async && self.active_using_len() == 0)
-            .then(|| self.new_block());
+        let cleanup = self.active_using_locals();
+        let checkpoint = self.checked.signature.is_async.then(|| self.new_block());
         let body_id = self.new_block();
         let exit = self.new_block();
         let current = self.current_or_error(span)?;
@@ -461,7 +461,13 @@ impl<'a> FunctionLowerer<'a> {
 
         if let Some(checkpoint) = checkpoint {
             self.switch_to(checkpoint);
-            self.terminate_in(checkpoint, Terminator::Checkpoint { next: header })?;
+            self.terminate_in(
+                checkpoint,
+                Terminator::Checkpoint {
+                    next: header,
+                    cleanup,
+                },
+            )?;
         }
 
         self.switch_to(header);
@@ -1639,6 +1645,14 @@ impl<'a> FunctionLowerer<'a> {
             result,
             local: temporary,
         })
+    }
+
+    fn active_using_locals(&self) -> Vec<LocalId> {
+        self.using_scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter().rev().copied())
+            .collect()
     }
 
     fn active_using_len(&self) -> usize {

@@ -1231,13 +1231,14 @@ fn main() -> Unit {
         .expect("async loop checkpoint");
 
     assert!(checkpoint.instructions.is_empty());
-    let Terminator::Checkpoint { next } = checkpoint.terminator else {
+    let Terminator::Checkpoint { next, cleanup } = &checkpoint.terminator else {
         panic!("checkpoint terminator");
     };
+    assert!(cleanup.is_empty());
     let condition = spin
         .blocks
         .iter()
-        .find(|block| block.id == next)
+        .find(|block| block.id == *next)
         .expect("condition block");
     assert!(matches!(condition.terminator, Terminator::Branch { .. }));
     assert!(
@@ -1251,7 +1252,7 @@ fn main() -> Unit {
 }
 
 #[test]
-fn async_loop_with_a_live_using_binding_skips_the_checkpoint() {
+fn async_loop_with_a_live_using_binding_checkpoints_with_cleanup() {
     let program = lower_source(
         "\
 import std.fs
@@ -1271,12 +1272,108 @@ fn main() -> Unit {
 ",
     );
     let consume = function(&program, "consume");
-    assert!(
-        !consume
-            .blocks
-            .iter()
-            .any(|block| matches!(block.terminator, Terminator::Checkpoint { .. }))
+    let checkpoint = consume
+        .blocks
+        .iter()
+        .find_map(|block| match &block.terminator {
+            Terminator::Checkpoint { cleanup, .. } => Some(cleanup),
+            _ => None,
+        })
+        .expect("checkpoint");
+    let file = consume
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("file"))
+        .expect("file local");
+    assert_eq!(checkpoint, &[file.id]);
+}
+
+#[test]
+fn async_loop_checkpoint_cleanup_uses_reverse_lexical_order() {
+    let program = lower_source(
+        "\
+import std.fs
+
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    using first = fs.open(\"first.txt\")?
+    using second = fs.open(\"second.txt\")?
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+        let _first_chunk = fs.read_chunk(first, 1)?
+        let _second_chunk = fs.read_chunk(second, 1)?
+    }
+    return Ok(())
+}
+
+fn main() -> Unit {
+}
+",
     );
+    let consume = function(&program, "consume");
+    let checkpoint = consume
+        .blocks
+        .iter()
+        .find_map(|block| match &block.terminator {
+            Terminator::Checkpoint { cleanup, .. } => Some(cleanup),
+            _ => None,
+        })
+        .expect("checkpoint");
+    let first = consume
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("first"))
+        .expect("first local");
+    let second = consume
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("second"))
+        .expect("second local");
+    assert_eq!(checkpoint, &[second.id, first.id]);
+}
+
+#[test]
+fn async_loop_checkpoint_cleanup_crosses_nested_scopes_in_reverse_order() {
+    let program = lower_source(
+        "\
+import std.fs
+
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    using _outer = fs.open(\"outer.txt\")?
+    if true {
+        using _inner = fs.open(\"inner.txt\")?
+        let mut index = 0
+        while index < 1 {
+            index = index + 1
+        }
+    }
+    return Ok(())
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let consume = function(&program, "consume");
+    let checkpoint = consume
+        .blocks
+        .iter()
+        .find_map(|block| match &block.terminator {
+            Terminator::Checkpoint { cleanup, .. } => Some(cleanup),
+            _ => None,
+        })
+        .expect("checkpoint");
+    let outer = consume
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("_outer"))
+        .expect("outer local");
+    let inner = consume
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("_inner"))
+        .expect("inner local");
+    assert_eq!(checkpoint, &[inner.id, outer.id]);
 }
 
 #[test]
@@ -1319,7 +1416,10 @@ fn main() -> Unit {
         .iter_mut()
         .find(|function| function.name == "main")
         .expect("main function");
-    main.blocks[main.entry.as_u32() as usize].terminator = Terminator::Checkpoint { next };
+    main.blocks[main.entry.as_u32() as usize].terminator = Terminator::Checkpoint {
+        next,
+        cleanup: Vec::new(),
+    };
     assert!(
         verify(&sync_checkpoint)
             .unwrap_err()
@@ -1354,6 +1454,134 @@ fn main() -> Unit {
             .to_string()
             .contains("async checkpoint block must be empty")
     );
+}
+
+#[test]
+fn verifier_rejects_invalid_checkpoint_cleanup() {
+    let with_resource = lower_source(
+        "\
+import std.fs
+
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    using file = fs.open(\"input.txt\")?
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+        let _chunk = fs.read_chunk(file, 1)?
+    }
+    return Ok(())
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let file_local = function(&with_resource, "consume")
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("file"))
+        .expect("file local")
+        .id;
+
+    let mut missing = with_resource.clone();
+    set_checkpoint_cleanup(&mut missing, "consume", vec![LocalId::new(9999)]);
+    assert!(
+        verify(&missing)
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint cleanup references missing local")
+    );
+
+    let mut duplicate = with_resource.clone();
+    set_checkpoint_cleanup(&mut duplicate, "consume", vec![file_local, file_local]);
+    assert!(
+        verify(&duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint repeats cleanup local")
+    );
+
+    let without_resource = lower_source(
+        "\
+async fn spin() -> Unit {
+    let mut active = true
+    while active {
+        active = false
+    }
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let boolean_local = function(&without_resource, "spin")
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("active"))
+        .expect("active local")
+        .id;
+    let mut wrong_type = without_resource;
+    set_checkpoint_cleanup(&mut wrong_type, "spin", vec![boolean_local]);
+    assert!(
+        verify(&wrong_type)
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint cleanup local")
+            && verify(&wrong_type)
+                .unwrap_err()
+                .to_string()
+                .contains("is not a direct resource")
+    );
+
+    let late_resource = lower_source(
+        "\
+import std.fs
+
+async fn consume() -> Result<Unit, FsError> effects [FileRead] {
+    let mut index = 0
+    while index < 1 {
+        index = index + 1
+    }
+    using file = fs.open(\"input.txt\")?
+    let _chunk = fs.read_chunk(file, 1)?
+    return Ok(())
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let late_file = function(&late_resource, "consume")
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("file"))
+        .expect("late file local")
+        .id;
+    let mut uninitialized = late_resource;
+    set_checkpoint_cleanup(&mut uninitialized, "consume", vec![late_file]);
+    assert!(
+        verify(&uninitialized)
+            .unwrap_err()
+            .to_string()
+            .contains("checkpoint cleanup uses uninitialized local")
+    );
+}
+
+fn set_checkpoint_cleanup(program: &mut Program, function_name: &str, cleanup: Vec<LocalId>) {
+    let function = program
+        .functions
+        .iter_mut()
+        .find(|function| function.name == function_name)
+        .expect("cleanup function");
+    let checkpoint = function
+        .blocks
+        .iter_mut()
+        .find(|block| matches!(block.terminator, Terminator::Checkpoint { .. }))
+        .expect("checkpoint block");
+    let Terminator::Checkpoint { next, .. } = checkpoint.terminator else {
+        unreachable!("checkpoint selected");
+    };
+    checkpoint.terminator = Terminator::Checkpoint { next, cleanup };
 }
 
 #[test]

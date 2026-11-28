@@ -326,7 +326,7 @@ fn successors(function: &Function, block_id: BlockId) -> Result<Vec<BlockId>, Ve
             targets.push(*default);
             targets
         }
-        Terminator::Checkpoint { next } => {
+        Terminator::Checkpoint { next, .. } => {
             if !function.is_async {
                 return Err(function_error(
                     function,
@@ -416,7 +416,7 @@ fn block_successors(function: &Function, block_id: BlockId) -> Vec<BlockId> {
             targets.push(*default);
             targets
         }
-        Terminator::Checkpoint { next } => vec![*next],
+        Terminator::Checkpoint { next, .. } => vec![*next],
         Terminator::Return(_) | Terminator::Trap(_) => Vec::new(),
     }
 }
@@ -450,6 +450,7 @@ fn verify_blocks(
             block.id,
             &block.terminator,
             &values,
+            &initialized,
         )?;
     }
     Ok(())
@@ -1411,6 +1412,7 @@ fn verify_terminator(
     block: BlockId,
     terminator: &Terminator,
     values: &BTreeMap<ValueId, Type>,
+    initialized: &BTreeSet<LocalId>,
 ) -> Result<(), VerifyError> {
     match terminator {
         Terminator::Goto(target) => {
@@ -1452,7 +1454,7 @@ fn verify_terminator(
                 let _ = tag_payload_types(program, layouts, ty, *tag, function, block)?;
             }
         }
-        Terminator::Checkpoint { next } => {
+        Terminator::Checkpoint { next, cleanup } => {
             if !function.is_async {
                 return Err(function_error(
                     function,
@@ -1461,6 +1463,46 @@ fn verify_terminator(
                 ));
             }
             require_block(function, *next)?;
+            let mut seen = BTreeSet::new();
+            for local in cleanup {
+                let target = find_local(function, *local).ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        format!(
+                            "checkpoint cleanup references missing local {}",
+                            local.as_u32()
+                        ),
+                    )
+                })?;
+                if !seen.insert(*local) {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("checkpoint repeats cleanup local {}", local.as_u32()),
+                    ));
+                }
+                if !initialized.contains(local) {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!(
+                            "checkpoint cleanup uses uninitialized local {}",
+                            local.as_u32()
+                        ),
+                    ));
+                }
+                if !program.types.is_direct_resource(target.ty) {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!(
+                            "checkpoint cleanup local {} is not a direct resource",
+                            local.as_u32()
+                        ),
+                    ));
+                }
+            }
         }
         Terminator::Return(value) => match (function.signature.return_type, value) {
             (Type::Unit, None) => {}

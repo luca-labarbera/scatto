@@ -419,6 +419,7 @@ pub enum Terminator {
     },
     Checkpoint {
         next: BlockId,
+        cleanup: Vec<LocalId>,
     },
     Return(Option<ValueId>),
     Trap(TrapCode),
