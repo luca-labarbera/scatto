@@ -1050,7 +1050,25 @@ impl TaskTable {
         {
             child_record.waiter = None;
         }
+        let retained_child = record
+            .await_destination
+            .map(|destination| destination.child)
+            .filter(|child| *child != handle)
+            .filter(|child| {
+                self.record(*child).is_some_and(|child_record| {
+                    child_record.state == TaskState::Complete
+                        && child_record.waiter.is_none()
+                        && !self.active.contains(child)
+                })
+            });
         self.live = self.live.saturating_sub(1);
+        // A completed child remains owned by its waiting parent until the
+        // parent consumes it. If the parent is cancelled before resume, the
+        // retained payload must be released with the parent; otherwise the
+        // child stays live without an edge capable of consuming it.
+        if let Some(child) = retained_child {
+            self.remove(child);
+        }
         Some(record)
     }
 
@@ -3295,6 +3313,75 @@ mod tests {
             TaskState::Runnable
         );
         assert_eq!(table.cancel_task(child), CancelResult::Invalid);
+    }
+
+    #[test]
+    fn cancelling_a_runnable_parent_releases_the_retained_child() {
+        let _guard = test_lock();
+        let child_payload = [0_u8; 8];
+        let child = unsafe {
+            scatto_rt_task_new(
+                completes_with_forty_two as *const () as usize,
+                child_payload.as_ptr(),
+                child_payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(child, 0);
+        AWAIT_CHILD.store(child, Ordering::SeqCst);
+
+        let mut parent_payload = [0_u8; 16];
+        parent_payload[..8].copy_from_slice(&child.to_ne_bytes());
+        let parent = unsafe {
+            scatto_rt_task_new(
+                awaits_child_into as *const () as usize,
+                parent_payload.as_ptr(),
+                parent_payload.len(),
+                8,
+                &AWAIT_PARENT_ROOT as *const TestRootBlob as usize,
+            )
+        };
+        assert_ne!(parent, 0);
+        let mut output = 0_i64;
+        let request = PollRequest::new(
+            &mut output as *mut i64 as *mut u8,
+            0,
+            std::mem::size_of::<i64>(),
+        );
+
+        dispatch_task(parent);
+        assert!(matches!(
+            unsafe { poll_running(parent, &request) },
+            PollOutcome::Pending
+        ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(child));
+        assert!(matches!(
+            unsafe { poll_running(child, &PollRequest::internal()) },
+            PollOutcome::Retained(_)
+        ));
+        with_tasks(|tasks| {
+            assert_eq!(
+                tasks.record(parent).map(|record| record.state),
+                Some(TaskState::Runnable)
+            );
+            assert_eq!(
+                tasks.record(child).map(|record| record.state),
+                Some(TaskState::Complete)
+            );
+        });
+
+        assert_eq!(scatto_rt_task_cancel(parent), 0);
+        assert_eq!(task_state(parent), None);
+        assert_eq!(task_state(child), None);
+        assert_eq!(output, 0, "cancellation must not copy the retained result");
+        with_tasks(|tasks| {
+            assert!(tasks.runnable.is_empty());
+            assert_eq!(tasks.live, 0);
+            assert_eq!(tasks.publish_wake(parent), ScheduleResult::InvalidHandle);
+            assert_eq!(tasks.publish_wake(child), ScheduleResult::InvalidHandle);
+        });
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
     }
 
     #[test]
