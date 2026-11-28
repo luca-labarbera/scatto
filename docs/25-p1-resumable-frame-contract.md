@@ -13,9 +13,15 @@ parent-frame destination. ADR 0044 adds the per-worker execution budget used by
 the queue driver. ADR 0045 adds empty async-loop checkpoints, generated
 `Yield`, a checkpoint resume state and `resume_reason = 2`; loops entered with a
 live `using` resource conservatively skip the checkpoint. ADR 0049 adds N=1
-GC-epoch observation at that checkpoint. Scoped tasks, public timeout APIs, a
-real concurrent GC rendezvous, native-boundary quiescence, reactor I/O and N>1
-scheduling remain open.
+GC-epoch observation at that checkpoint. ADR 0051 and ABI `0.18.0` add
+cooperative running cancellation at those eligible checkpoints, with a sticky
+request, checkpoint result `2`, `resume_reason = 3` and terminal poll status
+`5`. ADR 0052 adds an internal monotonic cancellation deadline for parked and
+running tasks without changing ABI `0.18.0`. Scoped tasks, public timeout
+admission, cleanup across a live `using` resource, a real concurrent GC
+rendezvous, worker registration, reactor I/O and N>1 scheduling remain open.
+ADR 0053 adds fail-closed native transition quiescence for the current
+blocking filesystem and entropy adapters.
 
 ## Scope
 
@@ -420,5 +426,20 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
 - ADR 0049 adds GC-epoch observation to that checkpoint with unchanged ABI
   `0.17.0`. A collection advances a process-global monotonic epoch; a new
   dispatch records it and the checkpoint observes it before charging work.
-  This is not a concurrent stop-the-world rendezvous, and cancellation/deadline
-  delivery plus native-boundary quiescence remain open.
+  This is not a concurrent stop-the-world rendezvous.
+- ADR 0051 and ABI `0.18.0` add cooperative running cancellation to eligible
+  loop checkpoints. `task_cancel` records a sticky request while preserving
+  return `2`; the checkpoint observes the GC epoch, checks that request, then
+  charges work. Cancellation writes `state = u32::MAX`,
+  `resume_reason = 3` and returns `TASK_STATUS_CANCELLED = 5`. Completion wins
+  over a late request.
+- ADR 0052 adds internal monotonic cancellation deadlines. A due deadline sets
+  the same sticky request, wakes a `Waiting` task and is observed by a
+  `Running` task at its next eligible checkpoint. It reuses the terminal
+  cancellation path and ABI `0.18.0`; completion still wins. Public timeout
+  admission and cleanup across live `using` resources remain open.
+- ADR 0053 adds a non-`Send` native transition guard. Managed allocation, GC,
+  root mutation and task/runtime entry fail while it is active; managed result
+  allocation occurs only after an epoch-refreshing exit. Current blocking
+  filesystem and entropy adapters use it. Worker registration and a real
+  multi-worker rendezvous remain P2.

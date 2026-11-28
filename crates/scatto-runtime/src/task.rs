@@ -24,6 +24,12 @@ pub const TASK_STATUS_PENDING: i32 = 1;
 pub const TASK_STATUS_YIELD: i32 = 2;
 /// Internal failure status used by the resumable await handoff.
 pub const TASK_STATUS_FAILURE: i32 = 3;
+/// The running task observed a cooperative cancellation request at a safe
+/// checkpoint and reached the terminal `Cancelled` state.
+pub const TASK_STATUS_CANCELLED: i32 = 5;
+pub const TASK_CHECKPOINT_CONTINUE: i32 = 0;
+pub const TASK_CHECKPOINT_YIELD: i32 = 1;
+pub const TASK_CHECKPOINT_CANCELLED: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -97,12 +103,15 @@ struct TaskRecord {
     result_binding: Option<ResultBinding>,
     queued: bool,
     notified: bool,
+    cancel_requested: bool,
     waiter: Option<i64>,
     waiting_on: Option<i64>,
     await_destination: Option<AwaitDestination>,
-    // One internal one-shot reactor deadline. M4.2 has no public sleep or
-    // timeout syntax yet; timers become reachable through reviewed adapters.
+    // One internal wake timer and one internal cancellation deadline. M4.2 has
+    // no public sleep or timeout syntax yet; both become reachable through
+    // reviewed adapters.
     timer: Option<(Instant, u64)>,
+    deadline: Option<(Instant, u64)>,
     poll_count: u64,
 }
 
@@ -213,6 +222,18 @@ enum TimerResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimerKind {
+    Wake,
+    Deadline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TimerEntry {
+    handle: i64,
+    kind: TimerKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimerWakeError {
     QueueFull,
 }
@@ -224,7 +245,7 @@ struct TaskTable {
     runnable: VecDeque<i64>,
     queue_capacity: usize,
     queue_high_water: usize,
-    timers: BTreeMap<(Instant, u64), i64>,
+    timers: BTreeMap<(Instant, u64), TimerEntry>,
     #[cfg_attr(not(test), allow(dead_code))]
     next_timer_sequence: u64,
     live: usize,
@@ -419,7 +440,54 @@ impl TaskTable {
             return TimerResult::InvalidHandle;
         };
         record.timer = Some(key);
-        self.timers.insert(key, handle);
+        self.timers.insert(
+            key,
+            TimerEntry {
+                handle,
+                kind: TimerKind::Wake,
+            },
+        );
+        if replaced {
+            TimerResult::Replaced
+        } else {
+            TimerResult::Armed
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn arm_deadline(&mut self, handle: i64, deadline: Instant) -> TimerResult {
+        let Some((index, generation)) = Self::slot(handle) else {
+            return TimerResult::InvalidHandle;
+        };
+        let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
+            return TimerResult::InvalidHandle;
+        };
+        if record.generation != generation {
+            return TimerResult::InvalidHandle;
+        }
+        if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
+            return TimerResult::InvalidState;
+        }
+        let replaced = record.deadline.is_some();
+        if !replaced && self.timers.len() >= MAX_TIMERS {
+            return TimerResult::Limit;
+        }
+
+        self.clear_deadline(handle);
+        let sequence = self.next_timer_sequence;
+        self.next_timer_sequence = self.next_timer_sequence.wrapping_add(1);
+        let key = (deadline, sequence);
+        let Some(record) = self.slots[index].as_deref_mut() else {
+            return TimerResult::InvalidHandle;
+        };
+        record.deadline = Some(key);
+        self.timers.insert(
+            key,
+            TimerEntry {
+                handle,
+                kind: TimerKind::Deadline,
+            },
+        );
         if replaced {
             TimerResult::Replaced
         } else {
@@ -436,24 +504,83 @@ impl TaskTable {
         }
     }
 
-    fn wake_due_timers(&mut self, now: Instant) -> Result<usize, TimerWakeError> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn clear_deadline(&mut self, handle: i64) {
+        let deadline = self
+            .record_mut(handle)
+            .and_then(|record| record.deadline.take());
+        if let Some(deadline) = deadline {
+            self.timers.remove(&deadline);
+        }
+    }
+
+    fn deliver_due_timers(&mut self, now: Instant) -> Result<usize, TimerWakeError> {
         let mut woken = 0usize;
-        while let Some((&key, &handle)) = self.timers.iter().next() {
+        while let Some((&key, &entry)) = self.timers.iter().next() {
             if key.0 > now {
                 break;
             }
             self.timers.remove(&key);
-            match self.publish_wake(handle) {
-                ScheduleResult::Enqueued => woken = woken.saturating_add(1),
+            let result = match entry.kind {
+                TimerKind::Wake => self.publish_wake(entry.handle),
+                TimerKind::Deadline => {
+                    let state = self.record(entry.handle).map(|record| record.state);
+                    if !matches!(
+                        state,
+                        Some(TaskState::Running | TaskState::Waiting | TaskState::Runnable)
+                    ) {
+                        if let Some(record) = self.record_mut(entry.handle)
+                            && record.deadline == Some(key)
+                        {
+                            record.deadline = None;
+                        }
+                        continue;
+                    }
+                    if let Some(record) = self.record_mut(entry.handle)
+                        && record.deadline == Some(key)
+                    {
+                        record.cancel_requested = true;
+                    }
+                    match state {
+                        Some(TaskState::Waiting) => self.publish_wake(entry.handle),
+                        Some(TaskState::Running | TaskState::Runnable) => {
+                            if let Some(record) = self.record_mut(entry.handle)
+                                && record.deadline == Some(key)
+                            {
+                                record.deadline = None;
+                            }
+                            ScheduleResult::Coalesced
+                        }
+                        _ => ScheduleResult::InvalidState,
+                    }
+                }
+            };
+            match result {
+                ScheduleResult::Enqueued => {
+                    if let Some(record) = self.record_mut(entry.handle)
+                        && entry.kind == TimerKind::Deadline
+                        && record.deadline == Some(key)
+                    {
+                        record.deadline = None;
+                    }
+                    woken = woken.saturating_add(1);
+                }
                 ScheduleResult::Coalesced
                 | ScheduleResult::AlreadyTerminal
                 | ScheduleResult::InvalidHandle
-                | ScheduleResult::InvalidState => {}
+                | ScheduleResult::InvalidState => {
+                    if let Some(record) = self.record_mut(entry.handle)
+                        && entry.kind == TimerKind::Deadline
+                        && record.deadline == Some(key)
+                    {
+                        record.deadline = None;
+                    }
+                }
                 ScheduleResult::QueueFull => {
                     // `publish_wake` is transactional on saturation. Restore
                     // the due entry so the next scheduler turn retries it
                     // instead of losing the only wake.
-                    self.timers.insert(key, handle);
+                    self.timers.insert(key, entry);
                     return Err(TimerWakeError::QueueFull);
                 }
             }
@@ -738,6 +865,9 @@ impl TaskTable {
             return CancelResult::Invalid;
         }
         if record.state == TaskState::Running || self.active.contains(&handle) {
+            if let Some(record) = self.record_mut(handle) {
+                record.cancel_requested = true;
+            }
             return CancelResult::Running;
         }
         if matches!(record.state, TaskState::Complete | TaskState::Cancelled) {
@@ -828,9 +958,54 @@ impl TaskTable {
         (record.generation == generation).then_some(record)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn cancellation_requested(&self, handle: i64) -> Option<bool> {
+        self.record(handle).map(|record| record.cancel_requested)
+    }
+
+    fn checkpoint_cancellation(
+        &mut self,
+        handle: i64,
+        now: impl FnOnce() -> Instant,
+    ) -> Option<bool> {
+        let record = self.record_mut(handle)?;
+        if record.cancel_requested {
+            return Some(true);
+        }
+        let Some(deadline) = record.deadline else {
+            return Some(false);
+        };
+        if now() < deadline.0 {
+            return Some(false);
+        }
+        record.deadline = None;
+        record.cancel_requested = true;
+        self.timers.remove(&deadline);
+        Some(true)
+    }
+
+    fn wait_deadline(&self, root: i64) -> Option<Instant> {
+        let mut deadline: Option<Instant> = None;
+        let mut current = Some(root);
+        while let Some(handle) = current {
+            let record = self.record(handle)?;
+            for candidate in [
+                record.timer.map(|timer| timer.0),
+                record.deadline.map(|deadline| deadline.0),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                deadline = Some(deadline.map_or(candidate, |earliest| earliest.min(candidate)));
+            }
+            current = record.waiting_on;
+        }
+        deadline
+    }
+
     fn remove(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
         let (index, generation) = Self::slot(handle)?;
-        let record = self.slots.get_mut(index)?.take()?;
+        let mut record = self.slots.get_mut(index)?.take()?;
         if record.generation != generation {
             self.slots[index] = Some(record);
             return None;
@@ -838,7 +1013,10 @@ impl TaskTable {
         if record.queued {
             self.remove_queued(handle);
         }
-        if let Some(timer) = record.timer {
+        for timer in [record.timer.take(), record.deadline.take()]
+            .into_iter()
+            .flatten()
+        {
             self.timers.remove(&timer);
         }
         if let Some(parent) = record.waiter {
@@ -923,6 +1101,17 @@ fn arm_current_timer(delay: Duration) -> TimerResult {
     with_tasks(|tasks| tasks.arm_timer(handle, deadline))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+fn set_current_deadline(delay: Duration) -> TimerResult {
+    let Some(handle) = crate::worker::current_task() else {
+        return TimerResult::InvalidState;
+    };
+    let Some(deadline) = Instant::now().checked_add(delay) else {
+        return TimerResult::Limit;
+    };
+    with_tasks(|tasks| tasks.arm_deadline(handle, deadline))
+}
+
 #[unsafe(no_mangle)]
 /// Creates a lazy runtime task from an aligned compiler payload copy.
 ///
@@ -963,10 +1152,12 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
                 timer: None,
+                deadline: None,
                 poll_count: 0,
             })
             .unwrap_or(0)
@@ -977,6 +1168,7 @@ enum PollOutcome {
     Ready,
     Retained(i64),
     Yielded,
+    Cancelled,
     Pending,
     Invalid,
     Failure,
@@ -988,6 +1180,7 @@ impl PollOutcome {
         match self {
             Self::Ready | Self::Pending => 0,
             Self::Invalid => 1,
+            Self::Cancelled => 2,
             // `Yielded` never escapes `task_await`; mapping it to a failure
             // keeps an escape loud rather than silently returning success.
             Self::Yielded | Self::Failure => TASK_STATUS_FAILURE,
@@ -1114,14 +1307,29 @@ pub extern "C" fn scatto_rt_task_await_into(
     })
 }
 
-/// Observes the GC epoch and charges one work unit at an async loop checkpoint.
+/// Observes the GC epoch, checks cooperative cancellation and charges one work
+/// unit at an async loop checkpoint.
 ///
-/// Observes the current GC epoch before charging. Returns `1` when the current
-/// poll must return `Yield`, otherwise `0`. Calling this outside a dispatched
-/// task is a fail-closed runtime error.
+/// Returns `0` to continue, `1` when the current poll must return `Yield`, and
+/// `2` when the task must terminate as cancelled. Calling this outside a
+/// dispatched task is a fail-closed runtime error.
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
-    if crate::worker::checkpoint() { 1 } else { 0 }
+    let Some(handle) = crate::worker::current_task() else {
+        runtime_failure("scatto runtime: checkpoint outside a dispatch\n");
+    };
+    crate::worker::observe_gc_epoch();
+    let cancelled = with_tasks(|tasks| tasks.checkpoint_cancellation(handle, Instant::now));
+    match cancelled {
+        Some(true) => return TASK_CHECKPOINT_CANCELLED,
+        Some(false) => {}
+        None => runtime_failure("scatto runtime: checkpoint task is missing\n"),
+    }
+    if crate::worker::charge_checkpoint() {
+        TASK_CHECKPOINT_YIELD
+    } else {
+        TASK_CHECKPOINT_CONTINUE
+    }
 }
 
 /// Polls one dispatched task using a validated, task-bound result request.
@@ -1283,6 +1491,16 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                     runtime_failure("scatto runtime: invalid yield state\n");
                 }
             },
+            TASK_STATUS_CANCELLED => {
+                let Some(record) = tasks.record_mut(handle) else {
+                    return (PollOutcome::Invalid, true);
+                };
+                if !record.cancel_requested {
+                    return (PollOutcome::Failure, true);
+                }
+                record.state = TaskState::Cancelled;
+                (PollOutcome::Cancelled, true)
+            }
             _ => (PollOutcome::Failure, true),
         }
     });
@@ -1324,7 +1542,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
         }
         let step = with_tasks(|tasks| {
             let now = Instant::now();
-            if tasks.wake_due_timers(now).is_err() {
+            if tasks.deliver_due_timers(now).is_err() {
                 return Err((PollOutcome::Failure, true));
             }
             let state = match tasks.record_mut(handle) {
@@ -1337,11 +1555,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 }
                 (TaskState::Waiting, _) => {
                     if tasks.runnable.is_empty() {
-                        let Some(deadline) = tasks
-                            .record(handle)
-                            .and_then(|record| record.timer)
-                            .map(|(deadline, _)| deadline)
-                        else {
+                        let Some(deadline) = tasks.wait_deadline(handle) else {
                             return Err((PollOutcome::Failure, true));
                         };
                         if deadline <= now {
@@ -1449,14 +1663,23 @@ pub(crate) fn task_state(handle: i64) -> Option<TaskState> {
 }
 
 #[cfg(test)]
+pub(crate) fn cancellation_requested(handle: i64) -> Option<bool> {
+    with_tasks(|tasks| tasks.cancellation_requested(handle))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::test_lock;
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicI64, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
     static BUDGET_YIELDS: AtomicUsize = AtomicUsize::new(0);
+    static CHECKPOINT_CANCEL_REQUEST: AtomicI32 = AtomicI32::new(-1);
+    static CHECKPOINT_CANCEL_RESULT: AtomicI32 = AtomicI32::new(-1);
+    static CHECKPOINT_DEADLINE_POLLS: AtomicUsize = AtomicUsize::new(0);
+    static CHECKPOINT_DEADLINE_RESULT: AtomicI32 = AtomicI32::new(-1);
 
     #[repr(C)]
     struct TestRootDescriptor {
@@ -1572,10 +1795,12 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
                 timer: None,
+                deadline: None,
                 poll_count: 0,
             })
             .expect("test task slot")
@@ -1597,10 +1822,12 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
                 timer: None,
+                deadline: None,
                 poll_count: 0,
             })
             .expect("test value task slot")
@@ -1624,10 +1851,12 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
                 timer: None,
+                deadline: None,
                 poll_count: 0,
             })
             .expect("test frame task slot")
@@ -1802,6 +2031,51 @@ mod tests {
         } else {
             9
         }
+    }
+
+    unsafe extern "C" fn cancels_self_at_checkpoint(_frame: *mut u8) -> i32 {
+        let handle = crate::worker::current_task().expect("current task");
+        let request = scatto_rt_task_cancel(handle);
+        let result = scatto_rt_task_checkpoint();
+        CHECKPOINT_CANCEL_REQUEST.store(request, Ordering::SeqCst);
+        CHECKPOINT_CANCEL_RESULT.store(result, Ordering::SeqCst);
+        if request == 2 && result == TASK_CHECKPOINT_CANCELLED {
+            TASK_STATUS_CANCELLED
+        } else {
+            9
+        }
+    }
+
+    unsafe extern "C" fn arms_deadline_then_pending(_frame: *mut u8) -> i32 {
+        if CHECKPOINT_DEADLINE_POLLS.fetch_add(1, Ordering::SeqCst) == 0 {
+            assert_eq!(
+                set_current_deadline(Duration::from_millis(20)),
+                TimerResult::Armed
+            );
+            let handle = crate::worker::current_task().expect("current task");
+            assert_eq!(task_state(handle), Some(TaskState::Running));
+            assert_eq!(cancellation_requested(handle), Some(false));
+            TASK_STATUS_PENDING
+        } else {
+            let result = scatto_rt_task_checkpoint();
+            CHECKPOINT_DEADLINE_RESULT.store(result, Ordering::SeqCst);
+            if result == TASK_CHECKPOINT_CANCELLED {
+                TASK_STATUS_CANCELLED
+            } else {
+                TASK_STATUS_FAILURE
+            }
+        }
+    }
+
+    unsafe extern "C" fn arms_deadline_then_ready(frame: *mut u8) -> i32 {
+        assert_eq!(
+            set_current_deadline(Duration::from_millis(20)),
+            TimerResult::Armed
+        );
+        unsafe {
+            ptr::write_unaligned(frame as *mut i64, 77);
+        }
+        TASK_STATUS_READY
     }
 
     unsafe extern "C" fn roots_managed_capture(frame: *mut u8) -> i32 {
@@ -2117,12 +2391,27 @@ mod tests {
     #[test]
     fn task_checkpoint_charges_one_unit_and_requests_yield_at_the_budget() {
         let _guard = test_lock();
-        crate::worker::begin_dispatch(1);
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                completes_with_forty_two as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        dispatch_task(handle);
+        crate::worker::begin_dispatch(handle);
         for _ in 0..crate::worker::WORK_UNITS_PER_DISPATCH - 1 {
             assert_eq!(scatto_rt_task_checkpoint(), 0);
         }
         assert_eq!(scatto_rt_task_checkpoint(), 1);
-        assert!(crate::worker::leave_task(1));
+        assert!(crate::worker::leave_task(handle));
+        with_tasks(|tasks| {
+            tasks.remove(handle);
+        });
     }
 
     #[test]
@@ -2490,8 +2779,8 @@ mod tests {
         assert_eq!(table.arm_timer(first, twenty), TimerResult::Armed);
         assert_eq!(table.arm_timer(second, ten), TimerResult::Armed);
         assert_eq!(table.arm_timer(first, five), TimerResult::Replaced);
-        assert_eq!(table.wake_due_timers(base), Ok(0));
-        assert_eq!(table.wake_due_timers(five), Ok(1));
+        assert_eq!(table.deliver_due_timers(base), Ok(0));
+        assert_eq!(table.deliver_due_timers(five), Ok(1));
         assert_eq!(table.runnable, VecDeque::from([first]));
         assert_eq!(
             table.record(first).expect("first").state,
@@ -2502,9 +2791,9 @@ mod tests {
             TaskState::Waiting
         );
 
-        assert_eq!(table.wake_due_timers(twenty), Ok(1));
+        assert_eq!(table.deliver_due_timers(twenty), Ok(1));
         assert_eq!(table.runnable, VecDeque::from([first, second]));
-        assert_eq!(table.wake_due_timers(twenty), Ok(0));
+        assert_eq!(table.deliver_due_timers(twenty), Ok(0));
         assert!(table.timers.is_empty());
 
         let third = insert_queue_task(&mut table);
@@ -2517,7 +2806,55 @@ mod tests {
         );
         assert!(table.record(third).expect("third").timer.is_none());
         assert!(table.timers.is_empty());
-        assert_eq!(table.wake_due_timers(twenty), Ok(0));
+        assert_eq!(table.deliver_due_timers(twenty), Ok(0));
+    }
+
+    #[test]
+    fn deadlines_are_replaced_and_removed_with_the_task() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(2);
+        let task = insert_queue_task(&mut table);
+        table.record_mut(task).expect("task").state = TaskState::Waiting;
+        let base = Instant::now();
+        let ten = base.checked_add(Duration::from_millis(10)).expect("ten");
+        let twenty = base.checked_add(Duration::from_millis(20)).expect("twenty");
+
+        assert_eq!(table.arm_deadline(task, twenty), TimerResult::Armed);
+        assert_eq!(table.arm_deadline(task, ten), TimerResult::Replaced);
+        assert_eq!(table.timers.len(), 1);
+        assert!(table.remove(task).is_some());
+        assert!(table.timers.is_empty());
+        assert_eq!(table.deliver_due_timers(twenty), Ok(0));
+    }
+
+    #[test]
+    fn due_deadline_is_retained_when_the_wake_queue_is_full() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(1);
+        let waiting = insert_queue_task(&mut table);
+        let filler = insert_queue_task(&mut table);
+        table.record_mut(waiting).expect("waiting").state = TaskState::Waiting;
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("past deadline");
+        assert_eq!(table.arm_deadline(waiting, deadline), TimerResult::Armed);
+        assert_eq!(table.enqueue_first(filler), ScheduleResult::Enqueued);
+
+        assert_eq!(
+            table.deliver_due_timers(Instant::now()),
+            Err(TimerWakeError::QueueFull)
+        );
+        let waiting_record = table.record(waiting).expect("waiting");
+        assert_eq!(waiting_record.state, TaskState::Waiting);
+        assert!(waiting_record.cancel_requested);
+        assert_eq!(table.timers.len(), 1);
+        assert_eq!(table.dequeue_next(), Some(filler));
+        assert_eq!(table.deliver_due_timers(Instant::now()), Ok(1));
+        assert_eq!(
+            table.record(waiting).expect("waiting").state,
+            TaskState::Runnable
+        );
+        assert!(table.timers.is_empty());
     }
 
     #[test]
@@ -2534,7 +2871,7 @@ mod tests {
         assert_eq!(table.enqueue_first(filler), ScheduleResult::Enqueued);
 
         assert_eq!(
-            table.wake_due_timers(Instant::now()),
+            table.deliver_due_timers(Instant::now()),
             Err(TimerWakeError::QueueFull)
         );
         assert_eq!(
@@ -2543,7 +2880,7 @@ mod tests {
         );
         assert_eq!(table.timers.len(), 1);
         assert_eq!(table.dequeue_next(), Some(filler));
-        assert_eq!(table.wake_due_timers(Instant::now()), Ok(1));
+        assert_eq!(table.deliver_due_timers(Instant::now()), Ok(1));
         assert_eq!(
             table.record(waiting).expect("waiting").state,
             TaskState::Runnable
@@ -2563,7 +2900,7 @@ mod tests {
 
         assert!(table.remove(task).is_some());
         assert!(table.timers.is_empty());
-        assert_eq!(table.wake_due_timers(deadline), Ok(0));
+        assert_eq!(table.deliver_due_timers(deadline), Ok(0));
     }
 
     #[test]
@@ -2934,6 +3271,7 @@ mod tests {
         );
 
         assert_eq!(table.cancel_task(child), CancelResult::Running);
+        assert_eq!(table.cancellation_requested(child), Some(true));
         assert_eq!(
             table.record(child).expect("child").state,
             TaskState::Running
@@ -3090,6 +3428,126 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_delivers_running_cancellation_and_consumes_the_task() {
+        let _guard = test_lock();
+        CHECKPOINT_CANCEL_REQUEST.store(-1, Ordering::SeqCst);
+        CHECKPOINT_CANCEL_RESULT.store(-1, Ordering::SeqCst);
+        let payload = [0_u8; 24];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                cancels_self_at_checkpoint as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        assert_eq!(
+            cancellation_requested(handle),
+            Some(false),
+            "cancellation starts unrequested"
+        );
+
+        let mut output = 0_i64;
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    8,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            2,
+            "task_await reports cooperative cancellation"
+        );
+        assert_eq!(CHECKPOINT_CANCEL_REQUEST.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            CHECKPOINT_CANCEL_RESULT.load(Ordering::SeqCst),
+            TASK_CHECKPOINT_CANCELLED
+        );
+        assert_eq!(task_state(handle), None);
+        assert_eq!(cancellation_requested(handle), None);
+    }
+
+    #[test]
+    fn parked_deadline_wakes_the_task_and_delivers_checkpoint_cancellation() {
+        let _guard = test_lock();
+        CHECKPOINT_DEADLINE_POLLS.store(0, Ordering::SeqCst);
+        CHECKPOINT_DEADLINE_RESULT.store(-1, Ordering::SeqCst);
+        let payload = [0_u8; 24];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                arms_deadline_then_pending as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+
+        let mut output = 0_i64;
+        let started = Instant::now();
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    8,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            2,
+            "task_await reports deadline cancellation"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "deadline fired before the monotonic deadline"
+        );
+        assert_eq!(CHECKPOINT_DEADLINE_POLLS.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            CHECKPOINT_DEADLINE_RESULT.load(Ordering::SeqCst),
+            TASK_CHECKPOINT_CANCELLED
+        );
+        assert_eq!(task_state(handle), None);
+        assert_eq!(cancellation_requested(handle), None);
+    }
+
+    #[test]
+    fn completion_wins_over_an_armed_deadline() {
+        let _guard = test_lock();
+        let payload = [0_u8; 24];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                arms_deadline_then_ready as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+
+        let mut output = 0_i64;
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(output, 77);
+        assert_eq!(task_state(handle), None);
+        assert_eq!(cancellation_requested(handle), None);
+    }
+
+    #[test]
     fn managed_capture_remains_rooted_across_collection_and_polling() {
         let _guard = test_lock();
         let value = crate::alloc_text(crate::OBJECT_KIND_STRING, b"rooted");
@@ -3215,6 +3673,83 @@ mod tests {
             std::hint::black_box(operation());
         }
         (0..samples).map(|_| operation()).collect()
+    }
+
+    #[test]
+    #[ignore = "release-only P1 checkpoint deadline microbenchmark"]
+    fn p1_checkpoint_deadline_microbenchmark() {
+        const QUANTA_PER_SAMPLE: usize = 1_000;
+        const SAMPLES: usize = 20;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        fn run_checkpoints(handle: i64, iterations: usize) -> u64 {
+            let mut accumulator = 0_u64;
+            let mut remaining = 0_u32;
+            let mut active = false;
+            for _ in 0..iterations {
+                if remaining == 0 {
+                    if active {
+                        assert!(crate::worker::leave_task(handle));
+                    }
+                    crate::worker::begin_dispatch(handle);
+                    remaining = crate::worker::WORK_UNITS_PER_DISPATCH;
+                    active = true;
+                }
+                let status = std::hint::black_box(scatto_rt_task_checkpoint());
+                accumulator = accumulator.wrapping_add(u64::try_from(status).unwrap_or(0));
+                remaining -= 1;
+            }
+            if active {
+                assert!(crate::worker::leave_task(handle));
+            }
+            accumulator
+        }
+
+        let _guard = test_lock();
+        let payload = [0_u8; 8];
+        let handle =
+            unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), payload.len(), 8, 0) };
+        assert_ne!(handle, 0);
+        dispatch_task(handle);
+        let iterations = QUANTA_PER_SAMPLE * crate::worker::WORK_UNITS_PER_DISPATCH as usize;
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(60))
+            .expect("benchmark deadline");
+        let mut without_deadline = Vec::with_capacity(SAMPLES);
+        let mut with_deadline = Vec::with_capacity(SAMPLES);
+
+        for _ in 0..SAMPLES + 3 {
+            with_tasks(|tasks| tasks.clear_deadline(handle));
+            let started = Instant::now();
+            std::hint::black_box(run_checkpoints(handle, iterations));
+            without_deadline.push(started.elapsed().as_nanos() as f64);
+
+            with_tasks(|tasks| {
+                assert_eq!(tasks.arm_deadline(handle, deadline), TimerResult::Armed);
+            });
+            let started = Instant::now();
+            std::hint::black_box(run_checkpoints(handle, iterations));
+            with_deadline.push(started.elapsed().as_nanos() as f64);
+        }
+
+        with_tasks(|tasks| tasks.clear_deadline(handle));
+        with_tasks(|tasks| {
+            tasks.remove(handle);
+        });
+        without_deadline.drain(..3);
+        with_deadline.drain(..3);
+        let count = iterations as f64;
+        let without_ns = median(&mut without_deadline) / count;
+        let with_ns = median(&mut with_deadline) / count;
+        println!(
+            "samples={SAMPLES} checkpoints_per_sample={iterations} without_deadline_ns={without_ns:.3} with_deadline_ns={with_ns:.3} overhead_ns={:.3} ratio={:.3}",
+            with_ns - without_ns,
+            with_ns / without_ns,
+        );
     }
 
     fn nearest_rank(values: &[u128], numerator: usize, denominator: usize) -> u128 {

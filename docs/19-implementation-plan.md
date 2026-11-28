@@ -67,8 +67,9 @@ The implementation order is:
     frame-relative polls, exact resume, the internal monotonic timer reactor and
     the single-worker queue handoff under ADR 0042/0043, plus N=1 GC-epoch
     observation at checkpoints under ADR 0049. Public scope/timeout APIs,
-    sibling cancellation, cancellation/deadline delivery, reactor I/O,
-    native-boundary quiescence, real GC rendezvous and N>1 remain open. M4.3 remains
+    sibling cancellation, public timeout admission, reactor I/O, worker
+    registration, real GC rendezvous and N>1 remain open. Current blocking
+    filesystem and entropy adapters use the ADR 0053 native transition. M4.3 remains
     blocked by missing normative network API signatures. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
     CI under ADR 0046; target-kit/release packaging is G029.
@@ -619,8 +620,14 @@ private per-worker budget. ADR 0045 and ABI `0.17.0` add generated budget
 checkpoints before eligible async loop conditions; codegen saves the exact
 resume state, records `resume_reason = 2` and returns `Yield`. A live `using`
 at loop entry skips the checkpoint until resource quiescence is specified.
-Safepoints, cancellation/deadline delivery and native-boundary quiescence
-remain open.
+ADR 0051 and ABI `0.18.0` add cooperative running cancellation at eligible
+checkpoints, with checkpoint result `2`, `resume_reason = 3` and terminal poll
+status `5`. ADR 0052 adds internal monotonic cancellation deadlines for parked
+and running tasks while reusing the same terminal path and ABI. ADR 0053 adds
+a fail-closed native transition for blocking filesystem and entropy adapters:
+managed inputs are copied before entry and managed results are materialized
+after the epoch-refreshing exit. Public timeout admission, cleanup across live
+`using` resources and a real multi-worker rendezvous remain open.
 
 ### X0.1 Read-only doctor
 
@@ -754,8 +761,15 @@ implemented under ADR 0042. ADR 0044 adds the per-worker 128-unit/1 ms budget,
 private charge operation and transactional `Yield` requeue. ADR 0045 adds
 generated async-loop checkpoints and ABI `0.17.0`, including exact checkpoint
 resume and hidden-header reason `2`; loops with a live outer `using` remain
-intentionally non-yielding. Safepoint hooks, cancellation/deadline delivery and
-native-boundary quiescence remain open, so P1 is not verified. ADR 0036 adds
+intentionally non-yielding. ADR 0051 and ABI `0.18.0` add cooperative running
+cancellation at eligible checkpoints, with checkpoint result `2` and
+`resume_reason = 3`. ADR 0052 adds internal monotonic cancellation deadlines
+for parked and running tasks without changing that ABI. ADR 0053 adds the
+internal native-quiescent guard used by the current blocking filesystem and
+entropy adapters; managed allocation, GC, roots and task operations are
+rejected while it is active. Public timeout admission, cleanup across live
+`using` resources, the worker registry and a real multi-worker rendezvous
+remain open, so P1 is not verified. ADR 0036 adds
 the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime

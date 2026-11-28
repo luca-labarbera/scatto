@@ -1,7 +1,10 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.17.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.18.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
+ADR 0053 adds the internal native-quiescent transition used by the current
+blocking filesystem and entropy rows; it does not complete their P7 worker
+ownership or completion-queue work.
 
 This inventory is machine-checked against `scatto_abi::ALL_RUNTIME_SYMBOLS`;
 adding or renaming a runtime symbol without updating both fails the ABI tests.
@@ -52,12 +55,12 @@ source code.
 | `scatto_rt_int_rem` | I | N | none | pure | P3: no heap access; traps remain process-wide |
 | `scatto_rt_int_neg` | I | N | none | pure | P3: no heap access; traps remain process-wide |
 | `scatto_rt_copy_bytes` | I | N | none | internal | P2: caller-owned ranges only; no collection |
-| `scatto_rt_fs_open` | F | O | read | FileRead | P7: blocking pool plus opaque handle ownership |
-| `scatto_rt_fs_read` | F/H | O+A | create/read | FileRead | P7: blocking pool plus worker-safe allocation |
-| `scatto_rt_fs_read_chunk` | F/H | O+A | create/read | FileRead | P7: no table lock during I/O; bounded worker path |
+| `scatto_rt_fs_open` | F | O | read | FileRead | P1 native transition; P7 blocking pool plus opaque handle ownership |
+| `scatto_rt_fs_read` | F/H | O+A | create/read | FileRead | P1 native transition and post-exit allocation; P7 blocking pool |
+| `scatto_rt_fs_read_chunk` | F/H | O+A | create/read | FileRead | P1 native transition; P7 no table lock during I/O |
 | `scatto_rt_fs_close_read` | F | N | none | FileRead | P7: handle affinity and close rendezvous |
-| `scatto_rt_fs_write_atomic` | F/H | O+A | read | FileWrite | P7: blocking pool plus path policy on worker |
-| `scatto_rt_random_secure_bytes` | P/H | O+A | create | Random | P7: bounded entropy path and worker-safe allocation |
+| `scatto_rt_fs_write_atomic` | F/H | O+A | read | FileWrite | P1 copied input and native transition; P7 blocking pool and worker path policy |
+| `scatto_rt_random_secure_bytes` | P/H | O+A | create | Random | P1 native transition; P7 bounded entropy path and worker-safe allocation |
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
@@ -88,9 +91,10 @@ source code.
 
 1. `scatto_rt_roots_push` and `_pop` operate on one global frame vector. They
    cannot be called concurrently by independent workers until P1/P2.
-2. `scatto_rt_fs_read_chunk` holds the read-file table lock while performing
-   I/O and then allocates a managed object. P7 must separate the blocking
-   operation from the managed transition.
+2. `scatto_rt_fs_read_chunk` now performs I/O under a native transition and
+   allocates only after exit, but still holds the read-file table lock during
+   I/O. P7 must move the operation to an owned blocking/completion path before
+   exposing N>1.
 3. `scatto_rt_task_await` recursively polls a child and immediately loops on
    Pending. It is a sequential reference implementation, not an M:N executor.
 4. JSON, array/map and text helpers can allocate and therefore can trigger GC;

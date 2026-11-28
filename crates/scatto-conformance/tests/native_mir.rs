@@ -1066,7 +1066,19 @@ fn async_process_entry_passes_zeroed_verified_frame() {
 
 #[test]
 fn async_checkpoint_yields_and_resumes_before_the_loop_condition() {
-    let directory = work_dir_for("async-checkpoint-probe");
+    run_async_checkpoint_probe("async-checkpoint-probe", "async_checkpoint_probe.c");
+}
+
+#[test]
+fn async_checkpoint_cancellation_returns_the_terminal_status() {
+    run_async_checkpoint_probe(
+        "async-checkpoint-cancel-probe",
+        "async_checkpoint_cancel_probe.c",
+    );
+}
+
+fn run_async_checkpoint_probe(name: &str, fixture_name: &str) {
+    let directory = work_dir_for(name);
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create async checkpoint probe directory");
 
@@ -1091,8 +1103,9 @@ async fn main() -> Unit {
     fs::write(&object_path, object).expect("write async checkpoint probe object");
 
     let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/async_checkpoint_probe.c");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(fixture_name);
     let probe_object = directory.join("probe.o");
     let compile = Command::new(&linker)
         .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-c"])

@@ -306,8 +306,46 @@ for await and `2` for a budget yield; `state = u32::MAX` remains the completed
 marker. The function fails closed outside a dispatched managed task. Under ADR
 0049 the checkpoint also observes a process-global monotonic GC epoch before
 charging its work unit. N=1 has no concurrent collector, so this is not a
-stop-the-world rendezvous; cancellation/deadline delivery and native-boundary
+stop-the-world rendezvous; public deadline admission and native-boundary
 quiescence remain separate open gates.
+
+P1 checkpoint cancellation (ADR 0051): runtime ABI `0.18.0` extends
+`scatto_rt_task_checkpoint() -> i32` with result `2`, meaning the current task
+must terminate as cancelled. Cancelling a `Running` or active task records a
+sticky request and keeps the existing return value `2`; it does not mutate the
+running task immediately. At an eligible checkpoint the runtime observes the GC
+epoch, checks the request, then charges the budget only when no cancellation is
+pending. Generated code writes `state = u32::MAX`, writes
+`resume_reason = 3`, and returns `TASK_STATUS_CANCELLED = 5`. The runtime
+verifies the request, marks the task `Cancelled` and removes it after the poll
+callback returns. Checkpoint result `0` continues and `1` is the existing
+budget `Yield`. Completion still wins over a late cancellation request.
+Loops with a live `using` resource remain checkpoint-ineligible, so cleanup
+across an affine resource remains open.
+
+P1 internal checkpoint deadlines (ADR 0052): runtime ABI remains `0.18.0`.
+`TaskRecord` carries one optional absolute monotonic cancellation deadline,
+separate from the internal wake timer. A due deadline sets the same sticky
+cancellation request, wakes a `Waiting` task through the bounded runnable
+queue and is observed by a `Running` task at its next eligible checkpoint.
+The generated code consequently reuses `TASK_CHECKPOINT_CANCELLED`,
+`TASK_STATUS_CANCELLED = 5` and `TASK_RESUME_REASON_CANCEL = 3`; no new
+terminal status or resume reason is introduced. Completion still wins if the
+task returns `Ready` first. Deadline admission is internal-only: no C ABI
+symbol or public timeout API is exposed. Cleanup across a live `using`,
+public scope/timeout admission, worker registration, a real multi-worker
+rendezvous, fairness and N>1 remain open.
+
+P1 native transition quiescence (ADR 0053): runtime ABI remains `0.18.0` and
+no new entry point is added. The current blocking adapters
+`scatto_rt_fs_open`, `scatto_rt_fs_read`, `scatto_rt_fs_read_chunk`,
+`scatto_rt_fs_write_atomic` and `scatto_rt_random_secure_bytes` copy managed
+inputs to native-owned memory and enter an internal TLS native transition
+before blocking. While active, managed allocation, GC, root mutation and task
+operations fail closed with exit 70. Exit refreshes the observed GC epoch
+before managed result materialization. This is a single-owner transition
+primitive, not a P2 worker registry or a real multi-worker rendezvous. Console
+output, JSON safepoints, owned native completion queues and N>1 remain open.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

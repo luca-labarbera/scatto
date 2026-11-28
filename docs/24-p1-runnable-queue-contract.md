@@ -197,6 +197,13 @@ The queue must not hold any lock across:
 - a future GC rendezvous;
 - a future blocking OS wait.
 
+ADR 0053 adds a native transition for the current blocking filesystem and
+entropy adapters. It never holds the task-table lock. `fs_read_chunk` still
+holds the read-file table lock while reading; that table is native state and
+is not part of the managed root set, but P7 must replace it with an owned
+blocking/completion path before N>1. Managed allocation happens only after the
+native transition exits.
+
 ## Wake while running
 
 A wake that arrives during a poll sets `notified`. After the callback returns,
@@ -215,16 +222,39 @@ races with `Running -> Waiting`.
 ## Monotonic timers
 
 ADR 0043 adds the first M4.2 reactor input without changing this queue
-protocol. A Running or Waiting task may carry one internal one-shot deadline
+protocol. A Running or Waiting task may carry one internal one-shot wake timer
 measured with the monotonic `Instant` clock. Due entries call `publish_wake`;
 the timer is removed only after the wake transition succeeds. If the runnable
 queue is full, the due entry remains registered and the scheduler fails
 transiently rather than losing the wake.
 
-Any successful external wake clears the deadline. Removing a task removes its
-timer. `task_await` drains due timers and sleeps until a future deadline
+Any successful external wake clears the wake timer. Removing a task removes
+its timer. `task_await` drains due timers and sleeps until a future deadline
 without holding the task-table lock. No public timeout API exists yet, no poll
-is repeated before the deadline, and no runtime ABI value changes.
+is repeated before the wake timer fires, and no runtime ABI value changes.
+
+## Cancellation deadlines
+
+ADR 0052 adds a second internal timer kind without changing the ABI. A task
+may carry one absolute monotonic cancellation deadline, separate from its wake
+timer. An ordinary wake clears only the wake timer; it does not disarm the
+cancellation deadline.
+
+When a deadline is due:
+
+- a `Waiting` task receives the sticky cancellation request and is enqueued
+  once through the same bounded wake protocol;
+- a `Runnable` task remains queued and observes the request when it next runs;
+- a `Running` task observes the request at its next eligible resumable
+  checkpoint;
+- if the queue is full, the due entry remains registered and delivery retries
+  after queue space is available.
+
+The checkpoint order is GC epoch, cancellation/deadline request, then budget.
+Deadline delivery reuses checkpoint result `2`, `TASK_STATUS_CANCELLED = 5` and
+`resume_reason = 3`. A task that returns `Ready` before its next checkpoint
+completes normally. The primitive is internal-only until a public timeout
+signature and ownership contract are approved.
 
 ## Result slot boundary
 
@@ -244,9 +274,9 @@ started execution can be cancelled. In queue terms:
 
 - `New` or `Runnable` before its first poll: transition to `Cancelled`, remove
   its queue slot if present, and release accounting once.
-- `Running` or `Waiting`: return the existing “already running” status `2` and
-  make no state change. Cooperative cancellation requests for these states
-  belong to the P3 scope protocol and require a separate checkpoint contract.
+- `Running` or `Waiting`: return the existing “already running” status `2`,
+  record a sticky cancellation request, and leave the live task state intact.
+  ADR 0051 delivers that request at an eligible generated checkpoint.
 - `Complete`/`Cancelled`: reject a stale handle.
 
 A stale wake after cancellation must not enqueue the task. Cancellation is not
@@ -268,13 +298,16 @@ a GC rendezvous and does not imply an immediate native-stack unwind.
 | Q-10 | Queue-full rollback | Task count, queue count and flags return to baseline |
 | Q-11 | Pre-start cancellation in New and Runnable | State, slot and wake accounting release exactly once; Running/Waiting still return 2 |
 | Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
-| Q-13 | Timer ordering, replacement, external-wake cancellation and queue saturation | One due wake, stale timer ignored, due entry retained on saturation |
+| Q-13 | Wake-timer ordering, replacement, external-wake cancellation and queue saturation | One due wake, stale timer ignored, due entry retained on saturation |
+| Q-14 | Cancellation-deadline arming, replacement, parked wake, running checkpoint and queue saturation | One terminal cancellation, completion wins if earlier, due entry retained on saturation |
 
 The P1 portion of T-P02 is covered by the runtime race tests: Ready wins over a
 wake, repeated wakes coalesce, a wake during `Yield` is absorbed by the single
 requeue, terminal `Complete`/`Cancelled` handles reject later wakes, a queued
 cancel removes its queue slot before a stale wake, and cancellation of a
 `Running` awaited child returns status `2` without touching the waiter edge.
+ADR 0052 adds a parked-deadline wake/checkpoint test, completion-wins coverage,
+deadline replacement/removal and transactional queue-saturation coverage.
 
 The old deterministic Pending callback test must publish a wake before
 returning `Pending`; an immediate re-poll is no longer an acceptable oracle.
