@@ -178,8 +178,10 @@ and lazy execution order. ABI `0.16.0` and ADR 0042 add compiler-generated
 Pending/resume at saved source state and the single-worker queue driver. ADR
 0044 adds the private 128-unit/1 ms worker budget and transactional `Yield`
 requeue. ABI `0.17.0` and ADR 0045 add generated async-loop checkpoints with
-exact resume before the condition. Public scope/timeout APIs, safepoints,
-native-boundary quiescence and N>1 remain open. M4.5 now has continuous
+exact resume before the condition. ADR 0049 adds N=1 GC-epoch observation at
+those checkpoints without changing the ABI. Public scope/timeout APIs,
+cancellation/deadline delivery, native-boundary quiescence, real GC rendezvous
+and N>1 remain open. M4.5 now has continuous
 Linux x86_64 host verification for the workspace, native conformance and
 release build under ADR 0046; target-kit packaging remains G029.
 

@@ -155,6 +155,7 @@ struct WorkerContext {
     roots: RootStack,
     tasks: Vec<i64>,
     budget: Option<ExecutionBudget>,
+    observed_gc_epoch: u64,
 }
 
 impl WorkerContext {
@@ -163,6 +164,7 @@ impl WorkerContext {
             roots: RootStack { frames: Vec::new() },
             tasks: Vec::new(),
             budget: None,
+            observed_gc_epoch: 0,
         }
     }
 
@@ -189,6 +191,7 @@ impl WorkerContext {
     fn begin_dispatch(&mut self, handle: i64, now: Instant) {
         self.enter_task(handle);
         self.budget = Some(ExecutionBudget::new(now));
+        self.observed_gc_epoch = crate::current_gc_epoch();
     }
 
     fn charge_work(&mut self, units: u32) -> Option<bool> {
@@ -196,6 +199,16 @@ impl WorkerContext {
             return None;
         }
         self.budget.as_mut().map(|budget| budget.charge(units))
+    }
+
+    fn checkpoint(&mut self) -> bool {
+        if self.tasks.is_empty() {
+            crate::runtime_failure("scatto runtime: checkpoint outside a dispatch\n");
+        }
+        self.observed_gc_epoch = crate::current_gc_epoch();
+        self.charge_work(1).unwrap_or_else(|| {
+            crate::runtime_failure("scatto runtime: checkpoint outside a dispatch\n")
+        })
     }
 
     #[cfg(test)]
@@ -210,6 +223,11 @@ impl WorkerContext {
         self.budget
             .as_ref()
             .map_or(0, |budget| budget.remaining_units)
+    }
+
+    #[cfg(test)]
+    fn observed_gc_epoch(&self) -> u64 {
+        self.observed_gc_epoch
     }
 }
 
@@ -252,12 +270,17 @@ pub(crate) fn begin_dispatch(handle: i64) {
     with_worker(|worker| worker.begin_dispatch(handle, now));
 }
 
+#[cfg(test)]
 pub(crate) fn charge_work(units: u32) -> bool {
     with_worker(|worker| {
         worker.charge_work(units).unwrap_or_else(|| {
             crate::runtime_failure("scatto runtime: work charge outside a dispatch\n")
         })
     })
+}
+
+pub(crate) fn checkpoint() -> bool {
+    with_worker(WorkerContext::checkpoint)
 }
 
 #[cfg(test)]
@@ -268,6 +291,11 @@ pub(crate) fn budget_yield_requested() -> bool {
 #[cfg(test)]
 pub(crate) fn budget_remaining_units() -> u32 {
     with_worker(|worker| worker.budget_remaining_units())
+}
+
+#[cfg(test)]
+pub(crate) fn observed_gc_epoch() -> u64 {
+    with_worker(|worker| worker.observed_gc_epoch())
 }
 
 #[cfg(test)]
@@ -346,6 +374,31 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_observes_collection_epoch_without_resetting_budget() {
+        let _guard = test_lock();
+        begin_dispatch(7);
+        let before = crate::current_gc_epoch();
+        assert_eq!(observed_gc_epoch(), before);
+
+        assert!(!checkpoint());
+        assert_eq!(budget_remaining_units(), WORK_UNITS_PER_DISPATCH - 1);
+
+        crate::scatto_rt_gc_collect();
+        let after = crate::current_gc_epoch();
+        assert!(after > before);
+        assert_eq!(observed_gc_epoch(), before);
+
+        assert!(!checkpoint());
+        assert_eq!(observed_gc_epoch(), after);
+        assert_eq!(budget_remaining_units(), WORK_UNITS_PER_DISPATCH - 2);
+
+        begin_dispatch(8);
+        assert_eq!(observed_gc_epoch(), after);
+        assert!(leave_task(8));
+        assert!(leave_task(7));
+    }
+
+    #[test]
     #[ignore = "child process test"]
     fn foreign_thread_budget_child() {
         let _guard = test_lock();
@@ -397,6 +450,34 @@ mod tests {
         assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
         assert!(
             stderr.contains("scatto runtime: work charge outside a dispatch"),
+            "stderr: {stderr}"
+        );
+        assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");
+    }
+
+    #[test]
+    #[ignore = "child process test"]
+    fn checkpoint_without_dispatch_child() {
+        let _guard = test_lock();
+        eprintln!("{OWNER_READY_MARKER}");
+        checkpoint();
+    }
+
+    #[test]
+    fn checkpoint_without_dispatch_is_rejected() {
+        let output = Command::new(std::env::current_exe().expect("test executable path"))
+            .args([
+                "--exact",
+                "worker::tests::checkpoint_without_dispatch_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .expect("fatal child process");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(70), "stderr: {stderr}");
+        assert!(
+            stderr.contains("scatto runtime: checkpoint outside a dispatch"),
             "stderr: {stderr}"
         );
         assert!(stderr.contains(OWNER_READY_MARKER), "stderr: {stderr}");

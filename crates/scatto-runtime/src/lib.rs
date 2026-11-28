@@ -1049,6 +1049,11 @@ fn path_is_within_roots(canonical: &Path, roots: &[PathBuf]) -> bool {
 }
 
 static WRITE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+/// Monotonic collection generation observed by cooperative checkpoints.
+///
+/// N=1 has no concurrent collector. This counter is the generation boundary
+/// that P2/P3 rendezvous can extend without redefining the checkpoint ABI.
+static GC_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 struct PendingWrite {
     path: PathBuf,
@@ -1485,6 +1490,7 @@ fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
 }
 
 fn collect_locked(heap: &mut HeapState) {
+    GC_EPOCH.fetch_add(1, Ordering::AcqRel);
     for &header in heap.objects.values() {
         unsafe {
             (*(header as *mut ObjectHeader)).mark = 0;
@@ -1561,6 +1567,10 @@ fn collect_locked(heap: &mut HeapState) {
     heap.live_bytes = live_bytes;
     heap.threshold = GC_DEFAULT_THRESHOLD.max(live_bytes.saturating_mul(2));
     heap.collections = heap.collections.saturating_add(1);
+}
+
+pub(crate) fn current_gc_epoch() -> u64 {
+    GC_EPOCH.load(Ordering::Acquire)
 }
 
 fn maybe_collect_locked(heap: &mut HeapState, requested: usize) {

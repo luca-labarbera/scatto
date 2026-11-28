@@ -102,7 +102,9 @@ edge before the full resource/quiescence policy exists.
 
 ## Open gates
 
-- Root publication and GC-epoch observation at the checkpoint.
+- Root publication is supplied by the rooted task frame; ADR 0049 adds N=1
+  GC-epoch observation at the checkpoint. A real concurrent rendezvous remains
+  a P2/P3 gate.
 - Cancellation and deadline checks, including cleanup routing.
 - Liveness-safe checkpoints outside the current all-frame-backed MIR model.
 - Library I/O and immediately-ready native-boundary checkpoints.

@@ -303,7 +303,11 @@ state, writes `resume_reason = 2` and returns `TASK_STATUS_YIELD = 2`, result
 condition, so no effect or expression is replayed. A live `using` at loop entry
 skips the checkpoint in this slice. The hidden header's `resume_reason` is `1`
 for await and `2` for a budget yield; `state = u32::MAX` remains the completed
-marker. The function fails closed outside a dispatched managed task.
+marker. The function fails closed outside a dispatched managed task. Under ADR
+0049 the checkpoint also observes a process-global monotonic GC epoch before
+charging its work unit. N=1 has no concurrent collector, so this is not a
+stop-the-world rendezvous; cancellation/deadline delivery and native-boundary
+quiescence remain separate open gates.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

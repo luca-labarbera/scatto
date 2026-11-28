@@ -54,7 +54,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints and the P1 T-P02 race matrix are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Safepoint, cooperative cancellation/deadline and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation and the P1 T-P02 race matrix are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Cooperative cancellation/deadline delivery, native-boundary quiescence and a real multi-worker GC rendezvous remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -223,9 +223,10 @@ conformance and the 52-case CLI suite pass, and
 not a complete P1: ADR 0038 normalizes each await into a distinct replay-safe
 resume block, and ADR 0039 supplies the runtime waiter edge, retained result,
 single wake and subtree cancellation used by nested await. Hidden-state
-dispatch, compiler-generated executable resume, Yield, multi-task scheduling,
-the native transition protocol and safepoint hooks remain open, and no N>1
-mode is exposed.
+dispatch, compiler-generated executable resume, Yield, multi-task scheduling
+and the native transition protocol were open at that checkpoint; later ADR
+0045/0049 supply Yield checkpoints and N=1 GC-epoch observation. No N>1 mode is
+exposed.
 
 ADR 0038 quick B0/B1 regression at `287e012-dirty`, compared with
 `benches/raw/p1-thread-affinity-quick.json`: `w0-check` -0.96%, `w0-run`
@@ -308,9 +309,9 @@ Implementation commit `d170d5e` under ADR 0042 and runtime ABI `0.16.0`:
   Clippy all exit 0. Runtime: 81 passed, 10 ignored. CLI: 53 passed.
   Conformance integration suite: 21 passed, 1 ignored.
 
-This is still N=1. Safepoints, native-boundary quiescence, public scope/timeout
-APIs and N>1 remain open. Generated async-loop checkpoints are recorded in the
-next section.
+This is still N=1. Native-boundary quiescence, public scope/timeout APIs, a real
+GC rendezvous and N>1 remain open. Generated async-loop checkpoints and N=1
+GC-epoch observation are recorded in the next sections.
 
 ## P1 worker execution-budget evidence
 
@@ -329,7 +330,8 @@ Implementation commit `db176f1` under ADR 0044; no ABI change:
   Clippy exit 0.
 - Three release budget runs: median-of-medians 3.865 ns/unit and
   258,738,488 units/s; the C `Yield` harness rerun is recorded separately.
-  Safepoints, native-boundary quiescence and N>1 remain open.
+  Native-boundary quiescence, a real GC rendezvous and N>1 remain open; N=1
+  checkpoint GC-epoch observation is added under ADR 0049.
 
 ## P1 generated budget-checkpoint evidence
 
@@ -370,7 +372,30 @@ Implementation commit `c67a207`:
   22 passed/1 ignored; workspace, fmt and Clippy exit 0.
 
 This closes the P1 portion of T-P02. Cooperative cancellation of Running or
-Waiting tasks, deadline delivery, safepoints and N>1 remain open.
+Waiting tasks, deadline delivery, native-boundary quiescence and N>1 remain
+open.
+
+## P1 checkpoint GC-epoch evidence
+
+Implementation commit recorded by the verification follow-up; ADR 0049,
+runtime ABI remains `0.17.0`:
+
+- A process-global monotonic `GC_EPOCH` advances at the start of every managed
+  collection.
+- `WorkerContext` records the epoch at each new dispatch. The generated
+  `scatto_rt_task_checkpoint` call observes the current epoch before charging
+  its existing work unit and returning the unchanged `0|1` continue/yield
+  result.
+- The checkpoint remains a forced-link safepoint only for N=1. It does not
+  stop a concurrent collector, deliver cancellation, route affine cleanup or
+  claim native-boundary quiescence.
+- `checkpoint_observes_collection_epoch_without_resetting_budget` forces a real
+  `scatto_rt_gc_collect`, verifies the next checkpoint sees the new epoch,
+  charges exactly one unit and preserves the budget. A second dispatch records
+  the newest epoch.
+- `checkpoint_without_dispatch_is_rejected` exits 70 before mutating managed
+  state outside a dispatch.
+- Targeted runtime checkpoint tests: 3 passed, 1 ignored child-process test.
 
 ## Integrated revision-1.0 files
 
@@ -427,8 +452,9 @@ the staged integration did not alter or reword any supplied specification.
     implemented at `db176f1`; owner review remains open.
 13. P1 generated budget checkpoints in ADR 0045: empty async-loop checkpoints,
     exact checkpoint resume, `resume_reason = 2` and runtime ABI `0.17.0` are
-    implemented; owner review, safepoints, cancellation/deadline delivery and
-    native-boundary quiescence remain open.
+    implemented; ADR 0049 adds N=1 GC-epoch observation at the checkpoint.
+    Owner review, a real multi-worker rendezvous, cancellation/deadline
+    delivery and native-boundary quiescence remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

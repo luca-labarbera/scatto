@@ -12,8 +12,9 @@ locals are frame-relative, and awaited results are copied into a validated
 parent-frame destination. ADR 0044 adds the per-worker execution budget used by
 the queue driver. ADR 0045 adds empty async-loop checkpoints, generated
 `Yield`, a checkpoint resume state and `resume_reason = 2`; loops entered with a
-live `using` resource conservatively skip the checkpoint. Scoped tasks, public
-timeout APIs, safepoints, native-boundary quiescence, reactor I/O and N>1
+live `using` resource conservatively skip the checkpoint. ADR 0049 adds N=1
+GC-epoch observation at that checkpoint. Scoped tasks, public timeout APIs, a
+real concurrent GC rendezvous, native-boundary quiescence, reactor I/O and N>1
 scheduling remain open.
 
 ## Scope
@@ -414,5 +415,10 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   `scatto_rt_task_checkpoint`, stores the resume state, writes reason `2` and
   returns `Yield` when the budget expires. A native interposer test forces the
   yield and checks exact resume, while the `budget-loop` conformance case runs
-  through the real runtime. Liveness splitting, safepoints, cancellation and
-  native-boundary quiescence remain open.
+  through the real runtime. Liveness splitting, cancellation, native-boundary
+  quiescence and a real concurrent GC rendezvous remain open.
+- ADR 0049 adds GC-epoch observation to that checkpoint with unchanged ABI
+  `0.17.0`. A collection advances a process-global monotonic epoch; a new
+  dispatch records it and the checkpoint observes it before charging work.
+  This is not a concurrent stop-the-world rendezvous, and cancellation/deadline
+  delivery plus native-boundary quiescence remain open.

@@ -1114,13 +1114,14 @@ pub extern "C" fn scatto_rt_task_await_into(
     })
 }
 
-/// Charges one scheduler work unit at an async loop checkpoint.
+/// Observes the GC epoch and charges one work unit at an async loop checkpoint.
 ///
-/// Returns `1` when the current poll must return `Yield`, otherwise `0`.
-/// Calling this outside a dispatched task is a fail-closed runtime error.
+/// Observes the current GC epoch before charging. Returns `1` when the current
+/// poll must return `Yield`, otherwise `0`. Calling this outside a dispatched
+/// task is a fail-closed runtime error.
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
-    if crate::worker::charge_work(1) { 1 } else { 0 }
+    if crate::worker::checkpoint() { 1 } else { 0 }
 }
 
 /// Polls one dispatched task using a validated, task-bound result request.

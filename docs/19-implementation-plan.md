@@ -65,8 +65,10 @@ The implementation order is:
 13. M4.1-M4.5: structured async, networking and Linux support. M4.1 is
     verified for sequential ready completion. M4.2 now has compiler-generated
     frame-relative polls, exact resume, the internal monotonic timer reactor and
-    the single-worker queue handoff under ADR 0042/0043; public scope/timeout
-    APIs, sibling cancellation, reactor I/O and N>1 remain open. M4.3 remains
+    the single-worker queue handoff under ADR 0042/0043, plus N=1 GC-epoch
+    observation at checkpoints under ADR 0049. Public scope/timeout APIs,
+    sibling cancellation, cancellation/deadline delivery, reactor I/O,
+    native-boundary quiescence, real GC rendezvous and N>1 remain open. M4.3 remains
     blocked by missing normative network API signatures. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
     CI under ADR 0046; target-kit/release packaging is G029.
