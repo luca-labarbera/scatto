@@ -17,6 +17,11 @@ pub struct CompilerProvenance {
     pub abi: Option<String>,
     pub bytes: Option<u64>,
     pub modified_unix: Option<i64>,
+    /// Tree hash of `crates/scatto-runtime`, suffixed `-dirty` when the
+    /// subtree has uncommitted changes. Runtime-only work moves this value
+    /// while the compiler binary stays byte-identical.
+    pub runtime_tree: Option<String>,
+    pub abi_tree: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -135,7 +140,18 @@ pub fn compiler_provenance(root: &Path, scatto: &Path) -> CompilerProvenance {
         abi,
         bytes,
         modified_unix,
+        runtime_tree: subtree_identity(root, "crates/scatto-runtime"),
+        abi_tree: subtree_identity(root, "crates/scatto-abi"),
     }
+}
+
+fn subtree_identity(root: &Path, path: &str) -> Option<String> {
+    let spec = format!("HEAD:{path}");
+    let tree = command_in(root, "git", &["rev-parse", &spec])?;
+    let tree = tree.trim().to_owned();
+    let dirty = command_in(root, "git", &["status", "--porcelain", "--", path])
+        .is_some_and(|status| !status.trim().is_empty());
+    Some(if dirty { format!("{tree}-dirty") } else { tree })
 }
 
 pub fn run_measured(

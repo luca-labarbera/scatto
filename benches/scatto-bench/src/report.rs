@@ -278,6 +278,15 @@ pub fn render_markdown(path: &str) -> Result<String, String> {
         {
             output.push_str(&format!("- compiler version: `{json}`\n"));
         }
+        if let Some(tree) = compiler
+            .get("runtime_tree")
+            .and_then(serde_json::Value::as_str)
+        {
+            output.push_str(&format!("- runtime tree: `{tree}`\n"));
+        }
+        if let Some(tree) = compiler.get("abi_tree").and_then(serde_json::Value::as_str) {
+            output.push_str(&format!("- abi tree: `{tree}`\n"));
+        }
     }
     output.push_str("- Note: `revision` is the harness checkout, not the compiler under test.\n");
     output.push_str("\n| Case | Status | Samples | Median ms | p95 ms | Peak RSS MiB | Binary bytes | Warnings |\n");
