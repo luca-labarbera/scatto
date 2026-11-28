@@ -382,6 +382,57 @@ by dependency.
    both binary hashes in its Markdown summary, as
    `benches/raw/p1-frame-activation-full.md` now does.
 
+#### Implementation shape of a resumable body
+
+Reading the current lowering changes the estimate: resume is not a wrapper
+change. Three structural facts constrain the design.
+
+- The poll entry is a thunk. `define_async_poll` calls the ordinary compiled
+  body with source parameters loaded from the payload, stores the scalar
+  result, and returns `TASK_STATUS_READY` unconditionally
+  (`crates/scatto-cranelift/src/backend.rs:432`). It has no access to the
+  body's blocks, so it cannot dispatch into a resume point.
+- Locals live in native activation slots. `LoadLocal`/`StoreLocal` use
+  Cranelift `StackSlot`s (`crates/scatto-cranelift/src/backend.rs:2315`), and
+  those slots die when the poll returns. A resumed poll would read garbage.
+- Resume points are recorded mid-block. `AsyncResumePoint` stores
+  `{ state, block, instruction }` (`crates/scatto-mir/src/model.rs:132`,
+  built in `crates/scatto-mir/src/frame.rs:164`), but MIR blocks lower
+  one-to-one into CFG blocks, so an instruction index inside a block is not an
+  entry point.
+
+Therefore the next slice must do all of the following; doing a subset
+produces a poll wrapper that still runs to `Ready`.
+
+1. Split every block at each `TaskAwait` in MIR normalization so every resume
+   point starts a block. The verifier should reject a resume point whose
+   `instruction` is not the first index of its block. This keeps
+   `AsyncResumePoint` unchanged on the wire and makes `{ state -> block }`
+   directly lowerable.
+2. Give async functions a second lowered entry with signature
+   `(frame: ptr, state: u32) -> status`. Load `state` from the hidden header
+   (or accept it as an argument), switch to the resume block, and return
+   `Pending`/`Yield` without unwinding. The existing sync body stays for
+   non-async callers; the poll wrapper tail-calls the resumable entry instead
+   of the sync body.
+3. Map async locals to frame offsets instead of native stack slots. Add a
+   per-function mode so `slot()` yields a frame offset for async functions and
+   a `StackSlot` otherwise, and make `LoadLocal`/`StoreLocal` use
+   `load`/`store` against the payload pointer in async mode.
+4. Disable `roots.local_entries` root publication for async functions. The
+   frame descriptor emitted by `build_frame_root_descriptor`
+   (`crates/scatto-cranelift/src/backend.rs:695`) already describes the
+   persistent frame, and the runtime scans it while the task is parked.
+   Keeping native-stack root entries alive in parallel would give GC two
+   root sets that disagree once the poll returns.
+5. Preserve the existing source-level semantics: `await` still consumes the
+   child, `E5002/E5003` keep their meaning, and the first slice may still
+   complete a non-suspending body in one poll.
+
+This is a larger change than the last ticket and it touches MIR normalization,
+the verifier, the Cranelift lowering and the runtime entry protocol together.
+Keep it behind the Ready-only fallback until F-01 through F-13 pass.
+
 Runtime:
 
 - Add a TLS `WorkerContext` with stable worker ID, state, current task ID,
