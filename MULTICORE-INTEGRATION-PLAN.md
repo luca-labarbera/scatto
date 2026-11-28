@@ -464,6 +464,12 @@ produces a poll wrapper that still runs to `Ready`.
 5. Preserve the existing source-level semantics: `await` still consumes the
    child, `E5002/E5003` keep their meaning, and the first slice may still
    complete a non-suspending body in one poll.
+6. Ordering: write the hidden state before the poll returns its status. At N=1
+   the same thread performs both, and at N>1 the task-table mutex acquired in
+   `dequeue_next` gives the happens-before edge from the previous worker's
+   state write to the next worker's read. That argument only holds while every
+   dispatch takes the mutex; a future lock-free dequeue must add an explicit
+   release/acquire pair around the state and status.
 
 This is a larger change than the last ticket and it touches MIR normalization,
 the verifier, the Cranelift lowering and the runtime entry protocol together.
