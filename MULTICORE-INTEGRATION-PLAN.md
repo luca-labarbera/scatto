@@ -401,6 +401,52 @@ by dependency.
    need both binary hashes stated by hand, as
    `benches/raw/p1-frame-activation-full.md` does.
 
+#### P1 worker-budget ticket (runtime state before codegen checkpoints)
+
+This ticket is deliberately narrower than compiler-emitted preemption. It
+establishes the per-worker budget state required by revision 1.0/35 without
+pretending that synchronous code is preemptible.
+
+- Owner: main runtime agent; the integration reviewer may add tests and
+  documentation but must not edit `crates/scatto-runtime/src/worker.rs` or
+  `task.rs` concurrently.
+- Files: `crates/scatto-runtime/src/worker.rs`,
+  `crates/scatto-runtime/src/task.rs`,
+  `crates/scatto-runtime/tests/` (or the existing task unit-test module), and
+  `MULTICORE-STATUS.md`.
+- State: add `remaining_units: u32`, a monotonic quantum anchor, a
+  `reschedule_requested` flag, and the existing current-task stack. Start with
+  128 work units and a soft 1 ms quantum; these are engineering defaults from
+  extension 35, not guarantees.
+- Lifecycle: reset the budget only at a new scheduler dispatch, never inside
+  the `Yield` completion handler, on a self-wake, or on an already-ready await
+  within one poll. A `Yield` is requeued exactly once and remains charged to
+  its original task/admission. `Instant`/monotonic time is the only clock.
+- Charging boundary: P1 may expose a private runtime charge operation for
+  runtime-controlled bounded work and tests. Generated loop backedges and
+  library I/O checkpoints use the same operation only after the checkpoint
+  ADR/lowering lands; no public source API and no signal-based preemption.
+- Checkpoint order, when codegen is admitted: publish roots and observe the GC
+  epoch, check cancellation/deadline, evaluate the budget/reschedule flag,
+  publish resumable state and return `Yield`, otherwise continue.
+- Negative behavior: a full queue on yield is a fail-closed runtime failure;
+  an expired budget without a legal resumable boundary is not turned into an
+  unsafe suspension or fake cancellation.
+
+Tests for this ticket:
+
+- `worker_budget_new_dispatch_resets_units_and_self_wake_does_not`.
+- `worker_budget_128_units_or_soft_quantum_requests_one_yield`.
+- `yield_requeues_one_task_and_preserves_waiter_and_terminal_state`.
+- `budget_failure_does_not_mark_a_task_cancelled_or_complete`.
+- A foreign-thread budget call exits 70 before mutating managed state.
+
+Benchmark for this ticket: rerun
+`benches/raw/p1-yield-dispatch-microbench.md` with the runtime commit pinned,
+plus a charge-loop case that records units/second and the overhead of the
+private charge operation. Do not compare this case to the current synthetic
+yield numbers as a multicore speedup.
+
 #### Implementation shape of a resumable body
 
 Reading the current lowering changes the estimate: resume is not a wrapper
