@@ -3377,12 +3377,30 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .call(self.runtime_refs.task_checkpoint, &[]);
                 let status = self.call_result(call)?;
-                let one = self.builder.ins().iconst(types::I32, 1);
-                let should_yield = self.builder.ins().icmp(IntCC::Equal, status, one);
                 let yield_block = self.builder.create_block();
+                let after_yield = self.builder.create_block();
+                let cancelled_block = self.builder.create_block();
+                let yield_result = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(scatto_abi::TASK_CHECKPOINT_YIELD));
+                let should_yield = self.builder.ins().icmp(IntCC::Equal, status, yield_result);
                 self.builder
                     .ins()
-                    .brif(should_yield, yield_block, &[], next, &[]);
+                    .brif(should_yield, yield_block, &[], after_yield, &[]);
+
+                self.builder.switch_to_block(after_yield);
+                let cancelled_result = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(scatto_abi::TASK_CHECKPOINT_CANCELLED));
+                let should_cancel = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::Equal, status, cancelled_result);
+                self.builder
+                    .ins()
+                    .brif(should_cancel, cancelled_block, &[], next, &[]);
 
                 self.builder.switch_to_block(yield_block);
                 self.store_async_state(resume_state)?;
@@ -3392,6 +3410,15 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .iconst(types::I32, i64::from(scatto_abi::TASK_STATUS_YIELD));
                 self.emit_poll_return(yielded)?;
+
+                self.builder.switch_to_block(cancelled_block);
+                self.store_async_state(scatto_abi::TASK_RESUME_DONE)?;
+                self.store_async_resume_reason(scatto_abi::TASK_RESUME_REASON_CANCEL)?;
+                let cancelled = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(scatto_abi::TASK_STATUS_CANCELLED));
+                self.emit_poll_return(cancelled)?;
             }
             Terminator::Return(value) => {
                 if self.async_context.is_some() {

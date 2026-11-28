@@ -24,6 +24,12 @@ pub const TASK_STATUS_PENDING: i32 = 1;
 pub const TASK_STATUS_YIELD: i32 = 2;
 /// Internal failure status used by the resumable await handoff.
 pub const TASK_STATUS_FAILURE: i32 = 3;
+/// The running task observed a cooperative cancellation request at a safe
+/// checkpoint and reached the terminal `Cancelled` state.
+pub const TASK_STATUS_CANCELLED: i32 = 5;
+pub const TASK_CHECKPOINT_CONTINUE: i32 = 0;
+pub const TASK_CHECKPOINT_YIELD: i32 = 1;
+pub const TASK_CHECKPOINT_CANCELLED: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -97,6 +103,7 @@ struct TaskRecord {
     result_binding: Option<ResultBinding>,
     queued: bool,
     notified: bool,
+    cancel_requested: bool,
     waiter: Option<i64>,
     waiting_on: Option<i64>,
     await_destination: Option<AwaitDestination>,
@@ -738,6 +745,9 @@ impl TaskTable {
             return CancelResult::Invalid;
         }
         if record.state == TaskState::Running || self.active.contains(&handle) {
+            if let Some(record) = self.record_mut(handle) {
+                record.cancel_requested = true;
+            }
             return CancelResult::Running;
         }
         if matches!(record.state, TaskState::Complete | TaskState::Cancelled) {
@@ -826,6 +836,10 @@ impl TaskTable {
         let (index, generation) = Self::slot(handle)?;
         let record = self.slots.get_mut(index)?.as_deref_mut()?;
         (record.generation == generation).then_some(record)
+    }
+
+    fn cancellation_requested(&self, handle: i64) -> Option<bool> {
+        self.record(handle).map(|record| record.cancel_requested)
     }
 
     fn remove(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
@@ -963,6 +977,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
@@ -977,6 +992,7 @@ enum PollOutcome {
     Ready,
     Retained(i64),
     Yielded,
+    Cancelled,
     Pending,
     Invalid,
     Failure,
@@ -988,6 +1004,7 @@ impl PollOutcome {
         match self {
             Self::Ready | Self::Pending => 0,
             Self::Invalid => 1,
+            Self::Cancelled => 2,
             // `Yielded` never escapes `task_await`; mapping it to a failure
             // keeps an escape loud rather than silently returning success.
             Self::Yielded | Self::Failure => TASK_STATUS_FAILURE,
@@ -1114,14 +1131,29 @@ pub extern "C" fn scatto_rt_task_await_into(
     })
 }
 
-/// Observes the GC epoch and charges one work unit at an async loop checkpoint.
+/// Observes the GC epoch, checks cooperative cancellation and charges one work
+/// unit at an async loop checkpoint.
 ///
-/// Observes the current GC epoch before charging. Returns `1` when the current
-/// poll must return `Yield`, otherwise `0`. Calling this outside a dispatched
-/// task is a fail-closed runtime error.
+/// Returns `0` to continue, `1` when the current poll must return `Yield`, and
+/// `2` when the task must terminate as cancelled. Calling this outside a
+/// dispatched task is a fail-closed runtime error.
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
-    if crate::worker::checkpoint() { 1 } else { 0 }
+    let Some(handle) = crate::worker::current_task() else {
+        runtime_failure("scatto runtime: checkpoint outside a dispatch\n");
+    };
+    crate::worker::observe_gc_epoch();
+    let cancelled = with_tasks(|tasks| tasks.cancellation_requested(handle));
+    match cancelled {
+        Some(true) => return TASK_CHECKPOINT_CANCELLED,
+        Some(false) => {}
+        None => runtime_failure("scatto runtime: checkpoint task is missing\n"),
+    }
+    if crate::worker::charge_checkpoint() {
+        TASK_CHECKPOINT_YIELD
+    } else {
+        TASK_CHECKPOINT_CONTINUE
+    }
 }
 
 /// Polls one dispatched task using a validated, task-bound result request.
@@ -1283,6 +1315,16 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                     runtime_failure("scatto runtime: invalid yield state\n");
                 }
             },
+            TASK_STATUS_CANCELLED => {
+                let Some(record) = tasks.record_mut(handle) else {
+                    return (PollOutcome::Invalid, true);
+                };
+                if !record.cancel_requested {
+                    return (PollOutcome::Failure, true);
+                }
+                record.state = TaskState::Cancelled;
+                (PollOutcome::Cancelled, true)
+            }
             _ => (PollOutcome::Failure, true),
         }
     });
@@ -1449,14 +1491,21 @@ pub(crate) fn task_state(handle: i64) -> Option<TaskState> {
 }
 
 #[cfg(test)]
+pub(crate) fn cancellation_requested(handle: i64) -> Option<bool> {
+    with_tasks(|tasks| tasks.cancellation_requested(handle))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::test_lock;
-    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicI64, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
     static BUDGET_YIELDS: AtomicUsize = AtomicUsize::new(0);
+    static CHECKPOINT_CANCEL_REQUEST: AtomicI32 = AtomicI32::new(-1);
+    static CHECKPOINT_CANCEL_RESULT: AtomicI32 = AtomicI32::new(-1);
 
     #[repr(C)]
     struct TestRootDescriptor {
@@ -1572,6 +1621,7 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
@@ -1597,6 +1647,7 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
@@ -1624,6 +1675,7 @@ mod tests {
                 result_binding: None,
                 queued: false,
                 notified: false,
+                cancel_requested: false,
                 waiter: None,
                 waiting_on: None,
                 await_destination: None,
@@ -1799,6 +1851,19 @@ mod tests {
         }
         if status == 2 && state == Some(TaskState::Running) {
             TASK_STATUS_READY
+        } else {
+            9
+        }
+    }
+
+    unsafe extern "C" fn cancels_self_at_checkpoint(_frame: *mut u8) -> i32 {
+        let handle = crate::worker::current_task().expect("current task");
+        let request = scatto_rt_task_cancel(handle);
+        let result = scatto_rt_task_checkpoint();
+        CHECKPOINT_CANCEL_REQUEST.store(request, Ordering::SeqCst);
+        CHECKPOINT_CANCEL_RESULT.store(result, Ordering::SeqCst);
+        if request == 2 && result == TASK_CHECKPOINT_CANCELLED {
+            TASK_STATUS_CANCELLED
         } else {
             9
         }
@@ -2117,12 +2182,27 @@ mod tests {
     #[test]
     fn task_checkpoint_charges_one_unit_and_requests_yield_at_the_budget() {
         let _guard = test_lock();
-        crate::worker::begin_dispatch(1);
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                completes_with_forty_two as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        dispatch_task(handle);
+        crate::worker::begin_dispatch(handle);
         for _ in 0..crate::worker::WORK_UNITS_PER_DISPATCH - 1 {
             assert_eq!(scatto_rt_task_checkpoint(), 0);
         }
         assert_eq!(scatto_rt_task_checkpoint(), 1);
-        assert!(crate::worker::leave_task(1));
+        assert!(crate::worker::leave_task(handle));
+        with_tasks(|tasks| {
+            tasks.remove(handle);
+        });
     }
 
     #[test]
@@ -2934,6 +3014,7 @@ mod tests {
         );
 
         assert_eq!(table.cancel_task(child), CancelResult::Running);
+        assert_eq!(table.cancellation_requested(child), Some(true));
         assert_eq!(
             table.record(child).expect("child").state,
             TaskState::Running
@@ -3087,6 +3168,50 @@ mod tests {
         );
         assert_eq!(output, 2);
         RUNNING_HANDLE.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn checkpoint_delivers_running_cancellation_and_consumes_the_task() {
+        let _guard = test_lock();
+        CHECKPOINT_CANCEL_REQUEST.store(-1, Ordering::SeqCst);
+        CHECKPOINT_CANCEL_RESULT.store(-1, Ordering::SeqCst);
+        let payload = [0_u8; 24];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                cancels_self_at_checkpoint as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        assert_eq!(
+            cancellation_requested(handle),
+            Some(false),
+            "cancellation starts unrequested"
+        );
+
+        let mut output = 0_i64;
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    8,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            2,
+            "task_await reports cooperative cancellation"
+        );
+        assert_eq!(CHECKPOINT_CANCEL_REQUEST.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            CHECKPOINT_CANCEL_RESULT.load(Ordering::SeqCst),
+            TASK_CHECKPOINT_CANCELLED
+        );
+        assert_eq!(task_state(handle), None);
+        assert_eq!(cancellation_requested(handle), None);
     }
 
     #[test]

@@ -201,14 +201,26 @@ impl WorkerContext {
         self.budget.as_mut().map(|budget| budget.charge(units))
     }
 
-    fn checkpoint(&mut self) -> bool {
+    fn observe_gc_epoch(&mut self) {
         if self.tasks.is_empty() {
             crate::runtime_failure("scatto runtime: checkpoint outside a dispatch\n");
         }
         self.observed_gc_epoch = crate::current_gc_epoch();
+    }
+
+    fn charge_checkpoint(&mut self) -> bool {
+        if self.tasks.is_empty() {
+            crate::runtime_failure("scatto runtime: checkpoint outside a dispatch\n");
+        }
         self.charge_work(1).unwrap_or_else(|| {
             crate::runtime_failure("scatto runtime: checkpoint outside a dispatch\n")
         })
+    }
+
+    #[cfg(test)]
+    fn checkpoint(&mut self) -> bool {
+        self.observe_gc_epoch();
+        self.charge_checkpoint()
     }
 
     #[cfg(test)]
@@ -279,6 +291,15 @@ pub(crate) fn charge_work(units: u32) -> bool {
     })
 }
 
+pub(crate) fn observe_gc_epoch() {
+    with_worker(WorkerContext::observe_gc_epoch);
+}
+
+pub(crate) fn charge_checkpoint() -> bool {
+    with_worker(WorkerContext::charge_checkpoint)
+}
+
+#[cfg(test)]
 pub(crate) fn checkpoint() -> bool {
     with_worker(WorkerContext::checkpoint)
 }

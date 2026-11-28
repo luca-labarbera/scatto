@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.17.0";
+pub const ABI_VERSION: &str = "0.18.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -72,12 +72,17 @@ pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 pub const TASK_STATUS_YIELD: i32 = 2;
 pub const TASK_STATUS_FAILURE: i32 = 3;
+pub const TASK_STATUS_CANCELLED: i32 = 5;
+pub const TASK_CHECKPOINT_CONTINUE: i32 = 0;
+pub const TASK_CHECKPOINT_YIELD: i32 = 1;
+pub const TASK_CHECKPOINT_CANCELLED: i32 = 2;
 pub const TASK_RESUME_DONE: u32 = u32::MAX;
 pub const TASK_RESUME_REASON_AWAIT: u32 = 1;
 pub const TASK_RESUME_REASON_BUDGET: u32 = 2;
+pub const TASK_RESUME_REASON_CANCEL: u32 = 3;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
-/// Complete native runtime entry-point inventory for ABI `0.17.0`.
+/// Complete native runtime entry-point inventory for ABI `0.18.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -319,7 +324,12 @@ mod tests {
         assert_eq!(TASK_STATUS_PENDING, 1);
         assert_eq!(TASK_STATUS_YIELD, 2);
         assert_eq!(TASK_STATUS_FAILURE, 3);
+        assert_eq!(TASK_STATUS_CANCELLED, 5);
+        assert_eq!(TASK_CHECKPOINT_CONTINUE, 0);
+        assert_eq!(TASK_CHECKPOINT_YIELD, 1);
+        assert_eq!(TASK_CHECKPOINT_CANCELLED, 2);
         assert_eq!(TASK_RESUME_DONE, u32::MAX);
+        assert_eq!(TASK_RESUME_REASON_CANCEL, 3);
         assert_eq!(TRAP_EXIT_CODE, 70);
     }
 
