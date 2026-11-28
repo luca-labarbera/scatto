@@ -8,6 +8,8 @@ release claim.
 
 Date: 2026-11-28
 
+Implementation commit: `042d430` (`feat: add retained async waiter handoff`).
+
 ## Context
 
 The task table previously associated a parent and child only through the
