@@ -97,6 +97,22 @@ Adapter inventory coverage check: all 52 `scatto_rt_*` symbols referenced by
 `docs/22-native-adapter-inventory.md`; no extra runtime symbol is claimed by
 the inventory.
 
+Independent review at `b731fb9`:
+
+- `./scripts/cargo test -p scatto-runtime -p scatto-mir -p scatto-conformance
+  --locked --offline` exits 0; `scatto-runtime` reports 66 passed and 10
+  ignored, matching this ledger.
+- Code inspection confirms the claims behind the P1 "resolved" rows: a
+  process-global `MANAGED_THREAD` owner claim in `worker.rs`, thread-local
+  worker and task-context state, TLS root frames, queue coalescing for
+  `Running`/`Runnable`/`Waiting`, and `dequeue_next` refusing invalid queued
+  state.
+- The frame A/B evidence was cross-checked against `d380c9c`: round 1 raw JSON
+  reproduces the committed summary table exactly. Round 2 is recorded
+  separately as `*-r2.json` instead of overwriting it.
+- Open P1 items are enumerated in
+  `MULTICORE-INTEGRATION-PLAN.md` under "P1 next-slice review gate".
+
 P0 focused verification (after the diagnostic reservation and inventory
 update):
 
