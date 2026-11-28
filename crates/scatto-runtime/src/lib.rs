@@ -4611,6 +4611,7 @@ mod tests {
                 8,
             )
         };
+        unsafe { ptr::write_bytes(first, 0, 8) };
         let mut root = first as usize;
         let mut entry = RootEntry {
             address: &mut root as *mut usize as usize,
