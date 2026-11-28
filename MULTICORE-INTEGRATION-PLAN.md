@@ -353,6 +353,13 @@ by dependency.
    spread across `scatto-abi`, `scatto-runtime/src/task.rs` and
    `scatto-cranelift/src/backend.rs`. Keep `READY = 0` and `PENDING = 1` stable
    and add `YIELD = 2` rather than renumbering.
+   Before adding the constant, remove the duplicate definitions:
+   `crates/scatto-runtime/src/task.rs` declares its own
+   `TASK_STATUS_READY = 0` and `TASK_STATUS_PENDING = 1` because the crate does
+   not depend on `scatto-abi`. `scatto-abi` has no dependencies, so adding it
+   to `scatto-runtime` is cycle-free and lets the runtime import the single
+   source of truth. Otherwise `YIELD` would exist in two places that nothing
+   keeps in sync.
 2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
    only safe because `task_await` never crosses the ABI with an ambiguous
    value. The native poll callback must keep using the distinct
