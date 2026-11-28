@@ -262,8 +262,9 @@ cases are mandatory:
   `cargo test -p scatto-runtime --test multicore_model`. It exercises the
   worker/epoch/STW contract, lock order, 256 seeded task interleavings,
   256 seeded worker/epoch interleavings, wake/cancel races, queue saturation,
-  retained results, nested timers and subtree cleanup. Passing it is model
-  evidence only; it does not replace the real scheduler tests below.
+  bounded local deques with injector fallback, finite-probe stealing, retained
+  results, nested timers and subtree cleanup. Passing it is model evidence
+  only; it does not replace the real scheduler tests below.
 - Every worker-state transition, including a worker starting during an epoch,
   native-quiescent participation, idle wake and failed start.
 - Every task transition with 256 seeded interleavings, including wake during

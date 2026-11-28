@@ -2011,3 +2011,170 @@ fn seeded_worker_and_epoch_transitions_keep_all_invariants() {
         assert!(registry.workers.is_empty());
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LocalAdmission {
+    Local,
+    Injector,
+}
+
+/// Reference queue policy for P3 model testing, not a public ordering guarantee.
+///
+/// Owners pop the newest local entry, thieves take the oldest peer entry, and a
+/// steal examines at most the requested number of peer deques. These choices
+/// keep local work-first progress and make stealing deterministic in the model.
+#[derive(Debug)]
+struct WorkStealingModel {
+    locals: BTreeMap<WorkerId, VecDeque<TaskId>>,
+    injector: VecDeque<TaskId>,
+    local_capacity: usize,
+    injector_capacity: usize,
+}
+
+impl WorkStealingModel {
+    fn new(local_capacity: usize, injector_capacity: usize) -> Self {
+        assert!(local_capacity > 0);
+        assert!(injector_capacity > 0);
+        Self {
+            locals: BTreeMap::new(),
+            injector: VecDeque::new(),
+            local_capacity,
+            injector_capacity,
+        }
+    }
+
+    fn register_worker(&mut self, worker: WorkerId) {
+        assert!(
+            self.locals.insert(worker, VecDeque::new()).is_none(),
+            "worker registered twice"
+        );
+    }
+
+    fn contains(&self, task: TaskId) -> bool {
+        self.injector.contains(&task) || self.locals.values().any(|queue| queue.contains(&task))
+    }
+
+    fn admit_for(&mut self, worker: WorkerId, task: TaskId) -> Result<LocalAdmission, ModelError> {
+        if !self.locals.contains_key(&worker) {
+            return Err(ModelError::UnknownWorker(worker));
+        }
+        if self.contains(task) {
+            return Err(ModelError::DuplicateQueueEntry(task));
+        }
+        let local = self.locals.get_mut(&worker).expect("checked worker");
+        if local.len() < self.local_capacity {
+            local.push_back(task);
+            return Ok(LocalAdmission::Local);
+        }
+        if self.injector.len() == self.injector_capacity {
+            return Err(ModelError::QueueCapacityExceeded {
+                capacity: self.injector_capacity,
+            });
+        }
+        self.injector.push_back(task);
+        Ok(LocalAdmission::Injector)
+    }
+
+    fn owner_take(&mut self, worker: WorkerId) -> Option<TaskId> {
+        self.locals.get_mut(&worker)?.pop_back()
+    }
+
+    fn injector_take(&mut self) -> Option<TaskId> {
+        self.injector.pop_front()
+    }
+
+    fn steal(
+        &mut self,
+        thief: WorkerId,
+        victims: &[WorkerId],
+        probes: usize,
+    ) -> Result<Option<TaskId>, ModelError> {
+        if probes == 0 {
+            return Ok(None);
+        }
+        if !self.locals.contains_key(&thief) {
+            return Err(ModelError::UnknownWorker(thief));
+        }
+        let mut examined = 0;
+        for victim in victims {
+            if examined == probes {
+                break;
+            }
+            if !self.locals.contains_key(victim) {
+                return Err(ModelError::UnknownWorker(*victim));
+            }
+            if *victim == thief {
+                continue;
+            }
+            examined += 1;
+            if let Some(task) = self
+                .locals
+                .get_mut(victim)
+                .expect("checked victim")
+                .pop_front()
+            {
+                self.assert_no_duplicates();
+                return Ok(Some(task));
+            }
+        }
+        self.assert_no_duplicates();
+        Ok(None)
+    }
+
+    fn assert_no_duplicates(&self) {
+        let mut seen = BTreeSet::new();
+        for task in self.injector.iter().chain(self.locals.values().flatten()) {
+            assert!(seen.insert(*task), "task {task} appears in two queues");
+        }
+    }
+}
+
+#[test]
+fn work_stealing_prefers_local_and_falls_back_to_the_bounded_injector() {
+    let mut queues = WorkStealingModel::new(2, 2);
+    queues.register_worker(1);
+    assert_eq!(queues.admit_for(1, 10), Ok(LocalAdmission::Local));
+    assert_eq!(queues.admit_for(1, 11), Ok(LocalAdmission::Local));
+    assert_eq!(queues.admit_for(1, 12), Ok(LocalAdmission::Injector));
+    assert_eq!(queues.locals[&1], VecDeque::from([10, 11]));
+    assert_eq!(queues.injector, VecDeque::from([12]));
+
+    assert_eq!(queues.owner_take(1), Some(11));
+    assert_eq!(queues.owner_take(1), Some(10));
+    assert_eq!(queues.owner_take(1), None);
+    assert_eq!(queues.injector_take(), Some(12));
+    queues.assert_no_duplicates();
+}
+
+#[test]
+fn a_steal_takes_one_oldest_entry_without_disturbing_the_rest() {
+    let mut queues = WorkStealingModel::new(4, 2);
+    queues.register_worker(1);
+    queues.register_worker(2);
+    for task in [20, 21, 22] {
+        assert_eq!(queues.admit_for(2, task), Ok(LocalAdmission::Local));
+    }
+
+    assert_eq!(queues.steal(1, &[2], 2), Ok(Some(20)));
+    assert_eq!(queues.locals[&2], VecDeque::from([21, 22]));
+    assert_eq!(queues.owner_take(2), Some(22));
+    assert_eq!(queues.owner_take(2), Some(21));
+    assert_eq!(queues.owner_take(2), None);
+    queues.assert_no_duplicates();
+}
+
+#[test]
+fn finite_steal_probes_stop_before_later_victims_and_never_duplicate_work() {
+    let mut queues = WorkStealingModel::new(2, 1);
+    for worker in 1..=4 {
+        queues.register_worker(worker);
+    }
+    assert_eq!(queues.admit_for(4, 30), Ok(LocalAdmission::Local));
+
+    assert_eq!(queues.steal(1, &[2, 3, 4], 2), Ok(None));
+    assert_eq!(queues.locals[&4], VecDeque::from([30]));
+    assert_eq!(queues.steal(1, &[2, 3, 4], 3), Ok(Some(30)));
+    assert_eq!(queues.owner_take(4), None);
+    assert_eq!(queues.steal(2, &[1, 3, 4], 3), Ok(None));
+    queues.assert_no_duplicates();
+}

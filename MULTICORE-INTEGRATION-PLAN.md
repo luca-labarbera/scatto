@@ -819,6 +819,9 @@ Implementation:
 
 Required tests:
 
+- The shared P2/P3 model pins local-first deques, bounded injector fallback,
+  one-owner removal, oldest-first finite-probe stealing and duplicate
+  rejection. This is model evidence only, not T-P03.
 - T-P01 actual simultaneous execution on at least two different OS workers.
 - T-P03 steep contention, idle park/unpark, and bounded stealing.
 - T-P07 cancellation at full scope, timeout, partial CPU result, cleanup
