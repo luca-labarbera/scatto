@@ -73,7 +73,10 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.6 | VERIFIED | Commit `f0c9d19`; ADR 0030 local registry, exact/caret bounded resolver, canonical lock, verified gzip-tar archives, dependency module mapping, offline check/build consumption, explicit cache access records and LRU 512 MiB soft limit. Package, cache, CLI, conformance, workspace, fmt and Clippy evidence in `STATUS.md`. |
 | M4.1 | VERIFIED (sequential) | ADR 0031 and ADR 0035: lazy affine `Task<T>`, parser/HIR/checker support, `E5002`/`E5003`, runtime ABI `0.13.0`, generation-safe task table, cancellation-before-start, precise pending-frame roots, exact payload-root metadata checks, nested-await and aggregate native execution, and an async process-entry root are implemented and tested. Source-level resumable suspension is explicitly M4.2, not silently claimed here. |
 | M4.2 | IN PROGRESS | ADR 0043 adds the internal monotonic timer reactor; ADR 0042 adds ABI `0.16.0`, `task_await_into`, the single-worker queue driver, hidden-state dispatch, frame-relative locals and the first compiler-generated Pending/resume path; ADR 0044 adds the per-worker 128-unit/1 ms runtime budget and transactional `Yield` requeue; ADR 0045 and ABI `0.17.0` add generated async-loop checkpoints, exact checkpoint resume and `resume_reason` recording. Public scope/timeout APIs, sibling cancellation, reactor I/O events, safepoints and N>1 remain open. |
-| M4.3-M7.4 | PLANNED | Not started. |
+| M4.3 | PLANNED | Native network API signatures, TLS policy and resource limits are not specified; no API is invented. |
+| M4.4 | PLANNED | Depends on M4.3 and its phase restrictions. |
+| M4.5 | IN PROGRESS | Commit `aef25dc`, Linux CI run `46163259536` and ADR 0046: `x86_64-unknown-linux-gnu` passes workspace tests, native conformance and release build with Rust 1.97.1/GCC 13.3. Target-kit/release packaging remains G029. |
+| M5.1-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
 

@@ -9,9 +9,11 @@ implementation stops until the conflict is recorded in an ADR.
 
 ## Current baseline
 
-Updated 2026-11-28 after the first M3.5 slices, X0.1 and X0.2. M0.1-M0.3,
-M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1 and X0.2 are verified; M3.5 is in
-progress. The workspace now has a reproducible Rust build, isolated
+Updated 2026-11-28 after the M4.5 Linux preflight, the first M3.5 slices, X0.1
+and X0.2. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1 and X0.2 are
+verified; M3.5 and M4.2 are in progress, and M4.5 has verified host
+compile/link/conformance evidence while target-kit packaging remains open. The
+workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
 aggregates, bounded first-order generics with monomorphization, deterministic
@@ -59,7 +61,10 @@ The implementation order is:
     verified for sequential ready completion. M4.2 now has compiler-generated
     frame-relative polls, exact resume, the internal monotonic timer reactor and
     the single-worker queue handoff under ADR 0042/0043; public scope/timeout
-    APIs, sibling cancellation, reactor I/O and N>1 remain open.
+    APIs, sibling cancellation, reactor I/O and N>1 remain open. M4.3 remains
+    blocked by missing normative network API signatures. M4.5 has passed the
+    complete Linux x86_64 workspace, native conformance and release build in
+    CI under ADR 0046; target-kit/release packaging is G029.
 14. X1/X2/X3/X4/X5 as their documented prerequisites become available.
 15. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
@@ -106,6 +111,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G026 | `01-language.md` says `main` may return `Result<Unit,E>`, while `02-types-and-checks.md`, the implementation plan and the M1.5 entry gate require `main() -> Unit`. The error-to-exit/stderr contract for a failing `Result` entry is not otherwise specified. | Process entry contract | Current implementation follows the narrower M1.5/02 gate. A future change requires an explicit entry-error contract and tests; M3.5 JSON does not alter process entry. |
 | G027 | The package specification names dependencies, a lock, a registry and module aliases but does not define TOML schemas, archive format, local registry layout, requirement syntax or the package-to-module mapping. | M3.6 | Resolved provisionally by ADR 0030: local unsigned registry, exact/caret requirements, gzip tar archives, canonical TOML lock, default-only aliases and virtual `src/<alias>/...` modules. Remote registry/signing remain OPEN. |
 | G028 | The M4.1 acceptance text says "sequential Task state machine", while the full async description requires a Pending poll with saved locals; no public yield/sleep/reactor exists at M4.1. | M4.1/M4.2 boundary | Resolved provisionally by ADR 0035: M4.1 is verified only for sequential ready completion and runtime Pending internals; exact resumable frames, wake and reactor are M4.2. Owner review remains required. |
+| G029 | M4.5 requires "target kits" and release packaging but does not specify archive names, contents, install layout, SDK/linker verification, signing or publication policy. | M4.5 release packaging | Host compile/link/conformance is implemented under ADR 0046. Packaging remains blocked; no archive format or release claim is invented. |
 
 Future unknowns already marked OPEN, PLANNED or EXPERIMENT in
 `00-decisions.md` are not implementation tickets until their roadmap gate is

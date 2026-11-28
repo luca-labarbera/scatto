@@ -2387,6 +2387,65 @@ covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including a managed local
 across await under GC stress and the C ABI handoff; the remaining F cases still
 need an explicit acceptance mapping.
 
+## M4.5 Linux x86_64 host preflight
+
+Status: IN PROGRESS. Host compilation, linking and the complete automated test
+suite are verified on Linux x86_64. Target-kit/release packaging remains blocked
+by G029 and is not claimed.
+
+ADR 0046 fixes the supported host triples as `aarch64-apple-darwin` and
+`x86_64-unknown-linux-gnu` and keeps compilation host-only. Cranelift now
+enables only the host architecture (`arm64` or `x86`) rather than carrying both
+backends. Linux uses ELF/System V, the existing ABI `0.17.0`, `CC`/`cc`,
+`-Wl,--gc-sections` and the native libraries required by the Rust staticlib.
+
+The Linux preflight exposed one real runtime defect and one test-ordering
+defect:
+
+- `alloc_raw` returns uninitialized storage. Array and Map data slots now are
+  zeroed before publication, so a GC-stress collection cannot interpret
+  allocator residue as managed pointers. The regression
+  `container_allocations_zero_unwritten_managed_slots_before_gc` verifies
+  zeroed slots and successful marking.
+- The synthetic cycle test rooted an uninitialized payload before the next
+  stress allocation. It now initializes that payload first; the production
+  aggregate path was already initialized before rooting.
+
+CI workflow `.github/workflows/ci.yml` runs on Ubuntu 24.04 with the pinned
+Rust toolchain, GCC, formatting, Clippy with warnings denied, a serial runtime
+ordering check, all workspace targets, native conformance and a release
+workspace build. Cargo/Rustup and target caches stay under `.cache/`.
+
+Successful Actions run `46163259536` at commit `aef25dc`:
+
+```text
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test -p scatto-runtime --lib --locked -- --test-threads=1 --nocapture
+94 passed, 0 failed, 13 ignored
+
+cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 54 CLI tests
+
+cargo test -p scatto-conformance --locked
+exit 0; native MIR 6 passed/1 ignored and native spike 1 passed
+
+cargo build --release --workspace --locked
+exit 0
+```
+
+The complete job took 10m12s including a cold optimized build. This does not
+claim a Linux performance baseline, macOS ARM64 CI, cross-compilation, musl,
+Linux arm64 or Windows support. The macOS suite remains locally green under the
+same changes.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
@@ -2413,6 +2472,9 @@ under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget and generated async-loop checkpoints; the next unblocked P1
 work is safepoint, cancellation/deadline and native-boundary policy. Public
 scope/timeout signatures remain contract-blocked until their exact API is
-specified.
+specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
+verified Linux host conformance; its remaining work is G029 target-kit and
+release packaging. X1.1 is the next base-extension ticket whose dependency
+(M3.6) is already verified.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

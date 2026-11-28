@@ -167,7 +167,9 @@ Pending/resume at saved source state and the single-worker queue driver. ADR
 0044 adds the private 128-unit/1 ms worker budget and transactional `Yield`
 requeue. ABI `0.17.0` and ADR 0045 add generated async-loop checkpoints with
 exact resume before the condition. Public scope/timeout APIs, safepoints,
-native-boundary quiescence and N>1 remain open.
+native-boundary quiescence and N>1 remain open. M4.5 now has continuous
+Linux x86_64 host verification for the workspace, native conformance and
+release build under ADR 0046; target-kit packaging remains G029.
 
 ```sh
 ./scripts/cargo build --locked
@@ -186,6 +188,14 @@ cd ..
 ./scripts/cargo test -p scatto-conformance --test native_spike --locked
 ./scripts/cargo test -p scatto-conformance --test native_mir --locked
 ```
+
+Supported hosts are `aarch64-apple-darwin` and
+`x86_64-unknown-linux-gnu` (glibc). Builds are host-only; cross-compilation,
+musl, Linux arm64 and Windows are not supported. Linux needs Rust 1.97.1, a C
+compiler selected by `CC` or `cc`, and the glibc development toolchain. Native
+objects, runtime archives, the workspace suite, conformance tests and the
+release build are continuously verified on Ubuntu 24.04. Target-kit and
+release packaging remain under G029.
 
 The generated M1 project contains `scatto.toml`, `src/main.sctt`,
 `tests/smoke.sctt` and a README. From inside the project, the debug build
