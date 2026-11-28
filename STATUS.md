@@ -3082,6 +3082,12 @@ workspace tests, native conformance and the release build. It used
 `actions/checkout@v7` and `actions/cache@v6`; the obsolete Node.js 20 runtime
 warning is absent from the executed steps.
 
+GitHub Actions run `46190882837` at commit `d97af44` verified the optimized
+workflow in 3m44s. Format, Clippy, serial runtime tests and all workspace
+targets passed; the release build was skipped because this was not a version
+tag or manual dispatch. Native conformance remains covered by the all-targets
+workspace suite.
+
 ## Next ticket
 
 M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
