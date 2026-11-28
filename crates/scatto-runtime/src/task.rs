@@ -1,14 +1,17 @@
 use std::alloc::{Layout, alloc, dealloc};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ptr;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::{RootEntry, runtime_failure};
 
 const MAX_TASKS: usize = 65_536;
 const MAX_TASK_PAYLOAD: usize = 1_048_576;
 const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
+#[cfg_attr(not(test), allow(dead_code))]
+const MAX_TIMERS: usize = MAX_TASKS;
 
 pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
@@ -93,6 +96,9 @@ struct TaskRecord {
     notified: bool,
     waiter: Option<i64>,
     waiting_on: Option<i64>,
+    // One internal one-shot reactor deadline. M4.2 has no public sleep or
+    // timeout syntax yet; timers become reachable through reviewed adapters.
+    timer: Option<(Instant, u64)>,
     poll_count: u64,
 }
 
@@ -172,6 +178,21 @@ enum CancelResult {
     Running,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum TimerResult {
+    Armed,
+    Replaced,
+    InvalidHandle,
+    InvalidState,
+    Limit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimerWakeError {
+    QueueFull,
+}
+
 struct TaskTable {
     slots: Vec<Option<Box<TaskRecord>>>,
     generations: Vec<u32>,
@@ -179,6 +200,9 @@ struct TaskTable {
     runnable: VecDeque<i64>,
     queue_capacity: usize,
     queue_high_water: usize,
+    timers: BTreeMap<(Instant, u64), i64>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    next_timer_sequence: u64,
     live: usize,
 }
 
@@ -191,6 +215,8 @@ impl TaskTable {
             runnable: VecDeque::new(),
             queue_capacity: MAX_TASKS,
             queue_high_water: 0,
+            timers: BTreeMap::new(),
+            next_timer_sequence: 0,
             live: 0,
         }
     }
@@ -282,6 +308,7 @@ impl TaskTable {
                     return ScheduleResult::InvalidState;
                 };
                 record.notified = true;
+                self.clear_timer(handle);
                 ScheduleResult::Coalesced
             }
             TaskState::Waiting => {
@@ -291,6 +318,7 @@ impl TaskTable {
                     };
                     record.state = TaskState::Running;
                     record.notified = false;
+                    self.clear_timer(handle);
                     return ScheduleResult::Coalesced;
                 }
                 if self.runnable.len() >= self.queue_capacity {
@@ -302,11 +330,84 @@ impl TaskTable {
                 record.state = TaskState::Runnable;
                 record.queued = true;
                 record.notified = false;
+                self.clear_timer(handle);
                 self.runnable.push_back(handle);
                 self.queue_high_water = self.queue_high_water.max(self.runnable.len());
                 ScheduleResult::Enqueued
             }
         }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn arm_timer(&mut self, handle: i64, deadline: Instant) -> TimerResult {
+        let Some((index, generation)) = Self::slot(handle) else {
+            return TimerResult::InvalidHandle;
+        };
+        let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
+            return TimerResult::InvalidHandle;
+        };
+        if record.generation != generation {
+            return TimerResult::InvalidHandle;
+        }
+        if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
+            return TimerResult::InvalidState;
+        }
+        let replaced = record.timer.is_some();
+        if !replaced && self.timers.len() >= MAX_TIMERS {
+            return TimerResult::Limit;
+        }
+
+        self.clear_timer(handle);
+        let sequence = self.next_timer_sequence;
+        self.next_timer_sequence = self.next_timer_sequence.wrapping_add(1);
+        let key = (deadline, sequence);
+        let Some(record) = self.slots[index].as_deref_mut() else {
+            return TimerResult::InvalidHandle;
+        };
+        record.timer = Some(key);
+        self.timers.insert(key, handle);
+        if replaced {
+            TimerResult::Replaced
+        } else {
+            TimerResult::Armed
+        }
+    }
+
+    fn clear_timer(&mut self, handle: i64) {
+        let timer = self
+            .record_mut(handle)
+            .and_then(|record| record.timer.take());
+        if let Some(timer) = timer {
+            self.timers.remove(&timer);
+        }
+    }
+
+    fn wake_due_timers(&mut self, now: Instant) -> Result<usize, TimerWakeError> {
+        let mut woken = 0usize;
+        loop {
+            let Some((&key, &handle)) = self.timers.iter().next() else {
+                break;
+            };
+            if key.0 > now {
+                break;
+            }
+            self.timers.remove(&key);
+            match self.publish_wake(handle) {
+                ScheduleResult::Enqueued => woken = woken.saturating_add(1),
+                ScheduleResult::Coalesced
+                | ScheduleResult::AlreadyTerminal
+                | ScheduleResult::InvalidHandle
+                | ScheduleResult::InvalidState => {}
+                ScheduleResult::QueueFull => {
+                    // `publish_wake` is transactional on saturation. Restore
+                    // the due entry so the next scheduler turn retries it
+                    // instead of losing the only wake.
+                    self.timers.insert(key, handle);
+                    return Err(TimerWakeError::QueueFull);
+                }
+            }
+        }
+        Ok(woken)
     }
 
     fn attach_waiter(&mut self, parent: i64, child: i64) -> Result<(), WaiterError> {
@@ -597,6 +698,9 @@ impl TaskTable {
         if record.queued {
             self.remove_queued(handle);
         }
+        if let Some(timer) = record.timer {
+            self.timers.remove(&timer);
+        }
         if let Some(parent) = record.waiter {
             let parent_is_active = self.active.contains(&parent);
             let can_enqueue = self.runnable.len() < self.queue_capacity;
@@ -668,6 +772,17 @@ fn poll_task(poll: usize, payload: *mut u8) -> i32 {
     unsafe { poll(payload) }
 }
 
+#[cfg(test)]
+fn arm_current_timer(delay: Duration) -> TimerResult {
+    let Some(handle) = crate::worker::current_task() else {
+        return TimerResult::InvalidState;
+    };
+    let Some(deadline) = Instant::now().checked_add(delay) else {
+        return TimerResult::Limit;
+    };
+    with_tasks(|tasks| tasks.arm_timer(handle, deadline))
+}
+
 #[unsafe(no_mangle)]
 /// Creates a lazy runtime task from an aligned compiler payload copy.
 ///
@@ -709,6 +824,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                timer: None,
                 poll_count: 0,
             })
             .unwrap_or(0)
@@ -923,6 +1039,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
     result_offset: usize,
     result_size: usize,
 ) -> i32 {
+    enum AwaitStep {
+        Dequeue(Option<i64>),
+        Wait(Duration),
+    }
+
     let mut polls = 0usize;
     let request = PollRequest::new(output, result_offset, result_size);
     loop {
@@ -932,7 +1053,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             });
             return 3;
         }
-        let next = with_tasks(|tasks| {
+        let step = with_tasks(|tasks| {
+            let now = Instant::now();
+            if tasks.wake_due_timers(now).is_err() {
+                return Err((PollOutcome::Failure, true));
+            }
             let state = match tasks.record_mut(handle) {
                 Some(record) => (record.state, record.queued),
                 None => return Err((PollOutcome::Invalid, false)),
@@ -957,7 +1082,20 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 (TaskState::Complete | TaskState::Cancelled, _) => {
                     return Err((PollOutcome::Terminal, false));
                 }
-                (TaskState::Waiting, _) | (TaskState::Runnable, false) => {
+                (TaskState::Waiting, _) => {
+                    let Some(deadline) = tasks
+                        .record(handle)
+                        .and_then(|record| record.timer)
+                        .map(|(deadline, _)| deadline)
+                    else {
+                        return Err((PollOutcome::Failure, true));
+                    };
+                    if deadline <= now {
+                        return Err((PollOutcome::Failure, true));
+                    }
+                    return Ok(AwaitStep::Wait(deadline - now));
+                }
+                (TaskState::Runnable, false) => {
                     return Err((PollOutcome::Failure, true));
                 }
                 (TaskState::New, true) => return Err((PollOutcome::Invalid, true)),
@@ -965,10 +1103,14 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                     return Err((PollOutcome::Invalid, false));
                 }
             }
-            Ok(tasks.dequeue_next())
+            Ok(AwaitStep::Dequeue(tasks.dequeue_next()))
         });
-        let next = match next {
-            Ok(next) => next,
+        let next = match step {
+            Ok(AwaitStep::Wait(duration)) => {
+                std::thread::sleep(duration);
+                continue;
+            }
+            Ok(AwaitStep::Dequeue(next)) => next,
             Err((outcome, remove)) => {
                 if remove {
                     with_tasks(|tasks| {
@@ -1123,6 +1265,7 @@ mod tests {
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                timer: None,
                 poll_count: 0,
             })
             .expect("test task slot")
@@ -1145,6 +1288,7 @@ mod tests {
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                timer: None,
                 poll_count: 0,
             })
             .expect("test value task slot")
@@ -1169,6 +1313,7 @@ mod tests {
                 notified: false,
                 waiter: None,
                 waiting_on: None,
+                timer: None,
                 poll_count: 0,
             })
             .expect("test frame task slot")
@@ -1208,6 +1353,25 @@ mod tests {
 
     unsafe extern "C" fn leaves_pending_without_wake(_frame: *mut u8) -> i32 {
         TASK_STATUS_PENDING
+    }
+
+    unsafe extern "C" fn arms_timer_then_ready(frame: *mut u8) -> i32 {
+        let polls = unsafe { &*(frame as *const AtomicUsize) };
+        if polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            assert_eq!(
+                arm_current_timer(Duration::from_millis(20)),
+                TimerResult::Armed
+            );
+            TASK_STATUS_PENDING
+        } else {
+            unsafe {
+                ptr::write_unaligned(
+                    frame.add(std::mem::size_of::<AtomicUsize>()) as *mut i64,
+                    88,
+                )
+            };
+            TASK_STATUS_READY
+        }
     }
 
     static YIELD_POLLS: AtomicUsize = AtomicUsize::new(0);
@@ -1336,6 +1500,40 @@ mod tests {
             },
             1
         );
+    }
+
+    #[test]
+    fn pending_timer_wakes_task_without_an_external_wake() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                arms_timer_then_ready as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        let mut output = 0_i64;
+        let started = Instant::now();
+        let status = unsafe {
+            scatto_rt_task_await(
+                handle,
+                &mut output as *mut i64 as *mut u8,
+                8,
+                std::mem::size_of::<i64>(),
+            )
+        };
+
+        assert_eq!(status, 0);
+        assert_eq!(output, 88);
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "reactor returned before the deadline"
+        );
+        assert_eq!(task_state(handle), None);
     }
 
     #[test]
@@ -1610,6 +1808,103 @@ mod tests {
         let third_record = table.record(third).expect("third task");
         assert_eq!(third_record.state, TaskState::New);
         assert!(!third_record.queued);
+    }
+
+    #[test]
+    fn timers_are_ordered_replaced_and_cancelled_by_wake() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(4);
+        let first = insert_queue_task(&mut table);
+        let second = insert_queue_task(&mut table);
+        table.record_mut(first).expect("first").state = TaskState::Waiting;
+        table.record_mut(second).expect("second").state = TaskState::Waiting;
+        let base = Instant::now();
+        let five = base.checked_add(Duration::from_millis(5)).expect("five");
+        let ten = base.checked_add(Duration::from_millis(10)).expect("ten");
+        let twenty = base
+            .checked_add(Duration::from_millis(20))
+            .expect("twenty");
+
+        assert_eq!(table.arm_timer(first, twenty), TimerResult::Armed);
+        assert_eq!(table.arm_timer(second, ten), TimerResult::Armed);
+        assert_eq!(table.arm_timer(first, five), TimerResult::Replaced);
+        assert_eq!(table.wake_due_timers(base), Ok(0));
+        assert_eq!(table.wake_due_timers(five), Ok(1));
+        assert_eq!(table.runnable, VecDeque::from([first]));
+        assert_eq!(
+            table.record(first).expect("first").state,
+            TaskState::Runnable
+        );
+        assert_eq!(
+            table.record(second).expect("second").state,
+            TaskState::Waiting
+        );
+
+        assert_eq!(table.wake_due_timers(twenty), Ok(1));
+        assert_eq!(table.runnable, VecDeque::from([first, second]));
+        assert_eq!(table.wake_due_timers(twenty), Ok(0));
+        assert!(table.timers.is_empty());
+
+        let third = insert_queue_task(&mut table);
+        table.record_mut(third).expect("third").state = TaskState::Waiting;
+        assert_eq!(table.arm_timer(third, twenty), TimerResult::Armed);
+        assert_eq!(
+            table.publish_wake(third),
+            ScheduleResult::Enqueued,
+            "external wake must schedule the waiting task"
+        );
+        assert!(table.record(third).expect("third").timer.is_none());
+        assert!(table.timers.is_empty());
+        assert_eq!(table.wake_due_timers(twenty), Ok(0));
+    }
+
+    #[test]
+    fn due_timer_is_retained_when_the_wake_queue_is_full() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(1);
+        let waiting = insert_queue_task(&mut table);
+        let filler = insert_queue_task(&mut table);
+        table.record_mut(waiting).expect("waiting").state = TaskState::Waiting;
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("past deadline");
+        assert_eq!(
+            table.arm_timer(waiting, deadline),
+            TimerResult::Armed
+        );
+        assert_eq!(table.enqueue_first(filler), ScheduleResult::Enqueued);
+
+        assert_eq!(
+            table.wake_due_timers(Instant::now()),
+            Err(TimerWakeError::QueueFull)
+        );
+        assert_eq!(
+            table.record(waiting).expect("waiting").state,
+            TaskState::Waiting
+        );
+        assert_eq!(table.timers.len(), 1);
+        assert_eq!(table.dequeue_next(), Some(filler));
+        assert_eq!(table.wake_due_timers(Instant::now()), Ok(1));
+        assert_eq!(
+            table.record(waiting).expect("waiting").state,
+            TaskState::Runnable
+        );
+    }
+
+    #[test]
+    fn removing_a_task_discards_its_pending_timer() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(2);
+        let task = insert_queue_task(&mut table);
+        table.record_mut(task).expect("task").state = TaskState::Waiting;
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(60))
+            .expect("deadline");
+        assert_eq!(table.arm_timer(task, deadline), TimerResult::Armed);
+
+        assert!(table.remove(task).is_some());
+        assert!(table.timers.is_empty());
+        assert_eq!(table.wake_due_timers(deadline), Ok(0));
     }
 
     #[test]
