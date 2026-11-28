@@ -20,7 +20,8 @@ fires or the task becomes terminal.
 No source-level timeout signature is defined, so a public API cannot be added
 in this slice. The runtime nevertheless needs a reviewed internal primitive
 that can be connected later to scope and adapter contracts without redefining
-the checkpoint result or terminal task status.
+the checkpoint result or terminal task status. ADR 0054 later adds direct
+`using` cleanup at the cancellation/deadline checkpoint.
 
 ## Decision
 
@@ -54,9 +55,9 @@ the checkpoint result or terminal task status.
   separate task deadline.
 - Deadline delivery remains cooperative and bounded by eligible checkpoints.
   No signal-based or native-stack preemption is introduced.
-- No cleanup route is added for a live affine resource. Loops with a live
-  `using` resource remain checkpoint-ineligible until that protocol is
-  reviewed.
+- This slice adds no cleanup route for a live affine resource. ADR 0054 later
+  removes the checkpoint exclusion and closes active direct resources before
+  the terminal state.
 
 ## ABI
 
@@ -89,9 +90,9 @@ result and terminal status introduced by ADR 0051.
   spurious lost-wake failure merely because the root has no timer of its own.
 - The single-worker driver still uses monotonic `thread::sleep`; it is not a
   scheduler park and does not provide low-latency I/O or N>1 behavior.
-- Public scope deadlines, timeout admission, cleanup at a live `using`,
-  native-boundary quiescence, fairness and real multi-worker rendezvous remain
-  open.
+- Public scope deadlines, timeout admission, composite cleanup, native-boundary
+  quiescence, fairness and real multi-worker rendezvous remain open. Direct
+  live-`using` cleanup is supplied by ADR 0054.
 
 ## Verification
 

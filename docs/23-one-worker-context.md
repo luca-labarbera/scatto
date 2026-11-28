@@ -56,7 +56,7 @@ adapters that do not touch the managed heap are outside this affinity claim.
 
 - worker registration, stable worker IDs beyond the single TLS context, a real
   per-worker GC rendezvous and parking;
-- public scope/timeout APIs and cleanup across a live `using` resource;
+- public scope/timeout APIs and cleanup for composite resource ownership;
 - owned native completion queues and the remaining console/JSON adapter policy;
 - N>1 managed workers or any public worker configuration.
 

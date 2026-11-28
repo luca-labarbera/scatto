@@ -3,7 +3,10 @@
 Status: PROVISIONAL. Generated checkpoints and the runtime `Yield` path are
 implemented and tested. Safepoints, cancellation, GC-epoch observation,
 native-boundary quiescence, N>1 scheduling and fairness guarantees remain
-open. Owner review is required before release wording.
+open. Owner review is required before release wording. ADR 0054 amends the
+checkpoint terminator with ordered direct-resource cleanup and removes the
+live-`using` exclusion; the historical decision below is retained with that
+amendment explicitly noted.
 
 Date: 2026-11-28
 
@@ -31,11 +34,12 @@ edge before the full resource/quiescence policy exists.
   `using` bindings receives a distinct, empty checkpoint block before the
   condition. Initial entry, the loop backedge and `continue` all target that
   checkpoint.
-- A loop entered while a `using` resource is already live receives no budget
-  checkpoint. This is a conservative availability restriction, not a resource
-  or cancellation guarantee. Cleanup still follows the existing loop and
-  `continue` rules.
-- MIR adds `Checkpoint { next }`. The terminator is valid only in an async
+- Initially, a loop entered while a `using` resource was already live received
+  no budget checkpoint. ADR 0054 supersedes this availability restriction:
+  the checkpoint now carries the active direct resources in reverse lexical
+  order for cancellation/deadline cleanup.
+- MIR originally added `Checkpoint { next }`. ADR 0054 extends the terminator
+  with an ordered `cleanup` list. The terminator is valid only in an async
   function, its block must be empty, `next` must exist and the frame
   description assigns it a deterministic resume state.
 - Poll codegen calls `scatto_rt_task_checkpoint() -> i32`. Status `0` jumps to
@@ -87,9 +91,10 @@ edge before the full resource/quiescence policy exists.
 
 ## Verification
 
-- MIR tests assert the empty checkpoint block precedes the condition, receives
-  a frame resume point, is skipped with a live `using`, and is rejected outside
-  async functions or when non-empty.
+- The original MIR tests asserted that the empty checkpoint block preceded the
+  condition, received a frame resume point, was skipped with a live `using`,
+  and was rejected outside async functions or when non-empty. ADR 0054
+  replaces the live-`using` exclusion with cleanup-list verification tests.
 - `crates/scatto-runtime/src/task.rs::task_checkpoint_charges_one_unit_and_requests_yield_at_the_budget`
   checks the exported checkpoint function against the 128-unit budget.
 - `native_mir` case `budget-loop` executes a 300-iteration async loop through
@@ -105,7 +110,8 @@ edge before the full resource/quiescence policy exists.
 - Root publication is supplied by the rooted task frame; ADR 0049 adds N=1
   GC-epoch observation at the checkpoint. A real concurrent rendezvous remains
   a P2/P3 gate.
-- Cancellation and deadline checks, including cleanup routing.
+- Cancellation and deadline checks are supplied by ADR 0051/0052; direct
+  cleanup routing is supplied by ADR 0054. Composite cleanup remains open.
 - Liveness-safe checkpoints outside the current all-frame-backed MIR model.
 - Library I/O and immediately-ready native-boundary checkpoints.
 - Native-call quiescence and N>1 worker registration.

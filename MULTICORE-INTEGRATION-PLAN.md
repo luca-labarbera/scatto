@@ -344,10 +344,12 @@ basic N=1 GC-epoch safepoint observation is implemented under ADR 0049.
 Internal monotonic cancellation deadlines for parked and running tasks are
 implemented under ADR 0052 without an ABI change. ADR 0053 adds the
 fail-closed native transition used by the current blocking filesystem and
-entropy adapters. Remaining P1 items are public timeout admission, cleanup
-routing for live `using`, worker registration and a real multi-worker
-rendezvous; generated async-loop budget checkpoints are implemented under ADR
-0045, and the P1 scheduler race matrix T-P02 is covered by `c67a207`.
+entropy adapters. ADR 0054 adds ordered direct-resource cleanup to
+cancellation/deadline checkpoints. Remaining P1 items are public timeout
+admission, composite resource cleanup, worker registration and a real
+multi-worker rendezvous; generated async-loop budget checkpoints are
+implemented under ADR 0045, and the P1 scheduler race matrix T-P02 is covered
+by `c67a207`.
 
 #### P1 next-slice review gate (state dispatch and parking)
 
@@ -482,9 +484,10 @@ not a multicore speedup claim.
 The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
 a managed local across await under GC stress, the C ABI handoff and generated
 async-loop checkpoints. ADR 0049 adds N=1 GC-epoch observation at those
-checkpoints without changing ABI `0.17.0`. The remaining P1 work is
-public timeout admission and cleanup routing, worker registration, and a real
-multi-worker rendezvous. No N>1 mode is enabled.
+checkpoints without changing ABI `0.17.0`. ADR 0054 closes the direct `using`
+resources live at a cancellation/deadline checkpoint. The remaining P1 work is
+public timeout admission and composite resource cleanup, worker registration,
+and a real multi-worker rendezvous. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
 boundary, stores the task handle in a frame-backed temporary, and records the

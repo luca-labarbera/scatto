@@ -81,9 +81,10 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
    references; doctests, doc diff, external-link checking and deprecation
    metadata remain deferred.
    The integrated P1 slice adds cooperative running-task cancellation,
-   internal monotonic cancellation deadlines and fail-closed quiescence for
-   the current blocking filesystem/entropy adapters under provisional ADR
-   0051-0053; N=1 remains the only managed mode.
+   internal monotonic cancellation deadlines, fail-closed quiescence for the
+   current blocking filesystem/entropy adapters and ordered `using` cleanup at
+   cancellation/deadline checkpoints under provisional ADR 0051-0054; N=1
+   remains the only managed mode.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -168,7 +169,7 @@ local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0053 remain provisional except the locked source-extension decision
+0016-ADR 0054 remain provisional except the locked source-extension decision
 in ADR 0040. X1.2 adds isolated `scatto doc` generation from checked HIR:
 deterministic Markdown, HTML and schema-v1 JSON/search outputs, public-field
 and variant filtering, adjacent `///` documentation, effect/resource facts,
@@ -193,11 +194,12 @@ those checkpoints without changing the ABI. ABI `0.18.0` and ADR 0051 add
 cooperative running cancellation at eligible loop checkpoints, including a
 sticky request, terminal cancellation status and exact resume metadata. ADR
 0052 adds internal monotonic cancellation deadlines for parked and running
-tasks while reusing that terminal path. ADR 0053 adds a fail-closed native
-transition for the current blocking filesystem and entropy adapters; managed
-results are allocated only after the epoch-refreshing exit. Public scope/timeout
-admission, cleanup across live `using` resources, worker registration, real GC
-rendezvous and N>1 remain open.
+tasks while reusing that terminal path. ADR 0054 closes the direct `using`
+resources live at a cancellation/deadline checkpoint before the terminal
+state. ADR 0053 adds a fail-closed native transition for the current blocking
+filesystem and entropy adapters; managed results are allocated only after the
+epoch-refreshing exit. Public scope/timeout admission, composite resource
+cleanup, worker registration, real GC rendezvous and N>1 remain open.
 M4.5 now has continuous
 Linux x86_64 host verification for the workspace, native conformance and
 release build under ADR 0046; target-kit packaging remains G029.

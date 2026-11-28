@@ -66,11 +66,13 @@ The implementation order is:
     verified for sequential ready completion. M4.2 now has compiler-generated
     frame-relative polls, exact resume, the internal monotonic timer reactor and
     the single-worker queue handoff under ADR 0042/0043, plus N=1 GC-epoch
-    observation at checkpoints under ADR 0049. Public scope/timeout APIs,
-    sibling cancellation, public timeout admission, reactor I/O, worker
-    registration, real GC rendezvous and N>1 remain open. Current blocking
-    filesystem and entropy adapters use the ADR 0053 native transition. M4.3 remains
-    blocked by missing normative network API signatures. M4.5 has passed the
+    observation at checkpoints under ADR 0049. ADR 0054 adds ordered
+    direct-resource cleanup to cancellation/deadline checkpoints. Public
+    scope/timeout APIs, sibling cancellation, composite resource cleanup,
+    reactor I/O, worker registration, real GC rendezvous and N>1 remain open.
+    Current blocking filesystem and entropy adapters use the ADR 0053 native
+    transition. M4.3 remains blocked by missing normative network API
+    signatures. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
     CI under ADR 0046; target-kit/release packaging is G029.
 14. X1/X2/X3/X4/X5 as their documented prerequisites become available.
@@ -618,16 +620,17 @@ await under GC stress, and the C ABI handoff. Scoped tasks, public timeouts,
 reactor I/O, sibling cancellation and N>1 remain open. ADR 0044 adds the
 private per-worker budget. ADR 0045 and ABI `0.17.0` add generated budget
 checkpoints before eligible async loop conditions; codegen saves the exact
-resume state, records `resume_reason = 2` and returns `Yield`. A live `using`
-at loop entry skips the checkpoint until resource quiescence is specified.
+resume state, records `resume_reason = 2` and returns `Yield`. ADR 0054 makes a
+live `using` at loop entry checkpoint-eligible and closes the active direct
+resources on the cancellation/deadline branch before the terminal state.
 ADR 0051 and ABI `0.18.0` add cooperative running cancellation at eligible
 checkpoints, with checkpoint result `2`, `resume_reason = 3` and terminal poll
 status `5`. ADR 0052 adds internal monotonic cancellation deadlines for parked
 and running tasks while reusing the same terminal path and ABI. ADR 0053 adds
 a fail-closed native transition for blocking filesystem and entropy adapters:
 managed inputs are copied before entry and managed results are materialized
-after the epoch-refreshing exit. Public timeout admission, cleanup across live
-`using` resources and a real multi-worker rendezvous remain open.
+after the epoch-refreshing exit. Public timeout admission, composite resource
+cleanup and a real multi-worker rendezvous remain open.
 
 ### X0.1 Read-only doctor
 
@@ -760,15 +763,16 @@ generated Pending/resume path and multi-task single-worker dispatch are
 implemented under ADR 0042. ADR 0044 adds the per-worker 128-unit/1 ms budget,
 private charge operation and transactional `Yield` requeue. ADR 0045 adds
 generated async-loop checkpoints and ABI `0.17.0`, including exact checkpoint
-resume and hidden-header reason `2`; loops with a live outer `using` remain
-intentionally non-yielding. ADR 0051 and ABI `0.18.0` add cooperative running
+resume and hidden-header reason `2`; ADR 0054 later makes loops with a live
+outer `using` checkpoint-eligible. ADR 0051 and ABI `0.18.0` add cooperative running
 cancellation at eligible checkpoints, with checkpoint result `2` and
 `resume_reason = 3`. ADR 0052 adds internal monotonic cancellation deadlines
-for parked and running tasks without changing that ABI. ADR 0053 adds the
+for parked and running tasks without changing that ABI. ADR 0054 closes the
+direct `using` resources live at a cancellation/deadline checkpoint. ADR 0053 adds the
 internal native-quiescent guard used by the current blocking filesystem and
 entropy adapters; managed allocation, GC, roots and task operations are
-rejected while it is active. Public timeout admission, cleanup across live
-`using` resources, the worker registry and a real multi-worker rendezvous
+rejected while it is active. Public timeout admission, composite resource
+cleanup, the worker registry and a real multi-worker rendezvous
 remain open, so P1 is not verified. ADR 0036 adds
 the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038

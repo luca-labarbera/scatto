@@ -294,20 +294,22 @@ is parked; `task_await` retains its legacy signature for process entry and
 other root callers. No source API or N>1 mode is added.
 
 P1 async loop checkpoints (ADR 0044/0045): runtime ABI `0.17.0` adds
-`scatto_rt_task_checkpoint() -> i32`. An async `while` loop whose entry has no
-active `using` resource gets an empty checkpoint block before its condition.
-The initial entry, backedge and `continue` target that block. The generated poll
-charges one work unit; result `1` means the poll stores the checkpoint resume
-state, writes `resume_reason = 2` and returns `TASK_STATUS_YIELD = 2`, result
-`0` continues. The checkpoint block is empty and resumes before the loop
-condition, so no effect or expression is replayed. A live `using` at loop entry
-skips the checkpoint in this slice. The hidden header's `resume_reason` is `1`
-for await and `2` for a budget yield; `state = u32::MAX` remains the completed
-marker. The function fails closed outside a dispatched managed task. Under ADR
-0049 the checkpoint also observes a process-global monotonic GC epoch before
-charging its work unit. N=1 has no concurrent collector, so this is not a
-stop-the-world rendezvous; public deadline admission and native-boundary
-quiescence remain separate open gates.
+`scatto_rt_task_checkpoint() -> i32`. An async `while` loop gets an empty
+checkpoint block before its condition. The initial entry, backedge and
+`continue` target that block. The generated poll charges one work unit; result
+`1` means the poll stores the checkpoint resume state, writes
+`resume_reason = 2` and returns `TASK_STATUS_YIELD = 2`, result `0` continues.
+The checkpoint block is empty and resumes before the loop condition, so no
+effect or expression is replayed. ADR 0054 makes a live `using` at loop entry
+eligible by carrying its direct resources in the checkpoint terminator for the
+cancellation/deadline branch; a budget `Yield` preserves them for resume. The
+hidden header's `resume_reason` is `1` for await and `2` for a budget yield;
+`state = u32::MAX` remains the completed marker. The function fails closed
+outside a dispatched managed task. Under ADR 0049 the checkpoint also observes
+a process-global monotonic GC epoch before charging its work unit. N=1 has no
+concurrent collector, so this is not a stop-the-world rendezvous; public
+deadline admission, composite cleanup and native-boundary quiescence remain
+separate open gates.
 
 P1 checkpoint cancellation (ADR 0051): runtime ABI `0.18.0` extends
 `scatto_rt_task_checkpoint() -> i32` with result `2`, meaning the current task
@@ -320,8 +322,10 @@ pending. Generated code writes `state = u32::MAX`, writes
 verifies the request, marks the task `Cancelled` and removes it after the poll
 callback returns. Checkpoint result `0` continues and `1` is the existing
 budget `Yield`. Completion still wins over a late cancellation request.
-Loops with a live `using` resource remain checkpoint-ineligible, so cleanup
-across an affine resource remains open.
+ADR 0054 makes loops with a live `using` resource checkpoint-eligible:
+cancellation closes the listed direct resources in reverse lexical order
+before writing the terminal state. Composite affine ownership and native
+cleanup callbacks remain open.
 
 P1 internal checkpoint deadlines (ADR 0052): runtime ABI remains `0.18.0`.
 `TaskRecord` carries one optional absolute monotonic cancellation deadline,
@@ -332,9 +336,10 @@ The generated code consequently reuses `TASK_CHECKPOINT_CANCELLED`,
 `TASK_STATUS_CANCELLED = 5` and `TASK_RESUME_REASON_CANCEL = 3`; no new
 terminal status or resume reason is introduced. Completion still wins if the
 task returns `Ready` first. Deadline admission is internal-only: no C ABI
-symbol or public timeout API is exposed. Cleanup across a live `using`,
-public scope/timeout admission, worker registration, a real multi-worker
-rendezvous, fairness and N>1 remain open.
+symbol or public timeout API is exposed. ADR 0054 supplies direct live-`using`
+cleanup before the same terminal state; composite cleanup, public
+scope/timeout admission, worker registration, a real multi-worker rendezvous,
+fairness and N>1 remain open.
 
 P1 native transition quiescence (ADR 0053): runtime ABI remains `0.18.0` and
 no new entry point is added. The current blocking adapters

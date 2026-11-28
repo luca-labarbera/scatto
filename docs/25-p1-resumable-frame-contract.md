@@ -11,17 +11,18 @@ functions are poll bodies, the hidden state selects the exact resume block,
 locals are frame-relative, and awaited results are copied into a validated
 parent-frame destination. ADR 0044 adds the per-worker execution budget used by
 the queue driver. ADR 0045 adds empty async-loop checkpoints, generated
-`Yield`, a checkpoint resume state and `resume_reason = 2`; loops entered with a
-live `using` resource conservatively skip the checkpoint. ADR 0049 adds N=1
+`Yield`, a checkpoint resume state and `resume_reason = 2`. ADR 0049 adds N=1
 GC-epoch observation at that checkpoint. ADR 0051 and ABI `0.18.0` add
 cooperative running cancellation at those eligible checkpoints, with a sticky
 request, checkpoint result `2`, `resume_reason = 3` and terminal poll status
 `5`. ADR 0052 adds an internal monotonic cancellation deadline for parked and
-running tasks without changing ABI `0.18.0`. Scoped tasks, public timeout
-admission, cleanup across a live `using` resource, a real concurrent GC
-rendezvous, worker registration, reactor I/O and N>1 scheduling remain open.
-ADR 0053 adds fail-closed native transition quiescence for the current
-blocking filesystem and entropy adapters.
+running tasks without changing ABI `0.18.0`. ADR 0053 adds fail-closed native
+transition quiescence for the current blocking filesystem and entropy
+adapters. ADR 0054 adds ordered affine-resource cleanup to
+cancellation/deadline checkpoints, so loops with live `using` bindings no
+longer skip the checkpoint. Composite ownership, public timeout admission, a
+real concurrent GC rendezvous, worker registration, reactor I/O and N>1
+scheduling remain open.
 
 ## Scope
 
@@ -249,8 +250,11 @@ root-publication sequence, but returns internal `Yield` instead of `Pending`.
 - `Yield` records a fresh resume block and requeues once.
 - The worker poll budget is not reset on a self-yield.
 - Cancellation is checked after root publication and before the next effect.
-- A cancelled task may be dispatched only for cleanup, never for ordinary
-  progress.
+- A checkpoint carries the direct resources active at its lexical point in
+  reverse creation order. On cancellation it closes each resource once before
+  writing the terminal resume state. A budget `Yield` does not close them.
+- A cancelled task performs that generated cleanup and terminates; it is never
+  resumed for ordinary progress.
 - No native unwind is used to abandon a frame.
 
 ## Root descriptor
@@ -437,9 +441,12 @@ in `crates/scatto-mir/src/frame.rs`, `crates/scatto-mir/src/model.rs` and
   the same sticky request, wakes a `Waiting` task and is observed by a
   `Running` task at its next eligible checkpoint. It reuses the terminal
   cancellation path and ABI `0.18.0`; completion still wins. Public timeout
-  admission and cleanup across live `using` resources remain open.
+  admission remains open.
 - ADR 0053 adds a non-`Send` native transition guard. Managed allocation, GC,
   root mutation and task/runtime entry fail while it is active; managed result
   allocation occurs only after an epoch-refreshing exit. Current blocking
   filesystem and entropy adapters use it. Worker registration and a real
   multi-worker rendezvous remain P2.
+- ADR 0054 makes checkpoint blocks carry ordered direct-resource cleanup.
+  Cancellation and deadlines close live `using` resources in reverse lexical
+  order before the terminal state; `Yield` preserves them for resume.

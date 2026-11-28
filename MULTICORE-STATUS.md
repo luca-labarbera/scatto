@@ -30,7 +30,9 @@ cancellation at eligible checkpoints is implemented in `c8e7862` under ADR
 0051 at ABI `0.18.0`. Internal monotonic cancellation deadlines for parked and
 running tasks are implemented in `44a9718` under ADR 0052 without an ABI
 change. Fail-closed native transition quiescence for the current blocking
-filesystem and entropy adapters is implemented under ADR 0053.
+filesystem and entropy adapters is implemented under ADR 0053. Ordered direct
+resource cleanup at cancellation/deadline checkpoints is implemented under ADR
+0054.
 P1 integration commit: `b6cc23d`.
 
 The worktree was dirty when initially analyzed. M4.1 changes were already
@@ -60,7 +62,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, cleanup across live `using` resources, worker registration and a real multi-worker GC rendezvous remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, composite resource cleanup, worker registration and a real multi-worker GC rendezvous remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -345,13 +347,14 @@ Implementation commit `567a29e` under ADR 0045 and runtime ABI `0.17.0`:
 
 - Each eligible async `while` loop lowers to an empty checkpoint block before
   its condition. Initial entry, the backedge and `continue` target it.
-- A loop entered with a live `using` resource skips the checkpoint until the
-  resource/quiescence policy is reviewed.
+- The initial slice skipped a loop entered with a live `using` resource until
+  the cleanup policy was reviewed. ADR 0054 later makes it checkpoint-eligible
+  and records ordered direct-resource cleanup.
 - Codegen calls `scatto_rt_task_checkpoint`, stores the deterministic resume
   state, writes `resume_reason = 2` and returns `Yield` on budget exhaustion.
 - The runtime entry point charges one unit through ADR 0044's private budget
   and fails closed outside a dispatched managed task.
-- MIR tests cover exact placement, frame resume metadata, `using` exclusion and
+- MIR tests cover exact placement, frame resume metadata, `using` cleanup and
   negative verifier cases.
 - A C interposer forces one generated yield and checks the saved state,
   resume reason, exact resume and backedge checkpoint. The `budget-loop` native
@@ -418,7 +421,8 @@ Implementation commit `c8e7862`; ADR 0051, runtime ABI `0.18.0`:
   returns `TASK_STATUS_CANCELLED = 5`. The runtime verifies the request, marks
   the task `Cancelled` and removes it after the poll callback returns.
 - Completion wins over a late cancellation request. Deadline delivery and
-  cleanup across live `using` resources are not implemented by this slice.
+  cleanup across live `using` resources are not implemented by this slice;
+  ADR 0052 and ADR 0054 add them later.
 - Runtime test `checkpoint_delivers_running_cancellation_and_consumes_the_task`
   covers request, checkpoint result, terminal removal and `task_await` result
   `2`.
@@ -474,6 +478,28 @@ Implementation commit `26fe18a`; ADR 0053, runtime ABI remains `0.18.0`:
   `benches/raw/p1-native-transition-microbench.md`.
 - Runtime suite: 103 passed, 17 ignored. Native checkpoint probes: 2 passed.
   Workspace tests, formatter and Clippy exited 0.
+
+## P1 cancellation cleanup evidence
+
+Implementation commit `635dac4`; ADR 0054, runtime ABI remains `0.18.0`:
+
+- `Terminator::Checkpoint` now carries an ordered direct-resource cleanup
+  list. Lowering records active `using` bindings in reverse lexical order
+  across nested scopes.
+- The verifier rejects missing, duplicate, uninitialized and non-resource
+  cleanup entries. Checkpoint blocks remain empty.
+- Generated cancellation and deadline paths close each listed resource before
+  writing the terminal resume state. Budget `Yield` leaves resources open for
+  resume.
+- MIR tests cover the previously skipped loop, same-scope and nested-scope
+  ordering, and all negative cleanup forms.
+- `async_checkpoint_cancellation_closes_live_resources_once` runs a natively
+  generated child poll, forces checkpoint cancellation, and checks exactly one
+  close, the close occurring before the terminal state, state `u32::MAX`,
+  reason `3`, one checkpoint and terminal status `5`.
+- Verification: workspace all-target tests passed; runtime serial reported 103
+  passed and 17 ignored; `scatto-conformance` native MIR reported 8 passed and
+  1 ignored; formatter and full-workspace Clippy exited 0.
 
 ## P1 integration verification
 
@@ -554,7 +580,7 @@ the staged integration did not alter or reword any supplied specification.
     exact checkpoint resume, `resume_reason = 2` and runtime ABI `0.17.0` are
     implemented; ADR 0049 adds N=1 GC-epoch observation at the checkpoint.
     Owner review, a real multi-worker rendezvous, public timeout admission and
-    native-boundary quiescence remain open.
+    native-boundary quiescence remained open at that point.
 14. P1 checkpoint cancellation in ADR 0051: running cancellation is
     cooperative at eligible async-loop checkpoints under ABI `0.18.0`, with
     terminal poll status `5` and resume reason `3`; public timeout admission
@@ -565,6 +591,10 @@ the staged integration did not alter or reword any supplied specification.
 16. P1 native transitions in ADR 0053: blocking filesystem and entropy adapters
     reject managed access while native-quiescent and materialize results after
     exit; worker registration and a real multi-worker rendezvous remain P2.
+17. P1 checkpoint cleanup in ADR 0054: cancellation and internal deadlines
+    close live direct `using` resources in reverse lexical order before the
+    terminal state; public timeout admission, composite resource cleanup and
+    worker registration remain open.
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

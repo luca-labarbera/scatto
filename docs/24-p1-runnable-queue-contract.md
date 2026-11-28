@@ -5,8 +5,10 @@ nonrecursive nested await are implemented under the task-table lock. Internal
 wake publication is required for Pending. ADR 0042 adds the parent-frame
 handoff and queue driver; ADR 0043 adds an internal monotonic timer wake source.
 ADR 0044 adds the per-worker execution budget and private charge operation.
-ADR 0045 connects eligible async loop headers to generated `Yield` with an
-empty resumable checkpoint. N>1 remains disabled. This document does not add
+ADR 0045 connects async loop headers to generated `Yield` with an empty
+resumable checkpoint. ADR 0054 adds ordered direct-resource cleanup on the
+cancellation/deadline branch, so a live `using` binding no longer makes the
+loop checkpoint-ineligible. N>1 remains disabled. This document does not add
 source syntax or a production scheduling policy beyond the bounded N=1
 reference.
 

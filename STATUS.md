@@ -20,11 +20,12 @@ observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
 running cancellation at eligible loop checkpoints; ADR 0052 adds internal
 monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
 native transition quiescence for the current blocking filesystem and entropy
-adapters. The W4 managed
+adapters. ADR 0054 adds ordered direct-resource cleanup at cancellation and
+deadline checkpoints. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0053 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0054 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -34,9 +35,10 @@ execution budget under provisional ADR 0044. ADR 0045 adds generated async-loop
 checkpoints at ABI `0.17.0`. ADR 0051 and ABI `0.18.0` add cooperative running
 cancellation at eligible loop checkpoints; ADR 0052 adds internal monotonic
 cancellation deadlines for parked and running tasks; ADR 0053 adds a native
-transition for blocking filesystem and entropy adapters. Public scope/timeout
-admission, sibling cancellation, reactor I/O, cleanup across live `using`
-resources, worker registration and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
+transition for blocking filesystem and entropy adapters; ADR 0054 adds ordered
+direct-resource cleanup at cancellation/deadline checkpoints. Public
+scope/timeout admission, sibling cancellation, reactor I/O, composite resource
+cleanup, worker registration and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
 GC-epoch observation at checkpoints without an ABI change; a real multi-worker
 rendezvous remains open.
 
@@ -2296,15 +2298,16 @@ adds N=1 GC-epoch observation to the same checkpoint.
 - An async `while` loop entered with no active `using` resource gets an empty
   checkpoint block before the condition. Initial entry, the backedge and
   `continue` target it.
-- MIR `Checkpoint { next }` is accepted only in async functions, must be empty
-  and receives a deterministic frame resume state.
+- MIR `Checkpoint { next, cleanup }` is accepted only in async functions, must
+  be empty and receives a deterministic frame resume state. ADR 0054 later
+  adds verified direct-resource cleanup to the terminator.
 - Codegen charges one work unit. On reschedule it stores the checkpoint state,
   writes `resume_reason = 2` and returns `Yield`; otherwise it continues to the
   condition. Await suspension now writes `resume_reason = 1`.
 - The checkpoint block is empty, so resuming re-enters it and then evaluates
   the condition without replaying effects, resources or partial expressions.
-- A loop entered with a live `using` resource conservatively skips the
-  checkpoint until resource/quiescence policy is reviewed.
+- This slice skipped a loop entered with a live `using` resource. ADR 0054
+  makes it checkpoint-eligible and adds ordered cleanup.
 - `Yield` keeps the task runnable and preserves waiter and terminal state. The
   next dispatch installs a fresh 128-unit budget.
 
@@ -2349,10 +2352,11 @@ target/release/scatto --version --json
 {"abi":"0.17.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
-Still open: cancellation and deadline delivery with cleanup routing,
-native-boundary quiescence, broader liveness splitting, fairness guarantees and
-N>1. ADR 0049 supplies N=1 GC-epoch observation and the rooted task frame
-supplies root publication at the current checkpoint.
+Still open: public timeout admission, composite resource cleanup, native
+completion quiescence, broader liveness splitting, fairness guarantees and
+N>1. ADR 0049 supplies N=1 GC-epoch observation, the rooted task frame supplies
+root publication at the current checkpoint, and ADR 0054 supplies direct
+`using` cleanup on cancellation.
 
 ## P1 T-P02 race audit
 
@@ -2414,8 +2418,8 @@ claim. Implementation commit: `559a8e0`.
   does not reset either state.
 - The generated frame remains rooted by the task table and the checkpoint
   block remains empty, so observation does not unroot or relocate a value.
-- Deadline delivery, affine cleanup routing and native-boundary quiescence
-  remain unimplemented.
+- ADR 0052 later adds deadline delivery, ADR 0053 adds native-boundary
+  quiescence and ADR 0054 adds direct `using` cleanup at cancellation.
 
 Current targeted evidence:
 
@@ -2443,7 +2447,8 @@ GitHub Actions Linux x86_64 run `46170585861` completed with success for commit
 Status: IMPLEMENTED for cooperative running cancellation at eligible async-loop
 checkpoints under provisional ADR 0051 and runtime ABI `0.18.0`. This is not
 asynchronous preemption, deadline delivery, cleanup across a live `using`
-resource, fairness or N>1. Implementation commit: `c8e7862`.
+resource, fairness or N>1. Implementation commit: `c8e7862`; ADR 0052 and ADR
+0054 add deadline delivery and direct-resource cleanup later.
 
 - A running/active task cancellation now records a sticky `cancel_requested`
   flag and keeps the existing `task_cancel` return `2`.
@@ -2455,8 +2460,8 @@ resource, fairness or N>1. Implementation commit: `c8e7862`.
   `Cancelled` and removes it after the poll returns.
 - Completion wins over a late cancellation request. Pre-start cancellation,
   waiter preservation and budget-yield behavior are unchanged.
-- Loops with a live `using` resource remain checkpoint-ineligible, so this
-  slice does not claim cancellation across affine cleanup.
+- This slice kept loops with a live `using` resource checkpoint-ineligible.
+  ADR 0054 later makes them eligible and closes the listed resources.
 
 Evidence:
 
@@ -2480,7 +2485,8 @@ checks `TASK_STATUS_CANCELLED = 5`, `state = u32::MAX` and
 Status: IMPLEMENTED for internal monotonic deadline delivery at eligible
 checkpoints under provisional ADR 0052 and unchanged runtime ABI `0.18.0`.
 Implementation commit: `44a9718`. This is not a public timeout API, hard
-preemption, cleanup across a live `using` resource, fairness or N>1.
+preemption, cleanup across a live `using` resource, fairness or N>1; ADR 0054
+adds direct-resource cleanup later.
 
 - `TaskRecord` carries one optional absolute cancellation deadline separate
   from its wake timer. Re-arming replaces the deadline; task removal discards
@@ -2569,12 +2575,49 @@ The benchmark measures one guard enter/exit pair on the reference Apple M4 Pro
 host. It is not a scheduler-park or multi-worker rendezvous measurement. Raw
 evidence is in `benches/raw/p1-native-transition-microbench.md`.
 
+## P1 cancellation cleanup
+
+Status: IMPLEMENTED for direct `using` resources under provisional ADR 0054 and
+unchanged runtime ABI `0.18.0`. Implementation commit: `635dac4`.
+
+- A checkpoint terminator carries the active direct-resource locals in reverse
+  lexical creation order, including inner scopes before outer scopes.
+- The verifier rejects missing, duplicate, uninitialized and non-resource
+  cleanup entries while keeping the checkpoint block empty.
+- Generated cancellation and deadline paths close each listed resource before
+  writing `state = u32::MAX`, `resume_reason = 3` and returning
+  `TASK_STATUS_CANCELLED = 5`.
+- Budget `Yield` does not close resources: the task remains resumable in the
+  same lexical scope.
+- The native probe forces a child poll through checkpoint cancellation and
+  checks one close, close-before-terminal-state, one checkpoint and one open.
+
+Verification on `635dac4`:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed
+
+./scripts/cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+103 passed, 0 failed, 17 ignored
+
+./scripts/cargo test -p scatto-conformance --locked
+native MIR 8 passed, 1 ignored; all other conformance binaries passed
+```
+
 ## P1 branch integration
 
 Status: MERGED into `main` at `b6cc23d`. This integrates the six P1 commits
 `c8e7862`, `d676412`, `44a9718`, `7d1d393`, `26fe18a` and `bc00776` without
 enabling N>1. The merge does not change the provisional status or open gates
-recorded by ADR 0051, ADR 0052 and ADR 0053.
+recorded by ADR 0051, ADR 0052 and ADR 0053. ADR 0054 adds ordered
+direct-resource cleanup at cancellation/deadline checkpoints after the merge.
 
 Verification on the merged tree:
 
@@ -2592,12 +2635,12 @@ exit 0; all workspace test binaries passed
 103 passed, 0 failed, 17 ignored
 
 ./scripts/cargo test -p scatto-conformance --locked
-all conformance binaries passed; native MIR 7 passed, 1 ignored
+all conformance binaries passed; native MIR 8 passed, 1 ignored
 ```
 
-Public timeout admission, cleanup across live `using` resources, the worker
-registry and real multi-worker GC rendezvous, scheduler park/I/O completion,
-fairness and N>1 remain open.
+Public timeout admission, composite resource cleanup, the worker registry and
+real multi-worker GC rendezvous, scheduler park/I/O completion, fairness and
+N>1 remain open.
 
 ## P0 Multicore Decision Package
 
@@ -2785,10 +2828,11 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: public timeout admission, worker registration, a real
-multi-worker rendezvous and N>1 remain open. Cancellation, internal deadline
-delivery and current blocking-adapter native transitions are implemented under
-ADR 0051/0052/0053. Hidden-header
+P1 is not complete: public timeout admission, composite resource cleanup,
+worker registration, a real multi-worker rendezvous and N>1 remain open.
+Cancellation, internal deadline delivery, current blocking-adapter native
+transitions and direct `using` cleanup at checkpoints are implemented under
+ADR 0051/0052/0053/0054. Hidden-header
 state dispatch, exact saved-local resume and single-worker multi-task dispatch
 are implemented under ADR 0042; the per-worker budget and private charge
 operation are implemented under ADR 0044; generated async-loop checkpoints are
@@ -2909,10 +2953,11 @@ M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
 M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
 under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
-observation, cooperative checkpoint cancellation under ADR 0051 and internal
-deadline delivery under ADR 0052 plus native transition quiescence under ADR
-0053; the next unblocked P1 work is cleanup routing and worker registration.
-Public
+observation, cooperative checkpoint cancellation under ADR 0051, internal
+deadline delivery under ADR 0052, native transition quiescence under ADR 0053
+and direct-resource cleanup at cancellation checkpoints under ADR 0054. The
+next unblocked P1 work is worker registration; composite resource cleanup
+requires its own contract. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and

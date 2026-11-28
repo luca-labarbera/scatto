@@ -4,8 +4,9 @@ Status: PROVISIONAL. Runtime and generated async-loop checkpoint delivery are
 implemented and tested. Internal deadline delivery is added by ADR 0052.
 Native transition quiescence for current blocking adapters is added by ADR
 0053.
-Public timeout admission, cleanup across live `using` resources, worker
-registration/rendezvous, fairness and N>1 remain open.
+Public timeout admission, composite resource cleanup, worker
+registration/rendezvous, fairness and N>1 remain open. ADR 0054 later adds
+direct `using` cleanup at cancellation checkpoints.
 
 Date: 2026-11-28
 
@@ -22,9 +23,10 @@ distinguished continue from budget `Yield`. `scatto_rt_task_cancel` returned
 `2` for a running task without recording a request, so a running callback had
 no cancellation state to observe.
 
-The current checkpoint eligibility rule excludes loops with a live `using`
-resource. Those loops have no generated suspension edge and also have no
-reviewed cleanup route for a non-resumable resource.
+At the time of this decision, the checkpoint eligibility rule excluded loops
+with a live `using` resource. Those loops had no generated suspension edge and
+also had no reviewed cleanup route for a non-resumable resource. ADR 0054
+later supplies ordered direct-resource cleanup and removes that exclusion.
 
 ## Decision
 
@@ -51,9 +53,9 @@ reviewed cleanup route for a non-resumable resource.
 - No deadline field or source timeout API is introduced in this slice.
   Deadline delivery remains blocked until a reviewed admission/timeout surface
   exists; ADR 0052 later adds the internal runtime field only.
-- No cleanup path is added for a live `using` resource. Those loops remain
-  checkpoint-ineligible, so this slice does not claim cancellation across
-  affine resource cleanup.
+- This slice adds no cleanup path for a live `using` resource and therefore
+  does not itself claim cancellation across affine resource cleanup. ADR 0054
+  later closes active direct resources before the terminal state.
 
 ## ABI
 
@@ -83,8 +85,8 @@ sequential await driver and is not reused as a poll status.
   eligible async-loop checkpoints.
 - The ABI advances because the generated poll status set and checkpoint result
   set changed.
-- A cancellation observed during a live `using` scope remains delayed until a
-  reviewed cleanup protocol exists.
+- Before ADR 0054, a cancellation observed during a live `using` scope
+  remained delayed until a reviewed cleanup protocol existed.
 - Completion still wins over a late cancellation request.
 
 ## Verification
@@ -102,8 +104,10 @@ sequential await driver and is not reused as a poll status.
 ## Open gates
 
 - Public timeout admission and deadlines outside the internal ADR 0052 slice.
-- Cleanup routing for cancellation with live affine/native resources.
-- Native-boundary quiescence.
+- Direct cleanup is supplied by ADR 0054; composite affine/native resource
+  cleanup remains open.
+- Native-boundary quiescence beyond the current blocking adapters added by
+  ADR 0053.
 - Fairness and real multi-worker rendezvous.
 
 ## Impacted specifications
