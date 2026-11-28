@@ -2567,6 +2567,12 @@ fn allocate_array(descriptor: &ObjectDescriptor, length: usize) -> usize {
                 reserved: 0,
             },
         );
+        if bytes != 0 {
+            let data = payload.checked_add(data_offset).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array data address overflow\n")
+            });
+            ptr::write_bytes(data as *mut u8, 0, bytes);
+        }
     }
     payload
 }
@@ -2780,6 +2786,12 @@ fn allocate_map(descriptor: &ObjectDescriptor, length: usize) -> usize {
         .unwrap_or_else(|| runtime_failure("scatto runtime: map table address overflow\n"));
     unsafe {
         ptr::write_unaligned(payload as *mut MapHeader, header);
+        if table_offset > entries_offset {
+            let entries = payload.checked_add(entries_offset).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: map entries address overflow\n")
+            });
+            ptr::write_bytes(entries as *mut u8, 0, table_offset - entries_offset);
+        }
         for index in 0..capacity {
             ptr::write_unaligned(
                 (table + index * std::mem::size_of::<u32>()) as *mut u32,
@@ -4956,6 +4968,56 @@ mod tests {
             }
             .is_null()
         );
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn container_allocations_zero_unwritten_managed_slots_before_gc() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let array_object_descriptor = unsafe {
+            &*(&array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor)
+        };
+        let array = allocate_array(array_object_descriptor, 2);
+        let (array_data, _, _, array_stride) = array_layout(array_object_descriptor);
+        for index in 0..2 {
+            let slot = unsafe {
+                ptr::read_unaligned((array + array_data + index * array_stride) as *const usize)
+            };
+            assert_eq!(slot, 0);
+        }
+
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
+        let map_object_descriptor = unsafe {
+            &*(&map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor)
+        };
+        let map = allocate_map(map_object_descriptor, 1);
+        let (entries_offset, _, entry_stride, _) = map_layout(map_object_descriptor);
+        let key = unsafe { ptr::read_unaligned((map + entries_offset) as *const usize) };
+        let value = unsafe {
+            ptr::read_unaligned(
+                (map + entries_offset + std::mem::size_of::<usize>()) as *const usize,
+            )
+        };
+        assert_eq!(key, 0);
+        assert_eq!(value, 0);
+        assert!(entry_stride >= std::mem::size_of::<usize>() * 2);
+
+        let mut roots = [array, map];
+        let mut entries = roots
+            .iter_mut()
+            .map(|root| RootEntry {
+                address: root as *mut usize as usize,
+                descriptor: &POINTER_ROOT_DESCRIPTOR as *const PointerRootDescriptor as usize,
+            })
+            .collect::<Vec<_>>();
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        scatto_rt_gc_collect();
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
