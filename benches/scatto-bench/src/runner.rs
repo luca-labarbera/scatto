@@ -1118,82 +1118,62 @@ fn comparison_sample_floor(profile: Profile) -> usize {
 }
 
 fn ensure_runtime(root: &Path) -> Result<PathBuf, String> {
-    let directory = root.join("target/bench-runtime");
-    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let archive = directory.join("libscatto_runtime.a");
-    let source_dir = root.join("crates/scatto-runtime/src");
-    let source = source_dir.join("lib.rs");
-    let mut sources = fs::read_dir(&source_dir)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .collect::<Vec<_>>();
-    if sources.is_empty() {
-        return Err("runtime source directory contains no Rust files".to_owned());
-    }
-    sources.sort();
-    let rebuild = match fs::metadata(&archive) {
-        Ok(archive) => match archive.modified() {
-            Ok(archive_modified) => sources.iter().any(|source| {
-                fs::metadata(source)
-                    .and_then(|metadata| metadata.modified())
-                    .map_or(true, |source_modified| archive_modified < source_modified)
-            }),
-            Err(_) => true,
-        },
-        Err(_) => true,
-    };
-    if !rebuild {
-        return Ok(archive);
-    }
-    let temporary = directory.join(format!(".libscatto_runtime.{}.a", std::process::id()));
-    let _ = fs::remove_file(&temporary);
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-    let dependencies = root.join("target/debug/deps");
-    let getrandom = find_getrandom_rlib(&dependencies)?;
-    let output = Command::new(rustc)
-        .args(["--crate-type=staticlib", "--crate-name=scatto_runtime"])
-        .args(["--edition=2024", "-C", "panic=abort", "-O"])
-        .arg("-L")
-        .arg(format!("dependency={}", dependencies.display()))
-        .arg("--extern")
-        .arg(format!("getrandom={}", getrandom.display()))
-        .arg(&source)
-        .arg("-o")
-        .arg(&temporary)
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let output = Command::new(cargo)
+        .current_dir(root)
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--offline",
+            "-p",
+            "scatto-runtime",
+            "--message-format=json",
+        ])
         .output()
-        .map_err(|error| format!("cannot start rustc for runtime: {error}"))?;
+        .map_err(|error| format!("cannot start Cargo for the runtime archive: {error}"))?;
     if !output.status.success() {
         return Err(format!(
-            "runtime build failed:\n{}",
+            "runtime archive build failed:\n{}",
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    fs::rename(&temporary, &archive).map_err(|error| error.to_string())?;
-    Ok(archive)
+    runtime_archive_from_messages(&output.stdout)
 }
 
-fn find_getrandom_rlib(dependencies: &Path) -> Result<PathBuf, String> {
-    let mut matches = fs::read_dir(dependencies)
-        .map_err(|error| format!("cannot read dependency directory: {error}"))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name().is_some_and(|name| {
+fn runtime_archive_from_messages(stdout: &[u8]) -> Result<PathBuf, String> {
+    for line in stdout.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let message: Value = serde_json::from_slice(line)
+            .map_err(|error| format!("invalid Cargo build message: {error}"))?;
+        if message.get("reason").and_then(Value::as_str) != Some("compiler-artifact")
+            || message
+                .get("target")
+                .and_then(|target| target.get("name"))
+                .and_then(Value::as_str)
+                != Some("scatto_runtime")
+        {
+            continue;
+        }
+        let Some(filenames) = message.get("filenames").and_then(Value::as_array) else {
+            continue;
+        };
+        for filename in filenames {
+            let Some(filename) = filename.as_str() else {
+                continue;
+            };
+            let path = Path::new(filename);
+            if path.file_name().is_some_and(|name| {
                 let name = name.to_string_lossy();
-                name.starts_with("libgetrandom-") && name.ends_with(".rlib")
-            })
-        })
-        .collect::<Vec<_>>();
-    matches.sort_by_key(|path| {
-        fs::metadata(path)
-            .and_then(|metadata| metadata.modified())
-            .ok()
-    });
-    matches
-        .pop()
-        .ok_or_else(|| format!("expected a getrandom rlib in {}", dependencies.display()))
+                name.starts_with("libscatto_runtime") && name.ends_with(".a")
+            }) {
+                return Ok(path.to_owned());
+            }
+        }
+    }
+    Err("Cargo did not report the scatto-runtime static library".to_owned())
 }
 
 fn scatto_target(scatto: &Path) -> Result<String, String> {
@@ -1281,6 +1261,27 @@ fn output_excerpt(measured: &crate::platform::Measured) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_archive_is_selected_from_cargo_artifact_messages() {
+        let messages = br#"{"reason":"compiler-artifact","target":{"name":"scatto_runtime"},"filenames":["/tmp/libscatto_runtime.rlib","/tmp/libscatto_runtime.a"]}
+"#;
+        assert_eq!(
+            runtime_archive_from_messages(messages).unwrap(),
+            PathBuf::from("/tmp/libscatto_runtime.a")
+        );
+    }
+
+    #[test]
+    fn runtime_archive_rejects_messages_without_the_staticlib() {
+        let messages = br#"{"reason":"compiler-artifact","target":{"name":"scatto_runtime"},"filenames":["/tmp/libscatto_runtime.rlib"]}
+"#;
+        assert!(
+            runtime_archive_from_messages(messages)
+                .unwrap_err()
+                .contains("did not report the scatto-runtime static library")
+        );
+    }
 
     #[test]
     fn comparison_workload_hash_is_stable_across_run_directories() {
