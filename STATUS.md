@@ -3070,6 +3070,12 @@ exit 0; all workspace test binaries passed, including 71 CLI tests
 and the A09 getting-started test
 ```
 
+GitHub Actions run `46189460169` at commit `eba5bbd` completed successfully in
+8m07s. The Linux x86_64 job passed format, Clippy, serial runtime tests,
+workspace tests, native conformance and the release build. It used
+`actions/checkout@v7` and `actions/cache@v6`; the obsolete Node.js 20 runtime
+warning is absent from the executed steps.
+
 ## Next ticket
 
 M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
