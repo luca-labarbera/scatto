@@ -824,6 +824,37 @@ Exit gate:
 
 Dependency: P2 and the core M4.2 scope/reactor primitives.
 
+#### P3 integration review at `663e3db`
+
+The current N=1 runtime is not a scheduler abstraction with a global queue
+bolted on. These global structures must change before enabling a second
+worker:
+
+- `TaskTable.active` is a single process-wide vector used by waiter cycle
+  checks and removal. `worker::WorkerContext.tasks` is per-thread. At N>1 the
+  cycle detector must see the owning worker's active stack, or a
+  lock-protected active map; sharing one vector would let one worker's parent
+  block another worker's child.
+- `TaskTable.runnable` is one `VecDeque` and `TaskRecord.queued` is one bit.
+  P3 needs an explicit queue owner plus a global injector and bounded local
+  deque; the bit alone cannot represent local ownership, stealing, or a
+  wake arriving during migration.
+- The timer map is global and `task_await` uses `std::thread::sleep`. P3 must
+  keep timers scheduler-neutral, park/unpark workers through a predicate or
+  generation loop, and never sleep while holding a scheduler/heap lock.
+- `task_await` is still a root target driver. P3 must replace its dispatch
+  ownership with worker-local polling and a wake path; the current
+  `MAX_POLLS_PER_AWAIT` guard is not a scheduling budget.
+- Keep the task-table mutex as the correctness reference initially. Do not
+  replace it with atomics until a state-machine model and the seeded race
+  suite cover Running transitions, wakes, cancellation and retained results.
+- `worker::MANAGED_THREAD` and the heap's global owner claim remain P2 gates.
+  P3 must receive a validated worker ID/registry entry, not an implicit
+  thread-local fallback.
+- `Complete` retention, timers and waiter edges are still owned by the global
+  table. They must remain rooted while a task is parked, stolen, or waiting
+  for a worker-local completion handoff.
+
 Implementation:
 
 - Start exactly the validated managed worker count, with one native thread per
