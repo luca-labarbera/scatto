@@ -4,13 +4,14 @@ use std::ptr;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
 
-use scatto_abi::{TASK_STATUS_PENDING, TASK_STATUS_READY};
-
 use crate::{RootEntry, runtime_failure};
 
 const MAX_TASKS: usize = 65_536;
 const MAX_TASK_PAYLOAD: usize = 1_048_576;
 const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
+
+pub const TASK_STATUS_READY: i32 = 0;
+pub const TASK_STATUS_PENDING: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {

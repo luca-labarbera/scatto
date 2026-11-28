@@ -10,7 +10,6 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 getrandom.workspace = true
-scatto-abi.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
