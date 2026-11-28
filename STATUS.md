@@ -7,7 +7,8 @@ text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
 secure-random bytes, plus the bounded five-function JSON adapter, are
-implemented. ADR 0014-ADR 0028 remain provisional pending owner review.
+implemented. The W4 managed data/text/JSON benchmark baseline is also recorded.
+ADR 0014-ADR 0028 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1342,7 +1343,8 @@ Status: in progress. Implementation commits: `197e4ff`
 (`feat: add monotonic and wall clock intrinsics`) and `387f567`
 (`feat: add restricted environment lookup`), plus `230c5ef`
 (`feat: add secure random bytes`) and `4783958`
-(`feat: add bounded JSON standard library adapter`).
+(`feat: add bounded JSON standard library adapter`), plus `544bd95`
+(`feat: add W4 managed data JSON benchmark`).
 
 ADR 0020 implements the runner-to-runtime read-root handoff. `scatto run`
 canonicalizes `filesystem_read` manifest values and passes them through bounded
@@ -1406,6 +1408,17 @@ rejects duplicate decoded keys and enforces 64 MiB input/document, 128
 container, 1,000,000-node and 1 MiB path bounds. `stringify` preserves object
 insertion order and escapes control characters. The five calls are pure.
 
+W4 adds the `w4-data-run` and `w4-gc-stress-run` benchmark cases. The generated
+program builds 256 managed-string records, checks persistent array access,
+managed-map insertion/lookup, Unicode-aware text length and 16,384 JSON
+parse/field/stringify rounds. The independent expected stdout is `33856`, `5`
+and `1146880`. A full-profile baseline from clean revision `544bd95` used 20
+samples per case: normal execution measured 28.429/30.390 ms median/p95 and
+GC stress measured 455.597/464.165 ms, with all 40 samples correct. The
+executable is 491,984 bytes. Raw and reviewed evidence is under
+`benches/raw/m3.5-w4-baseline-full.*` and
+`benches/baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.*`.
+
 `std.env.args` is not implemented. Its documented `Env` effect needs the same
 request-and-grant preflight, but `[permissions] env` contains variable names
 and an empty list requests nothing. There is no documented arguments-only
@@ -1439,6 +1452,10 @@ Acceptance evidence:
 | JSON layout and roots | MIR layout tests assert 16-byte `Value`/`JsonError` ABI; GC-stress runtime and nested root tests preserve the flat document | pass |
 | JSON verification | MIR verifier rejection tests cover every JSON instruction operand/result contract; Cranelift imports all five runtime symbols | pass |
 | Native JSON | CLI fixture parses, reads, reports a syntax path and serializes through the public executable in normal and GC-stress modes | pass |
+| W4 generation | Deterministic workload hash and independent stdout oracle are unit-tested; the generated program uses real Array/Map/text/JSON operations | pass |
+| W4 execution | Full-profile normal and GC-stress cases returned exit 0, identical expected stdout and matching output hashes for all 40 samples | pass |
+| W4 baseline | Reviewed JSON and generated Markdown preserve the actual host, revision, toolchains, samples, RSS, binary bytes and warnings; self-comparison reports both pairs `ok` at 0.0% delta | pass |
+| Harness bootstrap | Runtime staticlib rebuild tracks every runtime Rust source and links pinned `getrandom` in the isolated benchmark workspace | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
 | ABI consistency | Version JSON reports `0.11.0`; conformance and workspace suites remain green | pass |
 
@@ -1481,6 +1498,21 @@ Commands and actual outcomes:
 ./scripts/cargo test -p scatto-cli --test cli --offline
 46 passed, 0 failed
 
+./scripts/cargo run -q -p scatto-bench --offline -- run --profile full \
+  --scatto target/release/scatto --case w4-data-run --case w4-gc-stress-run \
+  --output benches/raw/m3.5-w4-baseline-full.json
+2 cases, 40 samples, all status ok and correct
+
+./scripts/cargo run -q -p scatto-bench --offline -- report \
+  --input benches/raw/m3.5-w4-baseline-full.json --format markdown \
+  --output benches/raw/m3.5-w4-baseline-full.md
+exit 0; generated Markdown matches the reviewed baseline copy
+
+./scripts/cargo run -q -p scatto-bench --offline -- compare \
+  --baseline benches/baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.json \
+  --candidate benches/raw/m3.5-w4-baseline-full.json
+status ok; both median deltas 0.0%
+
 ./scripts/cargo test --workspace --all-targets --locked --offline
 exit 0; all workspace suites green
 
@@ -1517,6 +1549,9 @@ Limitations:
 - JSON `Value` is opaque and cannot be constructed or pattern-matched at the
   source boundary. Typed codecs, object iteration and generic `decode<T>`
   remain deferred under ADR 0028.
+- W4 currently measures nested managed roots and allocation stress, not
+  reference-cycle construction, because the source language cannot create a
+  cycle. GC-stress timing is not a normal throughput comparison.
 - The `std.cli`/testkit subset is blocked by G025 because neither concrete
   public signatures nor a deterministic adapter configuration contract exist.
 
@@ -1625,7 +1660,7 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-The JSON adapter is complete under provisional ADR 0028. M3.5 still has no
+The JSON adapter and W4 managed-data baseline are complete. M3.5 still has no
 remaining implementation-ready item: the CLI/testkit subset (G025),
 `std.path` (G019) and `std.env.args` (G020) require owner contracts before
 implementation. Do not start M3.6 automatically while M3.5 remains open.

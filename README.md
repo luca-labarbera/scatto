@@ -129,6 +129,9 @@ random bytes with the closed `RandomError` failure type and no fallback PRNG.
 The JSON slice provides `std.json.parse`, `stringify`, `field`, `as_string`
 and `as_int` over an opaque bounded `Value`, with six path-carrying
 `JsonError` variants and insertion-order serialization.
+W4 adds a deterministic managed data, text and JSON execution workload in the
+benchmark harness; its reviewed full baseline records 28.429 ms median normal
+execution and 455.597 ms under per-allocation GC stress on the reference host.
 X0.1 adds read-only `scatto doctor` with schema-v1 JSON checks for compiler
 identity, runtime archive, linker, SDK status, cache state and the optional
 project manifest. X0.2 adds deterministic `scatto cli search` over the actual

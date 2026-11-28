@@ -212,3 +212,53 @@ new B0/B1 baseline. All 20 cases reported `ok`; raw and generated evidence are
 
 Release artifacts measured after the run are 8,324,368 bytes for the compiler
 and 7,165,632 bytes for the runtime archive.
+
+## M3.5 W4 managed data/JSON baseline
+
+Recorded 2026-11-28 from clean revision
+`544bd958c35c77612c7539e01ab817111455a27d`, after the bounded JSON adapter
+landed. This is the first W4 runtime baseline. It is not a cross-language
+comparison and it does not claim reference-cycle coverage.
+
+Environment:
+
+| Field | Value |
+|---|---|
+| Host | macOS 27.3, Apple M4 Pro, 24 GiB |
+| Target | `aarch64-apple-darwin` |
+| Compiler | release `scatto`, Rust 1.97.1 |
+| Linker | Apple clang 21.0.0 through system `cc` |
+| Power | AC |
+| Profile | full, 3 warmups and 20 samples per case |
+| Compiler/runtime distribution bytes | 16,184,296 |
+
+The generated source builds 256 records containing managed strings, exercises
+persistent array reads and a managed string map, applies Unicode-aware
+text length, and performs 16,384 JSON parse/field/stringify rounds. The
+independent expected stdout is `33856\n5\n1146880\n`.
+
+| Case | Median wall | p95 | Peak RSS | Notes |
+|---|---:|---:|---:|---|
+| `w4-data-run` | 28.429 ms | 30.390 ms | 9.0 MiB | build excluded; 491,984-byte executable |
+| `w4-gc-stress-run` | 455.597 ms | 464.165 ms | 2.4 MiB | collection before every allocation; safety condition, not throughput |
+
+All 40 measured executions exited 0, produced the expected stdout and matched
+the same output hash. Raw and reviewed evidence:
+
+- `raw/m3.5-w4-baseline-full.json`
+- `raw/m3.5-w4-baseline-full.md`
+- `baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.json`
+- `baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.md`
+
+Reproduce with:
+
+```sh
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+./scripts/cargo run -p scatto-bench --offline -- run --profile full \
+  --scatto target/release/scatto \
+  --case w4-data-run --case w4-gc-stress-run \
+  --output benches/raw/m3.5-w4-baseline-full.json
+./scripts/cargo run -p scatto-bench --offline -- report \
+  --input benches/raw/m3.5-w4-baseline-full.json --format markdown \
+  --output benches/raw/m3.5-w4-baseline-full.md
+```

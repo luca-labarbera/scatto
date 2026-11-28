@@ -112,6 +112,12 @@ condition, not as a normal throughput result. Both cases hash output and fail
 on a wrong exit code or payload. They do not claim cycle collection because
 the source language still cannot construct reference cycles.
 
+The reviewed full W4 baseline from revision `544bd95` is stored as
+`benches/baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.{json,md}`.
+It uses 20 samples per case and records medians/p95 of 28.429/30.390 ms for
+normal execution and 455.597/464.165 ms for GC stress, with all 40 samples
+correct. The generated executable is 491,984 bytes.
+
 Baseline command and evidence:
 
 ```text

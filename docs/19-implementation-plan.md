@@ -490,14 +490,23 @@ the 64 MiB input/document, 128-container, 1,000,000-node and 1 MiB path
 bounds. `stringify` preserves insertion order. HIR, type, layout, MIR, runtime,
 Cranelift and GC-stressed native CLI tests cover the slice.
 
+The benchmark harness now includes W4 managed data, text and JSON execution.
+It reconstructs the runtime staticlib from every runtime source with the pinned
+`getrandom` dependency, verifies a deterministic output oracle, and records a
+separate per-allocation GC stress case. The full baseline from clean revision
+`544bd95` is stored with raw JSON, generated Markdown and reviewed copies; its
+normal median/p95 is 28.429/30.390 ms and GC-stress median/p95 is
+455.597/464.165 ms across 20 samples each. W4 does not claim source-level
+reference-cycle construction, which the language cannot express yet.
+
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
 M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
 G020) and the CLI/testkit subset (blocked by G025). JSON is implemented under
-provisional ADR 0028 and G024 no longer blocks code, though owner review remains.
-The milestone stays IN PROGRESS until the remaining contracts are resolved and
-their tests exist. M3.6 must not start until the M3.5 gate is closed or the
-owner explicitly reorders the roadmap.
+provisional ADR 0028 and its W4 benchmark baseline is recorded; G024 no longer
+blocks code, though owner review remains. The milestone stays IN PROGRESS until
+the remaining contracts are resolved and their tests exist. M3.6 must not start
+until the M3.5 gate is closed or the owner explicitly reorders the roadmap.
 
 ### X0.1 Read-only doctor
 
