@@ -342,7 +342,8 @@ frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
 implements multi-task N=1 dispatch and the first resumable frame path. The
 remaining P1 items are safepoint hooks, cancellation/deadline delivery and
 native-boundary quiescence; generated async-loop budget checkpoints are
-implemented under ADR 0045.
+implemented under ADR 0045, and the P1 scheduler race matrix T-P02 is covered
+by `c67a207`.
 
 #### P1 next-slice review gate (state dispatch and parking)
 

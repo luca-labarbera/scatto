@@ -270,6 +270,12 @@ a GC rendezvous and does not imply an immediate native-stack unwind.
 | Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
 | Q-13 | Timer ordering, replacement, external-wake cancellation and queue saturation | One due wake, stale timer ignored, due entry retained on saturation |
 
+The P1 portion of T-P02 is covered by the runtime race tests: Ready wins over a
+wake, repeated wakes coalesce, a wake during `Yield` is absorbed by the single
+requeue, terminal `Complete`/`Cancelled` handles reject later wakes, a queued
+cancel removes its queue slot before a stale wake, and cancellation of a
+`Running` awaited child returns status `2` without touching the waiter edge.
+
 The old deterministic Pending callback test must publish a wake before
 returning `Pending`; an immediate re-poll is no longer an acceptable oracle.
 

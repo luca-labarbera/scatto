@@ -54,7 +54,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget and ABI `0.17.0` generated async-loop checkpoints are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Safepoint, cancellation/deadline and native-boundary work remain. |
+| P1 | In progress | TLS `WorkerContext`, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints and the P1 T-P02 race matrix are implemented. The internal monotonic timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Safepoint, cooperative cancellation/deadline and native-boundary work remain. |
 | P2 | Blocked | Depends on P1. The lock/root audit at `663e3db` is recorded in the plan; no heap implementation has started. |
 | P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives. The global active stack, queue ownership and timer/park boundaries are recorded in the plan and remain unresolved. |
 | P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
@@ -350,6 +350,27 @@ Implementation commit `567a29e` under ADR 0045 and runtime ABI `0.17.0`:
   conformance case executes 300 iterations through the real runtime.
 - Runtime: 91 passed, 13 ignored. CLI: 54 passed. Conformance: 22 passed,
   1 ignored. Workspace tests, fmt, Clippy and the release build exit 0.
+
+## P1 scheduler race audit
+
+Implementation commit `c67a207`:
+
+- Fixed `task_cancel` to report status `2` for a `Running` task before
+  considering its waiter ownership. The previous order returned invalid for a
+  running awaited child.
+- Added `cancelling_a_running_awaited_child_reports_running`: the cancellation
+  request does not mutate state, the ready completion wakes the parent, and a
+  later cancellation is invalid.
+- Added `wake_during_yield_is_absorbed_by_the_single_requeue`: a wake during a
+  yielding poll does not create a second queue slot, and repeated wake attempts
+  while queued coalesce.
+- Extended terminal wake coverage to both `Complete` and `Cancelled`, and
+  checked that cancel removes a queued wake source.
+- Current evidence: runtime 93 passed/13 ignored, CLI 54 passed, conformance
+  22 passed/1 ignored; workspace, fmt and Clippy exit 0.
+
+This closes the P1 portion of T-P02. Cooperative cancellation of Running or
+Waiting tasks, deadline delivery, safepoints and N>1 remain open.
 
 ## Integrated revision-1.0 files
 

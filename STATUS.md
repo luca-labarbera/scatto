@@ -2085,8 +2085,8 @@ not cancellation, fairness, safepoints or preemption.
 - An async `while` loop entered with no active `using` resource gets an empty
   checkpoint block before the condition. Initial entry, the backedge and
   `continue` target it.
-- MIR `Checkpoint { next }` is accepted only in async functions, must be empty,
-  must not target itself and receives a deterministic frame resume state.
+- MIR `Checkpoint { next }` is accepted only in async functions, must be empty
+  and receives a deterministic frame resume state.
 - Codegen charges one work unit. On reschedule it stores the checkpoint state,
   writes `resume_reason = 2` and returns `Yield`; otherwise it continues to the
   condition. Await suspension now writes `resume_reason = 1`.
@@ -2110,7 +2110,7 @@ Acceptance evidence:
 | Public CLI builds and runs a budgeted loop | `async_loop_budget_checkpoint_builds_and_runs_through_the_cli` | pass |
 | Real runtime loop completes correctly | `budget-loop` native conformance case | pass |
 
-Commands and actual outcomes:
+Commands and actual outcomes at the checkpoint implementation commit:
 
 ```text
 cargo fmt --all -- --check
@@ -2141,6 +2141,51 @@ target/release/scatto --version --json
 Still open: GC-epoch observation and root-publication hooks at checkpoints,
 cancellation and deadline delivery with cleanup routing, native-boundary
 quiescence, broader liveness splitting, fairness guarantees and N>1.
+
+## P1 T-P02 race audit
+
+Status: IMPLEMENTED for the P1 scheduler race matrix. No ABI or source API
+change.
+
+- Implementation commit: `c67a207` (`fix: report running cancellation before
+  waiter ownership`).
+- Fixed a real status bug: `task_cancel` returned invalid for a `Running` task
+  that had a waiter. It now checks `Running` first and returns the documented
+  status `2` without mutating the waiter edge.
+- Ready remains authoritative: after the running child returns Ready, the
+  retained completion makes the parent runnable and a subsequent cancellation
+  is invalid.
+- Added regression coverage for a running awaited child, wake during `Yield`,
+  coalescing of repeated wakes, terminal `Complete`/`Cancelled` rejection and a
+  stale wake after queued cancellation.
+- Existing coverage for wake/Ready, Pending wake, queue-full rollback,
+  generation-safe cancellation and active-stack cancellation remains green.
+
+Current verification:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --locked
+exit 0
+
+cargo test -p scatto-runtime --locked
+93 passed, 0 failed, 13 ignored
+
+cargo test -p scatto-cli --locked
+54 passed, 0 failed
+
+cargo test -p scatto-conformance --locked
+22 passed, 0 failed, 1 ignored
+```
+
+This closes the P1 portion of T-P02. Cooperative cancellation of Running or
+Waiting tasks, deadline delivery, safepoints and native-boundary quiescence
+remain separate P1/P3 gates.
 
 ## P0 Multicore Decision Package
 
