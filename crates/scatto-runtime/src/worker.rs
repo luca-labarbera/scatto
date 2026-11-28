@@ -829,4 +829,121 @@ mod tests {
             1_000_000_000.0 / ns,
         );
     }
+
+    #[test]
+    #[ignore = "release-only P1 managed runtime fast-path microbenchmark"]
+    fn p1_runtime_fastpath_microbenchmark() {
+        const FAST_OPS_PER_SAMPLE: usize = 100_000;
+        const ALLOCS_PER_SAMPLE: usize = 10_000;
+        const SAMPLES: usize = 20;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        #[inline(never)]
+        fn baseline_once() -> u64 {
+            1
+        }
+
+        #[inline(never)]
+        fn claim_once() -> u64 {
+            claim_managed_thread();
+            1
+        }
+
+        #[inline(never)]
+        fn root_once(entry: &mut RootEntry) -> u64 {
+            push_root_frame(entry as *mut RootEntry as usize, 1);
+            u64::from(pop_root_frame())
+        }
+
+        let _guard = test_lock();
+        claim_managed_thread();
+        let source = b"benchmark";
+        // SAFETY: `source` is readable for its full length and the runtime
+        // returns either a live managed String or terminates the process.
+        let text = unsafe { crate::scatto_rt_string_new(source.as_ptr(), source.len()) };
+        assert!(!text.is_null());
+        let mut text_value = text as usize;
+        let mut text_root = RootEntry {
+            address: &mut text_value as *mut usize as usize,
+            descriptor: &crate::POINTER_ROOT_DESCRIPTOR as *const _ as usize,
+        };
+        push_root_frame(&mut text_root as *mut RootEntry as usize, 1);
+
+        let mut baseline = Vec::with_capacity(SAMPLES);
+        let mut claim = Vec::with_capacity(SAMPLES);
+        let mut root = Vec::with_capacity(SAMPLES);
+        let mut object_access = Vec::with_capacity(SAMPLES);
+        let mut allocation = Vec::with_capacity(SAMPLES);
+
+        for _ in 0..SAMPLES + 3 {
+            let started = Instant::now();
+            let mut accumulator = 0_u64;
+            for _ in 0..FAST_OPS_PER_SAMPLE {
+                accumulator = accumulator.wrapping_add(black_box(baseline_once()));
+            }
+            black_box(accumulator);
+            baseline.push(started.elapsed().as_nanos() as f64);
+
+            let started = Instant::now();
+            let mut accumulator = 0_u64;
+            for _ in 0..FAST_OPS_PER_SAMPLE {
+                accumulator = accumulator.wrapping_add(black_box(claim_once()));
+            }
+            black_box(accumulator);
+            claim.push(started.elapsed().as_nanos() as f64);
+
+            let started = Instant::now();
+            let mut accumulator = 0_u64;
+            for _ in 0..FAST_OPS_PER_SAMPLE {
+                accumulator = accumulator.wrapping_add(black_box(root_once(&mut text_root)));
+            }
+            black_box(accumulator);
+            root.push(started.elapsed().as_nanos() as f64);
+
+            let started = Instant::now();
+            let mut accumulator = 0_u64;
+            for _ in 0..FAST_OPS_PER_SAMPLE {
+                // SAFETY: `text` is a live managed String retained by
+                // `text_root` and is only read during the sample.
+                let length = unsafe { crate::scatto_rt_string_len(text) };
+                accumulator = accumulator.wrapping_add(length as u64);
+            }
+            black_box(accumulator);
+            object_access.push(started.elapsed().as_nanos() as f64);
+
+            crate::scatto_rt_gc_collect();
+            let started = Instant::now();
+            let mut accumulator = 0_u64;
+            for _ in 0..ALLOCS_PER_SAMPLE {
+                // SAFETY: `source` is readable for its full length and each
+                // result is kept live until the post-sample collection.
+                let allocated =
+                    unsafe { crate::scatto_rt_string_new(source.as_ptr(), source.len()) };
+                accumulator = accumulator.wrapping_add(allocated as usize as u64);
+            }
+            black_box(accumulator);
+            allocation.push(started.elapsed().as_nanos() as f64);
+            crate::scatto_rt_gc_collect();
+        }
+
+        assert!(pop_root_frame());
+        crate::scatto_rt_gc_collect();
+        baseline.drain(..3);
+        claim.drain(..3);
+        root.drain(..3);
+        object_access.drain(..3);
+        allocation.drain(..3);
+        let baseline_ns = median(&mut baseline) / FAST_OPS_PER_SAMPLE as f64;
+        let claim_ns = median(&mut claim) / FAST_OPS_PER_SAMPLE as f64;
+        let root_ns = median(&mut root) / FAST_OPS_PER_SAMPLE as f64;
+        let object_access_ns = median(&mut object_access) / FAST_OPS_PER_SAMPLE as f64;
+        let allocation_ns = median(&mut allocation) / ALLOCS_PER_SAMPLE as f64;
+        println!(
+            "samples={SAMPLES} fast_ops_per_sample={FAST_OPS_PER_SAMPLE} allocs_per_sample={ALLOCS_PER_SAMPLE} baseline_ns={baseline_ns:.3} claim_ns={claim_ns:.3} root_push_pop_ns={root_ns:.3} object_access_ns={object_access_ns:.3} allocation_ns={allocation_ns:.3}"
+        );
+    }
 }
