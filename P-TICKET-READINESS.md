@@ -179,6 +179,10 @@ Exit gate:
 
 ## P4 - Transfer/Share, task groups and channels
 
+The capability derivation, group shape and channel ownership proposals are in
+[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md). They require an ADR and
+are not enabled API.
+
 Entry criteria:
 
 - P3 is accepted.
@@ -222,6 +226,9 @@ Exit gate:
 
 ## P5 - Named CPU mappers and `std.parallel`
 
+The function-value grammar and callback ABI proposals are in
+[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+
 Entry criteria:
 
 - P3 and P4 are accepted.
@@ -255,6 +262,9 @@ Exit gate:
 - Public syntax is published only after the grammar ADR and doctests exist.
 
 ## P6 - Capturing closures, allocation and SIMD readiness
+
+The closure, allocator and SIMD-readiness proposals are in
+[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
@@ -291,6 +301,9 @@ Exit gate:
 
 ## P7 - Adapters, configuration, diagnostics and platforms
 
+The configuration precedence, stats schema and adapter classification proposals
+are in [`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+
 Entry criteria:
 
 - P3/P4 worker and ownership semantics are stable.
@@ -321,6 +334,9 @@ Exit gate:
 - Stats and diagnostics never fabricate zero values for unsupported features.
 
 ## P8 - Go bridge and database integration
+
+The bridge and database ownership proposals are in
+[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
