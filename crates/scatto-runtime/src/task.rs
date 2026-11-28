@@ -1050,23 +1050,21 @@ impl TaskTable {
         {
             child_record.waiter = None;
         }
-        let retained_child = record
+        let owned_child = record
             .await_destination
             .map(|destination| destination.child)
             .filter(|child| *child != handle)
             .filter(|child| {
                 self.record(*child).is_some_and(|child_record| {
-                    child_record.state == TaskState::Complete
-                        && child_record.waiter.is_none()
-                        && !self.active.contains(child)
+                    child_record.waiter.is_none() && !self.active.contains(child)
                 })
             });
         self.live = self.live.saturating_sub(1);
-        // A completed child remains owned by its waiting parent until the
-        // parent consumes it. If the parent is cancelled before resume, the
-        // retained payload must be released with the parent; otherwise the
-        // child stays live without an edge capable of consuming it.
-        if let Some(child) = retained_child {
+        // The await destination is owned by its waiting parent until consumed.
+        // If the parent is cancelled or fails before resume, release the child
+        // and any nested destination; otherwise it stays live without an edge
+        // capable of consuming it.
+        if let Some(child) = owned_child {
             self.remove(child);
         }
         Some(record)
@@ -3411,6 +3409,57 @@ mod tests {
             assert!(tasks.runnable.is_empty());
             assert_eq!(tasks.live, 0);
         });
+    }
+
+    #[test]
+    fn lost_wake_releases_the_full_waiting_subtree() {
+        let _guard = test_lock();
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
+        let child_payload = [0_u8; 8];
+        let child = unsafe {
+            scatto_rt_task_new(
+                leaves_pending_without_wake as *const () as usize,
+                child_payload.as_ptr(),
+                child_payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(child, 0);
+        AWAIT_CHILD.store(child, Ordering::SeqCst);
+
+        let mut parent_payload = [0_u8; 16];
+        parent_payload[..8].copy_from_slice(&child.to_ne_bytes());
+        let parent = unsafe {
+            scatto_rt_task_new(
+                awaits_child_into as *const () as usize,
+                parent_payload.as_ptr(),
+                parent_payload.len(),
+                8,
+                &AWAIT_PARENT_ROOT as *const TestRootBlob as usize,
+            )
+        };
+        assert_ne!(parent, 0);
+        let mut output = 0_i64;
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    parent,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            TASK_STATUS_FAILURE
+        );
+        assert_eq!(task_state(parent), None);
+        assert_eq!(task_state(child), None);
+        with_tasks(|tasks| {
+            assert!(tasks.runnable.is_empty());
+            assert_eq!(tasks.live, 0);
+        });
+        AWAIT_CHILD.store(0, Ordering::SeqCst);
     }
 
     #[test]
