@@ -101,7 +101,8 @@ hover/definition and the initial stdio `scatto lsp` editor server. HIR and type
 checking remain package-wide; function-level invalidation is still future work.
 M2.5 adds the five documented checked `std.num` helpers, a fixed
 `NumericError` prelude, non-trapping native lowering and the reproducible
-B0/B1 W0-W3 benchmark harness with a recorded baseline. M3.1 adds the first
+B0/B1 W0-W3 benchmark harness with a recorded baseline; M3.5 adds W4 managed
+data/text/JSON execution. M3.1 adds the first
 managed runtime: a non-moving precise mark/sweep heap, compiler-generated shadow
 root frames with relative descriptor blobs, immutable `String`/`Bytes` values,
 content equality and the initial `std.text` surface (`char_count`,

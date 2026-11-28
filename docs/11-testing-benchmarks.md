@@ -85,7 +85,7 @@ file-URI round trips, queued cancellation, shutdown and exit. These tests do
 not claim function-level invalidation or preemption of an active package check.
 
 M2.5 adds the separate `benches/scatto-bench` developer crate. It generates
-deterministic W0-W3 projects under the SSD-local `target`/`benches/tmp` tree,
+deterministic W0-W4 projects under the SSD-local `target`/`benches/tmp` tree,
 isolates `SCATTO_HOME`, uses the release `scatto` executable for process
 measurements and reads phase durations from the same production build path.
 `SCATTO_BENCH_TIMINGS_PATH` is an explicit benchmark-only diagnostic output:
@@ -100,6 +100,17 @@ conditions retain or deliberately mutate the same project. The 100k check is
 limited to three full-profile samples to keep the local run bounded; the
 limitation is written into the report instead of being hidden. HIR and checking
 remain package-wide, so edit cases are not partial-check measurements.
+
+M3.5 adds the `w4-data-run` and `w4-gc-stress-run` cases. Their generated
+program constructs 256 records containing managed strings, checks persistent
+array access, inserts and reads a managed map, applies Unicode-aware text
+length, and performs 16,384 JSON parse/field/stringify rounds. The expected
+stdout is derived independently as `33856`, `5` and `1146880`. The normal case
+times only the native executable after a verified build. The stress case runs
+the same executable with `SCATTO_GC_STRESS=1` and is labeled as a root-safety
+condition, not as a normal throughput result. Both cases hash output and fail
+on a wrong exit code or payload. They do not claim cycle collection because
+the source language still cannot construct reference cycles.
 
 Baseline command and evidence:
 

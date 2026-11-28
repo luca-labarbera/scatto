@@ -84,6 +84,14 @@ pub fn available_cases() -> Vec<CaseDefinition> {
             "generic workload native build and execution",
         ),
         ("w3-budget-check", "adversarial generic budget E2020 check"),
+        (
+            "w4-data-run",
+            "managed data, text and JSON workload native execution",
+        ),
+        (
+            "w4-gc-stress-run",
+            "same W4 workload with collection before every managed allocation",
+        ),
         ("cmp-rust-compile", "equivalent Rust hello compile"),
         ("cmp-rust-run", "equivalent Rust hello executable startup"),
         ("cmp-go-compile", "equivalent Go hello compile"),
@@ -229,7 +237,14 @@ fn run_case(ctx: &RunContext, id: &str) -> CaseReport {
             CacheState::WarmNoop,
             Expectation::BuildSuccess,
         ),
-        "w0-run" => run_scatto_run_case(ctx, id),
+        "w0-run" => run_native_executable_case(
+            ctx,
+            id,
+            Workload::Hello,
+            &[],
+            "native executable process startup and execution",
+            vec!["compiler build is excluded from the timed run".to_owned()],
+        ),
         "w1-1k-check" => run_workload_command_case(
             ctx,
             id,
@@ -296,6 +311,26 @@ fn run_case(ctx: &RunContext, id: &str) -> CaseReport {
             &["check", "--json"],
             CacheState::Other,
             Expectation::CheckE2020,
+        ),
+        "w4-data-run" => run_native_executable_case(
+            ctx,
+            id,
+            Workload::DataJson,
+            &[],
+            "native managed data/text/JSON execution with build excluded",
+            vec!["compiler build is excluded from the timed run".to_owned()],
+        ),
+        "w4-gc-stress-run" => run_native_executable_case(
+            ctx,
+            id,
+            Workload::DataJson,
+            &[("SCATTO_GC_STRESS", "1")],
+            "native managed data/text/JSON execution with collection before every allocation",
+            vec![
+                "compiler build is excluded from the timed run".to_owned(),
+                "GC-stress timing is a correctness safety condition, not a normal throughput comparison"
+                    .to_owned(),
+            ],
         ),
         "cmp-rust-compile" => run_tool_case(ctx, id, Tool::Rust, ToolPhase::Compile),
         "cmp-rust-run" => run_tool_case(ctx, id, Tool::Rust, ToolPhase::Run),
@@ -543,9 +578,16 @@ fn run_scatto_command_case(
     )
 }
 
-fn run_scatto_run_case(ctx: &RunContext, id: &str) -> CaseReport {
+fn run_native_executable_case(
+    ctx: &RunContext,
+    id: &str,
+    workload: Workload,
+    environment: &[(&str, &str)],
+    scope: &str,
+    warnings: Vec<String>,
+) -> CaseReport {
     let project_root = ctx.run_root.join(id);
-    let project = match Workload::Hello.generate(&project_root) {
+    let project = match workload.generate(&project_root) {
         Ok(project) => project,
         Err(error) => return unsupported_case(id, &format!("cannot generate workload: {error}")),
     };
@@ -570,7 +612,10 @@ fn run_scatto_run_case(ctx: &RunContext, id: &str) -> CaseReport {
     let artifact = project_root.join("dist/program");
     let mut samples = Vec::new();
     for _ in 0..plan.warmups {
-        let envs = base_env(&home, &ctx.runtime);
+        let mut envs = base_env(&home, &ctx.runtime);
+        for (name, value) in environment {
+            envs.insert(OsString::from(*name), OsString::from(*value));
+        }
         let _ = run_measured(
             &ctx.root,
             &artifact,
@@ -582,7 +627,10 @@ fn run_scatto_run_case(ctx: &RunContext, id: &str) -> CaseReport {
         );
     }
     for _ in 0..plan.samples {
-        let envs = base_env(&home, &ctx.runtime);
+        let mut envs = base_env(&home, &ctx.runtime);
+        for (name, value) in environment {
+            envs.insert(OsString::from(*name), OsString::from(*value));
+        }
         let measured = match run_measured(
             &ctx.root,
             &artifact,
@@ -606,9 +654,9 @@ fn run_scatto_run_case(ctx: &RunContext, id: &str) -> CaseReport {
         "scatto",
         Vec::new(),
         "warm_noop",
-        "native executable process startup and execution",
+        scope,
         samples,
-        vec!["compiler build is excluded from the timed run".to_owned()],
+        warnings,
         &project_root,
         &home,
     )
@@ -1077,13 +1125,28 @@ fn ensure_runtime(root: &Path) -> Result<PathBuf, String> {
     let directory = root.join("target/bench-runtime");
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let archive = directory.join("libscatto_runtime.a");
-    let source = root.join("crates/scatto-runtime/src/lib.rs");
-    let rebuild = match (fs::metadata(&archive), fs::metadata(&source)) {
-        (Ok(archive), Ok(source)) => match (archive.modified(), source.modified()) {
-            (Ok(archive), Ok(source)) => archive < source,
-            _ => true,
+    let source_dir = root.join("crates/scatto-runtime/src");
+    let source = source_dir.join("lib.rs");
+    let mut sources = fs::read_dir(&source_dir)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+        .collect::<Vec<_>>();
+    if sources.is_empty() {
+        return Err("runtime source directory contains no Rust files".to_owned());
+    }
+    sources.sort();
+    let rebuild = match fs::metadata(&archive) {
+        Ok(archive) => match archive.modified() {
+            Ok(archive_modified) => sources.iter().any(|source| {
+                fs::metadata(source)
+                    .and_then(|metadata| metadata.modified())
+                    .map_or(true, |source_modified| archive_modified < source_modified)
+            }),
+            Err(_) => true,
         },
-        _ => true,
+        Err(_) => true,
     };
     if !rebuild {
         return Ok(archive);
@@ -1091,9 +1154,15 @@ fn ensure_runtime(root: &Path) -> Result<PathBuf, String> {
     let temporary = directory.join(format!(".libscatto_runtime.{}.a", std::process::id()));
     let _ = fs::remove_file(&temporary);
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+    let dependencies = root.join("target/debug/deps");
+    let getrandom = find_getrandom_rlib(&dependencies)?;
     let output = Command::new(rustc)
         .args(["--crate-type=staticlib", "--crate-name=scatto_runtime"])
         .args(["--edition=2024", "-C", "panic=abort", "-O"])
+        .arg("-L")
+        .arg(format!("dependency={}", dependencies.display()))
+        .arg("--extern")
+        .arg(format!("getrandom={}", getrandom.display()))
         .arg(&source)
         .arg("-o")
         .arg(&temporary)
@@ -1107,6 +1176,28 @@ fn ensure_runtime(root: &Path) -> Result<PathBuf, String> {
     }
     fs::rename(&temporary, &archive).map_err(|error| error.to_string())?;
     Ok(archive)
+}
+
+fn find_getrandom_rlib(dependencies: &Path) -> Result<PathBuf, String> {
+    let mut matches = fs::read_dir(dependencies)
+        .map_err(|error| format!("cannot read dependency directory: {error}"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with("libgetrandom-") && name.ends_with(".rlib")
+            })
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by_key(|path| {
+        fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    });
+    matches
+        .pop()
+        .ok_or_else(|| format!("expected a getrandom rlib in {}", dependencies.display()))
 }
 
 fn scatto_target(scatto: &Path) -> Result<String, String> {

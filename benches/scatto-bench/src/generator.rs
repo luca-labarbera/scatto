@@ -9,6 +9,7 @@ pub enum Workload {
     Dag,
     Generic,
     GenericBudget,
+    DataJson,
 }
 
 #[derive(Debug, Clone)]
@@ -29,6 +30,7 @@ impl Workload {
             Self::Dag => dag(),
             Self::Generic => generic(),
             Self::GenericBudget => generic_budget(),
+            Self::DataJson => data_json(),
         };
         let manifest = manifest();
         for (relative, contents) in &sources {
@@ -191,6 +193,106 @@ fn generic_budget() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>)
     (sources, String::new(), Some("E2020"))
 }
 
+fn data_json() -> (BTreeMap<PathBuf, String>, String, Option<&'static str>) {
+    let source = r#"import std.array as array
+import std.io
+import std.json
+import std.map as map
+import std.text as text
+
+struct Record {
+    id: Int,
+    label: String,
+}
+
+fn label(index: Int) -> String {
+    let kind = index % 4
+    if kind == 0 {
+        return "alpha"
+    }
+    if kind == 1 {
+        return "βeta"
+    }
+    if kind == 2 {
+        return "gamma"
+    }
+    return "delta"
+}
+
+fn make_records(count: Int) -> Array<Record> {
+    let mut records = array.empty<Record>()
+    let mut index = 0
+    while index < count {
+        records = array.push(records, Record { id: index, label: label(index) })
+        index = index + 1
+    }
+    return records
+}
+
+fn record_at(records: Array<Record>, index: Int) -> Record {
+    return match array.get(records, index) {
+        Some(record) => record,
+        None => Record { id: 0, label: "" },
+    }
+}
+
+fn checksum(records: Array<Record>) -> Int {
+    let mut total = 0
+    let mut index = 0
+    while index < array.len(records) {
+        let record = record_at(records, index)
+        total = total + record.id + text.char_count(record.label)
+        index = index + 1
+    }
+    return total
+}
+
+fn json_score(value: Value) -> Result<Int, JsonError> {
+    let name_value = json.field(value, "name")?
+    let name = json.as_string(name_value)?
+    let count_value = json.field(value, "count")?
+    let count = json.as_int(count_value)?
+    let serialized = json.stringify(value)?
+    return Ok(count + text.char_count(name) + text.char_count(serialized))
+}
+
+fn json_round(input: String) -> Result<Int, JsonError> {
+    let value = json.parse(input)?
+    return json_score(value)
+}
+
+fn main() -> Unit effects [Console] {
+    let records = make_records(256)
+    io.print_int(checksum(records))
+
+    let mut labels = map.empty<String, String>()
+    labels = map.insert(labels, "alpha", "alpha")
+    labels = map.insert(labels, "beta", "βeta")
+    let first = match map.get(labels, "alpha") {
+        Some(value) => value,
+        None => "",
+    }
+    io.print_int(text.char_count(first))
+
+    let document = "{\"name\":\"Ada\",\"count\":42}"
+    let mut total = 0
+    let mut iteration = 0
+    while iteration < 16384 {
+        let score = match json_round(document) {
+            Ok(value) => value,
+            Err(_) => 0,
+        }
+        total = total + score
+        iteration = iteration + 1
+    }
+    io.print_int(total)
+}
+"#;
+    let mut sources = BTreeMap::new();
+    sources.insert(PathBuf::from("src/main.scatto"), source.to_owned());
+    (sources, "33856\n5\n1146880\n".to_owned(), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +327,22 @@ mod tests {
         let generic = Workload::Generic.generate(&root.join("generic")).unwrap();
         assert_eq!(generic.expected_stdout, "50\n");
         assert!(generic.sources[Path::new("src/generics.scatto")].contains("id49<T>"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn data_json_workload_is_deterministic_and_uses_real_managed_operations() {
+        let root = temporary_root("data-json");
+        let first = Workload::DataJson.generate(&root).unwrap();
+        let second = Workload::DataJson.generate(&root).unwrap();
+        assert_eq!(source_hash(&first), source_hash(&second));
+        assert_eq!(first.expected_stdout, "33856\n5\n1146880\n");
+        let source = &first.sources[Path::new("src/main.scatto")];
+        assert!(source.contains("array.empty<Record>()"));
+        assert!(source.contains("map.empty<String, String>()"));
+        assert!(source.contains("json.parse(input)"));
+        assert!(source.contains("json.stringify(value)"));
+        assert!(source.contains("text.char_count"));
         fs::remove_dir_all(root).unwrap();
     }
 }
