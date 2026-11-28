@@ -346,6 +346,13 @@ by dependency.
    yield status and the `u32::MAX` done header state is an ABI change; bump to
    `0.15.0` with its own ADR entry and update every exhaustive status match in
    runtime, codegen and conformance.
+   Bump checklist, verified at `b57fa12`: `ABI_VERSION` in
+   `crates/scatto-abi/src/lib.rs`, the `"0.14.0"` assertion in
+   `crates/scatto-cli/src/metadata.rs:61`, the inventory heading in
+   `docs/22-native-adapter-inventory.md`, and the 19 `TASK_STATUS_*` references
+   spread across `scatto-abi`, `scatto-runtime/src/task.rs` and
+   `scatto-cranelift/src/backend.rs`. Keep `READY = 0` and `PENDING = 1` stable
+   and add `YIELD = 2` rather than renumbering.
 2. `PollOutcome::status()` collapses `Ready` and `Pending` to `0`. That is
    only safe because `task_await` never crosses the ABI with an ambiguous
    value. The native poll callback must keep using the distinct
