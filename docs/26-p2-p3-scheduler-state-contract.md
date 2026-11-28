@@ -257,6 +257,13 @@ parallel APIs is preserved by their own result slots, not by scheduler order.
 In addition to T-P01, T-P03-T-P07, T-P13 and T-P15, the following unit/model
 cases are mandatory:
 
+- The current executable oracle is
+  `crates/scatto-runtime/tests/multicore_model.rs`. Run
+  `cargo test -p scatto-runtime --test multicore_model`. It exercises the
+  worker/epoch/STW contract, lock order, 256 seeded task interleavings,
+  256 seeded worker/epoch interleavings, wake/cancel races, queue saturation,
+  retained results, nested timers and subtree cleanup. Passing it is model
+  evidence only; it does not replace the real scheduler tests below.
 - Every worker-state transition, including a worker starting during an epoch,
   native-quiescent participation, idle wake and failed start.
 - Every task transition with 256 seeded interleavings, including wake during

@@ -1,0 +1,69 @@
+# P7 adapter classification
+
+Status: proposed P7 classification for runtime ABI `0.17.0`. It classifies all
+54 `scatto_rt_*` entry points currently listed in
+[`docs/22-native-adapter-inventory.md`](docs/22-native-adapter-inventory.md).
+It does not enable any adapter under N > 1.
+
+The classification uses the categories required by extension 31 and the
+P7 decision packet:
+
+- **managed-safe**: no managed dereference, allocation, root mutation or GC
+  transition. The call may still trap or terminate the process where that is
+  its explicit contract.
+- **bounded-managed**: may allocate, read frozen managed objects or mutate
+  worker-owned roots. It requires a registered worker, the current heap epoch
+  and the documented bounds/safepoints.
+- **native-quiescent**: performs OS I/O, entropy or other potentially blocking
+  work. Managed pointers must not cross the native wait; data is copied or
+  represented by validated IDs.
+- **affinity-required**: requires serialized process/handle ownership or a
+  specific owner thread. Workers may call it only through the reviewed owner
+  queue/proxy.
+- **unsupported-under-n>1**: must fail closed until a later protocol replaces
+  the current sequential or test-only behavior.
+
+## Classification
+
+| Class | Entry points | P7 rule |
+|---|---|---|
+| managed-safe | `scatto_rt_int_add`, `scatto_rt_int_sub`, `scatto_rt_int_mul`, `scatto_rt_int_div`, `scatto_rt_int_rem`, `scatto_rt_int_neg`, `scatto_rt_copy_bytes`, `scatto_rt_time_monotonic_ms`, `scatto_rt_time_unix_ms` | No heap lock or epoch transition. Checked-arithmetic traps and caller-owned byte ranges retain their existing contracts. |
+| bounded-managed | `scatto_rt_alloc`, `scatto_rt_roots_push`, `scatto_rt_roots_pop`, `scatto_rt_string_new`, `scatto_rt_bytes_new`, `scatto_rt_string_len`, `scatto_rt_text_equal`, `scatto_rt_text_char_count`, `scatto_rt_text_from_utf8`, `scatto_rt_text_to_utf8`, `scatto_rt_text_slice`, `scatto_rt_json_parse`, `scatto_rt_json_stringify`, `scatto_rt_json_field`, `scatto_rt_json_as_string`, `scatto_rt_json_as_int`, `scatto_rt_env_get`, `scatto_rt_env_args`, `scatto_rt_array_empty`, `scatto_rt_array_len`, `scatto_rt_array_get`, `scatto_rt_array_push`, `scatto_rt_array_set`, `scatto_rt_map_empty`, `scatto_rt_map_get`, `scatto_rt_map_insert`, `scatto_rt_task_new`, `scatto_rt_task_await_into`, `scatto_rt_task_checkpoint`, `scatto_rt_task_cancel` | Runs only on a registered managed worker with epoch/safepoint checks. Preserve root publication before allocation visibility, frozen-input validation and existing size limits. The checkpoint additionally requires an active dispatched task and may request a scheduler Yield. |
+| native-quiescent | `scatto_rt_fs_open`, `scatto_rt_fs_read`, `scatto_rt_fs_read_chunk`, `scatto_rt_fs_write_atomic`, `scatto_rt_random_secure_bytes` | Copy data before the native wait, bound the request, release table locks during I/O and allocate/root only after re-entry through the epoch gate. |
+| affinity-required | `scatto_rt_console_print_i64`, `scatto_rt_console_print_string`, `scatto_rt_test_assert_eq_i64`, `scatto_rt_test_assert_bool`, `scatto_rt_trap`, `scatto_rt_fs_close_read` | Serialize process output/fatal paths and handle-close ownership through one reviewed owner. A worker must not hold managed/root/task locks while waiting for that owner. |
+| unsupported-under-n>1 | `scatto_rt_gc_collect`, `scatto_rt_gc_stress`, `scatto_rt_gc_live_bytes`, `scatto_rt_task_await` | Fail closed for managed workers until the collector coordinator and scheduler-owned await protocol replace the current single-worker/test-only paths. |
+
+## Implementation gates
+
+1. Add a machine-readable adapter classification derived from the same source
+   as `ALL_RUNTIME_SYMBOLS`; unknown or missing entries are unsupported.
+2. Bind each `bounded-managed` symbol to the worker registry and epoch gate
+   before enabling N > 1.
+3. Move each `native-quiescent` operation behind a copied-data/ID boundary and
+   prove the file/entropy table lock is not held across blocking work.
+4. Route each `affinity-required` operation through one owner queue with
+   generation-checked handles and cancellation acknowledgement.
+5. Keep each `unsupported-under-n>1` operation unreachable from managed child
+   tasks until its owning ADR and tests pass.
+6. Emit the same classification in `scatto doctor`; unsupported means
+   unavailable, not a fabricated zero counter.
+
+## Required evidence
+
+- T-P11: blocking, cancellation, stale handle and shutdown behavior for every
+  `native-quiescent` and `affinity-required` entry point.
+- T-P12: worker tasks receive exactly the root process sandbox policy for
+  filesystem, environment, entropy, output and native handles.
+- O-01-O-06: effective CPU limits, saturation, watchdog, schema privacy,
+  profiling overhead and policy non-escalation.
+- P-B4, P-B6 and P-B9 once the corresponding adapter or profiling path exists.
+- ABI inventory test plus
+  `cargo test -p scatto-runtime --test p_ticket_docs`, which checks that this
+  classification covers exactly the symbols in the native inventory.
+
+## Non-goals
+
+- No adapter is declared worker-safe by this document.
+- No HTTP, SQLite, PostgreSQL, Redis or Go bridge availability is implied.
+- No hard affinity or pinning claim is made for macOS.
+- No unknown entry point receives a default-safe classification.

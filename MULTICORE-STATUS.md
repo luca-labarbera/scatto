@@ -121,6 +121,31 @@ Adapter inventory coverage check: all 54 `scatto_rt_*` symbols referenced by
 `docs/22-native-adapter-inventory.md`; no extra runtime symbol is claimed by
 the inventory.
 
+## P-ticket model evidence
+
+On 2026-11-28 the following command was run from the `p-ticket-gates`
+worktree:
+
+```sh
+cargo test -p scatto-runtime \
+  --test multicore_model \
+  --test parallel_contract_model \
+  --test p_ticket_docs
+```
+
+Result: 31 tests passed (`18 + 12 + 1`), 0 failed. The model covers P2/P3
+worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
+interleavings, P4 group/capability/MPSC contracts, P5 chunking/ordered output,
+a P6 closure-snapshot contract and the 54-symbol P7 classification. This is
+not T-P runtime evidence and does not enable N > 1.
+
+The full workspace suite and lint gate also passed:
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
 Independent review at `b731fb9`:
 
 - `./scripts/cargo test -p scatto-runtime -p scatto-mir -p scatto-conformance

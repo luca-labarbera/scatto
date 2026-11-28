@@ -9,6 +9,15 @@ order without inventing contracts during coding. Each decision states the
 smallest option consistent with extensions 30-39; alternatives are recorded so
 the owner can reject a choice explicitly.
 
+Executable contract models for P4-P6 are in
+`crates/scatto-runtime/tests/parallel_contract_model.rs`. The complete P7
+adapter classification is in
+[`P7-ADAPTER-CLASSIFICATION.md`](P7-ADAPTER-CLASSIFICATION.md), and the P8
+process/database ownership matrix is in
+[`P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md). These artifacts
+reduce implementation ambiguity but do not ratify syntax, APIs or runtime
+behavior.
+
 ## P4.1 Capability derivation
 
 Decision: implement `Transfer` and `Share` as closed compiler facts.

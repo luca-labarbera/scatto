@@ -1032,6 +1032,9 @@ SQLite/PostgreSQL/Redis. No new bridge operation is introduced by P8 planning.
 | File or directory | Required content |
 |---|---|
 | `crates/scatto-runtime/tests/multicore.rs` | Worker/root/GC/scheduler unit and stress tests |
+| `crates/scatto-runtime/tests/multicore_model.rs` | Executable P2/P3 state oracle; model evidence only, not T-P runtime evidence |
+| `crates/scatto-runtime/tests/parallel_contract_model.rs` | Executable P4-P6 ownership, capability, channel, chunking and closure contracts; not T-P/C evidence |
+| `crates/scatto-runtime/tests/p_ticket_docs.rs` | Keeps the P7 54-symbol classification synchronized with the native inventory |
 | `crates/scatto-conformance/tests/multicore.rs` | Native end-to-end T-P tests and source fixtures |
 | `crates/scatto-mir/tests/multicore.rs` | Frame/checkpoint/verifier and negative MIR tests |
 | `crates/scatto-types/tests/multicore.rs` | Transfer/Share, callback, channel, and diagnostic tests |

@@ -100,6 +100,12 @@ Ownership and files:
 
 Required evidence:
 
+- The executable contract model is
+  `crates/scatto-runtime/tests/multicore_model.rs`; run it with
+  `cargo test -p scatto-runtime --test multicore_model`. It covers worker
+  states, epoch/rendezvous/abort, lock order, task transitions, wake/cancel
+  races, queue saturation, retained results, child timers and subtree cleanup.
+  This is model evidence only and does not satisfy the runtime T-P cases.
 - T-P04 forced collection at allocation, poll, steal-equivalent and idle
   worker boundaries.
 - T-P05 worker registration/exit and an outstanding native-quiescent call.
@@ -159,6 +165,8 @@ First slice:
 
 Required evidence:
 
+- The shared P2/P3 model test above must remain green; its two-worker case is a
+  state-model check, not T-P01 runtime evidence.
 - T-P01 simultaneous execution on two worker IDs.
 - T-P03 idle park/unpark, steep contention, finite stealing and no lost wake.
 - T-P07 scope saturation, cancellation, timeout and cleanup exactly once.
@@ -209,6 +217,12 @@ First slice:
 
 Required evidence:
 
+- The executable contract model
+  `crates/scatto-runtime/tests/parallel_contract_model.rs` covers cycle-safe
+  `Transfer`/`Share` derivation, affine `TaskGroup` ownership, bounded MPSC
+  FIFO/wake/close/cancel behavior, deterministic chunk planning and ordered
+  output publication. It is model evidence only; it does not satisfy T-P09 or
+  T-P10.
 - T-P09 negative fixtures for mutable aliases, non-transferable resources,
   shared captures, lost tasks, duplicate endpoints and effectful callbacks.
 - T-P10 channel full/empty/close/stale-generation/cancellation/ownership
@@ -250,6 +264,9 @@ First slice:
 
 Required evidence:
 
+- The `parallel_contract_model.rs` chunk planner and ordered-slot tests are
+  model evidence for empty, single, uneven, out-of-order and overlapping
+  publication cases. They do not satisfy T-P08 or the native checksum tests.
 - T-P08 empty, single, uneven, nested and saturated maps at N=1 and N > 1.
 - Byte-identical sequential reference checksums for P-B1/B2/B6/B7.
 - Negative fixtures with exact spans and no executable output.
@@ -286,6 +303,9 @@ First slice:
 
 Required evidence:
 
+- The `parallel_contract_model.rs` closure-environment test fixes snapshot and
+  root-lifecycle expectations for captured immutable values. It is not a
+  closure-conversion implementation and does not satisfy C-01-C-05.
 - C-01-C-05 closure roots, rebinding, forced GC, rejection paths and cache
   invalidation.
 - A-01-A-05 allocator accounting, worker exit/restart, pressure, central/cache
@@ -303,6 +323,8 @@ Exit gate:
 
 The configuration precedence, stats schema and adapter classification proposals
 are in [`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+The complete 54-symbol classification is in
+[`P7-ADAPTER-CLASSIFICATION.md`](P7-ADAPTER-CLASSIFICATION.md).
 
 Entry criteria:
 
@@ -311,7 +333,7 @@ Entry criteria:
 
 First slice:
 
-1. Convert the 52-entry adapter inventory into explicit classifications:
+1. Convert the 54-entry adapter inventory into explicit classifications:
    managed-safe, bounded-managed, native-quiescent, affinity-required or
    unsupported under N > 1.
 2. Add configuration precedence and validation: project suggestion, operator
@@ -323,6 +345,9 @@ First slice:
 
 Required evidence:
 
+- The P7 classification must stay exactly synchronized with
+  `docs/22-native-adapter-inventory.md`; run
+  `cargo test -p scatto-runtime --test p_ticket_docs`.
 - T-P11 blocking/cancel/stale-handle/shutdown adapter cases.
 - T-P12 permission and sandbox parity on child workers.
 - O-01-O-06 configuration, saturation, watchdog, stats, privacy and overhead.
@@ -337,6 +362,8 @@ Exit gate:
 
 The bridge and database ownership proposals are in
 [`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+The proposed process/database ownership matrix is in
+[`P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md).
 
 Entry criteria:
 

@@ -1,0 +1,674 @@
+//! Test-only contract models for P4-P6.
+//!
+//! These models make ownership and ordering assumptions executable before any
+//! source syntax or public API is enabled. They are not runtime evidence and
+//! do not replace T-P08-T-P10 or C-01-C-05.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CapabilityFacts {
+    share: bool,
+    transfer: bool,
+}
+
+const SHAREABLE: CapabilityFacts = CapabilityFacts {
+    share: true,
+    transfer: true,
+};
+
+const NON_SHAREABLE: CapabilityFacts = CapabilityFacts {
+    share: false,
+    transfer: false,
+};
+
+#[derive(Clone, Debug)]
+enum TypeNode {
+    Base(CapabilityFacts),
+    Composite(Vec<usize>),
+    Forbidden,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CapabilityError {
+    MissingConstituent { node: usize, child: usize },
+    InvalidBaseFacts { node: usize },
+    DidNotConverge,
+}
+
+#[derive(Debug)]
+struct CapabilityModel {
+    nodes: Vec<TypeNode>,
+}
+
+impl CapabilityModel {
+    fn new(nodes: Vec<TypeNode>) -> Self {
+        Self { nodes }
+    }
+
+    fn derive(&self) -> Result<Vec<CapabilityFacts>, CapabilityError> {
+        let mut facts = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(node, definition)| match definition {
+                TypeNode::Base(facts) => {
+                    if facts.share && !facts.transfer {
+                        Err(CapabilityError::InvalidBaseFacts { node })
+                    } else {
+                        Ok(*facts)
+                    }
+                }
+                // Candidate policy: start at the greatest fixed point so a
+                // finite recursive immutable graph is not rejected merely
+                // because of a cycle. Missing definitions still fail closed.
+                TypeNode::Composite(_) => Ok(SHAREABLE),
+                TypeNode::Forbidden => Ok(NON_SHAREABLE),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        for _ in 0..=self.nodes.len() {
+            let mut changed = false;
+            for (node, definition) in self.nodes.iter().enumerate() {
+                let TypeNode::Composite(children) = definition else {
+                    continue;
+                };
+                let mut share = true;
+                for child in children {
+                    let child_facts =
+                        facts
+                            .get(*child)
+                            .ok_or(CapabilityError::MissingConstituent {
+                                node,
+                                child: *child,
+                            })?;
+                    share &= child_facts.share;
+                }
+                let next = if share { SHAREABLE } else { NON_SHAREABLE };
+                if facts[node] != next {
+                    facts[node] = next;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Ok(facts);
+            }
+        }
+        Err(CapabilityError::DidNotConverge)
+    }
+}
+
+#[test]
+fn capability_fixed_point_is_cycle_safe_and_fail_closed() {
+    let model = CapabilityModel::new(vec![
+        TypeNode::Base(SHAREABLE),       // 0: Int/String-like scalar
+        TypeNode::Forbidden,             // 1: native handle
+        TypeNode::Composite(vec![0]),    // 2: immutable wrapper
+        TypeNode::Composite(vec![4, 0]), // 3: recursive A
+        TypeNode::Composite(vec![3]),    // 4: recursive B
+        TypeNode::Composite(vec![6]),    // 5: recursive contaminated A
+        TypeNode::Composite(vec![5, 1]), // 6: recursive contaminated B
+    ]);
+    let facts = model.derive().expect("derive capabilities");
+    assert_eq!(facts[0], SHAREABLE);
+    assert_eq!(facts[1], NON_SHAREABLE);
+    assert_eq!(facts[2], SHAREABLE);
+    assert_eq!(facts[3], SHAREABLE);
+    assert_eq!(facts[4], SHAREABLE);
+    assert_eq!(facts[5], NON_SHAREABLE);
+    assert_eq!(facts[6], NON_SHAREABLE);
+}
+
+#[test]
+fn capability_generic_substitution_fails_closed() {
+    let shareable = CapabilityModel::new(vec![
+        TypeNode::Base(SHAREABLE),
+        TypeNode::Composite(vec![0]),
+    ]);
+    assert_eq!(
+        shareable.derive().expect("shareable"),
+        vec![SHAREABLE, SHAREABLE]
+    );
+
+    let native = CapabilityModel::new(vec![TypeNode::Forbidden, TypeNode::Composite(vec![0])]);
+    assert_eq!(native.derive().expect("native"), vec![NON_SHAREABLE; 2]);
+
+    let missing = CapabilityModel::new(vec![TypeNode::Composite(vec![1])]);
+    assert_eq!(
+        missing.derive(),
+        Err(CapabilityError::MissingConstituent { node: 0, child: 1 })
+    );
+}
+
+type GroupId = u64;
+type TaskId = u64;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum GroupError {
+    UnknownGroup(GroupId),
+    GroupFull { group: GroupId, limit: usize },
+    TaskAlreadyOwned(TaskId),
+}
+
+#[derive(Debug)]
+struct TaskGroupModel {
+    groups: BTreeMap<GroupId, Vec<TaskId>>,
+    owned_tasks: BTreeSet<TaskId>,
+    next_group: GroupId,
+    limit: usize,
+}
+
+impl TaskGroupModel {
+    fn new(limit: usize) -> Self {
+        assert!(limit > 0);
+        Self {
+            groups: BTreeMap::new(),
+            owned_tasks: BTreeSet::new(),
+            next_group: 1,
+            limit,
+        }
+    }
+
+    fn empty(&mut self) -> GroupId {
+        let group = self.next_group;
+        self.next_group += 1;
+        self.groups.insert(group, Vec::new());
+        group
+    }
+
+    fn add(&mut self, group: GroupId, task: TaskId) -> Result<GroupId, GroupError> {
+        let children = self
+            .groups
+            .get(&group)
+            .ok_or(GroupError::UnknownGroup(group))?;
+        // Candidate failure contract for the ADR: a typed limit error leaves
+        // both the group and task owned/valid so the caller can recover.
+        if children.len() >= self.limit {
+            return Err(GroupError::GroupFull {
+                group,
+                limit: self.limit,
+            });
+        }
+        if self.owned_tasks.contains(&task) {
+            return Err(GroupError::TaskAlreadyOwned(task));
+        }
+        let mut next_children = children.clone();
+        next_children.push(task);
+        self.groups.remove(&group);
+        let next_group = self.next_group;
+        self.next_group += 1;
+        self.groups.insert(next_group, next_children);
+        self.owned_tasks.insert(task);
+        Ok(next_group)
+    }
+
+    fn join(&mut self, group: GroupId) -> Result<Vec<TaskId>, GroupError> {
+        let children = self
+            .groups
+            .remove(&group)
+            .ok_or(GroupError::UnknownGroup(group))?;
+        for task in &children {
+            assert!(
+                self.owned_tasks.remove(task),
+                "group task ownership diverged"
+            );
+        }
+        Ok(children)
+    }
+}
+
+#[test]
+fn task_group_is_affine_preserves_order_and_survives_limit_error() {
+    let mut model = TaskGroupModel::new(2);
+    let group = model.empty();
+    let group = model.add(group, 20).expect("first");
+    let group = model.add(group, 10).expect("second");
+    assert_eq!(
+        model.add(group, 30),
+        Err(GroupError::GroupFull { group, limit: 2 })
+    );
+    assert_eq!(model.groups[&group], vec![20, 10]);
+    assert_eq!(model.join(group).expect("join"), vec![20, 10]);
+    assert_eq!(model.join(group), Err(GroupError::UnknownGroup(group)));
+    assert!(model.owned_tasks.is_empty());
+}
+
+#[test]
+fn task_group_rejects_double_consumption_and_task_aliasing() {
+    let mut model = TaskGroupModel::new(4);
+    let first = model.empty();
+    let first = model.add(first, 7).expect("admit task");
+    let second = model.empty();
+    assert_eq!(model.add(second, 7), Err(GroupError::TaskAlreadyOwned(7)));
+    assert_eq!(model.groups[&first], vec![7]);
+    assert_eq!(model.join(first).expect("join"), vec![7]);
+    assert_eq!(model.groups[&second], Vec::<TaskId>::new());
+}
+
+type WaitId = u64;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ChannelError {
+    InvalidCapacity,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SendDisposition {
+    Enqueued,
+    Delivered(WaitId),
+    Waiting(WaitId),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RecvDisposition {
+    Value(u64),
+    Waiting(WaitId),
+    End,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PendingSend {
+    waiter: WaitId,
+    value: u64,
+}
+
+#[derive(Debug)]
+struct MpscModel {
+    capacity: usize,
+    queue: VecDeque<u64>,
+    pending_senders: VecDeque<PendingSend>,
+    pending_receivers: VecDeque<WaitId>,
+    woken_senders: BTreeSet<WaitId>,
+    closed_receivers: BTreeSet<WaitId>,
+    cancelled_senders: BTreeSet<WaitId>,
+    senders_open: usize,
+    receiver_open: bool,
+    next_waiter: WaitId,
+}
+
+impl MpscModel {
+    fn new(capacity: usize, senders: usize) -> Result<Self, ChannelError> {
+        if capacity == 0 {
+            return Err(ChannelError::InvalidCapacity);
+        }
+        Ok(Self {
+            capacity,
+            queue: VecDeque::new(),
+            pending_senders: VecDeque::new(),
+            pending_receivers: VecDeque::new(),
+            woken_senders: BTreeSet::new(),
+            closed_receivers: BTreeSet::new(),
+            cancelled_senders: BTreeSet::new(),
+            senders_open: senders,
+            receiver_open: true,
+            next_waiter: 1,
+        })
+    }
+
+    fn next_waiter(&mut self) -> WaitId {
+        let waiter = self.next_waiter;
+        self.next_waiter += 1;
+        waiter
+    }
+
+    fn duplicate_sender(&mut self) {
+        self.senders_open += 1;
+    }
+
+    fn send(&mut self, value: u64) -> Result<SendDisposition, ChannelError> {
+        if !self.receiver_open {
+            return Err(ChannelError::Closed);
+        }
+        if let Some(waiter) = self.pending_receivers.pop_front() {
+            return Ok(SendDisposition::Delivered(waiter));
+        }
+        if self.queue.len() < self.capacity {
+            self.queue.push_back(value);
+            return Ok(SendDisposition::Enqueued);
+        }
+        let waiter = self.next_waiter();
+        self.pending_senders
+            .push_back(PendingSend { waiter, value });
+        Ok(SendDisposition::Waiting(waiter))
+    }
+
+    fn recv(&mut self) -> RecvDisposition {
+        if let Some(value) = self.queue.pop_front() {
+            self.admit_oldest_sender();
+            return RecvDisposition::Value(value);
+        }
+        if !self.receiver_open {
+            return RecvDisposition::Closed;
+        }
+        if self.senders_open == 0 {
+            return RecvDisposition::End;
+        }
+        let waiter = self.next_waiter();
+        self.pending_receivers.push_back(waiter);
+        RecvDisposition::Waiting(waiter)
+    }
+
+    fn admit_oldest_sender(&mut self) {
+        if self.queue.len() >= self.capacity {
+            return;
+        }
+        let Some(pending) = self.pending_senders.pop_front() else {
+            return;
+        };
+        self.queue.push_back(pending.value);
+        self.woken_senders.insert(pending.waiter);
+    }
+
+    fn cancel_sender(&mut self, waiter: WaitId) -> bool {
+        let Some(index) = self
+            .pending_senders
+            .iter()
+            .position(|pending| pending.waiter == waiter)
+        else {
+            return false;
+        };
+        self.pending_senders.remove(index);
+        self.cancelled_senders.insert(waiter);
+        true
+    }
+
+    fn cancel_receiver(&mut self, waiter: WaitId) -> bool {
+        let Some(index) = self
+            .pending_receivers
+            .iter()
+            .position(|pending| *pending == waiter)
+        else {
+            return false;
+        };
+        self.pending_receivers.remove(index);
+        true
+    }
+
+    fn close_receiver(&mut self) {
+        if !self.receiver_open {
+            return;
+        }
+        self.receiver_open = false;
+        self.queue.clear();
+        self.pending_senders.clear();
+        self.closed_receivers
+            .extend(self.pending_receivers.drain(..));
+    }
+
+    fn close_sender(&mut self) {
+        if self.senders_open == 0 {
+            return;
+        }
+        self.senders_open -= 1;
+        if self.senders_open == 0 && self.queue.is_empty() {
+            self.closed_receivers
+                .extend(self.pending_receivers.drain(..));
+        }
+    }
+}
+
+#[test]
+fn bounded_mpsc_wakes_fifo_senders_and_never_exceeds_capacity() {
+    let mut channel = MpscModel::new(2, 1).expect("channel");
+    assert_eq!(channel.send(1), Ok(SendDisposition::Enqueued));
+    assert_eq!(channel.send(2), Ok(SendDisposition::Enqueued));
+    let SendDisposition::Waiting(waiter) = channel.send(3).expect("full wait") else {
+        panic!("third send must wait");
+    };
+    assert_eq!(channel.queue.len(), 2);
+    assert_eq!(channel.recv(), RecvDisposition::Value(1));
+    assert_eq!(channel.queue, VecDeque::from([2, 3]));
+    assert!(channel.woken_senders.contains(&waiter));
+    assert_eq!(channel.recv(), RecvDisposition::Value(2));
+    assert_eq!(channel.recv(), RecvDisposition::Value(3));
+    assert!(matches!(channel.recv(), RecvDisposition::Waiting(_)));
+}
+
+#[test]
+fn channel_cancel_and_close_remove_registrations_and_payloads() {
+    let mut channel = MpscModel::new(1, 1).expect("channel");
+    channel.send(10).expect("buffer");
+    let SendDisposition::Waiting(sender) = channel.send(11).expect("wait") else {
+        panic!("sender waits");
+    };
+    assert!(channel.cancel_sender(sender));
+    assert!(!channel.cancel_sender(sender));
+    assert_eq!(channel.pending_senders.len(), 0);
+    assert!(channel.cancelled_senders.contains(&sender));
+
+    let receiver = match channel.recv() {
+        RecvDisposition::Value(10) => channel.recv(),
+        other => other,
+    };
+    let RecvDisposition::Waiting(receiver) = receiver else {
+        panic!("receiver waits");
+    };
+    channel.close_receiver();
+    assert_eq!(channel.send(12), Err(ChannelError::Closed));
+    assert!(channel.closed_receivers.contains(&receiver));
+    assert!(channel.queue.is_empty());
+}
+
+#[test]
+fn last_sender_close_drains_buffered_values_then_ends() {
+    let mut channel = MpscModel::new(4, 2).expect("channel");
+    channel.send(1).expect("buffer");
+    channel.close_sender();
+    channel.duplicate_sender();
+    channel.close_sender();
+    channel.close_sender();
+    assert_eq!(channel.recv(), RecvDisposition::Value(1));
+    assert_eq!(channel.recv(), RecvDisposition::End);
+}
+
+#[test]
+fn receiver_cancellation_removes_the_single_registration() {
+    let mut channel = MpscModel::new(1, 1).expect("channel");
+    let RecvDisposition::Waiting(waiter) = channel.recv() else {
+        panic!("empty channel parks receiver");
+    };
+    assert!(channel.cancel_receiver(waiter));
+    assert!(!channel.cancel_receiver(waiter));
+    assert!(channel.pending_receivers.is_empty());
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum PlanError {
+    InvalidLimit,
+}
+
+fn plan_chunks(
+    items: usize,
+    min_chunk_items: usize,
+    max_in_flight: usize,
+) -> Result<Vec<Range<usize>>, PlanError> {
+    // Candidate deterministic planner, not public API: cover every item once
+    // with a bounded number of nonempty contiguous chunks.
+    if min_chunk_items == 0 || max_in_flight == 0 {
+        return Err(PlanError::InvalidLimit);
+    }
+    if items == 0 {
+        return Ok(Vec::new());
+    }
+    let target_chunks = max_in_flight.min(items);
+    let chunk_size = items.div_ceil(target_chunks).max(min_chunk_items);
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < items {
+        let end = (start + chunk_size).min(items);
+        chunks.push(start..end);
+        start = end;
+    }
+    Ok(chunks)
+}
+
+fn assert_chunks_cover(items: usize, chunks: &[Range<usize>]) {
+    let mut next = 0;
+    for chunk in chunks {
+        assert_eq!(chunk.start, next);
+        assert!(chunk.start < chunk.end);
+        next = chunk.end;
+    }
+    assert_eq!(next, items);
+}
+
+#[test]
+fn chunk_planner_is_deterministic_for_empty_single_and_uneven_inputs() {
+    assert_eq!(plan_chunks(0, 1, 4), Ok(Vec::new()));
+    assert_eq!(plan_chunks(1, 8, 4), Ok(std::iter::once(0..1).collect()));
+    let chunks = plan_chunks(17, 3, 4).expect("plan");
+    assert_eq!(chunks, vec![0..5, 5..10, 10..15, 15..17]);
+    assert_chunks_cover(17, &chunks);
+    for items in [2, 3, 31, 64, 1_001] {
+        let chunks = plan_chunks(items, 1, 8).expect("plan");
+        assert_chunks_cover(items, &chunks);
+        assert!(chunks.len() <= 8);
+    }
+    assert_eq!(plan_chunks(4, 0, 2), Err(PlanError::InvalidLimit));
+    assert_eq!(plan_chunks(4, 1, 0), Err(PlanError::InvalidLimit));
+}
+
+#[derive(Debug)]
+struct OrderedSlots {
+    slots: Vec<Option<u64>>,
+    written_chunks: BTreeSet<usize>,
+}
+
+impl OrderedSlots {
+    fn new(length: usize) -> Self {
+        Self {
+            slots: vec![None; length],
+            written_chunks: BTreeSet::new(),
+        }
+    }
+
+    fn write_chunk(
+        &mut self,
+        chunk: usize,
+        range: Range<usize>,
+        values: &[u64],
+    ) -> Result<(), &'static str> {
+        if self.written_chunks.contains(&chunk) {
+            return Err("duplicate chunk publication");
+        }
+        if range.len() != values.len() || range.end > self.slots.len() {
+            return Err("chunk shape mismatch");
+        }
+        if self.slots[range.clone()].iter().any(Option::is_some) {
+            return Err("duplicate output slot writer");
+        }
+        self.written_chunks.insert(chunk);
+        for (slot, value) in self.slots[range].iter_mut().zip(values) {
+            *slot = Some(*value);
+        }
+        Ok(())
+    }
+
+    fn publish(&self) -> Option<Vec<u64>> {
+        self.slots.iter().copied().collect()
+    }
+}
+
+#[test]
+fn ordered_outputs_publish_only_after_out_of_order_chunks_finish() {
+    let chunks = plan_chunks(9, 2, 3).expect("plan");
+    assert_eq!(chunks, vec![0..3, 3..6, 6..9]);
+    let mut outputs = OrderedSlots::new(9);
+    outputs
+        .write_chunk(2, chunks[2].clone(), &[6, 7, 8])
+        .expect("third");
+    assert_eq!(outputs.publish(), None);
+    outputs
+        .write_chunk(0, chunks[0].clone(), &[0, 1, 2])
+        .expect("first");
+    assert_eq!(outputs.publish(), None);
+    assert_eq!(
+        outputs.write_chunk(2, chunks[2].clone(), &[6, 7, 8]),
+        Err("duplicate chunk publication")
+    );
+    outputs
+        .write_chunk(1, chunks[1].clone(), &[3, 4, 5])
+        .expect("second");
+    assert_eq!(outputs.publish(), Some((0..9).collect()));
+}
+
+#[test]
+fn overlapping_output_chunk_is_rejected_without_partial_publication() {
+    let mut outputs = OrderedSlots::new(4);
+    outputs
+        .write_chunk(0, 0..2, &[10, 11])
+        .expect("first chunk");
+    assert_eq!(
+        outputs.write_chunk(1, 1..3, &[20, 21]),
+        Err("duplicate output slot writer")
+    );
+    assert_eq!(outputs.slots, vec![Some(10), Some(11), None, None]);
+    assert_eq!(outputs.written_chunks, BTreeSet::from([0]));
+}
+
+#[derive(Debug)]
+struct ClosureEnvironment {
+    captures: BTreeMap<u64, i64>,
+    roots: usize,
+    cancelled: bool,
+}
+
+impl ClosureEnvironment {
+    fn capture(factor: i64, offset: i64) -> Self {
+        Self {
+            captures: BTreeMap::from([(0, factor), (1, offset)]),
+            roots: 0,
+            cancelled: false,
+        }
+    }
+
+    fn invoke(&self, input: i64) -> Result<i64, &'static str> {
+        if self.cancelled {
+            return Err("callback cancelled");
+        }
+        let factor = self.captures.get(&0).copied().expect("factor capture");
+        let offset = self.captures.get(&1).copied().expect("offset capture");
+        Ok(input.wrapping_mul(factor).wrapping_add(offset))
+    }
+
+    fn acquire_root(&mut self) {
+        assert!(
+            !self.cancelled,
+            "cancelled environment cannot be reacquired"
+        );
+        self.roots += 1;
+    }
+
+    fn release_root(&mut self) {
+        assert!(self.roots > 0, "environment root underflow");
+        self.roots -= 1;
+    }
+
+    fn cancel(&mut self) {
+        assert!(!self.cancelled);
+        assert_eq!(self.roots, 0, "cancel only after outstanding invocations");
+        self.cancelled = true;
+    }
+}
+
+#[test]
+fn closure_environment_is_snapshotted_and_rooted_for_outstanding_calls() {
+    let mut factor = 2;
+    let offset = 5;
+    let mut environment = ClosureEnvironment::capture(factor, offset);
+    factor = 100;
+    assert_eq!(factor, 100);
+    assert_eq!(environment.invoke(3), Ok(11));
+    assert_eq!(environment.captures[&0], 2);
+
+    environment.acquire_root();
+    environment.acquire_root();
+    environment.release_root();
+    environment.release_root();
+    assert_eq!(environment.roots, 0);
+    environment.cancel();
+    assert_eq!(environment.invoke(3), Err("callback cancelled"));
+}
