@@ -142,6 +142,23 @@ Independent review of `fd795c0` (await boundary normalization):
   99.604 ms P0 baseline, about +7% on 5 samples: inside the 10% gate but not
   a substitute for a full-profile A/B before any release wording.
 
+Independent review of `042d430` (retained waiter handoff):
+
+- The full-profile A/B was recomputed from the raw JSON and matches the
+  summary: `w0-check` -1.56%, `w0-run` +0.09%, `w1-10k-check` -0.06%,
+  `w1-10k-build` -4.17%, 20 samples per side, all inside the 10% gate. The
+  earlier +15% `w0-run` quick outlier was noise from five samples.
+- `seeded_waiter_frame_state_registration_and_wake_are_deterministic` exists
+  in `task.rs` and runs 256 fixed-seed iterations, closing the randomized
+  fixture gap recorded above.
+- Open blocker: two defects remain on `main`. `retain_completion` commits the
+  child `Complete`, clears both waiter edges and only then calls
+  `publish_wake`; on `QueueFull` the caller turns that into a failure and
+  removes the child, leaving the parent `Waiting` with no edge and no future
+  wake. Separately, `attach_waiter` accepts a `Running` child without checking
+  `self.active`, so a nested task awaiting an active ancestor is not rejected
+  as a cycle. Both need a fix commit with negative tests before P1 is closed.
+
 P0 focused verification (after the diagnostic reservation and inventory
 update):
 
