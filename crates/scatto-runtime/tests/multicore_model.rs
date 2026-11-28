@@ -1318,6 +1318,19 @@ fn worker_starting_during_epoch_joins_after_completion() {
 }
 
 #[test]
+fn concurrent_collection_requests_coalesce_to_one_epoch() {
+    let mut registry = RegistryModel::new();
+    registry.begin_start(1).expect("start");
+    registry.publish_worker(1).expect("publish");
+    assert_eq!(registry.request_collection(11), Ok(11));
+    assert_eq!(registry.request_collection(12), Ok(11));
+    registry.begin_rendezvous().expect("rendezvous");
+    assert_eq!(registry.request_collection(13), Ok(11));
+    registry.abort_epoch().expect("abort");
+    assert_eq!(registry.request_collection(14), Ok(14));
+}
+
+#[test]
 fn native_quiescent_worker_accounts_for_rendezvous() {
     let mut registry = RegistryModel::new();
     for worker in [1, 2] {
