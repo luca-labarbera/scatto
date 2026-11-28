@@ -167,6 +167,8 @@ Required evidence:
 
 - The shared P2/P3 model test above must remain green; its two-worker case is a
   state-model check, not T-P01 runtime evidence.
+- The model also pins the 128-unit budget rule: Yield at exhaustion, reset on a
+  new dispatch, and no reset on self-wake or an already-ready await.
 - T-P01 simultaneous execution on two worker IDs.
 - T-P03 idle park/unpark, steep contention, finite stealing and no lost wake.
 - T-P07 scope saturation, cancellation, timeout and cleanup exactly once.

@@ -11,6 +11,7 @@ type TaskGeneration = u64;
 type WorkerId = u64;
 
 const TASK_GENERATION: TaskGeneration = 1;
+const WORK_BUDGET_UNITS: u32 = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WorkerState {
@@ -85,6 +86,43 @@ enum CancelOutcome {
     Requested,
     AlreadyRequested,
     TerminalIgnored,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ChargeOutcome {
+    Continue,
+    Yield,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PollBudgetModel {
+    remaining: u32,
+}
+
+impl PollBudgetModel {
+    fn new_dispatch() -> Self {
+        Self {
+            remaining: WORK_BUDGET_UNITS,
+        }
+    }
+
+    fn remaining_after_self_wake(self) -> u32 {
+        self.remaining
+    }
+
+    fn remaining_after_ready_await(self) -> u32 {
+        self.remaining
+    }
+
+    fn charge(&mut self, units: u32) -> ChargeOutcome {
+        if units >= self.remaining {
+            self.remaining = 0;
+            ChargeOutcome::Yield
+        } else {
+            self.remaining -= units;
+            ChargeOutcome::Continue
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1401,6 +1439,31 @@ fn worker_exit_requires_root_discharge() {
     registry.begin_exit(1).expect("exit");
     registry.reap_exiting(1).expect("reap");
     assert!(registry.workers.is_empty());
+}
+
+#[test]
+fn budget_yields_at_the_limit_and_resets_only_on_new_dispatch() {
+    let mut budget = PollBudgetModel::new_dispatch();
+    assert_eq!(budget.remaining, WORK_BUDGET_UNITS);
+    assert_eq!(budget.charge(127), ChargeOutcome::Continue);
+    assert_eq!(budget.remaining, 1);
+    assert_eq!(budget.charge(1), ChargeOutcome::Yield);
+    assert_eq!(budget.remaining, 0);
+    assert_eq!(budget.charge(1), ChargeOutcome::Yield);
+
+    let fresh = PollBudgetModel::new_dispatch();
+    assert_eq!(fresh.remaining_after_self_wake(), WORK_BUDGET_UNITS);
+    assert_eq!(fresh.remaining_after_ready_await(), WORK_BUDGET_UNITS);
+}
+
+#[test]
+fn self_wake_and_ready_await_do_not_reset_the_budget() {
+    let mut budget = PollBudgetModel::new_dispatch();
+    assert_eq!(budget.charge(10), ChargeOutcome::Continue);
+    assert_eq!(budget.remaining_after_self_wake(), WORK_BUDGET_UNITS - 10);
+    assert_eq!(budget.remaining_after_ready_await(), WORK_BUDGET_UNITS - 10);
+    let redispatch = PollBudgetModel::new_dispatch();
+    assert_eq!(redispatch.remaining, WORK_BUDGET_UNITS);
 }
 
 #[test]
