@@ -21,7 +21,9 @@ M4.1 sequential completion boundary:
 P1 evidence commits:
 `6c8f1ff` (TLS worker context), `6c18ce9` (immutable poll result slot),
 `542a82b` (managed-thread affinity), `cc62022` (P1 regression evidence),
-`522af00` (bounded runnable queue core), and `98ab2ec` (one-poll dispatch).
+`522af00` (bounded runnable queue core), `98ab2ec` (one-poll dispatch),
+`f4ca515`/`7aca309` (waiter handoff contracts), and `5e2099c`
+(Q-B1-Q-B3 baseline).
 
 Reference host: macOS 27.3, Apple M4 Pro, arm64, 12 logical CPUs, Rust 1.97.1.
 

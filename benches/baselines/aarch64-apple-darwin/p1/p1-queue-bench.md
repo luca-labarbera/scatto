@@ -1,6 +1,6 @@
 # P1 runnable queue benchmark
 
-Recorded 2026-11-28 from `f4ca515-dirty`. This is a single-worker reference
+Recorded 2026-11-28 from `5e2099c`. This is a single-worker reference
 measurement for Q-B1 through Q-B3, not a multicore speedup claim.
 
 ## Environment
