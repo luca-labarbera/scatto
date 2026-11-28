@@ -237,6 +237,32 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["doc"],
+        keywords: &[
+            "doc",
+            "docs",
+            "documentation",
+            "api",
+            "public",
+            "reference",
+            "markdown",
+            "html",
+            "json",
+            "search index",
+            "documentazione",
+            "riferimento",
+            "indice",
+        ],
+        aliases: &[
+            "generate public api documentation",
+            "build the api reference",
+            "write markdown docs",
+            "genera la documentazione api",
+            "crea il riferimento api",
+        ],
+        side_effects: &["writes_artifacts"],
+    },
+    CatalogEntry {
         path: &["lsp"],
         keywords: &[
             "lsp",

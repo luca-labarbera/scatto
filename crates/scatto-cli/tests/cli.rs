@@ -253,6 +253,37 @@ fn main() -> Unit effects [Console] {
 }
 ";
 
+const DOC_LIBRARY: &str = "\
+import std.io
+
+/// Greeting for <script>alert(1)</script>.
+pub struct Greeting {
+    /// Text content.
+    pub text: String,
+    hidden: Int,
+}
+
+/// Status values.
+pub enum Status {
+    Ready,
+    Failed(Int),
+}
+
+/// Prints a value.
+pub fn show(value: Int) -> Unit effects [Console] {
+    io.print_int(value)
+}
+
+/// Returns its argument.
+pub fn identity<T>(value: T) -> T {
+    return value
+}
+
+fn hidden() -> Int {
+    return 1
+}
+";
+
 fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) -> PathBuf {
     let registry = root.join("registry");
     let archives = registry.join("archives");
@@ -488,8 +519,8 @@ fn plain_version_and_help_succeed() {
     assert!(help_text.contains("Strict code. Instant feedback."));
     assert!(help_text.contains("--version"));
     for command in [
-        "check", "build", "run", "fmt", "test", "new", "doctor", "audit", "cli", "add", "remove",
-        "update", "fetch", "cache",
+        "check", "build", "run", "fmt", "test", "new", "doctor", "audit", "doc", "cli", "add",
+        "remove", "update", "fetch", "cache",
     ] {
         assert!(help_text.contains(command), "help omits {command}");
     }
@@ -2174,6 +2205,243 @@ fn audit_rejects_a_permission_root_that_escapes_through_a_symlink() {
 }
 
 #[test]
+fn doc_json_builds_a_deterministic_public_api_index() {
+    let project = TempProject::new("doc-json");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_LIBRARY);
+
+    let doc = project.command(&["doc", "--json"]);
+
+    assert_eq!(
+        doc.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
+    assert!(doc.stderr.is_empty());
+    let api: Value = serde_json::from_slice(&doc.stdout).unwrap();
+    validate_public_api_schema(&api);
+    assert_eq!(api["schema_version"], 1);
+    assert_eq!(api["package"], "temp_project");
+    assert_eq!(api["modules"][0]["path"], "lib");
+    let module = &api["modules"][0];
+    let function_names = module["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|function| function["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(function_names, ["identity", "show"]);
+    let type_names = module["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|declaration| declaration["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(type_names, ["Greeting", "Status"]);
+    let show = module["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|function| function["name"] == "show")
+        .unwrap();
+    assert_eq!(show["effects"], serde_json::json!(["Console"]));
+    assert!(
+        show["signature"]
+            .as_str()
+            .unwrap()
+            .contains("effects [Console]")
+    );
+    assert_eq!(show["docs"], "Prints a value.");
+    let identity = module["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|function| function["name"] == "identity")
+        .unwrap();
+    assert!(
+        identity["signature"]
+            .as_str()
+            .unwrap()
+            .contains("identity<T>")
+    );
+    let greeting = module["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|declaration| declaration["name"] == "Greeting")
+        .unwrap();
+    assert_eq!(greeting["private_fields_omitted"], 1);
+    assert_eq!(greeting["fields"][0]["name"], "text");
+    assert_eq!(greeting["fields"][0]["docs"], "Text content.");
+    assert!(
+        !api.to_string().contains("hidden()"),
+        "private functions must not appear in the public API index"
+    );
+
+    let repeated = project.command(&["doc", "--json"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(doc.stdout, repeated.stdout);
+}
+
+#[test]
+fn doc_markdown_and_html_escape_public_docs() {
+    let project = TempProject::new("doc-render");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_LIBRARY);
+
+    let markdown = project.command(&["doc"]);
+    assert_eq!(markdown.status.code(), Some(0));
+    assert!(markdown.stderr.is_empty());
+    let markdown = String::from_utf8(markdown.stdout).unwrap();
+    assert!(markdown.contains("# temp_project"));
+    assert!(markdown.contains("<a id=\"temp-project-lib-struct-greeting\"></a>"));
+    assert!(markdown.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(!markdown.contains("<script>alert(1)</script>"));
+    assert!(markdown.contains("Private fields omitted: 1"));
+    assert!(!markdown.contains("hidden()"));
+
+    let html = project.command(&["doc", "--format", "html"]);
+    assert_eq!(html.status.code(), Some(0));
+    assert!(html.stderr.is_empty());
+    let html = String::from_utf8(html.stdout).unwrap();
+    assert!(html.starts_with("<!doctype html>"));
+    assert!(html.contains("#F97316"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(!html.contains("<script>alert(1)</script>"));
+}
+
+#[test]
+fn doc_output_writes_reproducible_index_and_search_files() {
+    let project = TempProject::new("doc-output");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_LIBRARY);
+    let output = project.root.join("docs/api");
+
+    let first = project.command(&[
+        "doc",
+        "--format",
+        "markdown",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(first.stdout.is_empty());
+    let index = fs::read(output.join("index.md")).unwrap();
+    let search = fs::read(output.join("search.json")).unwrap();
+    let search_value: Value = serde_json::from_slice(&search).unwrap();
+    validate_doc_search_schema(&search_value);
+    let text = String::from_utf8(index.clone()).unwrap();
+    assert!(text.contains("[src/lib.sctt:"));
+    assert!(text.contains("](<../../src/lib.sctt#L"));
+
+    let second = project.command(&[
+        "doc",
+        "--format",
+        "markdown",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(index, fs::read(output.join("index.md")).unwrap());
+    assert_eq!(search, fs::read(output.join("search.json")).unwrap());
+
+    let json_output = project.root.join("docs/json");
+    let json = project.command(&[
+        "doc",
+        "--format",
+        "json",
+        "--output",
+        json_output.to_str().unwrap(),
+    ]);
+    assert_eq!(json.status.code(), Some(0));
+    let api: Value =
+        serde_json::from_slice(&fs::read(json_output.join("index.json")).unwrap()).unwrap();
+    validate_public_api_schema(&api);
+}
+
+#[cfg(unix)]
+#[test]
+fn doc_output_rejects_a_symlink_without_writing_through_it() {
+    use std::os::unix::fs::symlink;
+
+    let project = TempProject::new("doc-output-symlink");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_LIBRARY);
+    let outside = project.root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let output = project.root.join("docs-link");
+    symlink(&outside, &output).unwrap();
+
+    let doc = project.command(&[
+        "doc",
+        "--output",
+        output.to_str().expect("temporary path is UTF-8"),
+    ]);
+
+    assert_eq!(doc.status.code(), Some(2));
+    assert!(doc.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&doc.stderr).contains("not a real directory"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn doc_rejects_conflicting_or_invalid_options() {
+    let project = TempProject::new("doc-invalid");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", DOC_LIBRARY);
+
+    for args in [
+        vec!["doc", "--json", "--format", "markdown"],
+        vec!["doc", "--format", "pdf"],
+        vec!["doc", "--output"],
+    ] {
+        let output = project.command(&args);
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+        assert!(output.stdout.is_empty(), "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+    }
+}
+
+#[test]
+fn doc_json_reports_checked_source_errors_as_diagnostics() {
+    let project = TempProject::new("doc-errors");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n",
+    );
+    project.write("src/lib.sctt", "pub fn broken() -> Int {\n}\n");
+
+    let doc = project.command(&["doc", "--json"]);
+
+    assert_eq!(doc.status.code(), Some(1));
+    assert!(doc.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&doc.stdout).unwrap();
+    assert_eq!(report["success"], false);
+    assert!(!report["diagnostics"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn cli_search_json_uses_the_live_registry_and_schema() {
     let output = scatto(&["cli", "search", "grant filesystem access", "--json"]);
 
@@ -2295,6 +2563,28 @@ fn validate_audit_schema(value: &Value) {
     assert!(
         validator.is_valid(value),
         "audit report does not match schema: {value:#}"
+    );
+}
+
+fn validate_public_api_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/public-api.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "public API index does not match schema: {value:#}"
+    );
+}
+
+fn validate_doc_search_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/doc-search.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "documentation search index does not match schema: {value:#}"
     );
 }
 

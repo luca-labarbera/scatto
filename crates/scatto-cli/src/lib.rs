@@ -1,5 +1,6 @@
 mod audit;
 mod discovery;
+mod doc;
 mod doctor;
 mod metadata;
 
@@ -44,6 +45,8 @@ const ARG_PACKAGE: &str = "package";
 const ARG_BYTES: &str = "bytes";
 const ARG_DRY_RUN: &str = "dry-run";
 const ARG_STRICT: &str = "strict";
+const ARG_FORMAT: &str = "format";
+const ARG_OUTPUT: &str = "output";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
@@ -63,6 +66,7 @@ const COMMAND_STATS: &str = "stats";
 const COMMAND_LIMIT: &str = "limit";
 const COMMAND_PRUNE: &str = "prune";
 const COMMAND_AUDIT: &str = "audit";
+const COMMAND_DOC: &str = "doc";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -173,6 +177,30 @@ pub fn command() -> Command {
                         .long("strict")
                         .action(ArgAction::SetTrue)
                         .help("Fail on any local finding or unsupported audit coverage"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_DOC)
+                .about("Generate deterministic public API documentation")
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with(ARG_FORMAT)
+                        .help("Write the schema-v1 public API index to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_FORMAT)
+                        .long("format")
+                        .value_name("FORMAT")
+                        .value_parser(["markdown", "html", "json"])
+                        .help("Render markdown, html or json"),
+                )
+                .arg(
+                    Arg::new(ARG_OUTPUT)
+                        .long("output")
+                        .value_name("DIR")
+                        .help("Write index and search files to a directory"),
                 ),
         )
         .subcommand(
@@ -355,6 +383,26 @@ where
                 matches.get_flag(ARG_JSON),
                 stdout,
             )
+        }
+        Some((COMMAND_DOC, matches)) => {
+            let Some(project) = open_project(stderr)? else {
+                return Ok(EXIT_USAGE);
+            };
+            let format = if matches.get_flag(ARG_JSON) {
+                doc::Format::Json
+            } else if let Some(value) = matches.get_one::<String>(ARG_FORMAT) {
+                match doc::Format::parse(value) {
+                    Some(format) => format,
+                    None => {
+                        writeln!(stderr, "scatto: unsupported documentation format `{value}`")?;
+                        return Ok(EXIT_USAGE);
+                    }
+                }
+            } else {
+                doc::Format::Markdown
+            };
+            let output = matches.get_one::<String>(ARG_OUTPUT).map(PathBuf::from);
+            doc::run(&project, format, output.as_deref(), stdout, stderr)
         }
         Some((COMMAND_CLI, matches)) => match matches.subcommand() {
             Some((COMMAND_SEARCH, matches)) => discovery::run(

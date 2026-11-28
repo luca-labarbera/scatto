@@ -1,5 +1,6 @@
 //! Project discovery, checking, native build orchestration and execution.
 
+mod documentation;
 mod error;
 mod format;
 mod manifest;
@@ -11,6 +12,10 @@ mod runner;
 mod runtime;
 mod template;
 
+pub use documentation::{
+    DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,
+    PublicType, PublicVariant,
+};
 pub use error::{BuildError, ProjectError};
 pub use format::FormatOutput;
 pub use manifest::{

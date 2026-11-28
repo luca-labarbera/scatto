@@ -10,7 +10,7 @@
 | `scatto run [--restricted] [--allow ...] -- ARGS` | build then execute current artifact only |
 | `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
 | `scatto fmt [--check]` | canonical formatter, no semantics changes |
-| `scatto doc` | API docs from semantic index |
+| `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` | deterministic public API docs and local search index from checked HIR |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -129,6 +129,21 @@ or incomplete coverage. Advisory, license, SBOM, native-adapter, effect,
 network-policy and source-secret coverage remains explicitly `incomplete` in
 the JSON report. Archive inspection shares the bounded extraction scanner and
 does not create an extraction tree.
+
+X1.2 adds the deterministic public documentation core. ADR 0048 defines
+`scatto doc [--json] [--format markdown|html|json] [--output DIR]`. The
+command checks the project, filters to local public functions, types, fields
+and enum variants, derives signatures/effects/resource flags from HIR,
+attaches adjacent `///` blocks through lexer trivia and HIR spans, and emits a
+versioned public API index plus a local `search.json`. Default output is
+Markdown on stdout; `--output` writes `index.md`, `index.html` or `index.json`
+without deleting unrelated files. Output is byte-identical for repeated
+generation and contains relative source links rather than checkout paths.
+
+`doc --check`, doctest execution, API diffing, deprecation/platform metadata,
+tested-example extraction and `scatto explain` integration are not
+implemented. Those surfaces need explicit source contracts and are not
+advertised by the command.
 
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below

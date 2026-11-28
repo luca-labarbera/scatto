@@ -10,9 +10,10 @@ implementation stops until the conflict is recorded in an ADR.
 ## Current baseline
 
 Updated 2026-11-28 after the M4.5 Linux preflight, the first M3.5 slices, X0.1,
-X0.2 and the X1.1 local audit slice. M0.1-M0.3, M1.1-M1.6, M2.1-M2.5,
-M3.1-M3.4, X0.1 and X0.2 are
-verified; M3.5 and M4.2 are in progress, and M4.5 has verified host
+X0.2, the X1.1 local audit slice and the X1.2 public documentation core.
+M0.1-M0.3, M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1, X0.2, X1.1 and the X1.2
+documentation generator are verified; M3.5 and M4.2 are in progress, and M4.5
+has verified host
 compile/link/conformance evidence while target-kit packaging remains open. The
 workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
@@ -26,9 +27,10 @@ initial String/Bytes and text surface, immutable Array/Map values and precise
 container GC scanning, the closed effect vocabulary, restricted-run permission
 preflight, affine file handles, canonical bounded file reads, atomic writes,
 clock intrinsics, restricted `std.env.get`, the read-only doctor extension,
-local CLI command discovery and the offline package/permission audit, bounded
-secure random and the five-function
-`std.json` slice and bounded process arguments. ADR 0030 adds a local package
+local CLI command discovery, the offline package/permission audit and
+deterministic public API documentation, bounded secure random and the
+five-function `std.json` slice and bounded process arguments. ADR 0030 adds a
+local package
 registry, canonical lock, verified archives, dependency module loading and
 cache limits. ADR 0031 starts M4.1 with lazy `Task<T>` values, async ownership
 checking, a bounded runtime state machine, cancellation, precise pending roots,
@@ -54,8 +56,8 @@ The implementation order is:
 6. M2.1-M2.5: aggregate types, bounded generics, interfaces, cache, semantic
    queries and checked numeric helpers.
 7. B0/B1: verified real W0-W3 baseline and performance evidence inside M2.5.
-8. X0.1/X0.2/X1.1: read-only doctor, command-discovery and offline local-audit
-   slices.
+8. X0.1/X0.2/X1.1/X1.2: read-only doctor, command discovery, offline
+   local-audit and deterministic public documentation slices.
 9. M3.1: managed heap, precise roots and initial text.
 10. M3.2: immutable Array/Map and variable-length managed descriptors.
 11. M3.3: closed effects and restricted permission preflight.
@@ -676,6 +678,36 @@ coverage failure, missing lock, malicious registry symlink archive, cached
 archive hash corruption without repair and a symlink permission-root escape.
 Existing package tests retain traversal, executable-bit, duplicate/case
 collision and checksum-mismatch archive coverage.
+
+### X1.2 Deterministic public documentation core
+
+ADR 0048 defines the implemented X1.2 generator slice:
+`scatto doc [--json] [--format markdown|html|json] [--output DIR]`. It loads
+and type-checks the project once, then derives the public API from checked HIR.
+Only local modules are included. Functions expose checked parameter and return
+types, generic names, effects, resource-bearing status, documentation and a
+source line. Public structs and enums expose their public fields, omitted
+private-field count and enum variants.
+
+Adjacent `///` blocks are attached through lossless lexer trivia and HIR spans;
+blank lines, ordinary comments and inner comments do not attach. There is no
+second parser, execution, reflection or model call. Stable IDs are
+`package::module::kind::name`, and all module/function/type collections are
+sorted.
+
+The API index is schema version 1 in
+`schemas/extensions/public-api.schema.json`; the companion local search index
+is schema version 1 in `schemas/extensions/doc-search.schema.json`. Markdown is
+the stdout default, `--json` selects structured stdout, and `--output` writes
+the selected index plus `search.json`. Writes are atomic, the output path must
+not be a symlink, and source links use relative paths. HTML and Markdown
+render user-derived content without trusting it as raw HTML.
+
+Tests cover filtering private declarations, generics, effects, resources,
+fields, variants, HTML escaping, symlink rejection, schema validity and
+byte-identical repeated generation. `doc --check`, doctest execution,
+`doc diff`, deprecation/platform metadata and tested-example extraction remain
+deferred because their source contracts do not exist.
 
 ### Multicore integration fence
 

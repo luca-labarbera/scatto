@@ -17,7 +17,9 @@ process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 safepoints and N>1 remain open. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
-recorded. ADR 0014-ADR 0045 remain provisional pending owner review.
+recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
+documentation with versioned API/search indexes. ADR 0014-ADR 0048 remain
+provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
 M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
@@ -1918,6 +1920,73 @@ GitHub Actions Linux x86_64 run `46167041722` completed in 3m39s with success:
 pinned Rust 1.97.1, format, Clippy, serial runtime tests, all-target workspace
 tests, native conformance and release workspace build.
 
+## X1.2 Deterministic public documentation core
+
+Status: VERIFIED for the implemented generator slice against provisional ADR
+0048. The implementation commit is recorded by the documentation follow-up.
+
+- CLI: `scatto doc [--json] [--format markdown|html|json] [--output DIR]`.
+  Markdown is the stdout default; `--json` is the structured stdout alias and
+  conflicts with `--format`. `--output` writes the selected index plus
+  `search.json`.
+- Scope: project-local modules only. Public functions, generic parameter
+  names, checked parameter/return types, effects, resource-bearing status,
+  public fields and enum variants are included. Private functions and fields
+  are omitted; the omitted private-field count is reported.
+- Documentation: adjacent `///` blocks are attached through lossless lexer
+  trivia and checked HIR spans. Blank lines, ordinary comments and inner
+  comments do not attach. There is no second parser or reflection.
+- Schemas: the public API index is version 1 at
+  `schemas/extensions/public-api.schema.json`; the local search index is
+  version 1 at `schemas/extensions/doc-search.schema.json`.
+- Determinism: modules, functions and types are sorted; repeated generation is
+  byte-identical. Stable IDs are `package::module::kind::name`.
+- Safety and privacy: HTML and Markdown user content is escaped, source links
+  are relative, checkout absolute paths are not emitted, output symlinks are
+  rejected and files are written atomically.
+- Errors: invalid source/type checks return the standard diagnostic report and
+  no documentation files; invalid CLI input exits 2.
+- Deferred: `doc --check`, `doc --test`/doctest execution, `doc diff`,
+  deprecation/platform metadata, tested-example extraction and `scatto explain`
+  integration have no source contract and are not advertised.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Public filtering | Private functions and fields are absent; public fields/variants are present | pass |
+| Semantic signatures | Generic names, effects and resource flags are emitted from checked HIR | pass |
+| Docs attachment | Adjacent comments attach; blank/ordinary/inner comments do not | pass |
+| HTML safety | Script-bearing docs are escaped in Markdown and HTML | pass |
+| Determinism | Repeated JSON, Markdown and search output is byte-identical | pass |
+| Schemas | API and search output validate against both versioned schemas | pass |
+| Output safety | Symlink output is rejected with exit 2 and no target write | pass |
+| Diagnostics | A checked source error produces diagnostics and no output files | pass |
+| CLI discovery | `doc` is present in live Clap help and catalog completeness passes | pass |
+| Workspace | fmt, Clippy `-D warnings` and all-target workspace tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+cargo test -p scatto-build --lib documentation --locked
+2 passed, 0 failed
+
+cargo test -p scatto-cli --test cli doc_ --locked
+6 passed, 0 failed
+
+cargo test -p scatto-cli --test cli --locked
+66 passed, 0 failed
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed
+```
+
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
@@ -2543,7 +2612,8 @@ work is safepoint, cancellation/deadline and native-boundary policy. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and
-release packaging. X1.1 is verified under ADR 0047. X1.2 is the next
-base-extension ticket whose M3.6 dependency is met; it has not started.
+release packaging. X1.1 is verified under ADR 0047. The X1.2 deterministic
+public documentation core is verified under ADR 0048, while doc check/test/diff
+and richer metadata remain deferred. X2.1 is still gated by M5.2.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

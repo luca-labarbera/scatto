@@ -20,6 +20,15 @@ never claims a vulnerability-free result.
 
 Preserve `scatto doc [--json]` base behavior. Add `scatto doc --format markdown|html|json [--output DIR]` with deterministic public API docs, modules, signatures, generics, effects, error variants, resource ownership and lifecycle, platform and version constraints, source links, tested examples, deprecation info. Include only public API by default. No reflection or separate parser; comments attach via CST/HIR. Escape HTML/scripts and never render package doc content as raw trusted HTML. Generate linkable stable IDs and local search index. `scatto doc --check` detects missing public docs, broken references, stale examples; initially advisory unless policy makes strict. `scatto doc --test` runs only declared doctest fixtures via existing harness and explicit sandbox; examples not automatically executed during doc generation. Golden output deterministic across clean build; source path privacy. `scatto explain` links exact docs. `scatto doc diff --against <local-api-manifest>` compares public signatures/effects/layout constraints and flags likely breaking changes, not proof of semver compliance.
 
+X1.2 implements the deterministic generator core under ADR 0048:
+`scatto doc [--json] [--format markdown|html|json] [--output DIR]` derives the
+public index from checked HIR and adjacent lexer trivia, emits schema-v1 API
+and search indexes, escapes rendered user content and writes atomically. The
+generator covers public functions, generics, effects, resource flags, public
+fields and enum variants. `--check`, doctest execution, `doc diff`, deprecation,
+platform constraints and tested-example metadata remain unimplemented and must
+not be described as available.
+
 ## Agent-oriented diagnostics and safe repair
 
 Diagnostic registry includes code, short text, explanation, rationale, related rules, minimal positive/negative fixture, fix eligibility, version. `explain` must not confuse compiler errors with runtime errors. Safe fixes use existing `fix --safe --dry-run --json`; machine-applicable only when unambiguous. Preview includes source hashes, edits and reasons. Recheck after application; never add permission, drop safety checks, swallow errors, change public contract, or convert to unsafe automatically. A type-correct repair can still change semantics; classify review-only repairs. `scatto verify` remains an umbrella proposal for check/test/audit evidence, not formal verification; defer until CLI ADR defines status and supported checks. `scatto trace` optional later, structured bounded runtime events and redaction, no current requirement. No Shrink command: measure stripped/unstripped binary and size contribution in benchmarks; investigate regressions rather than introduce complexity.

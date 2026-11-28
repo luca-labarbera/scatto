@@ -25,6 +25,13 @@ These X/B ticket IDs supplement existing M tickets, not replacement numbering. L
 | X5.1 | M7.1 | Advisory snapshot, SBOM, audit policy and security review; explicit coverage and signed data |
 | X5.2 | M7.1 | Full benchmarks B2–B6/A1–A2, dedicated runner gate after baseline stability; public reports from evidence |
 
+X1.2's deterministic public documentation core is implemented under
+provisional ADR 0048. It generates Markdown, HTML and schema-v1 JSON from
+checked HIR, with a local search index, public filtering, adjacent `///` docs,
+effect/resource facts and deterministic ordering. Doc check/test/diff,
+deprecation and platform metadata remain deferred until their source contracts
+are specified; generation never executes examples.
+
 Parallelize only independent work; do not modify same ABI/semantic DB from multiple agents without review. B0/B1 and small X0 additions can be done now, then resume M3. X3.3 depends on actual process adapter, JSON/Bytes and deadlines; X4.2 only after Linux CI and policy. Do not create placeholder commands which claim success; unavailable CLI may be omitted or explicitly report unsupported. Package names remain proposals, not registry claims. Defer remote broker/gRPC, native callbacks, direct Go cgo bridge, public registry and embeddings until necessary and reviewed. No dedicated Shrink feature; binary size budgets remain. No self-hosting/LLVM/VM backend expansion just for extension.
 
 ## Merge checklist

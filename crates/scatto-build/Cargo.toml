@@ -22,5 +22,6 @@ scatto-link.workspace = true
 scatto-mir.workspace = true
 scatto-package.workspace = true
 scatto-source.workspace = true
+scatto-syntax.workspace = true
 scatto-types.workspace = true
 toml.workspace = true

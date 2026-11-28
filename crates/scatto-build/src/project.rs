@@ -128,6 +128,13 @@ pub struct Project {
     manifest: Manifest,
 }
 
+pub(crate) struct LoadedAnalysis {
+    pub(crate) analysis: Analysis,
+    pub(crate) sources: Vec<ModuleSource>,
+    pub(crate) local_paths: Vec<String>,
+    pub(crate) revision: String,
+}
+
 impl Project {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ProjectError> {
         let requested = root.as_ref().to_path_buf();
@@ -175,6 +182,34 @@ impl Project {
         include_tests: bool,
         include_interfaces: bool,
     ) -> Result<CheckOutput, ProjectError> {
+        let loaded = self.load_analysis(include_tests)?;
+        let interfaces = if include_interfaces && loaded.analysis.diagnostics.is_empty() {
+            Some(
+                compute_interfaces(&loaded.analysis, &loaded.sources)
+                    .map_err(ProjectError::Interface)?,
+            )
+        } else {
+            None
+        };
+        let checked = check(&loaded.analysis);
+        let report = DiagnosticReport::new(loaded.revision, checked.diagnostics.clone()).map_err(
+            |error| ProjectError::Io {
+                operation: "create diagnostic report",
+                path: self.root.clone(),
+                source: io::Error::other(error.to_string()),
+            },
+        )?;
+        Ok(CheckOutput {
+            report,
+            checked: checked.program,
+            interfaces,
+        })
+    }
+
+    pub(crate) fn load_analysis(
+        &self,
+        include_tests: bool,
+    ) -> Result<LoadedAnalysis, ProjectError> {
         let mut vfs =
             Vfs::new(&self.root, SourceLimits::default()).map_err(ProjectError::Source)?;
         let paths = self.source_paths(include_tests)?;
@@ -195,15 +230,6 @@ impl Project {
         if include_tests {
             validate_test_signatures(&mut analysis);
         }
-        let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
-            Some(
-                compute_interfaces(&analysis, &interface_sources)
-                    .map_err(ProjectError::Interface)?,
-            )
-        } else {
-            None
-        };
-        let checked = check(&analysis);
         let revision = if packages.fingerprint.is_empty() {
             vfs.source_revision().to_owned()
         } else {
@@ -213,18 +239,11 @@ impl Project {
             hasher.update(packages.fingerprint.as_bytes());
             hasher.finalize().to_hex().to_string()
         };
-        let report =
-            DiagnosticReport::new(revision, checked.diagnostics.clone()).map_err(|error| {
-                ProjectError::Io {
-                    operation: "create diagnostic report",
-                    path: self.root.clone(),
-                    source: io::Error::other(error.to_string()),
-                }
-            })?;
-        Ok(CheckOutput {
-            report,
-            checked: checked.program,
-            interfaces,
+        Ok(LoadedAnalysis {
+            analysis,
+            sources: interface_sources,
+            local_paths: paths,
+            revision,
         })
     }
 
