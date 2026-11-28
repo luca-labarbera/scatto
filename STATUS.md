@@ -1938,6 +1938,12 @@ exit 0
 
 ./scripts/cargo test --release -q -p scatto-cli --test cli builds_runs --locked --offline
 6 passed, 0 failed
+
+./scripts/cargo run -p scatto-bench --offline -- run --profile quick \
+  --case w0-check --case w0-run --case w1-10k-check --case w1-10k-build \
+  --scatto target/release/scatto \
+  --output benches/raw/p1-thread-affinity-quick.json
+4 cases ok; within the provisional 10% single-worker regression gate
 ```
 
 P1 is not complete: the bounded runnable queue, scheduler-neutral task

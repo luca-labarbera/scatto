@@ -799,7 +799,7 @@ reported as unsupported, never as a zero or a pass.
 | Stage | Required correctness evidence | Benchmark/regression evidence | Exit condition |
 |---|---|---|---|
 | P0 | Existing selected suite; negative fixture design; adapter inventory | Existing B0/B1/W4 baseline unchanged and recorded with commit/hardware | No performance claim; baseline artifact reviewable |
-| P1 | T-P02, exact resume, root balance; M4.1 compatibility | B0 startup/check/build and a single-worker task poll/yield microcase | No more than the agreed qualified single-worker regression; no N>1 |
+| P1 | T-P02, exact resume, root balance, foreign-thread rejection; M4.1 compatibility | B0 startup/check/build, a single-worker task poll/yield microcase, and managed alloc/root/object-access claim overhead | No more than the agreed qualified single-worker regression; no N>1 |
 | P2 | T-P04-T-P06, T-P13; forced-GC and rendezvous harness | P-B5 GC reference with N=1; allocation lock wait and pause components measured but not tuned | No invalid sweep or lost root; baseline pauses published |
 | P3 | T-P01/T-P03/T-P07/T-P13/T-P15 and F-01-F-04 | P-B0 task dispatch; P-B5 shared immutable graph; P-B6 mixed ready-I/O/CPU; report N=1/2/4/8 or available | True simultaneous execution; no duplicate poll; scaling and overhead disclosed |
 | P4 | T-P09/T-P10; saturation cleanup; capability negative cases | P-B3 bounded channel sizes 64 B/4 KiB/1 MiB; admission/wake overhead | FIFO/close/cancel oracles pass under stress |

@@ -136,6 +136,22 @@ protocol and safepoint hooks remain open, and no N>1 mode is exposed.
 Release checks for the same slice: native MIR 2/2 and the async/aggregate CLI
 filter 6/6 passed with `--release --locked --offline`.
 
+P1 thread-affinity quick regression smoke on commit `542a82b`:
+
+| Case | P0 median ms | P1 median ms | Delta |
+|---|---:|---:|---:|
+| `w0-check` | 6.430 | 6.567 | +2.13% |
+| `w0-run` | 6.425 | 6.652 | +3.54% |
+| `w1-10k-check` | 23.559 | 25.057 | +6.36% |
+| `w1-10k-build` | 99.604 | 101.275 | +1.68% |
+
+Raw and generated evidence:
+`benches/raw/p1-thread-affinity-quick.json` and
+`benches/raw/p1-thread-affinity-quick.md`. These are five-sample quick
+measurements on the reference host, within the provisional 10% single-worker
+regression gate. They are not an isolated claim-overhead measurement and not a
+multicore benchmark; the dedicated managed hot-path microcase remains P1 work.
+
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
