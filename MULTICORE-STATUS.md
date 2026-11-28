@@ -520,6 +520,26 @@ Implementation commit `88b0a10`; ADR 0055, runtime ABI remains `0.18.0`:
   passed and 17 ignored; `scatto-conformance` native MIR reported 8 passed and
   1 ignored; formatter and full-workspace Clippy exited 0.
 
+## P1 managed-runtime fast-path benchmark
+
+Implementation commit `d005158`. The release microbenchmark covers
+already-claimed owner validation, a balanced non-empty root frame, managed
+String access and five-byte managed String allocation:
+
+| Operation | Median ns/op |
+|---|---:|
+| Baseline function | 0.332 |
+| Managed-thread claim fast path | 2.252 |
+| Root push plus pop | 7.161 |
+| Managed String length | 32.440 |
+| Managed String allocation | 28.825 |
+
+Three consecutive runs of the same release executable were stable. Forced
+collection is outside the timed allocation interval and the sample stays below
+the collection threshold. Raw commands, executable SHA-256, environment and
+all observations are in `benches/raw/p1-runtime-fastpath-microbench.md`. This
+is not an N>1, application-throughput or GC-pause claim.
+
 ## P1 integration verification
 
 The six P1 commits were merged into `main` at `b6cc23d`; the N=1 limitation

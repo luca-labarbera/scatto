@@ -2647,6 +2647,23 @@ exit 0; all workspace test binaries passed
 native MIR 8 passed, 1 ignored; all other conformance binaries passed
 ```
 
+## P1 managed-runtime fast-path benchmark
+
+Status: MEASURED on the reference Apple M4 Pro host. Implementation commit:
+`d005158`.
+
+- The release microbenchmark measures the already-claimed owner check, one
+  balanced non-empty root push/pop, managed String length and five-byte managed
+  String allocation.
+- Three consecutive runs of the same release test executable produced stable
+  medians: 2.252 ns for claim, 7.161 ns for root push/pop, 32.440 ns for
+  object access and 28.825 ns for allocation.
+- Allocation samples force collection before and after the timed interval and
+  stay below the collection threshold while timing. The figures are not GC
+  pause or steady-state allocator claims.
+- Raw commands, executable hash, environment and all samples are recorded in
+  `benches/raw/p1-runtime-fastpath-microbench.md`.
+
 ## P1 branch integration
 
 Status: MERGED into `main` at `b6cc23d`. This integrates the six P1 commits
@@ -2674,9 +2691,9 @@ exit 0; all workspace test binaries passed
 all conformance binaries passed; native MIR 8 passed, 1 ignored
 ```
 
-Public timeout admission, composite resource cleanup, the worker registry and
-real multi-worker GC rendezvous, scheduler park/I/O completion, fairness and
-N>1 remain open.
+Public timeout admission, composite resource cleanup, the P2 multi-worker
+registry, real multi-worker GC rendezvous, scheduler park/I/O completion,
+fairness and N>1 remain open.
 
 ## P0 Multicore Decision Package
 
@@ -2992,10 +3009,11 @@ under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
 observation, cooperative checkpoint cancellation under ADR 0051, internal
 deadline delivery under ADR 0052, native transition quiescence under ADR 0053
-direct-resource cleanup at cancellation checkpoints under ADR 0054 and stable
-local worker identity/state under ADR 0055. No additional P1 runtime slice is
-currently unblocked: composite resource cleanup requires its own contract and
-the multi-worker registry is P2. Public
+and direct-resource cleanup at cancellation checkpoints under ADR 0054, stable
+local worker identity/state under ADR 0055, plus the managed-runtime
+fast-path benchmark. No additional P1 runtime slice is currently unblocked:
+composite resource cleanup requires its own contract and the multi-worker
+registry is P2. Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and

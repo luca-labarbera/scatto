@@ -784,8 +784,11 @@ normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime
 waiter edge, retained completion, single wake and waiting-subtree cancellation.
 Hidden-state dispatch and compiler-wired executable resume are implemented.
 Q-B1 and Q-B3 now have reference-host queue evidence, while Q-B2 parked-wait
-remains blocked; the managed-alloc/root/claim overhead and safepoint/native
-boundary evidence required by the P1 gate remain open.
+remains blocked. The P1 managed claim/root/object-access/allocation evidence is
+recorded in `benches/raw/p1-runtime-fastpath-microbench.md`; safepoint,
+checkpoint-deadline and native-transition overhead are recorded in their
+respective `benches/raw/p1-*.md` reports. Public timeout admission, composite
+resource cleanup and the P2 multi-worker registry remain open.
 
 The existing W0-W3, W4 and B0/B1 measurements remain the single-worker
 baseline. They are not multicore speedup evidence. P-B0 through P-B9 and
