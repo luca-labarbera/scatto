@@ -1477,7 +1477,9 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
                     }
                 }
                 record.state = TaskState::Complete;
-                (PollOutcome::Ready, request.copy_result)
+                // Complete is retained only for a structured waiter. Without
+                // one, no later operation can consume this record.
+                (PollOutcome::Ready, true)
             }
             TASK_STATUS_PENDING => {
                 let notified = {
@@ -3382,6 +3384,33 @@ mod tests {
             assert_eq!(tasks.publish_wake(child), ScheduleResult::InvalidHandle);
         });
         AWAIT_CHILD.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn internal_ready_without_a_waiter_is_consumed() {
+        let _guard = test_lock();
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                completes_with_forty_two as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+
+        dispatch_task(handle);
+        assert!(matches!(
+            unsafe { poll_running(handle, &PollRequest::internal()) },
+            PollOutcome::Ready
+        ));
+        assert_eq!(task_state(handle), None);
+        with_tasks(|tasks| {
+            assert!(tasks.runnable.is_empty());
+            assert_eq!(tasks.live, 0);
+        });
     }
 
     #[test]
