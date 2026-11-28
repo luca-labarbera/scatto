@@ -734,7 +734,16 @@ impl TaskTable {
         let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
             return CancelResult::Invalid;
         };
-        if record.generation != generation || record.waiter.is_some() {
+        if record.generation != generation {
+            return CancelResult::Invalid;
+        }
+        if record.state == TaskState::Running || self.active.contains(&handle) {
+            return CancelResult::Running;
+        }
+        if matches!(record.state, TaskState::Complete | TaskState::Cancelled) {
+            return CancelResult::Invalid;
+        }
+        if record.waiter.is_some() {
             return CancelResult::Invalid;
         }
 
@@ -2562,7 +2571,8 @@ mod tests {
         let mut table = TaskTable::with_queue_capacity(4);
         let running = insert_queue_task(&mut table);
         let waiting = insert_queue_task(&mut table);
-        let terminal = insert_queue_task(&mut table);
+        let cancelled = insert_queue_task(&mut table);
+        let completed = insert_queue_task(&mut table);
         let stale = insert_queue_task(&mut table);
 
         assert_eq!(table.publish_wake(running), ScheduleResult::InvalidState);
@@ -2577,19 +2587,52 @@ mod tests {
         assert_eq!(table.publish_wake(waiting), ScheduleResult::Coalesced);
         assert_eq!(table.runnable.len(), 1);
 
-        table.record_mut(terminal).expect("terminal task").state = TaskState::Cancelled;
+        table.record_mut(cancelled).expect("cancelled task").state = TaskState::Cancelled;
         assert_eq!(
-            table.enqueue_first(terminal),
+            table.enqueue_first(cancelled),
             ScheduleResult::AlreadyTerminal
         );
         assert_eq!(
-            table.publish_wake(terminal),
+            table.publish_wake(cancelled),
+            ScheduleResult::AlreadyTerminal
+        );
+
+        table.record_mut(completed).expect("completed task").state = TaskState::Complete;
+        assert_eq!(
+            table.enqueue_first(completed),
+            ScheduleResult::AlreadyTerminal
+        );
+        assert_eq!(
+            table.publish_wake(completed),
             ScheduleResult::AlreadyTerminal
         );
 
         assert!(table.remove(stale).is_some());
         assert_eq!(table.enqueue_first(stale), ScheduleResult::InvalidHandle);
         assert_eq!(table.publish_wake(stale), ScheduleResult::InvalidHandle);
+    }
+
+    #[test]
+    fn wake_during_yield_is_absorbed_by_the_single_requeue() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(2);
+        let task = insert_queue_task(&mut table);
+        assert_eq!(table.enqueue_first(task), ScheduleResult::Enqueued);
+        assert_eq!(table.dequeue_next(), Some(task));
+        assert_eq!(table.publish_wake(task), ScheduleResult::Coalesced);
+        assert!(table.record(task).expect("running task").notified);
+
+        assert_eq!(table.requeue_yield(task), ScheduleResult::Enqueued);
+        let record = table.record(task).expect("runnable task");
+        assert_eq!(record.state, TaskState::Runnable);
+        assert!(record.queued);
+        assert!(!record.notified);
+        assert_eq!(table.runnable.len(), 1);
+
+        assert_eq!(table.publish_wake(task), ScheduleResult::Coalesced);
+        assert_eq!(table.runnable.len(), 1);
+        assert_eq!(table.dequeue_next(), Some(task));
+        assert_eq!(table.record(task).expect("task").state, TaskState::Running);
     }
 
     #[test]
@@ -2875,6 +2918,47 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_a_running_awaited_child_reports_running() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_queue_capacity(4);
+        let parent = insert_queue_task(&mut table);
+        let child = insert_queue_task(&mut table);
+        table.record_mut(parent).expect("parent").state = TaskState::Running;
+        table.attach_waiter(parent, child).expect("waiter edge");
+        assert_eq!(table.dequeue_next(), Some(child));
+        assert_eq!(
+            table.record(child).expect("child").waiter,
+            Some(parent),
+            "fixture must exercise a running task with a waiter"
+        );
+
+        assert_eq!(table.cancel_task(child), CancelResult::Running);
+        assert_eq!(
+            table.record(child).expect("child").state,
+            TaskState::Running
+        );
+        assert_eq!(
+            table.record(parent).expect("parent").state,
+            TaskState::Waiting
+        );
+        assert_eq!(
+            table.record(parent).expect("parent").waiting_on,
+            Some(child)
+        );
+
+        assert_eq!(table.retain_completion(child), Ok(Some(parent)));
+        assert_eq!(
+            table.record(child).expect("child").state,
+            TaskState::Complete
+        );
+        assert_eq!(
+            table.record(parent).expect("parent").state,
+            TaskState::Runnable
+        );
+        assert_eq!(table.cancel_task(child), CancelResult::Invalid);
+    }
+
+    #[test]
     fn cancelling_a_queued_task_removes_its_queue_slot() {
         let _guard = test_lock();
         let payload = [0_u8; 8];
@@ -2887,6 +2971,10 @@ mod tests {
         assert_eq!(scatto_rt_task_cancel(handle), 0);
         assert_eq!(task_state(handle), None);
         with_tasks(|tasks| assert!(tasks.runnable.is_empty()));
+        assert_eq!(
+            with_tasks(|tasks| tasks.publish_wake(handle)),
+            ScheduleResult::InvalidHandle
+        );
     }
 
     #[test]
