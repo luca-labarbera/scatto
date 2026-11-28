@@ -16,21 +16,24 @@ runtime, precise pending roots, nested/aggregate native execution and an async
 process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
 a real concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
-observation is added under ADR 0049. The W4 managed
+observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
+running cancellation at eligible loop checkpoints. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0050 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0051 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
 M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
 resumable await/queue driver under provisional ADR 0042 and a per-worker
 execution budget under provisional ADR 0044. ADR 0045 adds generated async-loop
-checkpoints at ABI `0.17.0`. Public scope/timeout APIs, sibling cancellation,
-reactor I/O, cancellation/deadline delivery and native-boundary quiescence
-remain open. ADR 0049 adds N=1 GC-epoch observation at checkpoints without an
-ABI change; a real multi-worker rendezvous remains open.
+checkpoints at ABI `0.17.0`. ADR 0051 and ABI `0.18.0` add cooperative running
+cancellation at eligible loop checkpoints. Public scope/timeout APIs, sibling
+cancellation, reactor I/O, deadline delivery, cleanup across live `using`
+resources and native-boundary quiescence remain open. ADR 0049 adds N=1
+GC-epoch observation at checkpoints without an ABI change; a real multi-worker
+rendezvous remains open.
 
 ## M0.1 Bootstrap
 
@@ -2406,8 +2409,8 @@ claim. Implementation commit: `559a8e0`.
   does not reset either state.
 - The generated frame remains rooted by the task table and the checkpoint
   block remains empty, so observation does not unroot or relocate a value.
-- Cancellation/deadline delivery, affine cleanup routing and native-boundary
-  quiescence remain unimplemented.
+- Deadline delivery, affine cleanup routing and native-boundary quiescence
+  remain unimplemented.
 
 Current targeted evidence:
 
@@ -2429,6 +2432,43 @@ The pass covers a real collection followed by epoch observation, one-unit
 budget charging, dispatch reset and foreign/undispatched checkpoint rejection.
 GitHub Actions Linux x86_64 run `46170585861` completed with success for commit
 `919e322`; the release build and native conformance also passed.
+
+## P1 checkpoint cancellation
+
+Status: IMPLEMENTED for cooperative running cancellation at eligible async-loop
+checkpoints under provisional ADR 0051 and runtime ABI `0.18.0`. This is not
+asynchronous preemption, deadline delivery, cleanup across a live `using`
+resource, fairness or N>1. Implementation commit: `c8e7862`.
+
+- A running/active task cancellation now records a sticky `cancel_requested`
+  flag and keeps the existing `task_cancel` return `2`.
+- `scatto_rt_task_checkpoint` observes the GC epoch, checks the flag, then
+  charges one work unit only when no cancellation is pending. Results are `0`
+  continue, `1` yield and `2` cancel.
+- Generated code writes `state = u32::MAX`, `resume_reason = 3` and returns
+  `TASK_STATUS_CANCELLED = 5`. The runtime verifies the request, marks the task
+  `Cancelled` and removes it after the poll returns.
+- Completion wins over a late cancellation request. Pre-start cancellation,
+  waiter preservation and budget-yield behavior are unchanged.
+- Loops with a live `using` resource remain checkpoint-ineligible, so this
+  slice does not claim cancellation across affine cleanup.
+
+Evidence:
+
+```text
+cargo test -p scatto-runtime --lib --locked
+97 passed, 0 failed, 14 ignored
+
+cargo test -p scatto-conformance --test native_mir async_checkpoint --locked
+2 passed, 0 failed
+
+cargo clippy --workspace --all-targets -- -D warnings
+exit 0
+```
+
+The native probe forces real generated code through checkpoint result `2` and
+checks `TASK_STATUS_CANCELLED = 5`, `state = u32::MAX` and
+`resume_reason = 3`.
 
 ## P0 Multicore Decision Package
 
@@ -2616,8 +2656,9 @@ target/release/scatto --version --json
 -0.70% to +3.43% versus the prior compiler, all within the 10% gate
 ```
 
-P1 is not complete: safe-point hooks, cancellation/deadline delivery at
-checkpoints, native-boundary quiescence and N>1 remain open. Hidden-header
+P1 is not complete: deadline delivery, native-boundary quiescence and N>1
+remain open. Cancellation delivery at eligible checkpoints is implemented under
+ADR 0051. Hidden-header
 state dispatch, exact saved-local resume and single-worker multi-task dispatch
 are implemented under ADR 0042; the per-worker budget and private charge
 operation are implemented under ADR 0044; generated async-loop checkpoints are
@@ -2713,8 +2754,9 @@ M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
 M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
 under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
-observation; the next unblocked P1 work is cancellation/deadline delivery and
-native-boundary policy. Public
+observation and cooperative checkpoint cancellation under ADR 0051; the next
+unblocked P1 work is internal deadline delivery and native-boundary policy.
+Public
 scope/timeout signatures remain contract-blocked until their exact API is
 specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
 verified Linux host conformance; its remaining work is G029 target-kit and

@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.17.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.18.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 
 This inventory is machine-checked against `scatto_abi::ALL_RUNTIME_SYMBOLS`;

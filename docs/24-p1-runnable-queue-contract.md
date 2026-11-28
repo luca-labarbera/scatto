@@ -244,9 +244,9 @@ started execution can be cancelled. In queue terms:
 
 - `New` or `Runnable` before its first poll: transition to `Cancelled`, remove
   its queue slot if present, and release accounting once.
-- `Running` or `Waiting`: return the existing “already running” status `2` and
-  make no state change. Cooperative cancellation requests for these states
-  belong to the P3 scope protocol and require a separate checkpoint contract.
+- `Running` or `Waiting`: return the existing “already running” status `2`,
+  record a sticky cancellation request, and leave the live task state intact.
+  ADR 0051 delivers that request at an eligible generated checkpoint.
 - `Complete`/`Cancelled`: reject a stale handle.
 
 A stale wake after cancellation must not enqueue the task. Cancellation is not

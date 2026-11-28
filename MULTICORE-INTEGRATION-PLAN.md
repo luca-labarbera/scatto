@@ -341,7 +341,7 @@ The contract is in `docs/24-p1-runnable-queue-contract.md` and the resumable
 frame contract in `docs/25-p1-resumable-frame-contract.md`. ADR 0042 now
 implements multi-task N=1 dispatch and the first resumable frame path. The
 basic N=1 GC-epoch safepoint observation is implemented under ADR 0049.
-Remaining P1 items are cancellation/deadline delivery, native-boundary
+Remaining P1 items are deadline delivery, native-boundary
 quiescence and a real multi-worker rendezvous; generated async-loop budget
 checkpoints are implemented under ADR 0045, and the P1 scheduler race matrix
 T-P02 is covered by `c67a207`.
@@ -480,7 +480,7 @@ The native suite covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including
 a managed local across await under GC stress, the C ABI handoff and generated
 async-loop checkpoints. ADR 0049 adds N=1 GC-epoch observation at those
 checkpoints without changing ABI `0.17.0`. The remaining P1 work is
-cancellation and deadline delivery with cleanup routing, native-boundary
+deadline delivery with cleanup routing, native-boundary
 quiescence, and a real multi-worker rendezvous. No N>1 mode is enabled.
 
 Step 1 is implemented under ADR 0038: MIR lowering makes every await a CFG
