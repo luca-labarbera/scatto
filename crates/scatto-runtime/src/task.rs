@@ -1886,6 +1886,22 @@ mod tests {
             .expect("test frame task slot")
     }
 
+    fn insert_await_chain(depth: usize) -> (TaskTable, Vec<i64>) {
+        let mut table = TaskTable::with_queue_capacity(1);
+        let mut handles = Vec::with_capacity(depth);
+        for _ in 0..depth {
+            handles.push(insert_queue_task(&mut table));
+        }
+        for pair in handles.windows(2) {
+            table.record_mut(pair[0]).expect("parent").await_destination = Some(AwaitDestination {
+                child: pair[1],
+                offset: 0,
+                size: 0,
+            });
+        }
+        (table, handles)
+    }
+
     fn dispatch_task(handle: i64) {
         assert_eq!(
             with_tasks(|tasks| tasks.enqueue_first(handle)),
@@ -3472,23 +3488,42 @@ mod tests {
     fn deep_await_ownership_chain_is_removed_iteratively() {
         let _guard = test_lock();
         const DEPTH: usize = 8_192;
-        let mut table = TaskTable::with_queue_capacity(1);
-        let mut handles = Vec::with_capacity(DEPTH);
-        for _ in 0..DEPTH {
-            handles.push(insert_queue_task(&mut table));
-        }
-        for pair in handles.windows(2) {
-            table.record_mut(pair[0]).expect("parent").await_destination = Some(AwaitDestination {
-                child: pair[1],
-                offset: 0,
-                size: 0,
-            });
-        }
+        let (mut table, handles) = insert_await_chain(DEPTH);
 
         assert_eq!(table.live, DEPTH);
         assert!(table.remove(handles[0]).is_some());
         assert_eq!(table.live, 0);
         assert!(handles.iter().all(|handle| table.record(*handle).is_none()));
+    }
+
+    #[test]
+    #[ignore = "release-only P1 await cleanup microbenchmark"]
+    fn p1_await_cleanup_microbenchmark() {
+        const SAMPLES: usize = 20;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        let _guard = test_lock();
+        for depth in [1_usize, 64, 512, 8_192] {
+            let mut samples = Vec::with_capacity(SAMPLES + 3);
+            for _ in 0..SAMPLES + 3 {
+                let (mut table, handles) = insert_await_chain(depth);
+                let started = Instant::now();
+                let root = table.remove(handles[0]).expect("await cleanup root");
+                std::hint::black_box(root);
+                samples.push(started.elapsed().as_nanos() as f64);
+                assert_eq!(table.live, 0);
+            }
+            samples.drain(..3);
+            let median_ns = median(&mut samples);
+            println!(
+                "depth={depth} samples={SAMPLES} median_remove_ns={median_ns:.1} median_ns_per_task={:.1}",
+                median_ns / depth as f64,
+            );
+        }
     }
 
     #[test]
