@@ -82,7 +82,7 @@ The following gaps are material and are tracked before their dependent ticket:
 | G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains open after M2.4. |
 | G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
 | G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
-| G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There is no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Blocked pending an owner-approved capability representation; do not invent a reserved variable or hidden permit. |
+| G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There was no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Resolved provisionally by ADR 0029: `[permissions] args = true` is a separate boolean request under the existing `Env` effect and operator `env` grant, with bounded UTF-8 results and fail-closed direct execution. Owner review remains required. |
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 | G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
 | G023 | `std.random.secure_bytes` is normative, but `RandomError` variants and the CSPRNG failure policy are unspecified. | M3.5 random | Resolved provisionally by ADR 0027 with `Limit`/`Unavailable`, a 64 MiB pre-allocation bound and no fallback PRNG. |
@@ -472,8 +472,15 @@ ADR 0024 (commit `387f567`) adds `std.env.get` under runtime ABI `0.9.0`.
 into an internal indexed allowlist, and the runtime distinguishes authorized
 present, authorized missing and unauthorized lookup. `EnvError` has the sole
 variant `Denied`. Non-UTF-8 authorized values are rejected before launch.
-`std.env.args` is blocked by G020 because the manifest has no arguments-only
-authorization form.
+ADR 0029 adds `std.env.args` under runtime ABI `0.12.0`. The manifest boolean
+`[permissions] args = true` requests process arguments without exposing an
+environment name. The existing `env` operator grant is still required.
+Arguments after the executable path are copied in order into a managed
+`Array<String>`; empty arguments remain present. The runtime rejects non-UTF-8
+values, more than 4,096 arguments and more than 64 MiB of combined payload with
+exit code `70`. The runner sets `SCATTO_ENV_ARGS_ALLOWED=1` only after request
+and grant; direct execution fails closed and `std.env.get` cannot read the
+marker.
 
 ADR 0027 (commit `230c5ef`) adds `std.random.secure_bytes` under runtime ABI
 `0.10.0`. The fixed `RandomError` has `Limit` for a negative or over-64-MiB
@@ -501,12 +508,12 @@ reference-cycle construction, which the language cannot express yet.
 
 The canonical check/open sequence still has a residual TOCTOU window and does
 not replace descriptor-relative enforcement or X4.1 isolation. The rest of
-M3.5 remains open: `std.path` (blocked by G019), `std.env.args` (blocked by
-G020) and the CLI/testkit subset (blocked by G025). JSON is implemented under
-provisional ADR 0028 and its W4 benchmark baseline is recorded; G024 no longer
-blocks code, though owner review remains. The milestone stays IN PROGRESS until
-the remaining contracts are resolved and their tests exist. M3.6 must not start
-until the M3.5 gate is closed or the owner explicitly reorders the roadmap.
+M3.5 remains open: `std.path` (blocked by G019) and the CLI/testkit subset
+(blocked by G025). JSON and process arguments are implemented under
+provisional ADR 0028 and ADR 0029 respectively; their owner review remains.
+The milestone stays IN PROGRESS until the remaining contracts are resolved and
+their tests exist. M3.6 must not start until the M3.5 gate is closed or the
+owner explicitly reorders the roadmap.
 
 ### X0.1 Read-only doctor
 

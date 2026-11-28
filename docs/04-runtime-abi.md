@@ -211,6 +211,17 @@ aggregate. `parse` and `field` return `Result<Value, JsonError>`;
 returns `Result<Int, JsonError>`. All five calls are pure and declare no
 effect.
 
+M3.5 process arguments (ADR 0029): runtime ABI `0.12.0` adds
+`scatto_rt_env_args(descriptor)`. The compiler supplies the object descriptor
+for `Array<String>`. The runtime reads arguments after the executable path,
+validates UTF-8 and the 4,096-argument/64-MiB bounds, allocates a persistent
+managed array and roots it while constructing each managed `String`. The
+result is an 8-byte managed pointer. The function is callable only when the
+runner has set the internal `SCATTO_ENV_ARGS_ALLOWED=1` marker after an
+`args = true` manifest request and an operator `env` grant. Direct execution
+fails closed with exit code `70`. The marker is not readable through
+`scatto_rt_env_get`.
+
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies

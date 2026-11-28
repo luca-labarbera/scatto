@@ -625,6 +625,31 @@ fn main() -> Result<Option<String>, EnvError> effects [Env] {
 }
 
 #[test]
+fn std_env_args_resolves_to_the_documented_builtin_signature() {
+    let analysis = analyze_sources(&[(
+        "src/main.scatto",
+        "\
+import std.env
+
+fn main() -> Array<String> effects [Env] {
+    return env.args()
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.scatto", "main");
+    assert_eq!(calls(main), [CallTarget::Builtin(BuiltinFunction::EnvArgs)]);
+    assert!(BuiltinFunction::EnvArgs.parameter_types().is_empty());
+    assert_eq!(BuiltinFunction::EnvArgs.return_type(), Type::StringArray);
+    assert_eq!(BuiltinFunction::EnvArgs.effects(), &[Effect::Env]);
+}
+
+#[test]
 fn std_test_assertions_are_available_only_in_test_analysis() {
     let sources = [
         ("src/main.scatto", "fn main() -> Unit {\n}\n"),

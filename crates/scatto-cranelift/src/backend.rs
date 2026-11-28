@@ -167,6 +167,7 @@ struct RuntimeIds {
     fs_close_read: FuncId,
     fs_write_atomic: FuncId,
     env_get: FuncId,
+    env_args: FuncId,
     random_secure_bytes: FuncId,
     json_parse: FuncId,
     json_stringify: FuncId,
@@ -206,6 +207,7 @@ struct RuntimeRefs {
     fs_close_read: FuncRef,
     fs_write_atomic: FuncRef,
     env_get: FuncRef,
+    env_args: FuncRef,
     random_secure_bytes: FuncRef,
     json_parse: FuncRef,
     json_stringify: FuncRef,
@@ -1093,6 +1095,7 @@ fn instruction_result_type(
         Inst::ResourceClose { result, .. } => (*result, Type::Unit),
         Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
         Inst::EnvGet { result, .. } => (*result, Type::EnvGetResult),
+        Inst::EnvArgs { result } => (*result, Type::StringArray),
         Inst::RandomSecureBytes { result, .. } => (*result, Type::BytesRandomResult),
         Inst::JsonParse { result, .. } | Inst::JsonField { result, .. } => {
             (*result, Type::JsonValueResult)
@@ -1612,6 +1615,7 @@ fn define_mir_function(
             fs_close_read: module.declare_func_in_func(runtime_ids.fs_close_read, builder.func),
             fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
             env_get: module.declare_func_in_func(runtime_ids.env_get, builder.func),
+            env_args: module.declare_func_in_func(runtime_ids.env_args, builder.func),
             random_secure_bytes: module
                 .declare_func_in_func(runtime_ids.random_secure_bytes, builder.func),
             json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
@@ -2377,6 +2381,15 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.env_get, &[name, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), Type::EnvGetResult)
+            }
+            Inst::EnvArgs { result } => {
+                let descriptor = self.container_descriptor(Type::StringArray)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.env_args, &[descriptor]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::StringArray)
             }
             Inst::RandomSecureBytes { result, length } => {
                 let length = self.scalar(*length)?;
@@ -3856,6 +3869,13 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64, types::I64],
             None,
+        )?,
+        env_args: import(
+            module,
+            scatto_abi::RUNTIME_ENV_ARGS_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
         )?,
         random_secure_bytes: import(
             module,

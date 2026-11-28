@@ -47,6 +47,7 @@ impl Type {
     pub const JsonValueResult: Self = Self(33);
     pub const StringJsonResult: Self = Self(34);
     pub const IntJsonResult: Self = Self(35);
+    pub const StringArray: Self = Self(36);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -293,6 +294,7 @@ impl Default for TypeTable {
                 Type::IntJsonResult,
                 TypeKind::Result(Type::Int, Type::JsonError),
             ),
+            (Type::StringArray, TypeKind::Array(Type::String)),
         ] {
             table.insert_fixed(id, kind);
         }

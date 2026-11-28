@@ -994,6 +994,14 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::EnvArgs { result } => define_value(
+            function,
+            block,
+            *result,
+            Type::StringArray,
+            values,
+            seen_values,
+        ),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => {
             define_value(function, block, *result, Type::Int, values, seen_values)
         }

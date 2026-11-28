@@ -60,6 +60,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ResourceClose { result, .. }
                 | Inst::FsWriteAtomic { result, .. }
                 | Inst::EnvGet { result, .. }
+                | Inst::EnvArgs { result }
                 | Inst::TimeMonotonicMs { result }
                 | Inst::TimeUnixMs { result }
                 | Inst::RandomSecureBytes { result, .. }
@@ -375,6 +376,26 @@ fn main() -> Result<Option<String>, EnvError> effects [Env] {
             .instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::EnvGet { .. }))
+    }));
+}
+
+#[test]
+fn environment_args_lowers_to_a_verified_managed_array_operation() {
+    let program = lower_source(
+        "\
+import std.env
+
+fn main() -> Array<String> effects [Env] {
+    return env.args()
+}
+",
+    );
+    let main = function(&program, "main");
+    assert!(main.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::EnvArgs { .. }))
     }));
 }
 

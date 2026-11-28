@@ -60,10 +60,10 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
    progress on canonical read/write roots, bounded `std.fs.read`, atomic
    `std.fs.write_atomic`, clock intrinsics, restricted `std.env.get` and
-   secure-random bytes. The bounded five-function `std.json` slice is also
-   implemented under provisional ADR 0028. The remaining M3.5 adapters are
-   contract-blocked: `std.path` (G019), `std.env.args` (G020) and CLI/testkit
-   (G025). X0.1 and X0.2 are verified.
+   secure-random bytes. The bounded five-function `std.json` slice and bounded
+   process arguments are also implemented under provisional ADR 0028 and ADR
+   0029. The remaining M3.5 adapters are contract-blocked: `std.path` (G019)
+   and CLI/testkit (G025). X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
@@ -135,7 +135,7 @@ execution and 455.597 ms under per-allocation GC stress on the reference host.
 X0.1 adds read-only `scatto doctor` with schema-v1 JSON checks for compiler
 identity, runtime archive, linker, SDK status, cache state and the optional
 project manifest. X0.2 adds deterministic `scatto cli search` over the actual
-command tree and flags. ADR 0016-ADR 0028 remain provisional.
+command tree and flags. ADR 0016-ADR 0029 remain provisional.
 
 ```sh
 ./scripts/cargo build --locked
@@ -164,12 +164,12 @@ places `libscatto_runtime.a` beside the compiler and supports:
 ```
 
 Current projects use the current directory as the project root. Ancestor manifest
-discovery, package resolution, lockfiles, `--offline`/`--locked`, a source-level
-argument API and dependency-aware partial checking are not yet implemented.
-`std.env.get` is available only through an explicit manifest request and
-operator grant. `scatto run -- ...` forwards native arguments, but there is no
-Scatto API to inspect them yet because the arguments-only permission contract
-is unresolved (G020).
+discovery, package resolution, lockfiles, `--offline`/`--locked` and
+dependency-aware partial checking are not yet implemented. `std.env.get` is
+available only through an explicit manifest request and operator grant.
+`std.env.args` reads the UTF-8 arguments after the native executable path when
+the manifest sets `[permissions] args = true` and the operator grants `env`;
+`scatto run -- ...` forwards those arguments.
 
 `scripts/cargo` keeps Cargo's registry cache and the pinned Rust toolchain under
 the workspace `.cache/` directory, which is ignored by Git. Set

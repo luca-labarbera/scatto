@@ -864,6 +864,16 @@ impl<'a> FunctionLowerer<'a> {
                             name: *name,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::EnvArgs) => {
+                        if !values.is_empty() {
+                            return Err(self.invalid(
+                                "env.args requires no arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        }
+                        let result = self.new_value();
+                        self.emit_value(Inst::EnvArgs { result })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TimeMonotonicMs) => {
                         let result = self.new_value();
                         self.emit_value(Inst::TimeMonotonicMs { result })
@@ -1674,6 +1684,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ResourceClose { result, .. }
             | Inst::FsWriteAtomic { result, .. }
             | Inst::EnvGet { result, .. }
+            | Inst::EnvArgs { result }
             | Inst::TimeMonotonicMs { result }
             | Inst::TimeUnixMs { result }
             | Inst::RandomSecureBytes { result, .. }

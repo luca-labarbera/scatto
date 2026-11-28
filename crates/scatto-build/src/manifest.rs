@@ -96,13 +96,16 @@ impl Manifest {
         if !(MIN_TEST_TIMEOUT_MS..=MAX_TEST_TIMEOUT_MS).contains(&raw.test.timeout_ms) {
             return Err(ManifestError::TimeoutOutOfRange(raw.test.timeout_ms));
         }
-        let permissions = Permissions::from_entries([
-            (Capability::Network, raw.permissions.network),
-            (Capability::FileRead, raw.permissions.filesystem_read),
-            (Capability::FileWrite, raw.permissions.filesystem_write),
-            (Capability::Env, raw.permissions.env),
-            (Capability::Process, raw.permissions.process),
-        ])
+        let permissions = Permissions::from_entries_and_args(
+            [
+                (Capability::Network, raw.permissions.network),
+                (Capability::FileRead, raw.permissions.filesystem_read),
+                (Capability::FileWrite, raw.permissions.filesystem_write),
+                (Capability::Env, raw.permissions.env),
+                (Capability::Process, raw.permissions.process),
+            ],
+            raw.permissions.args,
+        )
         .map_err(ManifestError::InvalidPermissions)?;
 
         Ok(Self {
@@ -319,6 +322,7 @@ struct RawPermissions {
     filesystem_read: Vec<String>,
     filesystem_write: Vec<String>,
     env: Vec<String>,
+    args: bool,
     process: Vec<String>,
 }
 
@@ -369,7 +373,7 @@ mod tests {
         let root = test_dir("permissions");
         write_manifest(
             &root,
-            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://b.example\", \"https://a.example\", \"https://a.example\"]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./output\"]\nenv = [\"APP_MODE\"]\nprocess = []\n",
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://b.example\", \"https://a.example\", \"https://a.example\"]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./output\"]\nenv = [\"APP_MODE\"]\nargs = true\nprocess = []\n",
         );
 
         let manifest = Manifest::load(&root).unwrap();
@@ -383,7 +387,23 @@ mod tests {
         assert!(permissions.requested(Capability::FileRead));
         assert!(permissions.requested(Capability::FileWrite));
         assert!(permissions.requested(Capability::Env));
+        assert!(permissions.requested_args());
         assert!(!permissions.requested(Capability::Process));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn arguments_permission_defaults_to_false() {
+        let root = test_dir("arguments-default");
+        write_manifest(
+            &root,
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+        );
+
+        let manifest = Manifest::load(&root).unwrap();
+
+        assert!(!manifest.permissions().requested_args());
+        assert!(!manifest.permissions().requested(Capability::Env));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -403,6 +423,11 @@ mod tests {
                 "[permissions]\nfilesystem_read = [\"/etc\"]\n",
             ),
             ("lower-env", "[permissions]\nenv = [\"app_mode\"]\n"),
+            (
+                "reserved-env",
+                "[permissions]\nenv = [\"SCATTO_ENV_ARGS_ALLOWED\"]\n",
+            ),
+            ("args-type", "[permissions]\nargs = []\n"),
         ] {
             let root = test_dir(label);
             write_manifest(

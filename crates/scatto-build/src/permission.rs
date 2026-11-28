@@ -9,7 +9,11 @@ use std::process::Command;
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use scatto_effects::{Capability, Effect};
-use scatto_types::{CheckedFunction, CheckedProgram};
+use scatto_hir::{BuiltinFunction, CallTarget, FunctionId};
+use scatto_types::{
+    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedProgram, CheckedStmt,
+    ElseBranch,
+};
 
 use crate::{BuildError, Manifest};
 
@@ -24,11 +28,20 @@ const MAX_ENV_NAME_BYTES: usize = 128;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Permissions {
     entries: BTreeMap<Capability, Vec<String>>,
+    args: bool,
 }
 
 impl Permissions {
+    #[cfg(test)]
     pub(crate) fn from_entries(
         entries: impl IntoIterator<Item = (Capability, Vec<String>)>,
+    ) -> Result<Self, PermissionError> {
+        Self::from_entries_and_args(entries, false)
+    }
+
+    pub(crate) fn from_entries_and_args(
+        entries: impl IntoIterator<Item = (Capability, Vec<String>)>,
+        args: bool,
     ) -> Result<Self, PermissionError> {
         let mut canonical = BTreeMap::new();
         for (capability, mut values) in entries {
@@ -48,14 +61,25 @@ impl Permissions {
                 canonical.insert(capability, values);
             }
         }
-        Ok(Self { entries: canonical })
+        Ok(Self {
+            entries: canonical,
+            args,
+        })
     }
 
-    /// Returns true only when at least one resource value was requested.
+    /// Returns true when a resource value or the process-argument request is
+    /// present for the capability.
     pub fn requested(&self, capability: Capability) -> bool {
-        self.entries
-            .get(&capability)
-            .is_some_and(|values| !values.is_empty())
+        (capability == Capability::Env && self.args)
+            || self
+                .entries
+                .get(&capability)
+                .is_some_and(|values| !values.is_empty())
+    }
+
+    /// Whether `[permissions] args = true` was explicitly requested.
+    pub fn requested_args(&self) -> bool {
+        self.args
     }
 
     /// Canonical resource values for adapter-level checks in a later ticket.
@@ -123,15 +147,27 @@ pub(crate) fn entry_policy_diagnostics(
     let Some(function) = module.function(crate::project::ENTRY_FUNCTION_NAME) else {
         return Vec::new();
     };
-    function_policy_diagnostics(function, manifest, policy)
+    function_policy_diagnostics(program, function, manifest, policy)
 }
 
 pub(crate) fn function_policy_diagnostics(
+    program: &CheckedProgram,
     function: &CheckedFunction,
     manifest: &Manifest,
     policy: &RunPolicy,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    if function_reaches_env_args(program, function.id) && !manifest.permissions().requested_args() {
+        diagnostics.push(policy_error(
+            &function.name_span,
+            format!(
+                "function `{}` calls `env.args()` but the manifest does not request process arguments",
+                function.name
+            ),
+            "[permissions] args = true".to_owned(),
+            "manifest request is missing",
+        ));
+    }
     for effect in &function.actual_effects {
         if let Some(capability) = effect.capability() {
             if !manifest.permissions().requested(capability) {
@@ -184,6 +220,110 @@ pub(crate) fn function_policy_diagnostics(
         }
     }
     diagnostics
+}
+
+fn function_reaches_env_args(program: &CheckedProgram, root: FunctionId) -> bool {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(function) = pending.pop() {
+        if !seen.insert(function) {
+            continue;
+        }
+        let Some(function) = program.function(function) else {
+            continue;
+        };
+        let mut callees = Vec::new();
+        if scan_block(&function.body, &mut callees) {
+            return true;
+        }
+        pending.extend(callees);
+    }
+    false
+}
+
+fn scan_block(block: &CheckedBlock, callees: &mut Vec<FunctionId>) -> bool {
+    block
+        .statements
+        .iter()
+        .any(|statement| scan_statement(statement, callees))
+}
+
+fn scan_statement(statement: &CheckedStmt, callees: &mut Vec<FunctionId>) -> bool {
+    match statement {
+        CheckedStmt::Using { value, .. }
+        | CheckedStmt::Let { value, .. }
+        | CheckedStmt::Assign { value, .. }
+        | CheckedStmt::Return {
+            value: Some(value), ..
+        }
+        | CheckedStmt::Expr { expr: value, .. } => scan_expression(value, callees),
+        CheckedStmt::Return { value: None, .. }
+        | CheckedStmt::Break { .. }
+        | CheckedStmt::Continue { .. } => false,
+        CheckedStmt::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            scan_expression(condition, callees)
+                || scan_block(then_block, callees)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|branch| scan_else(branch, callees))
+        }
+        CheckedStmt::While {
+            condition, body, ..
+        } => scan_expression(condition, callees) || scan_block(body, callees),
+    }
+}
+
+fn scan_else(branch: &ElseBranch, callees: &mut Vec<FunctionId>) -> bool {
+    match branch {
+        ElseBranch::Block(block) => scan_block(block, callees),
+        ElseBranch::If(statement) => scan_statement(statement, callees),
+    }
+}
+
+fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> bool {
+    match &expression.kind {
+        CheckedExprKind::Call { target, arguments } => {
+            if let CallTarget::Function(function) = target {
+                callees.push(*function);
+            }
+            matches!(target, CallTarget::Builtin(BuiltinFunction::EnvArgs))
+                || arguments
+                    .iter()
+                    .any(|argument| scan_expression(argument, callees))
+        }
+        CheckedExprKind::Group(inner)
+        | CheckedExprKind::Field { base: inner, .. }
+        | CheckedExprKind::TupleField { base: inner, .. }
+        | CheckedExprKind::Try(inner)
+        | CheckedExprKind::Unary(_, inner) => scan_expression(inner, callees),
+        CheckedExprKind::Tuple(elements) => elements
+            .iter()
+            .any(|element| scan_expression(element, callees)),
+        CheckedExprKind::Struct { fields, .. } => fields
+            .iter()
+            .any(|field| scan_expression(&field.value, callees)),
+        CheckedExprKind::Constructor { arguments, .. } => arguments
+            .iter()
+            .any(|argument| scan_expression(argument, callees)),
+        CheckedExprKind::Match { scrutinee, arms } => {
+            scan_expression(scrutinee, callees)
+                || arms.iter().any(|arm| scan_expression(&arm.value, callees))
+        }
+        CheckedExprKind::Binary(_, left, right) => {
+            scan_expression(left, callees) || scan_expression(right, callees)
+        }
+        CheckedExprKind::Unit
+        | CheckedExprKind::Bool(_)
+        | CheckedExprKind::Int(_)
+        | CheckedExprKind::Float(_)
+        | CheckedExprKind::String(_)
+        | CheckedExprKind::Local(_) => false,
+    }
 }
 
 pub(crate) fn restricted_execution_command(
@@ -284,6 +424,9 @@ pub(crate) fn restricted_execution_command(
             }
         }
         command.env(scatto_abi::ENV_ACCESS_COUNT_ENV, names.len().to_string());
+        if manifest.permissions().requested_args() {
+            command.env(scatto_abi::ENV_ARGS_ALLOWED_ENV, "1");
+        }
     }
     Ok(command)
 }
@@ -341,6 +484,13 @@ fn validate_permission_value(
                     capability,
                     entry,
                     "expected an uppercase environment name using A-Z, 0-9 or `_`",
+                ));
+            }
+            if value.starts_with("SCATTO_") {
+                return Err(invalid(
+                    capability,
+                    entry,
+                    "the `SCATTO_` prefix is reserved for internal runtime policy",
                 ));
             }
         }
@@ -520,6 +670,16 @@ mod tests {
     }
 
     #[test]
+    fn arguments_request_is_env_scoped_but_separate_from_names() {
+        let permissions =
+            Permissions::from_entries_and_args([(Capability::Env, Vec::new())], true).unwrap();
+
+        assert!(permissions.requested(Capability::Env));
+        assert!(permissions.requested_args());
+        assert!(permissions.values(Capability::Env).is_empty());
+    }
+
+    #[test]
     fn malformed_resource_values_are_rejected() {
         let cases = [
             (Capability::Network, "api.example.com"),
@@ -630,7 +790,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let manifest = Manifest::parse_text(
-            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"PATH\", \"SCATTO_TEST_MISSING_ENV\"]\n",
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"PATH\", \"MISSING_TEST_ENV\"]\n",
             &root.join("scatto.toml"),
         )
         .unwrap();
@@ -646,20 +806,19 @@ mod tests {
         }));
         assert!(command.get_envs().any(|(name, value)| {
             name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_NAME_0")
+                && value == Some(std::ffi::OsStr::new("MISSING_TEST_ENV"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_NAME_1")
                 && value == Some(std::ffi::OsStr::new("PATH"))
         }));
         assert!(
-            command
-                .get_envs()
-                .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_NAME_1") })
-        );
-        assert!(
-            command
+            !command
                 .get_envs()
                 .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_VALUE_0") })
         );
         assert!(
-            !command
+            command
                 .get_envs()
                 .any(|(name, _)| { name == std::ffi::OsStr::new("SCATTO_ENV_ACCESS_VALUE_1") })
         );
@@ -676,6 +835,53 @@ mod tests {
                 .starts_with(scatto_abi::ENV_ACCESS_NAME_ENV_PREFIX)
                 || name == std::ffi::OsStr::new(scatto_abi::ENV_ACCESS_COUNT_ENV)
         }));
+    }
+
+    #[test]
+    fn restricted_command_installs_arguments_marker_only_with_request_and_grant() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-permission-args-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nargs = true\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+
+        let mut granted = RunPolicy::restricted();
+        granted.grant(Capability::Env);
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &manifest, &granted)
+                .unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::ENV_ARGS_ALLOWED_ENV)
+                && value == Some(std::ffi::OsStr::new("1"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::ENV_ACCESS_COUNT_ENV)
+                && value == Some(std::ffi::OsStr::new("0"))
+        }));
+
+        let denied = restricted_execution_command(
+            Path::new("/bin/true"),
+            &root,
+            &manifest,
+            &RunPolicy::restricted(),
+        )
+        .unwrap();
+        assert!(
+            !denied.get_envs().any(|(name, _)| {
+                name == std::ffi::OsStr::new(scatto_abi::ENV_ARGS_ALLOWED_ENV)
+            })
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

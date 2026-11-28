@@ -412,6 +412,7 @@ pub enum BuiltinFunction {
     FsCloseRead,
     FsWriteAtomic,
     EnvGet,
+    EnvArgs,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -450,6 +451,7 @@ impl BuiltinFunction {
             Self::FsCloseRead => "close_read",
             Self::FsWriteAtomic => "write_atomic",
             Self::EnvGet => "get",
+            Self::EnvArgs => "args",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -485,7 +487,7 @@ impl BuiltinFunction {
             | Self::FsReadChunk
             | Self::FsCloseRead
             | Self::FsWriteAtomic => BuiltinModule::StdFs,
-            Self::EnvGet => BuiltinModule::StdEnv,
+            Self::EnvGet | Self::EnvArgs => BuiltinModule::StdEnv,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -522,6 +524,7 @@ impl BuiltinFunction {
             Self::FsCloseRead => &[Type::ReadFile],
             Self::FsWriteAtomic => &[Type::String, Type::Bytes],
             Self::EnvGet => &[Type::String],
+            Self::EnvArgs => &[],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -556,6 +559,7 @@ impl BuiltinFunction {
             Self::FsCloseRead => Type::Unit,
             Self::FsWriteAtomic => Type::UnitFsResult,
             Self::EnvGet => Type::EnvGetResult,
+            Self::EnvArgs => Type::StringArray,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -597,7 +601,7 @@ impl BuiltinFunction {
                 &[Effect::FileRead]
             }
             Self::FsWriteAtomic => &[Effect::FileWrite],
-            Self::EnvGet => &[Effect::Env],
+            Self::EnvGet | Self::EnvArgs => &[Effect::Env],
         }
     }
 
@@ -648,6 +652,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdFs, "close_read") => Some(Self::FsCloseRead),
             (BuiltinModule::StdFs, "write_atomic") => Some(Self::FsWriteAtomic),
             (BuiltinModule::StdEnv, "get") => Some(Self::EnvGet),
+            (BuiltinModule::StdEnv, "args") => Some(Self::EnvArgs),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,

@@ -65,6 +65,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D059 | OPEN | M3.5 secure random bytes with fixed `RandomError` variants `Limit`/`Unavailable`, pinned `getrandom` system entropy, no fallback and runtime ABI `0.10.0`; ADR 0027 is provisional until owner review |
 | D060 | OPEN | M3.5 dynamic-but-opaque `Value`, six path-carrying `JsonError` variants, RFC 6901 paths, bounded flat JSON documents and runtime ABI `0.11.0`; ADR 0028 is provisional until owner review |
 | D061 | OPEN | Process-entry conflict: `01-language` allows `main() -> Result<Unit,E>`, while the M1.5 gate, `02-types-and-checks` and current code require `main() -> Unit`; the narrower contract remains until a separate error-to-exit/stderr decision is approved |
+| D062 | OPEN | M3.5 process-argument access uses `[permissions] args = true`, the existing `env` effect and operator grant, argv without the executable path, UTF-8-only values and a bounded managed `Array<String>`; runtime ABI `0.12.0`; ADR 0029 is provisional until owner review |
 
 ## Deliberate tradeoffs
 

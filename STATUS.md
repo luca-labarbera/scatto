@@ -6,10 +6,10 @@ Current phase: M3.5 in progress. M0-M2.5, B0/B1, X0.1/X0.2, the managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
-secure-random bytes, plus the bounded five-function JSON adapter, are
-implemented. The W4 managed data/text/JSON baseline and the first full 22-case
-B0/B1 baseline are also recorded. ADR 0014-ADR 0028 remain provisional pending
-owner review.
+secure-random bytes, plus the bounded five-function JSON adapter and bounded
+process arguments, are implemented. The W4 managed data/text/JSON baseline and
+the first full 22-case B0/B1 baseline are also recorded. ADR 0014-ADR 0029
+remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1409,6 +1409,15 @@ rejects duplicate decoded keys and enforces 64 MiB input/document, 128
 container, 1,000,000-node and 1 MiB path bounds. `stringify` preserves object
 insertion order and escapes control characters. The five calls are pure.
 
+ADR 0029 adds `std.env.args()` and runtime ABI `0.12.0`. The manifest boolean
+`[permissions] args = true` requests process arguments independently from
+environment names, while the operator still grants `env`. The runtime returns
+the UTF-8 arguments after the executable path as a managed `Array<String>`,
+preserving order and empty values. Counts above 4,096, combined payloads above
+64 MiB and non-UTF-8 arguments fail closed with exit code `70`. The internal
+`SCATTO_ENV_ARGS_ALLOWED` marker is set only after request and grant, is never
+visible through `std.env.get`, and direct execution denies arguments.
+
 W4 adds the `w4-data-run` and `w4-gc-stress-run` benchmark cases. The generated
 program builds 256 managed-string records, checks persistent array access,
 managed-map insertion/lookup, Unicode-aware text length and 16,384 JSON
@@ -1432,12 +1441,6 @@ fix and is not rewritten. Reviewed evidence is under
 outputs are `benches/raw/m3.5-self-compare.json` and
 `benches/raw/m3.5-vs-m2.5-compare.json`.
 
-`std.env.args` is not implemented. Its documented `Env` effect needs the same
-request-and-grant preflight, but `[permissions] env` contains variable names
-and an empty list requests nothing. There is no documented arguments-only
-authorization form without exposing an unrelated variable. This is recorded as
-G020 rather than hidden behind a reserved name or an implicit permit.
-
 `std.path` is not implemented because the normative documents name the module
 but provide no signatures, separator/normalization policy or error variants.
 This is recorded as G019 rather than filled with invented API.
@@ -1454,8 +1457,11 @@ Acceptance evidence:
 | Match coverage | `Result<Unit, FsError>` with wildcard payload patterns is exhaustive | pass |
 | Clock surface | HIR/type tests cover zero-argument signatures, `Clock` and missing-effect rejection; native CLI prints monotonic ordering and wall validity | pass |
 | Environment surface | HIR/type/MIR tests cover the exact signature, `Env`, result variants, wrong name type, wrong arity and missing effect | pass |
-| Environment policy | Runner/runtime tests cover request+grant gating, exact names, absent value, empty value, denied lookup, malformed policy and non-UTF-8 launch rejection | pass |
+| Environment policy | Runner/runtime tests cover request+grant gating, exact names, absent value, empty value, denied lookup, malformed policy, non-UTF-8 launch rejection and the reserved `SCATTO_` namespace | pass |
 | Environment rooting | Runtime layout/GC tests and a GC-stressed native CLI program preserve the returned managed `String` | pass |
+| Arguments surface | HIR/type/MIR tests cover the zero-argument signature, `Env`, `Array<String>` result and missing-effect rejection | pass |
+| Arguments policy | Manifest and CLI tests require `args = true`, reject name-only authority and require the `env` operator grant; the internal marker is not readable by `env.get` | pass |
+| Arguments rooting | Runtime tests construct ordered Unicode/empty arguments under GC stress; non-UTF-8, missing authorization and count-limit children exit `70` | pass |
 | Random surface | HIR/type/MIR tests cover the exact signature, `Random`, closed error variants, wrong length type, wrong arity and missing effect | pass |
 | Secure randomness | Runtime tests cover zero and positive length, negative/oversized limits, source failure and managed `Bytes` under GC stress | pass |
 | Native random | CLI fixture exercises `Ok` and `Limit` through the public executable; forced `Unavailable` is covered by the runtime test | pass |
@@ -1472,19 +1478,19 @@ Acceptance evidence:
 | Full baseline | Clean revision `e399b55` records 22 `ok` cases, raw samples, host/toolchains, RSS, binary sizes and a generated Markdown copy; M2.5 comparison reports all 16 common Scatto cases `ok` and the four pre-fix comparison keys `incomparable` | pass |
 | Harness bootstrap | Runtime staticlib rebuild tracks every runtime Rust source and links pinned `getrandom` in the isolated benchmark workspace | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
-| ABI consistency | Version JSON reports `0.11.0`; conformance and workspace suites remain green | pass |
+| ABI consistency | Version JSON reports `0.12.0`; conformance and workspace suites remain green | pass |
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -p scatto-runtime --lib --offline
-41 passed, 0 failed, 6 ignored (spawned fatal-child regressions)
+45 passed, 0 failed, 9 ignored (spawned fatal-child regressions)
 
 ./scripts/cargo test -p scatto-types --test m3_5 --offline
-19 passed, 0 failed
+21 passed, 0 failed
 
 ./scripts/cargo test -p scatto-mir --test mir --offline
-22 passed, 0 failed
+23 passed, 0 failed
 
 ./scripts/cargo test -p scatto-mir --test layout --offline
 4 passed, 0 failed
@@ -1511,7 +1517,13 @@ Commands and actual outcomes:
 1 passed, 0 failed
 
 ./scripts/cargo test -p scatto-cli --test cli --offline
-46 passed, 0 failed
+48 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli native_environment_args_are_ordered_and_do_not_expose_the_internal_marker --locked --offline -- --nocapture
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli environment_names_do_not_authorize_arguments --locked --offline -- --nocapture
+1 passed, 0 failed
 
 ./scripts/cargo run -q -p scatto-bench --offline -- run --profile full \
   --scatto target/release/scatto --case w4-data-run --case w4-gc-stress-run \
@@ -1556,7 +1568,7 @@ exit 0
 exit 0
 
 target/debug/scatto --version --json
-{"abi":"0.11.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.12.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 Limitations:
@@ -1573,8 +1585,9 @@ Limitations:
 - Write roots are directories only; an exact pre-existing output file is not a
   root.
 - `std.path` is blocked on missing normative signatures (G019).
-- `std.env.args` is blocked on the missing arguments-only permission contract
-  (G020).
+- `std.env.args` excludes the executable path, rejects non-UTF-8 arguments and
+  uses fixed 4,096-argument/64-MiB bounds; it has no lossy conversion or partial
+  result.
 - Deterministic clock injection and the broader testkit remain open.
 - `std.random.secure_bytes` copies the native fill buffer into managed `Bytes`;
   peak transient memory can approach twice the requested size, bounded by the
@@ -1693,9 +1706,9 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-The JSON adapter, full 22-case B0/B1 baseline and stable comparison keys are
-complete. M3.5 still has no remaining implementation-ready item: the
-CLI/testkit subset (G025), `std.path` (G019) and `std.env.args` (G020) require
-owner contracts before implementation. Do not start M3.6 automatically while
-M3.5 remains open. M3.4 resource and permission tests, container/managed-runtime
+The JSON adapter, process arguments, full 22-case B0/B1 baseline and stable
+comparison keys are complete. M3.5 still has no remaining implementation-ready
+item: the CLI/testkit subset (G025) and `std.path` (G019) require owner
+contracts before implementation. Do not start M3.6 automatically while M3.5
+remains open. M3.4 resource and permission tests, container/managed-runtime
 tests, release CLI tests and the B0/B1 harness must remain green.

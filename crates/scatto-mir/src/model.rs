@@ -288,6 +288,9 @@ pub enum Inst {
         result: ValueId,
         name: ValueId,
     },
+    EnvArgs {
+        result: ValueId,
+    },
     TimeMonotonicMs {
         result: ValueId,
     },

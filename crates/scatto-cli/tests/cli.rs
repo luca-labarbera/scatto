@@ -258,7 +258,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.11.0");
+    assert_eq!(object["abi"], "0.12.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1364,6 +1364,90 @@ fn native_environment_lookup_is_exactly_allowlisted() {
     assert!(run.stderr.is_empty());
 }
 
+#[test]
+fn native_environment_args_are_ordered_and_do_not_expose_the_internal_marker() {
+    let project = TempProject::new("environment-args");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nargs = true\n",
+    );
+    project.source(
+        "import std.array\n\
+         import std.env\n\
+         import std.io\n\
+         \n\
+         fn print_at(args: Array<String>, index: Int) -> Unit effects [Console] {\n\
+             return match array.get(args, index) {\n\
+                 Some(value) => io.print(value),\n\
+                 None => io.print_int(-1),\n\
+             }\n\
+         }\n\
+         \n\
+         fn marker() -> Int effects [Env] {\n\
+             return match env.get(\"SCATTO_ENV_ARGS_ALLOWED\") {\n\
+                 Ok(Some(_)) => 1,\n\
+                 Ok(None) => 2,\n\
+                 Err(EnvError.Denied) => 3,\n\
+             }\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Console, Env] {\n\
+             let args = env.args()\n\
+             io.print_int(array.len(args))\n\
+             print_at(args, 0)\n\
+             print_at(args, 1)\n\
+             io.print_int(marker())\n\
+         }\n",
+    );
+
+    let run = project.command(&["run", "--allow", "env", "--", "alpha", "héllo"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, "2\nalpha\nhéllo\n3\n".as_bytes());
+    assert!(run.stderr.is_empty());
+
+    let denied = project.command(&["run", "--", "alpha"]);
+    assert_ne!(denied.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("operator did not grant `env`"),
+        "{}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+}
+
+#[test]
+fn environment_names_do_not_authorize_arguments() {
+    let project = TempProject::new("environment-args-request");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nenv = [\"APP_MODE\"]\n",
+    );
+    project.source(
+        "import std.env\n\
+         \n\
+         fn arguments() -> Array<String> effects [Env] {\n\
+             return env.args()\n\
+         }\n\
+         \n\
+         fn main() -> Unit effects [Env] {\n\
+             let _args = arguments()\n\
+         }\n",
+    );
+
+    let run = project.command(&["run", "--allow", "env"]);
+    assert_ne!(run.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("calls `env.args()` but the manifest does not request process arguments"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn non_utf8_authorized_environment_value_fails_before_launch() {
@@ -1413,7 +1497,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.11.0");
+    assert_eq!(report["compiler"]["abi"], "0.12.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

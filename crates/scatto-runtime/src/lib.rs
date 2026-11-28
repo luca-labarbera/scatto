@@ -1,6 +1,7 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
@@ -69,6 +70,9 @@ const ENV_ACCESS_NAME_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_NAME_";
 const ENV_ACCESS_VALUE_ENV_PREFIX: &str = "SCATTO_ENV_ACCESS_VALUE_";
 const ENV_MAX_ACCESS_ENTRIES: usize = 64;
 const ENV_MAX_NAME_BYTES: usize = 128;
+const ENV_ARGS_ALLOWED_ENV: &str = "SCATTO_ENV_ARGS_ALLOWED";
+const ENV_MAX_ARGUMENTS: usize = 4_096;
+const ENV_MAX_ARGS_BYTES: usize = GC_MAX_ALLOCATION;
 
 fn format_i64_line(value: i64) -> String {
     format!("{value}\n")
@@ -132,6 +136,84 @@ pub unsafe extern "C" fn scatto_rt_env_get(name: *const u8, output: *mut u8) {
         })
     });
     write_env_lookup_result(output, result);
+}
+
+/// Builds the managed `Array<String>` for `std.env.args`.
+///
+/// # Safety
+///
+/// `descriptor` must point to a valid Array object descriptor for a
+/// `String` element type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_env_args(descriptor: *const ObjectDescriptor) -> *mut u8 {
+    let allowed = std::env::var_os(ENV_ARGS_ALLOWED_ENV).is_some_and(|value| value == "1");
+    if !allowed {
+        runtime_failure("scatto runtime: environment arguments access denied\n");
+    }
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    env_args_with(descriptor, args)
+}
+
+fn env_args_with(
+    descriptor: *const ObjectDescriptor,
+    args: impl IntoIterator<Item = OsString>,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null environment arguments descriptor\n");
+    }
+    let args = args.into_iter().collect::<Vec<_>>();
+    if args.len() > ENV_MAX_ARGUMENTS {
+        runtime_failure("scatto runtime: too many process arguments\n");
+    }
+    let mut texts = Vec::with_capacity(args.len());
+    let mut total_bytes = 0usize;
+    for arg in args {
+        let text = arg
+            .into_string()
+            .unwrap_or_else(|_| runtime_failure("scatto runtime: process argument is not UTF-8\n"));
+        total_bytes = total_bytes.checked_add(text.len()).unwrap_or_else(|| {
+            runtime_failure("scatto runtime: process argument bytes overflow\n")
+        });
+        if total_bytes > ENV_MAX_ARGS_BYTES {
+            runtime_failure("scatto runtime: process arguments exceed the byte limit\n");
+        }
+        texts.push(text);
+    }
+
+    let descriptor = unsafe { &*descriptor };
+    let (data_offset, element_size, _, stride) = array_layout(descriptor);
+    if element_size != std::mem::size_of::<usize>() || stride < element_size {
+        runtime_failure("scatto runtime: process argument array layout is invalid\n");
+    }
+    let array = allocate_array(descriptor, texts.len());
+    let mut array_root = array;
+    let mut entry = RootEntry {
+        address: &mut array_root as *mut usize as usize,
+        descriptor: &POINTER_ROOT_DESCRIPTOR as *const PointerRootDescriptor as usize,
+    };
+    unsafe {
+        scatto_rt_roots_push(&mut entry, 1);
+    }
+    for (index, text) in texts.iter().enumerate() {
+        let string = alloc_text(OBJECT_KIND_STRING, text.as_bytes());
+        let offset = data_offset
+            .checked_add(index.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: process argument offset overflow\n")
+            }))
+            .unwrap_or_else(|| {
+                runtime_failure("scatto runtime: process argument offset overflow\n")
+            });
+        unsafe {
+            ptr::write_unaligned(
+                array.checked_add(offset).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: process argument address overflow\n")
+                }) as *mut usize,
+                string,
+            );
+        }
+    }
+    scatto_rt_roots_pop();
+    array as *mut u8
 }
 
 fn load_env_access_policy_from(
@@ -613,6 +695,37 @@ const OBJECT_KIND_JSON: u16 = 5;
 const ROOT_KIND_SCALAR: u16 = 4;
 const ROOT_KIND_ARRAY: u16 = 5;
 const ROOT_KIND_MAP: u16 = 6;
+
+#[repr(C)]
+struct PointerRootDescriptor {
+    magic: u32,
+    version: u16,
+    kind: u16,
+    size: u32,
+    align: u32,
+    tag_offset: u32,
+    field_count: u32,
+    fields_offset: u32,
+    variant_count: u32,
+    variants_offset: u32,
+    blob_size: u32,
+    reserved: [u8; 8],
+}
+
+const POINTER_ROOT_DESCRIPTOR: PointerRootDescriptor = PointerRootDescriptor {
+    magic: ROOT_DESCRIPTOR_MAGIC,
+    version: ROOT_DESCRIPTOR_VERSION,
+    kind: ROOT_KIND_POINTER,
+    size: std::mem::size_of::<usize>() as u32,
+    align: std::mem::align_of::<usize>() as u32,
+    tag_offset: 0,
+    field_count: 0,
+    fields_offset: 0,
+    variant_count: 0,
+    variants_offset: 0,
+    blob_size: ROOT_HEADER_SIZE as u32,
+    reserved: [0; 8],
+};
 
 const ARRAY_HEADER_SIZE: usize = 16;
 const MAP_HEADER_SIZE: usize = 48;
@@ -3439,6 +3552,45 @@ mod tests {
     }
 
     #[test]
+    fn environment_args_create_persistent_managed_strings() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        scatto_rt_gc_stress(1);
+        let array = env_args_with(
+            &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            [
+                OsString::from("alpha"),
+                OsString::from("héllo"),
+                OsString::from(""),
+            ],
+        );
+        let mut root = array as usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        scatto_rt_gc_collect();
+
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, 3);
+        for (index, expected) in ["alpha", "héllo", ""].iter().enumerate() {
+            let element = unsafe { scatto_rt_array_get(array, index as i64) };
+            let value = unsafe { ptr::read_unaligned(element.cast::<usize>()) };
+            assert_eq!(
+                validate_text_object(value, OBJECT_KIND_STRING),
+                expected.as_bytes()
+            );
+        }
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
     fn checked_helpers_return_valid_values() {
         assert_eq!(scatto_rt_int_add(20, 22), 42);
         assert_eq!(scatto_rt_int_sub(20, 22), -2);
@@ -4243,6 +4395,15 @@ mod tests {
             .expect("fatal child process")
     }
 
+    fn run_fatal_child_without_env(test: &str) -> std::process::Output {
+        let executable = std::env::current_exe().expect("test executable path");
+        std::process::Command::new(executable)
+            .args(["--exact", test, "--ignored", "--nocapture"])
+            .env_remove(ENV_ARGS_ALLOWED_ENV)
+            .output()
+            .expect("fatal child process")
+    }
+
     #[test]
     fn malformed_root_descriptor_fails_with_exit_70() {
         let output = run_fatal_child("tests::malformed_root_descriptor_child");
@@ -4380,6 +4541,71 @@ mod tests {
     #[ignore = "spawned by the malformed-UTF-8 regression test"]
     fn malformed_utf8_child() {
         unsafe { scatto_rt_string_new([0xff].as_ptr(), 1) };
+    }
+
+    #[test]
+    fn environment_args_without_runner_permission_fail_with_exit_70() {
+        let output = run_fatal_child_without_env("tests::environment_args_denied_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: environment arguments access denied")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_arguments_fail_with_exit_70() {
+        let output = run_fatal_child("tests::environment_args_non_utf8_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: process argument is not UTF-8")
+        );
+    }
+
+    #[test]
+    fn excessive_argument_count_fails_with_exit_70() {
+        let output = run_fatal_child("tests::environment_args_count_limit_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: too many process arguments")
+        );
+    }
+
+    #[test]
+    #[ignore = "spawned by the denied arguments regression test"]
+    fn environment_args_denied_child() {
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        unsafe {
+            scatto_rt_env_args(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "spawned by the non-UTF-8 arguments regression test"]
+    fn environment_args_non_utf8_child() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        env_args_with(
+            &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            [OsString::from_vec(vec![b'x', 0xff])],
+        );
+    }
+
+    #[test]
+    #[ignore = "spawned by the argument-count regression test"]
+    fn environment_args_count_limit_child() {
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        env_args_with(
+            &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            (0..=ENV_MAX_ARGUMENTS).map(|_| OsString::new()),
+        );
     }
 
     #[test]

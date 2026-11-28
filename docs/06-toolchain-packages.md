@@ -118,15 +118,17 @@ network = ["https://api.example.com:443"]
 filesystem_read = ["./data"]
 filesystem_write = ["./output"]
 env = ["APP_MODE"]
+args = true
 process = []
 ```
 
-M3.3 implements the `[permissions]` table above with the five exact keys and
-array-of-string values. Unknown keys, malformed environment names, non-absolute
-HTTP(S) network endpoints, and absolute or `..` filesystem/process paths are
-rejected. Network endpoint paths remain adapter data, not a completed URL
-policy. Empty arrays request no capability. The dependency section remains
-planned.
+M3.3 implements the `[permissions]` table above. Unknown keys, malformed
+environment names, non-absolute HTTP(S) network endpoints, and absolute or `..`
+filesystem/process paths are rejected. Resource keys use arrays of strings;
+`args` is the sole boolean and defaults to `false`. Network endpoint paths
+remain adapter data, not a completed URL policy. Empty arrays request no
+capability. Environment names beginning with `SCATTO_` are reserved for internal
+runtime policy and rejected. The dependency section remains planned.
 
 For `filesystem_read`, `scatto run` canonicalizes the requested manifest roots
 and hands them to the runtime through internal indexed variables only when the
@@ -138,9 +140,11 @@ destination parent below one of those roots and rejects a final symlink.
 For `env`, `scatto run` validates the requested names and copies only the
 corresponding present values into the `SCATTO_ENV_ACCESS_*` internal channel
 after the operator grant. `std.env.get` performs exact matching against that
-channel; missing and denied remain distinct. Network endpoints and process
-allowlists remain adapter policy work. `std.env.args` is blocked by G020 until
-the manifest has a documented arguments-only authorization form.
+channel; missing and denied remain distinct. `args = true` requests only the
+process arguments after the executable path. The runner sets the internal
+`SCATTO_ENV_ARGS_ALLOWED` marker only after the request and `env` grant, and
+never exposes it through `std.env.get`. Direct execution fails closed. Network
+endpoints and process allowlists remain adapter policy work.
 
 No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
 

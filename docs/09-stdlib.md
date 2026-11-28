@@ -54,10 +54,10 @@ closed `RandomError` variants `Limit` and `Unavailable`, and no non-cryptographi
 fallback. The `Random` effect is required but has no manifest capability in the
 closed permission table. ADR 0028 adds the five documented `std.json`
 functions over an opaque managed `Value`, with six path-carrying `JsonError`
-variants, RFC 6901 paths and fixed parse/serialization limits. `std.env.args`
-is blocked by G020 because the permission schema has no arguments-only
-request. Other modules and signatures in this document remain staged
-contracts.
+variants, RFC 6901 paths and fixed parse/serialization limits. ADR 0029 adds
+`std.env.args` with an arguments-only manifest request, UTF-8-only bounded
+values and no environment-variable exposure. Other modules and signatures in
+this document remain staged contracts.
 
 ## JSON design
 

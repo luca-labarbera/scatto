@@ -75,9 +75,13 @@ authorized present variable returns `Ok(Some(value))`, an authorized absent
 variable returns `Ok(None)`, and an unauthorized name returns
 `Err(EnvError.Denied)`. The fixed `EnvError` type currently has only the
 `Denied` variant. The runner forwards only exact manifest-authorized names
-after the operator grant; direct execution denies lookup. `std.env.args()`
-remains blocked by G020 because `[permissions] env` cannot authorize arguments
-alone without exposing an unrelated variable.
+after the operator grant; direct execution denies lookup. ADR 0029 implements
+`std.env.args()` under `[permissions] args = true`; the result contains the
+arguments after the executable path in order, with empty arguments preserved.
+Arguments must be UTF-8, at most 4,096 in number and at most 64 MiB in total.
+The runner adds the internal `SCATTO_ENV_ARGS_ALLOWED` marker only after the
+request and operator grant; `std.env.get` cannot see it. Direct execution
+fails closed with runtime exit code `70`.
 
 ## std I/O and data
 

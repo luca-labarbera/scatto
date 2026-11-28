@@ -270,6 +270,51 @@ fn environment_get_rejects_a_non_string_name_and_wrong_arity() {
 }
 
 #[test]
+fn environment_args_returns_string_array_with_the_env_effect() {
+    let result = check_one(
+        "import std.env\n\
+         \n\
+         fn main() -> Array<String> effects [Env] {\n\
+             return env.args()\n\
+         }\n",
+    );
+
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(result.program.is_some(), "missing checked program");
+}
+
+#[test]
+fn environment_args_requires_the_env_effect_and_zero_arguments() {
+    assert_eq!(
+        error_codes(
+            "import std.env\n\
+             \n\
+             fn main() -> Array<String> {\n\
+                 return env.args()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E3001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.env\n\
+             \n\
+             fn main() -> Array<String> effects [Env] {\n\
+                 return env.args(1)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+}
+
+#[test]
 fn secure_random_bytes_returns_closed_error_variants_under_random() {
     let result = check_one(
         "import std.random\n\

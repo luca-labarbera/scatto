@@ -63,10 +63,11 @@ and rename and preserves the existing file's permission bits. Residual
 check/open and check/rename TOCTOU windows remain, so this is still not an OS
 sandbox. ADR 0024 adds exact-name `std.env.get` policy: only manifest-requested
 and operator-granted names are copied through indexed internal channels, values
-must be UTF-8, and direct execution denies lookup. `std.env.args` remains
-blocked by G020 because the manifest cannot authorize arguments without also
-exposing an unrelated variable. Network endpoints and process allowlists remain
-future work.
+must be UTF-8, and direct execution denies lookup. ADR 0029 adds bounded
+`std.env.args`: `[permissions] args = true` and the same operator `env` grant
+authorize arguments without exposing any variable. The executable path is
+excluded, values must be UTF-8, and direct execution fails closed with runtime
+exit code `70`. Network endpoints and process allowlists remain future work.
 
 `Clock` is a closed effect but has no manifest capability. `std.time` exposes
 only opaque process-local monotonic milliseconds and signed Unix milliseconds;

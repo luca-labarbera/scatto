@@ -93,6 +93,7 @@ impl Project {
                 continue;
             };
             policy_diagnostics.extend(function_policy_diagnostics(
+                &checked_program,
                 function,
                 self.manifest(),
                 &policy,
