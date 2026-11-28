@@ -747,6 +747,36 @@ Explicit non-goals for P2: compaction, moving objects, atomic mark bits,
 per-worker generations, and weak references. Any of these changes the ABI
 contract that generated code already relies on.
 
+#### P2 integration review at `663e3db`
+
+The live timer/M4.2 merge does not change the P2 blocker, but it adds another
+global root source. The next heap change must preserve these concrete
+invariants:
+
+- `with_heap` claims the process-global managed thread before taking
+  `HEAP`. P2 must replace that claim with registry membership, not simply
+  delete it; a helper thread that has not registered must still fail closed.
+- `collect_locked` holds `HEAP` while it calls `worker::root_snapshot()` and
+  `task::root_snapshot()`. The latter takes the task-table mutex, establishing
+  a `HEAP -> TASKS` order. Document that order and prove no task path takes the
+  same locks in reverse; add a debug lock-order assertion before sharding.
+- Object mark bits are non-atomic and all marking/sweeping is under `HEAP`. P2
+  may not let a mutator run while sweep is unlinking objects; a rendezvous
+  failure must abort, never sweep after a timeout.
+- The payload-to-header `objects` map is used to validate roots and to find
+  headers while marking. Moving allocation to worker regions must keep one
+  authoritative lookup or a sharded replacement that is fully covered by the
+  frozen snapshot; a header list alone is not enough for stale-pointer
+  rejection.
+- `worker::root_snapshot()` currently snapshots only the calling TLS root
+  stack. P2 must enumerate all registered workers plus task roots and frozen
+  native transition roots during the epoch.
+- `task::root_snapshot()` currently scans the task table, including retained
+  `Complete` payloads and timers' tasks. The P2 root inventory must keep both
+  terminal results and queued/running frames reachable.
+- Do not disable `SCATTO_GC_STRESS` in P2; it is the cheap forced-GC oracle
+  for every allocation path while the registry is introduced.
+
 Implementation:
 
 - Add a worker registry with Starting, Managed, ParkedGc, NativeQuiescent,
