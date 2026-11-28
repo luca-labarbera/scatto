@@ -272,6 +272,10 @@ Required evidence:
 - The `parallel_contract_model.rs` chunk planner and ordered-slot tests are
   model evidence for empty, single, uneven, out-of-order and overlapping
   publication cases. They do not satisfy T-P08 or the native checksum tests.
+- The same model pins `try_map` failure selection: the first observed
+  application error closes admission, cancels outstanding admitted chunks and
+  never exposes partial output. Simultaneous runtime errors still require the
+  API ADR and native race tests.
 - T-P08 empty, single, uneven, nested and saturated maps at N=1 and N > 1.
 - Byte-identical sequential reference checksums for P-B1/B2/B6/B7.
 - Negative fixtures with exact spans and no executable output.

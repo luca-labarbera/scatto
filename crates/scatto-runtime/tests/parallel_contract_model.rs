@@ -609,6 +609,131 @@ fn overlapping_output_chunk_is_rejected_without_partial_publication() {
     assert_eq!(outputs.written_chunks, BTreeSet::from([0]));
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TryMapState {
+    Pending,
+    Complete(Vec<u64>),
+    Failed(&'static str),
+}
+
+#[derive(Debug)]
+struct TryMapModel {
+    slots: Vec<Option<u64>>,
+    chunks: Vec<Range<usize>>,
+    issued: BTreeSet<usize>,
+    outstanding: BTreeSet<usize>,
+    cancelled: BTreeSet<usize>,
+    first_error: Option<&'static str>,
+    admission_open: bool,
+}
+
+impl TryMapModel {
+    fn new(chunks: Vec<Range<usize>>) -> Self {
+        let mut next = 0;
+        for chunk in &chunks {
+            assert_eq!(chunk.start, next);
+            assert!(chunk.start < chunk.end);
+            next = chunk.end;
+        }
+        Self {
+            slots: vec![None; next],
+            chunks,
+            issued: BTreeSet::new(),
+            outstanding: BTreeSet::new(),
+            cancelled: BTreeSet::new(),
+            first_error: None,
+            admission_open: true,
+        }
+    }
+
+    fn admit(&mut self, chunk: usize) -> Result<(), &'static str> {
+        if !self.admission_open {
+            return Err("admission closed after first observed error");
+        }
+        if chunk >= self.chunks.len() {
+            return Err("unknown chunk");
+        }
+        if !self.issued.insert(chunk) {
+            return Err("chunk admitted twice");
+        }
+        self.outstanding.insert(chunk);
+        Ok(())
+    }
+
+    fn complete(&mut self, chunk: usize, values: &[u64]) -> Result<(), &'static str> {
+        if !self.outstanding.contains(&chunk) {
+            return Err("chunk is not outstanding");
+        }
+        let range = self.chunks.get(chunk).ok_or("unknown chunk")?.clone();
+        if range.len() != values.len() {
+            return Err("chunk result shape mismatch");
+        }
+        if self.slots[range.clone()].iter().any(Option::is_some) {
+            return Err("duplicate output slot writer");
+        }
+        self.outstanding.remove(&chunk);
+        for (slot, value) in self.slots[range].iter_mut().zip(values) {
+            *slot = Some(*value);
+        }
+        Ok(())
+    }
+
+    fn application_error(&mut self, chunk: usize, error: &'static str) -> Result<(), &'static str> {
+        if !self.outstanding.remove(&chunk) {
+            return Err("chunk is not outstanding");
+        }
+        if self.first_error.is_none() {
+            self.first_error = Some(error);
+            self.admission_open = false;
+            let outstanding = std::mem::take(&mut self.outstanding);
+            self.cancelled.extend(outstanding);
+        }
+        Ok(())
+    }
+
+    fn state(&self) -> TryMapState {
+        if let Some(error) = self.first_error {
+            return TryMapState::Failed(error);
+        }
+        self.slots
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()
+            .map_or(TryMapState::Pending, TryMapState::Complete)
+    }
+}
+
+#[test]
+fn try_map_publishes_only_a_complete_ordered_result() {
+    let mut map = TryMapModel::new(vec![0..2, 2..4, 4..6]);
+    map.admit(2).expect("third");
+    map.admit(0).expect("first");
+    map.admit(1).expect("second");
+    map.complete(1, &[2, 3]).expect("second");
+    assert_eq!(map.state(), TryMapState::Pending);
+    map.complete(2, &[4, 5]).expect("third");
+    assert_eq!(map.state(), TryMapState::Pending);
+    map.complete(0, &[0, 1]).expect("first");
+    assert_eq!(map.state(), TryMapState::Complete(vec![0, 1, 2, 3, 4, 5]));
+}
+
+#[test]
+fn try_map_first_observed_error_closes_admission_and_cancels_outstanding_chunks() {
+    let mut map = TryMapModel::new(vec![0..1, 1..2, 2..3, 3..4]);
+    (0..3).for_each(|chunk| map.admit(chunk).expect("admit"));
+    map.complete(1, &[1]).expect("successful chunk");
+    map.application_error(2, "error in chunk 2")
+        .expect("observed error");
+    assert!(!map.admission_open);
+    assert_eq!(map.state(), TryMapState::Failed("error in chunk 2"));
+    assert_eq!(map.cancelled, BTreeSet::from([0]));
+    assert_eq!(
+        map.admit(3),
+        Err("admission closed after first observed error")
+    );
+    assert_eq!(map.slots, vec![None, Some(1), None, None]);
+}
+
 #[derive(Debug)]
 struct ClosureEnvironment {
     captures: BTreeMap<u64, i64>,

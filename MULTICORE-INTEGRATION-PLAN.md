@@ -917,6 +917,9 @@ API and runtime:
 
 Required tests:
 
+- The shared P5 model pins ordered-only publication and first-observed
+  application-error selection with admission closure and outstanding-chunk
+  cancellation. It is not a substitute for T-P08.
 - T-P08 empty, single, uneven, nested, and saturated parallel calls at N=1
   and N greater than 1.
 - P-B1/B2/B6/B7 outputs and checksums equal the sequential reference.

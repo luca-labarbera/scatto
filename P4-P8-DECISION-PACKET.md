@@ -16,7 +16,8 @@ adapter classification is in
 process/database ownership matrix is in
 [`P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md). These artifacts
 reduce implementation ambiguity but do not ratify syntax, APIs or runtime
-behavior.
+behavior. The P5 model additionally pins ordered-only output and
+first-observed error selection without partial publication.
 
 ## P4.1 Capability derivation
 
