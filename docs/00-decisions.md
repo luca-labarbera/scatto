@@ -4,7 +4,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 
 | ID | Status | Decision |
 |---|---|---|
-| D001 | LOCKED | Scatto, `.sctt`, `scatto`, brand orange #F97316 (source extension amended by `adr/0040-source-extension-sctt.md`) |
+| D001 | LOCKED | Scatto, `.sctt`, `scatto`, brand orange #F97316 (source extension amended by `adr/0040-sctt-source-extension.md`) |
 | D002 | LOCKED | Rust host compiler; no self-hosting requirement |
 | D003 | LOCKED | Native AOT via Cranelift object backend; no mandatory LLVM or VM |
 | D004 | LOCKED | Explicit signatures at module boundaries, local inference, no implicit numeric conversions |
