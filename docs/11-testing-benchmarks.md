@@ -136,6 +136,77 @@ toolchains, power source, cache state, raw samples, CPU/RSS and phase values.
 Missing or unsupported measurements remain `null`; no budget is claimed as
 passed beyond what the report shows.
 
+## Full M3.5 baseline
+
+The full B0/B1 baseline from clean revision
+`e399b550162e60833112591ee7c785769594281c` is stored as
+`benches/baselines/aarch64-apple-darwin/full/m3.5-full-baseline.{json,md}`.
+It was recorded on 2026-11-28 on the M4 Pro reference host with Rust 1.97.1,
+Go 1.26.1 and Apple clang 21.0.0. The full profile produced 22 `ok` cases.
+W1-100k was limited to three samples; every other case used the declared
+full-profile sample count.
+
+| Case | Median ms | p95 ms | Binary bytes |
+|---|---:|---:|---:|
+| `startup` | 7.685 | 7.732 | null |
+| `w0-check` | 7.665 | 7.684 | null |
+| `w0-build-cold` | 56.231 | 60.906 | 409,120 |
+| `w0-build-warm` | 15.266 | 21.830 | 409,120 |
+| `w1-10k-check` | 22.700 | 22.786 | null |
+| `w1-10k-build` | 91.687 | 97.176 | 409,120 |
+| `w1-100k-check` | 165.473 | 172.734 | null |
+| `w2-noop` | 21.882 | 22.755 | 433,136 |
+| `w2-leaf-edit` | 66.605 | 70.568 | 433,136 |
+| `w2-interface-edit` | 67.144 | 71.678 | 433,136 |
+| `w3-generic-run` | 96.772 | 102.290 | 431,440 |
+| `w4-data-run` | 28.972 | 30.240 | 491,984 |
+| `w4-gc-stress-run` | 455.307 | 482.857 | 491,984 |
+| `cmp-rust-compile` | 75.253 | 115.344 | 431,432 |
+| `cmp-rust-run` | 7.638 | 7.658 | 431,432 |
+| `cmp-go-compile` | 97.706 | 1417.783 | 2,492,450 |
+| `cmp-go-run` | 7.689 | 7.799 | 2,492,450 |
+
+Before `e399b55`, Rust and Go comparison fingerprints were computed from the
+temporary project path. Two runs with identical source therefore received
+different workload hashes and `compare` reported every pair as
+`incomparable`. The harness now hashes the logical source path
+`cmp/<source>`, while the actual compiler arguments still use the isolated
+working directory. A unit regression asserts that the fingerprint is stable
+across different run directories.
+
+A second clean full run produced 22/22 matching case keys (`status: ok`).
+Its median delta against the reviewed baseline was +0.10%, with a range from
+-4.27% to +24.06%; `w0-build-warm` is the observed noisy outlier and
+sub-percent differences are not treated as meaningful. The comparison output
+is retained as `benches/raw/m3.5-self-compare.json`.
+
+Comparing with the historical M2.5 baseline matches the 16 Scatto cases whose
+workload definitions existed in both revisions. The four Rust/Go comparisons
+remain `incomparable` because the old baseline contains the path-dependent
+fingerprints from before the fix. The historical file is not rewritten.
+Exact pairs and deltas are retained as
+`benches/raw/m3.5-vs-m2.5-compare.json`; observed deltas are descriptive
+because the two baselines were not recorded with a controlled randomized
+interleaving.
+
+Reproduce the clean full run and both comparisons:
+
+```text
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+./scripts/cargo run -q -p scatto-bench --offline -- run \
+  --profile full --scatto target/release/scatto \
+  --output benches/raw/m3.5-full-baseline.json
+./scripts/cargo run -q -p scatto-bench --offline -- report \
+  --input benches/raw/m3.5-full-baseline.json --format markdown \
+  --output benches/raw/m3.5-full-baseline.md
+./scripts/cargo run -q -p scatto-bench --offline -- compare \
+  --baseline benches/baselines/aarch64-apple-darwin/full/m3.5-full-baseline.json \
+  --candidate benches/raw/m3.5-full-baseline.json
+./scripts/cargo run -q -p scatto-bench --offline -- compare \
+  --baseline benches/baselines/aarch64-apple-darwin/full/m2.5-baseline.json \
+  --candidate benches/raw/m3.5-full-baseline.json
+```
+
 ## Benchmark protocol
 
 Use M4 Pro macOS arm64 as first reference machine; document OS, CPU, RAM, power mode, Rust/Go/MoonBit/OCaml versions, compiler flags, target, linker/SDK. Workloads generated from same semantic graph and equivalent checks; no comparison of release Rust to debug Scatto without labeling. Compare cold empty artifact cache (dependencies already installed vs network separately), warm no-op, local function edit, public interface edit, generic body edit, full release, clean package rebuild. Record wall time, CPU time, peak RSS, disk bytes (toolchain/cache/packages/project), executable size, codegen/link/check breakdown, incremental invalidated queries, startup. At least 20 warm and 10 cold runs where feasible, report median/p95 and raw CSV; use temp dirs to avoid stale state, randomize order, pin power mode, note filesystem page cache not controllable. Measure with `hyperfine` or own monotonic runner and platform process RSS; verify binary actually runs. No synthetic compiler-only win claimed for application build.

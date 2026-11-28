@@ -262,3 +262,51 @@ Reproduce with:
   --input benches/raw/m3.5-w4-baseline-full.json --format markdown \
   --output benches/raw/m3.5-w4-baseline-full.md
 ```
+
+## M3.5 full B0/B1 baseline
+
+Recorded 2026-11-28 from clean revision
+`e399b550162e60833112591ee7c785769594281c`. The full profile reports all 22
+cases `ok`; raw samples, host/toolchain identity, RSS and generated Markdown
+are in `raw/m3.5-full-baseline.{json,md}` and the reviewed copies under
+`baselines/aarch64-apple-darwin/full/`.
+
+| Case | Median wall | p95 | Notes |
+|---|---:|---:|---|
+| Startup | 7.685 ms | 7.732 ms | 20 samples |
+| W0 cold build | 56.231 ms | 60.906 ms | cache cleared |
+| W0 warm build | 15.266 ms | 21.830 ms | 20 samples |
+| W1 10k check | 22.700 ms | 22.786 ms | 20 samples |
+| W1 10k build | 91.687 ms | 97.176 ms | linker included |
+| W1 100k check | 165.473 ms | 172.734 ms | three samples |
+| W2 leaf edit | 66.605 ms | 70.568 ms | whole-package check |
+| W2 interface edit | 67.144 ms | 71.678 ms | whole-package check |
+| W3 generic run | 96.772 ms | 102.290 ms | build plus execution |
+| W4 data run | 28.972 ms | 30.240 ms | build excluded |
+| W4 GC stress | 455.307 ms | 482.857 ms | safety condition, not throughput |
+| Rust compile | 75.253 ms | 115.344 ms | ten samples |
+| Go compile | 97.706 ms | 1417.783 ms | ten samples |
+
+The Rust/Go fingerprints are now derived from logical source paths, not the
+temporary run directory. A second clean full run matched all 22 cases when
+compared. Its median delta was +0.10%, with a -4.27% to +24.06% range; the
+warm-build case is the observed outlier. The historical M2.5 baseline matches
+the 16 common Scatto cases; its four pre-fix Rust/Go keys remain intentionally
+`incomparable` and the historical file is unchanged.
+
+Comparison evidence:
+
+- `raw/m3.5-self-compare.json`
+- `raw/m3.5-vs-m2.5-compare.json`
+
+Reproduce with:
+
+```sh
+./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+./scripts/cargo run -p scatto-bench --offline -- run --profile full \
+  --scatto target/release/scatto \
+  --output benches/raw/m3.5-full-baseline.json
+./scripts/cargo run -p scatto-bench --offline -- report \
+  --input benches/raw/m3.5-full-baseline.json --format markdown \
+  --output benches/raw/m3.5-full-baseline.md
+```

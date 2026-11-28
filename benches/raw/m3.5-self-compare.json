@@ -1,0 +1,182 @@
+{
+  "pairs": [
+    {
+      "baseline_median_wall_ms": 7.684833,
+      "candidate_median_wall_ms": 7.672417,
+      "delta_percent": -0.16156499432063107,
+      "direction": "lower_is_better",
+      "id": "startup | af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262 | scatto | aarch64-apple-darwin | full process wall time",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.664917,
+      "candidate_median_wall_ms": 7.519083,
+      "delta_percent": -1.9026168189427202,
+      "direction": "lower_is_better",
+      "id": "w0-check | c36d04a2f7e40321cf834e9be99b05c51a0284a702e011576fab3e5c89b652dd | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 56.230583,
+      "candidate_median_wall_ms": 56.235875,
+      "delta_percent": 0.00941124867938358,
+      "direction": "lower_is_better",
+      "id": "w0-build-cold | c36d04a2f7e40321cf834e9be99b05c51a0284a702e011576fab3e5c89b652dd | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 15.26625,
+      "candidate_median_wall_ms": 18.939459,
+      "delta_percent": 24.060977646769835,
+      "direction": "lower_is_better",
+      "id": "w0-build-warm | c36d04a2f7e40321cf834e9be99b05c51a0284a702e011576fab3e5c89b652dd | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.666292,
+      "candidate_median_wall_ms": 7.667041,
+      "delta_percent": 0.00977004267512754,
+      "direction": "lower_is_better",
+      "id": "w0-run | c36d04a2f7e40321cf834e9be99b05c51a0284a702e011576fab3e5c89b652dd | scatto | aarch64-apple-darwin | native executable process startup and execution",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.66575,
+      "candidate_median_wall_ms": 7.660208,
+      "delta_percent": -0.0722956005609387,
+      "direction": "lower_is_better",
+      "id": "w1-1k-check | 417e6c1c9095bd7e751e4349915183fc9eef0b5fd751fbff99b490370d0bb72f | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 58.095082999999995,
+      "candidate_median_wall_ms": 58.545417,
+      "delta_percent": 0.7751671514093631,
+      "direction": "lower_is_better",
+      "id": "w1-1k-build | 417e6c1c9095bd7e751e4349915183fc9eef0b5fd751fbff99b490370d0bb72f | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 22.700417,
+      "candidate_median_wall_ms": 22.721625,
+      "delta_percent": 0.09342559654299697,
+      "direction": "lower_is_better",
+      "id": "w1-10k-check | fafd63dbb396a46fbe41654980da4aaed51aef235786a2b3f0a5efc5abf08c1c | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 91.687083,
+      "candidate_median_wall_ms": 94.032,
+      "delta_percent": 2.5575216522048096,
+      "direction": "lower_is_better",
+      "id": "w1-10k-build | fafd63dbb396a46fbe41654980da4aaed51aef235786a2b3f0a5efc5abf08c1c | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 165.473416,
+      "candidate_median_wall_ms": 164.99012499999998,
+      "delta_percent": -0.2920656451547531,
+      "direction": "lower_is_better",
+      "id": "w1-100k-check | 14f666e38f6a4fafc83180eb61e6a17190d000860a784795dd5d9f7f9c36bc1c | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 21.882167000000003,
+      "candidate_median_wall_ms": 22.721833,
+      "delta_percent": 3.8372159393537095,
+      "direction": "lower_is_better",
+      "id": "w2-noop | 22237ca4dd49897db7b8a3f18bf3ca341d959bdbf48e3218998e5b7be1bf4e6d | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 66.60479099999999,
+      "candidate_median_wall_ms": 67.7035,
+      "delta_percent": 1.6495945464343755,
+      "direction": "lower_is_better",
+      "id": "w2-leaf-edit | 22237ca4dd49897db7b8a3f18bf3ca341d959bdbf48e3218998e5b7be1bf4e6d | scatto | aarch64-apple-darwin | process wall time plus phase timings for a real source edit",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 67.144458,
+      "candidate_median_wall_ms": 67.208708,
+      "delta_percent": 0.0956892078866751,
+      "direction": "lower_is_better",
+      "id": "w2-interface-edit | 22237ca4dd49897db7b8a3f18bf3ca341d959bdbf48e3218998e5b7be1bf4e6d | scatto | aarch64-apple-darwin | process wall time plus phase timings for a real source edit",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.652458,
+      "candidate_median_wall_ms": 7.657125,
+      "delta_percent": 0.060986940405285885,
+      "direction": "lower_is_better",
+      "id": "w3-generic-check | b7c4cce003f579d6111aa49fb2f86a7c94454af40d3b65a80e9d80cb64583c8d | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 96.772375,
+      "candidate_median_wall_ms": 97.560833,
+      "delta_percent": 0.8147552439422983,
+      "direction": "lower_is_better",
+      "id": "w3-generic-run | b7c4cce003f579d6111aa49fb2f86a7c94454af40d3b65a80e9d80cb64583c8d | scatto | aarch64-apple-darwin | process wall time for build/cache lookup plus native execution",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.663917,
+      "candidate_median_wall_ms": 7.695917,
+      "delta_percent": 0.41754105635538624,
+      "direction": "lower_is_better",
+      "id": "w3-budget-check | eae473818aecffe559dc05005ce9af175e8447d9abce546ea39a9fb36fd9b39a | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 28.972417,
+      "candidate_median_wall_ms": 29.380792,
+      "delta_percent": 1.4095303129179713,
+      "direction": "lower_is_better",
+      "id": "w4-data-run | 4a776eced95ad645f97a2c235dfdbdbe7d9a8c090ad0678276d14bd9db6387af | scatto | aarch64-apple-darwin | native managed data/text/JSON execution with build excluded",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 455.306583,
+      "candidate_median_wall_ms": 452.1245,
+      "delta_percent": -0.698887984231051,
+      "direction": "lower_is_better",
+      "id": "w4-gc-stress-run | 4a776eced95ad645f97a2c235dfdbdbe7d9a8c090ad0678276d14bd9db6387af | scatto | aarch64-apple-darwin | native managed data/text/JSON execution with collection before every allocation",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 75.252708,
+      "candidate_median_wall_ms": 72.035958,
+      "delta_percent": -4.274597001877998,
+      "direction": "lower_is_better",
+      "id": "cmp-rust-compile | 4d7f2c378957a2d57723b84289f9f118595d5bf6e97e487bc72493e143c6f9e8 | rust | aarch64-apple-darwin | full compiler process including native driver",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.638332999999999,
+      "candidate_median_wall_ms": 7.686167,
+      "delta_percent": 0.6262361172261124,
+      "direction": "lower_is_better",
+      "id": "cmp-rust-run | 4d7f2c378957a2d57723b84289f9f118595d5bf6e97e487bc72493e143c6f9e8 | rust | aarch64-apple-darwin | native executable startup and execution",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 97.7055,
+      "candidate_median_wall_ms": 97.743875,
+      "delta_percent": 0.03927619223073629,
+      "direction": "lower_is_better",
+      "id": "cmp-go-compile | ca5fcf63df5889c93fe349f3b154fb64965e6ada2700333a9ecfb149599820d0 | go | aarch64-apple-darwin | full compiler process including native driver",
+      "status": "ok"
+    },
+    {
+      "baseline_median_wall_ms": 7.688833,
+      "candidate_median_wall_ms": 7.696917,
+      "delta_percent": 0.10513949256018698,
+      "direction": "lower_is_better",
+      "id": "cmp-go-run | ca5fcf63df5889c93fe349f3b154fb64965e6ada2700333a9ecfb149599820d0 | go | aarch64-apple-darwin | native executable startup and execution",
+      "status": "ok"
+    }
+  ],
+  "schema_version": 1,
+  "status": "ok"
+}

@@ -7,8 +7,9 @@ text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
 secure-random bytes, plus the bounded five-function JSON adapter, are
-implemented. The W4 managed data/text/JSON benchmark baseline is also recorded.
-ADR 0014-ADR 0028 remain provisional pending owner review.
+implemented. The W4 managed data/text/JSON baseline and the first full 22-case
+B0/B1 baseline are also recorded. ADR 0014-ADR 0028 remain provisional pending
+owner review.
 
 ## M0.1 Bootstrap
 
@@ -1419,6 +1420,18 @@ executable is 491,984 bytes. Raw and reviewed evidence is under
 `benches/raw/m3.5-w4-baseline-full.*` and
 `benches/baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.*`.
 
+The full B0/B1 baseline at clean revision `e399b55` reports 22/22 cases `ok`
+on the M4 Pro reference host. The Rust/Go comparison keys now hash the logical
+source path rather than the temporary run directory. A second clean full run
+matched all 22 cases; its median delta was +0.10%, with a -4.27% to +24.06%
+range and `w0-build-warm` as the observed outlier. Against the historical M2.5
+baseline, all 16 common Scatto cases compare; the four Rust/Go pairs remain
+intentionally `incomparable` because the stored M2.5 fingerprint predates the
+fix and is not rewritten. Reviewed evidence is under
+`benches/baselines/aarch64-apple-darwin/full/m3.5-full-baseline.*`; comparison
+outputs are `benches/raw/m3.5-self-compare.json` and
+`benches/raw/m3.5-vs-m2.5-compare.json`.
+
 `std.env.args` is not implemented. Its documented `Env` effect needs the same
 request-and-grant preflight, but `[permissions] env` contains variable names
 and an empty list requests nothing. There is no documented arguments-only
@@ -1455,6 +1468,8 @@ Acceptance evidence:
 | W4 generation | Deterministic workload hash and independent stdout oracle are unit-tested; the generated program uses real Array/Map/text/JSON operations | pass |
 | W4 execution | Full-profile normal and GC-stress cases returned exit 0, identical expected stdout and matching output hashes for all 40 samples | pass |
 | W4 baseline | Reviewed JSON and generated Markdown preserve the actual host, revision, toolchains, samples, RSS, binary bytes and warnings; self-comparison reports both pairs `ok` at 0.0% delta | pass |
+| Comparison keys | Unit regression proves Rust/Go workload hashes are stable across different temporary run directories; two clean full runs match all 22 cases | pass |
+| Full baseline | Clean revision `e399b55` records 22 `ok` cases, raw samples, host/toolchains, RSS, binary sizes and a generated Markdown copy; M2.5 comparison reports all 16 common Scatto cases `ok` and the four pre-fix comparison keys `incomparable` | pass |
 | Harness bootstrap | Runtime staticlib rebuild tracks every runtime Rust source and links pinned `getrandom` in the isolated benchmark workspace | pass |
 | Native execution | CLI reads/writes allowed files, applies a short read limit and denies paths outside roots | pass |
 | ABI consistency | Version JSON reports `0.11.0`; conformance and workspace suites remain green | pass |
@@ -1512,6 +1527,24 @@ exit 0; generated Markdown matches the reviewed baseline copy
   --baseline benches/baselines/aarch64-apple-darwin/full/m3.5-w4-baseline.json \
   --candidate benches/raw/m3.5-w4-baseline-full.json
 status ok; both median deltas 0.0%
+
+./scripts/cargo test -q -p scatto-bench --offline
+7 passed, 0 failed; includes cross-directory comparison fingerprint regression
+
+./scripts/cargo run -q -p scatto-bench --offline -- run --profile full \
+  --scatto target/release/scatto \
+  --output benches/raw/m3.5-full-baseline.json
+22 cases, all status ok; report revision `e399b55`
+
+./scripts/cargo run -q -p scatto-bench --offline -- compare \
+  --baseline /tmp/scatto-m3.5-full-baseline.json \
+  --candidate /tmp/scatto-m3.5-full-confirm.json
+status ok; 22 of 22 pairs matched
+
+./scripts/cargo run -q -p scatto-bench --offline -- compare \
+  --baseline benches/baselines/aarch64-apple-darwin/full/m2.5-baseline.json \
+  --candidate /tmp/scatto-m3.5-full-baseline.json
+status incomplete; 16 Scatto pairs ok, four historical Rust/Go keys incomparable
 
 ./scripts/cargo test --workspace --all-targets --locked --offline
 exit 0; all workspace suites green
@@ -1660,9 +1693,9 @@ exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 
 ## Next ticket
 
-The JSON adapter and W4 managed-data baseline are complete. M3.5 still has no
-remaining implementation-ready item: the CLI/testkit subset (G025),
-`std.path` (G019) and `std.env.args` (G020) require owner contracts before
-implementation. Do not start M3.6 automatically while M3.5 remains open.
-M3.4 resource and permission tests, container/managed-runtime tests, release
-CLI tests and the B0/B1 harness must remain green.
+The JSON adapter, full 22-case B0/B1 baseline and stable comparison keys are
+complete. M3.5 still has no remaining implementation-ready item: the
+CLI/testkit subset (G025), `std.path` (G019) and `std.env.args` (G020) require
+owner contracts before implementation. Do not start M3.6 automatically while
+M3.5 remains open. M3.4 resource and permission tests, container/managed-runtime
+tests, release CLI tests and the B0/B1 harness must remain green.
