@@ -239,13 +239,16 @@ the payload root descriptor against the exact size and alignment, and returns
 zero on invalid metadata or table exhaustion. The callback returns
 `TASK_STATUS_READY = 0` or `TASK_STATUS_PENDING = 1`.
 
-The bounded table holds at most 65,536 live tasks. `New`, `Running`, `Waiting`,
-`Complete` and `Cancelled` transitions are monotonic; terminal handles are
-consumed. A callback runs without the task-table lock so it may await a child
-task or trigger GC. Pending payloads remain precise GC roots until the task is
-consumed. Cancellation succeeds only before execution starts and returns 2 for
-a running or waiting callback. `task_await` returns 0 on success, 1 for an
-invalid/consumed/double-awaited handle, 2 for cancellation, 3 for callback or
+The bounded table holds at most 65,536 live tasks. `New`, `Runnable`, `Running`,
+`Waiting`, `Complete` and `Cancelled` transitions are monotonic; terminal
+handles are consumed. A callback runs without the task-table lock so it may
+await a child task or trigger GC. Pending payloads remain precise GC roots until
+the task is consumed. A `Pending` callback must publish an internal wake before
+returning; a missing wake is a bounded protocol failure, not permission to spin.
+Cancellation succeeds only before execution starts and returns 2 for a running
+or waiting callback; a cancelled slot is consumed and a later await reports an
+invalid handle. `task_await` returns 0 on success, 1 for an
+invalid/consumed/double-awaited handle, 3 for callback, lost-wake or
 result-range failure and 4 for a terminal-state invariant failure.
 
 The sequential first compiler slice creates a lazy `TaskCreate`, copies

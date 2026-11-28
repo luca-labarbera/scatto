@@ -1915,16 +1915,17 @@ Status: IN PROGRESS. N=1 only; no managed worker is exposed to user code.
   process-global owner thread. Helper-thread GC, root pop and task await exit
   with code 70 before touching managed state.
 - The task table now has a bounded FIFO runnable queue, `Runnable` state,
-  coalesced wake metadata, queue-full rollback and queued cancellation.
+  coalesced wake metadata, queue-full rollback, queued cancellation and
+  one-poll-at-a-time dispatch.
 - Root frame underflow, nested task-context exit, Pending/resume, request-token
-  identity, queue transitions and foreign-thread rejection are covered by
-  tests.
+  identity, changed/out-of-bounds resume ranges, queue transitions and
+  foreign-thread rejection are covered by tests.
 
 Commands and actual outcomes:
 
 ```text
 ./scripts/cargo test -q -p scatto-runtime --locked --offline
-63 library tests passed, 0 failed, 9 ignored
+66 library tests passed, 0 failed, 9 ignored
 3 production affinity integration tests passed, 0 failed, 3 ignored
 
 ./scripts/cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
@@ -1949,12 +1950,11 @@ exit 0
 4 cases ok; within the provisional 10% single-worker regression gate
 ```
 
-P1 is not complete: queue dispatch, the scheduler-neutral task transition,
-resumable frame layout, safepoint hooks and native-boundary quiescence remain
-open. The queue core implements Q-01, Q-02, Q-03, the Runnable/Running coalescing
-subset of Q-05, Q-10 and the queued part of Q-11 from
-`docs/24-p1-runnable-queue-contract.md`; Q-04, the Waiting-wake part of Q-05,
-Q-06 through Q-09, Q-11 (other states), Q-12 and all
+P1 is not complete: Yield and multi-task scheduling, resumable frame layout,
+safepoint hooks and native-boundary quiescence remain open. The queue
+implementation covers Q-01 through Q-06, Q-10, Q-12 and the Ready-wins portion
+of Q-08 from `docs/24-p1-runnable-queue-contract.md`; Q-07, Q-09, the
+cancellation part of Q-08, Q-11 (other states) and all
 F-01 through F-10 evidence from `docs/25-p1-resumable-frame-contract.md` remain
 required.
 

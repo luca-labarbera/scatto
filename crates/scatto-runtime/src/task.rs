@@ -13,7 +13,6 @@ const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
 pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
     New,
@@ -72,9 +71,7 @@ struct TaskRecord {
     root_descriptor: usize,
     result_binding: Option<ResultBinding>,
     queued: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     notified: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     poll_count: u64,
 }
 
@@ -137,10 +134,6 @@ impl PollRequest {
     }
 }
 
-// The queue core is implemented and tested before dispatch wiring, per
-// docs/24-p1-runnable-queue-contract.md. Remove the allowances when step 4
-// routes task_await through this queue.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScheduleResult {
     Enqueued,
@@ -156,9 +149,7 @@ struct TaskTable {
     generations: Vec<u32>,
     active: Vec<i64>,
     runnable: VecDeque<i64>,
-    #[cfg_attr(not(test), allow(dead_code))]
     queue_capacity: usize,
-    #[cfg_attr(not(test), allow(dead_code))]
     queue_high_water: usize,
     live: usize,
 }
@@ -206,7 +197,6 @@ impl TaskTable {
         Some((i64::from(generation) << 32) | i64::from(slot))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn enqueue_first(&mut self, handle: i64) -> ScheduleResult {
         let Some((index, generation)) = Self::slot(handle) else {
             return ScheduleResult::InvalidHandle;
@@ -239,7 +229,6 @@ impl TaskTable {
         ScheduleResult::Enqueued
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn publish_wake(&mut self, handle: i64) -> ScheduleResult {
         let Some((index, generation)) = Self::slot(handle) else {
             return ScheduleResult::InvalidHandle;
@@ -284,7 +273,6 @@ impl TaskTable {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn dequeue_next(&mut self) -> Option<i64> {
         let handle = self.runnable.pop_front()?;
         let Some(record) = self.record_mut(handle) else {
@@ -446,49 +434,43 @@ impl PollOutcome {
     }
 }
 
-/// Polls one lazy task transition using a validated, task-bound result request.
+/// Polls one dispatched task using a validated, task-bound result request.
 ///
 /// # Safety
 ///
 /// A non-zero result size requires `request.output` to reference that many
 /// writable bytes. The caller must reuse the same `request` on every resume
 /// for a task and keep its output writable until the poll returns
-/// [`PollOutcome::Ready`], fails, or the task is otherwise consumed.
-unsafe fn poll_once(handle: i64, request: &PollRequest, resume: bool) -> PollOutcome {
-    let started = with_tasks(|tasks| {
+/// [`PollOutcome::Ready`], fails, or the task is otherwise consumed. The
+/// request's binding token fixes the result offset and size at first dispatch;
+/// every resumed poll must present the identical request.
+unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
+    let prepared = with_tasks(|tasks| {
         let Some(record) = tasks.record_mut(handle) else {
             return Err(PollOutcome::Invalid);
         };
-        match (record.state, resume) {
-            (TaskState::New, false) | (TaskState::Waiting, true) => {}
-            (TaskState::New | TaskState::Runnable | TaskState::Waiting, _)
-            | (TaskState::Running, _) => {
-                return Err(PollOutcome::Invalid);
-            }
-            (TaskState::Complete | TaskState::Cancelled, _) => {
-                return Err(PollOutcome::Terminal);
-            }
+        if record.state != TaskState::Running {
+            return Err(PollOutcome::Invalid);
         }
         let Some(binding) = request.binding else {
             tasks.remove(handle);
             return Err(PollOutcome::Failure);
         };
-        let valid_slot = if resume {
-            record.result_binding == Some(binding) && binding.is_valid_for(record.payload_size)
-        } else {
-            record.result_binding.is_none() && binding.is_valid_for(record.payload_size)
-        };
-        if !valid_slot {
+        if !binding.is_valid_for(record.payload_size) {
             tasks.remove(handle);
             return Err(PollOutcome::Failure);
         }
-        if !resume {
-            record.result_binding = Some(binding);
+        match record.result_binding {
+            None => record.result_binding = Some(binding),
+            Some(bound) if bound == binding => {}
+            Some(_) => {
+                tasks.remove(handle);
+                return Err(PollOutcome::Failure);
+            }
         }
-        record.state = TaskState::Running;
         Ok(())
     });
-    if let Err(outcome) = started {
+    if let Err(outcome) = prepared {
         return outcome;
     }
 
@@ -507,7 +489,7 @@ unsafe fn poll_once(handle: i64, request: &PollRequest, resume: bool) -> PollOut
             }
             return Err(PollOutcome::Invalid);
         };
-        if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
+        if record.state != TaskState::Running {
             if let Some(parent) = tasks.active.last().copied()
                 && let Some(parent_record) = tasks.record_mut(parent)
             {
@@ -515,7 +497,6 @@ unsafe fn poll_once(handle: i64, request: &PollRequest, resume: bool) -> PollOut
             }
             return Err(PollOutcome::Terminal);
         }
-        record.state = TaskState::Running;
         let poll = (record.poll, record.payload.as_ptr());
         tasks.active.push(handle);
         Ok(poll)
@@ -547,11 +528,11 @@ unsafe fn poll_once(handle: i64, request: &PollRequest, resume: bool) -> PollOut
         {
             parent_record.state = TaskState::Running;
         }
-        let Some(record) = tasks.record_mut(handle) else {
-            return (PollOutcome::Invalid, true);
-        };
         match status {
             TASK_STATUS_READY => {
+                let Some(record) = tasks.record_mut(handle) else {
+                    return (PollOutcome::Invalid, true);
+                };
                 let Some(binding) = record.result_binding else {
                     runtime_failure("scatto runtime: missing bound task result request\n");
                 };
@@ -576,7 +557,21 @@ unsafe fn poll_once(handle: i64, request: &PollRequest, resume: bool) -> PollOut
                 (PollOutcome::Ready, true)
             }
             TASK_STATUS_PENDING => {
-                record.state = TaskState::Waiting;
+                let notified = {
+                    let Some(record) = tasks.record_mut(handle) else {
+                        return (PollOutcome::Invalid, true);
+                    };
+                    record.state = TaskState::Waiting;
+                    let notified = record.notified;
+                    record.notified = false;
+                    notified
+                };
+                if notified {
+                    match tasks.publish_wake(handle) {
+                        ScheduleResult::Enqueued => {}
+                        _ => runtime_failure("scatto runtime: failed to requeue notified task\n"),
+                    }
+                }
                 (PollOutcome::Pending, false)
             }
             _ => (PollOutcome::Failure, true),
@@ -604,7 +599,6 @@ pub unsafe extern "C" fn scatto_rt_task_await(
     result_size: usize,
 ) -> i32 {
     let mut polls = 0usize;
-    let mut resume = false;
     let request = PollRequest::new(output, result_offset, result_size);
     loop {
         if polls >= MAX_POLLS_PER_AWAIT {
@@ -613,10 +607,67 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             });
             return 3;
         }
+        let next = with_tasks(|tasks| {
+            let state = match tasks.record_mut(handle) {
+                Some(record) => (record.state, record.queued),
+                None => return Err((PollOutcome::Invalid, false)),
+            };
+            match state {
+                (TaskState::New, false) => match tasks.enqueue_first(handle) {
+                    ScheduleResult::Enqueued => {}
+                    ScheduleResult::AlreadyTerminal => {
+                        return Err((PollOutcome::Terminal, false));
+                    }
+                    ScheduleResult::InvalidHandle => {
+                        return Err((PollOutcome::Invalid, false));
+                    }
+                    ScheduleResult::InvalidState | ScheduleResult::Coalesced => {
+                        return Err((PollOutcome::Invalid, true));
+                    }
+                    ScheduleResult::QueueFull => {
+                        return Err((PollOutcome::Failure, true));
+                    }
+                },
+                (TaskState::Runnable, true) => {}
+                (TaskState::Complete | TaskState::Cancelled, _) => {
+                    return Err((PollOutcome::Terminal, false));
+                }
+                (TaskState::Waiting, _) | (TaskState::Runnable, false) => {
+                    return Err((PollOutcome::Failure, true));
+                }
+                (TaskState::New, true) => return Err((PollOutcome::Invalid, true)),
+                (TaskState::Running, _) => {
+                    return Err((PollOutcome::Invalid, false));
+                }
+            }
+            Ok(tasks.dequeue_next())
+        });
+        let next = match next {
+            Ok(next) => next,
+            Err((outcome, remove)) => {
+                if remove {
+                    with_tasks(|tasks| {
+                        tasks.remove(handle);
+                    });
+                }
+                return outcome.status();
+            }
+        };
+        let Some(next) = next else {
+            with_tasks(|tasks| {
+                tasks.remove(handle);
+            });
+            return 3;
+        };
+        // P1 drives one synchronous await target. Any other queued handle
+        // means the one-slot-per-live-task scheduler invariant is broken.
+        if next != handle {
+            runtime_failure("scatto runtime: unexpected runnable task\n");
+        }
         polls += 1;
-        match unsafe { poll_once(handle, &request, resume) } {
+        match unsafe { poll_running(handle, &request) } {
             PollOutcome::Ready => return 0,
-            PollOutcome::Pending => resume = true,
+            PollOutcome::Pending => continue,
             outcome => return outcome.status(),
         }
     }
@@ -760,9 +811,26 @@ mod tests {
             .expect("test task slot")
     }
 
+    fn dispatch_task(handle: i64) {
+        assert_eq!(
+            with_tasks(|tasks| tasks.enqueue_first(handle)),
+            ScheduleResult::Enqueued
+        );
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
+    }
+
+    fn publish_current_wake() {
+        let handle = crate::worker::current_task().expect("poll callback task context");
+        assert_eq!(
+            with_tasks(|tasks| tasks.publish_wake(handle)),
+            ScheduleResult::Coalesced
+        );
+    }
+
     unsafe extern "C" fn leaves_pending_twice(frame: *mut u8) -> i32 {
         let polls = unsafe { &*(frame as *const AtomicUsize) };
         if polls.fetch_add(1, Ordering::SeqCst) < 2 {
+            publish_current_wake();
             TASK_STATUS_PENDING
         } else {
             unsafe {
@@ -773,6 +841,18 @@ mod tests {
             };
             TASK_STATUS_READY
         }
+    }
+
+    unsafe extern "C" fn leaves_pending_without_wake(_frame: *mut u8) -> i32 {
+        TASK_STATUS_PENDING
+    }
+
+    unsafe extern "C" fn wakes_then_ready(frame: *mut u8) -> i32 {
+        publish_current_wake();
+        unsafe {
+            ptr::write_unaligned(frame.add(8) as *mut i64, 99);
+        }
+        TASK_STATUS_READY
     }
 
     fn poll_address() -> usize {
@@ -863,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn poll_once_returns_pending_and_requires_resume() {
+    fn queued_dispatch_retries_only_after_a_wake() {
         let _guard = test_lock();
         let payload = [0_u8; 16];
         let handle =
@@ -872,25 +952,88 @@ mod tests {
         let result_offset = std::mem::size_of::<AtomicUsize>();
         let request = PollRequest::new(&mut output as *mut i64 as *mut u8, result_offset, 8);
 
+        dispatch_task(handle);
         assert!(matches!(
-            unsafe { poll_once(handle, &request, false) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Pending
         ));
-        assert_eq!(task_state(handle), Some(TaskState::Waiting));
+        assert_eq!(task_state(handle), Some(TaskState::Runnable));
         assert!(matches!(
-            unsafe { poll_once(handle, &request, false) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Invalid
         ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
         assert!(matches!(
-            unsafe { poll_once(handle, &request, true) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Pending
         ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
         assert!(matches!(
-            unsafe { poll_once(handle, &request, true) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Ready
         ));
         assert_eq!(output, 77);
         assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn pending_without_a_wake_fails_instead_of_busy_repolling() {
+        let _guard = test_lock();
+        let payload = [0_u8; 8];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                leaves_pending_without_wake as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        let mut output = 0_i64;
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    0,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            3
+        );
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn ready_discards_a_wake_racing_with_completion() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle = unsafe {
+            scatto_rt_task_new(
+                wakes_then_ready as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+            )
+        };
+        let mut output = 0_i64;
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    handle,
+                    &mut output as *mut i64 as *mut u8,
+                    8,
+                    std::mem::size_of::<i64>(),
+                )
+            },
+            0
+        );
+        assert_eq!(output, 99);
+        assert_eq!(task_state(handle), None);
+        with_tasks(|tasks| assert!(tasks.runnable.is_empty()));
     }
 
     #[test]
@@ -905,12 +1048,40 @@ mod tests {
         let changed_request =
             PollRequest::new(&mut output as *mut i64 as *mut u8, result_offset + 1, 8);
 
+        dispatch_task(handle);
         assert!(matches!(
-            unsafe { poll_once(handle, &request, false) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Pending
         ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
         assert!(matches!(
-            unsafe { poll_once(handle, &changed_request, true) },
+            unsafe { poll_running(handle, &changed_request) },
+            PollOutcome::Failure
+        ));
+        assert_eq!(output, 0);
+        assert_eq!(task_state(handle), None);
+    }
+
+    #[test]
+    fn resumed_poll_rejects_an_out_of_bounds_result_range() {
+        let _guard = test_lock();
+        let payload = [0_u8; 16];
+        let handle =
+            unsafe { scatto_rt_task_new(poll_address(), payload.as_ptr(), payload.len(), 8, 0) };
+        let mut output = 0_i64;
+        let result_offset = std::mem::size_of::<AtomicUsize>();
+        let request = PollRequest::new(&mut output as *mut i64 as *mut u8, result_offset, 8);
+        let out_of_bounds =
+            PollRequest::new(&mut output as *mut i64 as *mut u8, payload.len() - 7, 8);
+
+        dispatch_task(handle);
+        assert!(matches!(
+            unsafe { poll_running(handle, &request) },
+            PollOutcome::Pending
+        ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
+        assert!(matches!(
+            unsafe { poll_running(handle, &out_of_bounds) },
             PollOutcome::Failure
         ));
         assert_eq!(output, 0);
@@ -931,12 +1102,14 @@ mod tests {
         let second_request =
             PollRequest::new(&mut second_output as *mut i64 as *mut u8, result_offset, 8);
 
+        dispatch_task(handle);
         assert!(matches!(
-            unsafe { poll_once(handle, &first_request, false) },
+            unsafe { poll_running(handle, &first_request) },
             PollOutcome::Pending
         ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
         assert!(matches!(
-            unsafe { poll_once(handle, &second_request, true) },
+            unsafe { poll_running(handle, &second_request) },
             PollOutcome::Failure
         ));
         assert_eq!(first_output, 0);
@@ -955,12 +1128,14 @@ mod tests {
         let request = PollRequest::new(&mut output as *mut i64 as *mut u8, result_offset, 8);
         let recreated = PollRequest::new(&mut output as *mut i64 as *mut u8, result_offset, 8);
 
+        dispatch_task(handle);
         assert!(matches!(
-            unsafe { poll_once(handle, &request, false) },
+            unsafe { poll_running(handle, &request) },
             PollOutcome::Pending
         ));
+        assert_eq!(with_tasks(|tasks| tasks.dequeue_next()), Some(handle));
         assert!(matches!(
-            unsafe { poll_once(handle, &recreated, true) },
+            unsafe { poll_running(handle, &recreated) },
             PollOutcome::Failure
         ));
         assert_eq!(output, 0);
@@ -1013,6 +1188,7 @@ mod tests {
         let _guard = test_lock();
         let mut table = TaskTable::with_queue_capacity(4);
         let running = insert_queue_task(&mut table);
+        let waiting = insert_queue_task(&mut table);
         let terminal = insert_queue_task(&mut table);
         let stale = insert_queue_task(&mut table);
 
@@ -1022,6 +1198,11 @@ mod tests {
         assert_eq!(table.publish_wake(running), ScheduleResult::Coalesced);
         assert_eq!(table.publish_wake(running), ScheduleResult::Coalesced);
         assert!(table.record(running).expect("running task").notified);
+
+        table.record_mut(waiting).expect("waiting task").state = TaskState::Waiting;
+        assert_eq!(table.publish_wake(waiting), ScheduleResult::Enqueued);
+        assert_eq!(table.publish_wake(waiting), ScheduleResult::Coalesced);
+        assert_eq!(table.runnable.len(), 1);
 
         table.record_mut(terminal).expect("terminal task").state = TaskState::Cancelled;
         assert_eq!(

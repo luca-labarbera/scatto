@@ -1,9 +1,11 @@
 # P1 runnable queue contract
 
-Status: queue core implemented under the task-table lock and covered by unit
-tests. Dispatch and wake integration remain pending. N>1 remains disabled.
-This document does not add source syntax, a public runtime symbol, or a
-production scheduling policy beyond the bounded N=1 reference.
+Status: bounded FIFO queue and one-poll-at-a-time target dispatch are
+implemented under the task-table lock. Internal wake publication is required
+for Pending. Yield, multi-task scheduling and nonrecursive nested await remain
+pending. N>1 remains disabled. This document does not add source syntax, a
+public runtime symbol, or a production scheduling policy beyond the bounded N=1
+reference.
 
 ## Scope
 
@@ -196,8 +198,8 @@ because the caller's frame remains alive.
 
 The implementation must add a comment and test that parking the parent is not
 allowed while the result slot points outside the parent's rooted frame. When
-parent parking is introduced, `poll_once` must receive a frame-owned result
-descriptor and the raw stack pointer must disappear from `TaskRecord`.
+parent parking is introduced, `poll_running` must receive a frame-owned result
+request and the raw stack pointer must remain absent from `TaskRecord`.
 
 ## Cancellation
 
@@ -252,7 +254,9 @@ These are N=1 measurements. They are not a multicore speedup claim.
    behavior.
 3. Add internal wake publication and update Pending callbacks to use it.
 4. Route `task_await` through one-poll-at-a-time queue dispatch.
-5. Remove the `MAX_POLLS_PER_AWAIT` busy-repoll loop.
+5. Remove the `MAX_POLLS_PER_AWAIT` busy-repoll loop. Pending no longer
+   re-polls without a wake; the bound remains only as a defensive watchdog
+   until exact resume frames replace the synchronous driver.
 6. Add cancellation and queue rollback tests.
 7. Record B0/B1 plus Q-B1 through Q-B3 evidence.
 
@@ -271,10 +275,17 @@ Steps 1 and 2 are implemented in `crates/scatto-runtime/src/task.rs`:
   release queue membership exactly once under the task-table lock.
 - `Runnable`, `notified`, `poll_count` and request-token binding are represented
   in the task metadata.
-- Unit tests cover Q-01, Q-02, Q-03, the Runnable/Running coalescing subset of
-  Q-05, Q-10, Q-11 (queued) and queue rollback. Tests use a small parameterized
-  capacity; production capacity remains `MAX_TASKS`.
+- Every fresh or resumed poll revalidates the bound result range and rejects a
+  changed request, including a resumed range outside the payload.
+- Unit tests cover Q-01, Q-02, Q-03, all Runnable/Running/Waiting coalescing in
+  Q-05, Q-10, Q-11 (queued), the Ready-wins portion of Q-08 and queue rollback.
+  Tests use a small parameterized capacity; production capacity remains
+  `MAX_TASKS`.
 
-`task_await` still uses the sequential driver. Q-04, the Waiting-wake portion
-of Q-05, Q-06 through Q-12 and the Q-B benchmarks remain open until the
-dispatch integration.
+`task_await` now schedules the target, dequeues one handle, polls once, and
+requires an internal wake before retrying `Pending`. It does not busy-repoll a
+lost wake. Tests cover Q-04, Q-05, Q-06 and the existing native/CLI suite
+(Q-12). Nested await still re-enters `task_await` on the parent's native stack,
+so Q-09 requires the resumable frame work in `docs/25-p1-resumable-frame-contract.md`.
+Yield (Q-07), the cancellation part of Q-08, the remaining cancellation states
+(Q-11) and Q-B benchmarks remain open.

@@ -111,7 +111,7 @@ is `MULTICORE-STATUS.md`.
 | Ticket | Status | Dependency and gate |
 |---|---|---|
 | P0 | ACCEPTED (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, complete native-entry inventory and the real single-worker B0/B1 baseline are recorded; release wording remains provisional. |
-| P1 | IN PROGRESS | TLS `WorkerContext`, worker-owned LIFO roots, nested task context, immutable request-token polling, process-global owner-thread enforcement and the bounded runnable-queue core are implemented and tested. Dispatch wiring, safepoint hooks, native transition and resumable frame remain open; no N>1 mode exists. |
+| P1 | IN PROGRESS | TLS `WorkerContext`, worker-owned LIFO roots, nested task context, immutable request-token polling, process-global owner-thread enforcement and bounded runnable-queue dispatch are implemented and tested. Yield, safepoint hooks, native transition and resumable frame remain open; no N>1 mode exists. |
 | P2 | BLOCKED | P1. Shared-heap registration, root handoff, collection epochs, rendezvous reference and T-P04-P06/T-P13. |
 | P3 | BLOCKED | P2 plus M4.2 scope/reactor primitives. Actual managed M:N scheduler, bounded stealing, cancellation, shutdown and N>1 enablement gates. |
 | P4 | BLOCKED | P3 plus source-level Transfer/Share, suspension eligibility and bounded channels; T-P09-P10. |

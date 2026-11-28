@@ -51,7 +51,7 @@ adapters that do not touch the managed heap are outside this affinity claim.
 
 - worker registration and stable worker IDs beyond the single TLS context;
 - per-worker GC epochs, safepoints, parking and native-boundary quiescence;
-- queue-driven `task_await` dispatch and the scheduler-neutral transition API;
+- the scheduler-neutral multi-task transition API and Yield handling;
 - resumable compiler frames, saved locals and Pending wake publication;
 - N>1 managed workers or any public worker configuration.
 
