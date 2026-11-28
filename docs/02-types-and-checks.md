@@ -133,11 +133,17 @@ Predicates restricted to conjunction of comparisons against integer/finite Float
 | E4003 | invalid resource escape | return explicitly or close |
 | E5001 | typed hole | implement required expression |
 | E5002 | task lost/not joined | await or use scope |
+| E5003 | `await` outside async function | make the enclosing function `async fn` |
 | E6001 | missing/invalid package | resolve explicitly |
 | E6002 | lock mismatch/hash failure | update or restore |
 | E6003 | missing/invalid executable entry | define one parameterless `fn main() -> Unit` in `src/main.scatto` |
 | E6004 | invalid test function | use a parameterless `test_*() -> Unit` function in `tests/` |
 | E7001 | unsafe migration gap | review source semantics |
+| E8001 | value is not transferable to another managed worker | use a transferable value or keep it on the current worker |
+| E8002 | value cannot be shared across managed workers | remove the shared capture or use an approved shared value |
+| E8003 | non-migratable value is live across a suspension point | shorten the lifetime or use a reviewed suspension-safe adapter |
+| E8004 | parallel callback has an invalid effect or shape | use a noncapturing pure callback with the required arity |
+| E8005 | function-value or closure form is unsupported at this stage | use a named function or the documented replacement |
 | E9001 | internal compiler failure | report reproducible fixture |
 
 Diagnostics are sorted file, start byte, code; primary range required for source errors, related spans for expected vs actual. Use error recovery with poisoned types to suppress cascades, but no successful build if any primary error. Warnings only non-safety/style suggestions; strict rules above are errors across debug/release. Stable codes not tied to message text; retire rather than reuse. Native runtime trap codes separate from compiler diagnostics. Test each code with positive counterpart and exact span; include CRLF, Unicode and overlapping errors.

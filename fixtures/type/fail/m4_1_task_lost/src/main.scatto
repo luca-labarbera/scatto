@@ -1,0 +1,7 @@
+async fn value() -> Int {
+    return 1
+}
+
+async fn main() -> Unit {
+    let _task = value()
+}

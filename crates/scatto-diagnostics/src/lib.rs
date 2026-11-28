@@ -43,11 +43,17 @@ pub enum DiagnosticCode {
     E4003,
     E5001,
     E5002,
+    E5003,
     E6001,
     E6002,
     E6003,
     E6004,
     E7001,
+    E8001,
+    E8002,
+    E8003,
+    E8004,
+    E8005,
     E9001,
 }
 
@@ -89,11 +95,17 @@ impl DiagnosticCode {
             Self::E4003 => "E4003",
             Self::E5001 => "E5001",
             Self::E5002 => "E5002",
+            Self::E5003 => "E5003",
             Self::E6001 => "E6001",
             Self::E6002 => "E6002",
             Self::E6003 => "E6003",
             Self::E6004 => "E6004",
             Self::E7001 => "E7001",
+            Self::E8001 => "E8001",
+            Self::E8002 => "E8002",
+            Self::E8003 => "E8003",
+            Self::E8004 => "E8004",
+            Self::E8005 => "E8005",
             Self::E9001 => "E9001",
         }
     }
@@ -491,5 +503,20 @@ mod tests {
             report.render_human(),
             "error[E0001]: invalid UTF-8\n  --> src/main.scatto:bytes 1..1\n"
         );
+    }
+
+    #[test]
+    fn reserved_concurrency_codes_are_stable_and_distinct() {
+        let reserved = [
+            DiagnosticCode::E8001,
+            DiagnosticCode::E8002,
+            DiagnosticCode::E8003,
+            DiagnosticCode::E8004,
+            DiagnosticCode::E8005,
+        ];
+        let names = reserved.map(DiagnosticCode::as_str);
+
+        assert_eq!(names, ["E8001", "E8002", "E8003", "E8004", "E8005"]);
+        assert_ne!(DiagnosticCode::E5003, DiagnosticCode::E8001);
     }
 }

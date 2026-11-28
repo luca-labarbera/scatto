@@ -40,6 +40,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::Extract { result, .. }
                 | Inst::ExtractVariant { result, .. }
                 | Inst::Call { result, .. }
+                | Inst::TaskCreate { result, .. }
+                | Inst::TaskAwait { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
                 | Inst::ConsolePrintString { result, .. }
                 | Inst::TextCharCount { result, .. }
@@ -120,6 +122,7 @@ fn single_function(
             source_path: "src/main.scatto".to_owned(),
             module_path: "main".to_owned(),
             name: "main".to_owned(),
+            is_async: false,
             signature,
             params: Vec::new(),
             locals,
@@ -603,6 +606,7 @@ fn verifier_rejects_values_crossing_block_edges() {
             source_path: "src/main.scatto".to_owned(),
             module_path: "main".to_owned(),
             name: "main".to_owned(),
+            is_async: false,
             signature: Signature {
                 parameters: Vec::new(),
                 return_type: Type::Bool,
@@ -851,6 +855,7 @@ fn verifier_rejects_wrong_call_arity() {
         source_path: "src/main.scatto".to_owned(),
         module_path: "main".to_owned(),
         name: "id".to_owned(),
+        is_async: false,
         signature: Signature {
             parameters: vec![Type::Int],
             return_type: Type::Int,
@@ -877,6 +882,7 @@ fn verifier_rejects_wrong_call_arity() {
         source_path: "src/main.scatto".to_owned(),
         module_path: "main".to_owned(),
         name: "main".to_owned(),
+        is_async: false,
         signature: Signature {
             parameters: Vec::new(),
             return_type: Type::Unit,
@@ -926,6 +932,124 @@ fn choose(flag: Bool) -> Int {
 
     assert_eq!(ids.len(), choose.blocks.len());
     verify(&program).expect("verified branch program");
+}
+
+#[test]
+fn verifier_enforces_task_creation_await_and_async_call_boundaries() {
+    let source = "\
+async fn increment(value: Int) -> Int {
+    return value + 1
+}
+async fn main() -> Unit effects [Task] {
+    let task = increment(41)
+    let _value = await task
+}
+";
+
+    let mut wrong_arity = lower_source(source);
+    let mut changed = false;
+    for instruction in wrong_arity.functions[1]
+        .blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+    {
+        if let Inst::TaskCreate { arguments, .. } = instruction {
+            arguments.clear();
+            changed = true;
+            break;
+        }
+    }
+    assert!(changed, "async call must lower to TaskCreate");
+    assert!(
+        verify(&wrong_arity)
+            .unwrap_err()
+            .to_string()
+            .contains("task argument count")
+    );
+
+    let mut wrong_payload = lower_source(source);
+    let mut changed = false;
+    for instruction in wrong_payload.functions[1]
+        .blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+    {
+        if let Inst::TaskCreate { payload, .. } = instruction {
+            *payload = Type::Int;
+            changed = true;
+            break;
+        }
+    }
+    assert!(changed, "async call must lower to TaskCreate");
+    assert!(
+        verify(&wrong_payload)
+            .unwrap_err()
+            .to_string()
+            .contains("task payload has no aggregate layout")
+    );
+
+    let mut wrong_await = lower_source(source);
+    let mut integer = None;
+    for instruction in wrong_await.functions[1]
+        .blocks
+        .iter()
+        .flat_map(|block| block.instructions.iter())
+    {
+        if let Inst::TaskCreate { arguments, .. } = instruction {
+            integer = arguments.first().copied();
+        }
+    }
+    let integer = integer.expect("task argument value");
+    let mut changed = false;
+    for instruction in wrong_await.functions[1]
+        .blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+    {
+        if let Inst::TaskAwait { task, .. } = instruction {
+            *task = integer;
+            changed = true;
+            break;
+        }
+    }
+    assert!(changed, "await must lower to TaskAwait");
+    assert!(
+        verify(&wrong_await)
+            .unwrap_err()
+            .to_string()
+            .contains("TaskAwait operand is not a Task")
+    );
+
+    let mut direct_call = lower_source(source);
+    let mut changed = false;
+    for instruction in direct_call.functions[1]
+        .blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+    {
+        if let Inst::TaskCreate {
+            result,
+            function,
+            arguments,
+            ..
+        } = instruction
+        {
+            *instruction = Inst::Call {
+                result: *result,
+                function: *function,
+                arguments: arguments.clone(),
+            };
+            changed = true;
+            break;
+        }
+    }
+    assert!(changed, "async call must lower to TaskCreate");
+    assert!(
+        verify(&direct_call)
+            .unwrap_err()
+            .to_string()
+            .contains("direct call targets an async function")
+    );
 }
 
 #[test]

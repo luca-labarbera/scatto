@@ -272,6 +272,7 @@ fn diagnostic_key(diagnostic: &Diagnostic) -> (&str, usize, usize, &'static str)
 
 #[derive(Debug, Clone)]
 struct SignatureInfo {
+    is_async: bool,
     type_parameters: Vec<scatto_hir::TypeParameter>,
     parameter_types: Vec<Type>,
     return_type: Type,
@@ -462,6 +463,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
             .saturating_add(type_weight(types, *ok, depth + 1))
             .saturating_add(type_weight(types, *error, depth + 1)),
         TypeKind::Array(element) => 1usize.saturating_add(type_weight(types, *element, depth + 1)),
+        TypeKind::Task(payload) => 1usize.saturating_add(type_weight(types, *payload, depth + 1)),
         TypeKind::Map(key, value) => 1usize
             .saturating_add(type_weight(types, *key, depth + 1))
             .saturating_add(type_weight(types, *value, depth + 1)),
@@ -586,6 +588,7 @@ impl CallInference {
                 self.unresolved(types, *ok) || self.unresolved(types, *error)
             }
             TypeKind::Array(element) => self.unresolved(types, *element),
+            TypeKind::Task(payload) => self.unresolved(types, *payload),
             TypeKind::Map(key, value) => {
                 self.unresolved(types, *key) || self.unresolved(types, *value)
             }
@@ -622,6 +625,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
             type_is_concrete(types, *ok) && type_is_concrete(types, *error)
         }
         TypeKind::Array(element) => type_is_concrete(types, *element),
+        TypeKind::Task(payload) => type_is_concrete(types, *payload),
         TypeKind::Map(key, value) => {
             type_is_concrete(types, *key) && type_is_concrete(types, *value)
         }
@@ -669,11 +673,20 @@ fn build_signatures(
     for module in &analysis.modules {
         for function in &module.functions {
             let FunctionSignature {
+                is_async,
                 type_parameters,
                 parameters,
                 return_type,
                 effects,
             } = &function.signature;
+
+            if *is_async && !type_parameters.is_empty() {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    "async generic functions are not available before specialized poll lowering",
+                    Some(function.name_span.clone()),
+                ));
+            }
 
             let mut parameter_types = Vec::with_capacity(parameters.len());
             for parameter in parameters {
@@ -688,6 +701,20 @@ fn build_signatures(
                     ));
                     return None;
                 };
+                if analysis.types.task_payload(ty).is_some() || analysis.types.contains_task(ty) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "tasks cannot be function parameters in this slice",
+                        Some(parameter.span.clone()),
+                    ));
+                }
+                if *is_async && analysis.types.contains_resource(ty) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "async task payloads cannot contain resources in this slice",
+                        Some(parameter.span.clone()),
+                    ));
+                }
                 parameter_types.push(ty);
             }
             let Some(return_type) = return_type else {
@@ -701,9 +728,26 @@ fn build_signatures(
                 ));
                 return None;
             };
+            if analysis.types.task_payload(*return_type).is_some()
+                || analysis.types.contains_task(*return_type)
+            {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E5002,
+                    "tasks cannot be function return values in this slice",
+                    Some(function.name_span.clone()),
+                ));
+            }
+            if *is_async && analysis.types.contains_resource(*return_type) {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E5002,
+                    "async task payloads cannot contain resources in this slice",
+                    Some(function.name_span.clone()),
+                ));
+            }
             signatures.insert(
                 function.id,
                 SignatureInfo {
+                    is_async: *is_async,
                     type_parameters: type_parameters.clone(),
                     parameter_types,
                     return_type: *return_type,
@@ -749,7 +793,9 @@ struct LocalState {
     span: Span,
     used: bool,
     ownership: Ownership,
+    task: TaskOwnership,
     consumed_reported: bool,
+    task_reported: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -760,17 +806,28 @@ enum Ownership {
     Consumed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskOwnership {
+    NotTask,
+    Uninitialized,
+    Live,
+    Consumed,
+}
+
 #[derive(Clone, Default)]
 struct ScopeFrame {
     ordinary_resources: Vec<LocalId>,
     using_resources: Vec<LocalId>,
+    tasks: Vec<LocalId>,
     loop_boundary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OwnershipSnapshotEntry {
     ownership: Ownership,
+    task: TaskOwnership,
     consumed_reported: bool,
+    task_reported: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -811,6 +868,7 @@ struct FunctionChecker<'a, 'd, 'i> {
     instance_stack: Vec<InstantiationFrame>,
     request_instances: bool,
     report_unused_effects: bool,
+    is_async: bool,
     return_type: Ty,
     locals: Vec<Option<LocalState>>,
     declared_effects: BTreeSet<Effect>,
@@ -856,8 +914,21 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 _ => Ownership::NotResource,
             };
+            let task = match ty.and_then(Ty::public) {
+                Some(ty) if types.task_payload(ty).is_some() => {
+                    if binding.kind == LocalKind::Parameter {
+                        TaskOwnership::Live
+                    } else {
+                        TaskOwnership::Uninitialized
+                    }
+                }
+                _ => TaskOwnership::NotTask,
+            };
             if binding.kind == LocalKind::Parameter && ownership == Ownership::Live {
                 scopes[0].ordinary_resources.push(binding.id);
+            }
+            if binding.kind == LocalKind::Parameter && task == TaskOwnership::Live {
+                scopes[0].tasks.push(binding.id);
             }
             locals[index] = Some(LocalState {
                 id: binding.id,
@@ -868,7 +939,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 span: binding.span.clone(),
                 used: false,
                 ownership,
+                task,
                 consumed_reported: false,
+                task_reported: false,
             });
         }
         let declared_effects = function.signature.effects.iter().copied().collect();
@@ -888,6 +961,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             instance_stack: spec.stack,
             request_instances: spec.request_instances,
             report_unused_effects: spec.report_unused_effects,
+            is_async: function.signature.is_async,
             return_type,
             locals,
             declared_effects,
@@ -901,6 +975,11 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         let body = self.check_block(&self.function.body, true);
         if body.flow.falls_through {
             self.require_discharged_from(
+                0,
+                &self.function.name_span,
+                "before the function returns",
+            );
+            self.require_tasks_discharged_from(
                 0,
                 &self.function.name_span,
                 "before the function returns",
@@ -963,6 +1042,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             id: self.output_id,
             name: self.display_name,
             visibility: self.function.visibility,
+            is_async: self.is_async,
             return_type,
             effects: self.function.signature.effects.clone(),
             actual_effects: self.actual_effects.into_iter().collect(),
@@ -1012,6 +1092,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         let scope = self.scopes.len().saturating_sub(1);
         if falls_through {
             self.require_scope_discharged(scope, &block.span);
+            self.require_scope_tasks_discharged(scope, &block.span);
         }
         self.close_scope(scope);
         self.scopes.pop();
@@ -1106,6 +1187,12 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 let resource = ty
                     .public()
                     .is_some_and(|ty| self.types.contains_resource(ty));
+                let task = ty
+                    .public()
+                    .is_some_and(|ty| self.types.task_payload(ty).is_some());
+                let result = ty
+                    .public()
+                    .is_some_and(|ty| matches!(self.types.kind(ty), TypeKind::Result(_, _)));
                 self.move_expression(&value, reachable);
                 if let Some(local) = local
                     && let Some(state) = self.local_mut(*local)
@@ -1117,15 +1204,38 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     } else {
                         Ownership::NotResource
                     };
+                    state.task = if task {
+                        TaskOwnership::Live
+                    } else {
+                        TaskOwnership::NotTask
+                    };
                     state.consumed_reported = false;
+                    state.task_reported = false;
                     if resource {
                         self.register_scope_resource(*local, false);
+                    }
+                    if task {
+                        self.register_scope_task(*local);
                     }
                 }
                 if local.is_none() && resource {
                     self.diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E4003,
                         "resource-bearing values cannot be discarded with `_`",
+                        Some(value.span.clone()),
+                    ));
+                }
+                if local.is_none() && task {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "a task cannot be discarded with `_`",
+                        Some(value.span.clone()),
+                    ));
+                }
+                if local.is_none() && result {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2014,
+                        "a Result value cannot be discarded with `_`",
                         Some(value.span.clone()),
                     ));
                 }
@@ -1188,6 +1298,16 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 let resource = ty
                     .public()
                     .is_some_and(|ty| self.types.contains_resource(ty));
+                let task = ty
+                    .public()
+                    .is_some_and(|ty| self.types.task_payload(ty).is_some());
+                if task {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "task bindings cannot be reassigned",
+                        Some(target_span.clone()),
+                    ));
+                }
                 self.move_expression(&value, reachable);
                 if let Some(local) = local {
                     let name = self
@@ -1255,6 +1375,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 }
                 if reachable {
                     self.require_discharged_from(0, span, "before return");
+                    self.require_tasks_discharged_from(0, span, "before return");
                 }
                 StatementResult {
                     statement: StmtDraft::Return {
@@ -1289,6 +1410,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         .rposition(|scope| scope.loop_boundary)
                         .unwrap_or(0);
                     self.require_discharged_from(boundary, span, "before `break`");
+                    self.require_tasks_discharged_from(boundary, span, "before `break`");
                 }
                 StatementResult {
                     statement: StmtDraft::Break { span: span.clone() },
@@ -1312,6 +1434,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         .rposition(|scope| scope.loop_boundary)
                         .unwrap_or(0);
                     self.require_discharged_from(boundary, span, "before `continue`");
+                    self.require_tasks_discharged_from(boundary, span, "before `continue`");
                 }
                 StatementResult {
                     statement: StmtDraft::Continue { span: span.clone() },
@@ -1320,12 +1443,24 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             }
             HirStmt::Expr { expr, span } => {
                 let expr = self.check_expression(expr, reachable);
+                let discarded_task = expr
+                    .ty
+                    .public()
+                    .is_some_and(|ty| self.types.task_payload(ty).is_some());
                 if reachable
                     && !(matches!(&expr.kind, ExprKindDraft::Call { .. }) && expr.ty == Ty::Unit)
+                    && !discarded_task
                 {
                     self.diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E2014,
                         "expression statement must be a call returning Unit",
+                        Some(expr.span.clone()),
+                    ));
+                }
+                if reachable && discarded_task {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "task result must be awaited",
                         Some(expr.span.clone()),
                     ));
                 }
@@ -1573,6 +1708,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 reachable,
                 &span,
             ),
+            HirExprKind::Await(operand) => self.check_await(operand, reachable, &span),
             HirExprKind::Try(operand) => self.check_try(operand, expected, reachable, &span),
             HirExprKind::Match { scrutinee, arms } => {
                 self.check_match(scrutinee, arms, expected, reachable, &span)
@@ -2528,6 +2664,37 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
     }
 
+    fn check_await(&mut self, operand: &HirExpr, reachable: bool, span: &Span) -> ExprKindDraft {
+        let operand = self.check_expression(operand, reachable);
+        let payload = operand
+            .ty
+            .public()
+            .and_then(|ty| self.types.task_payload(ty));
+        if payload.is_none() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "`await` requires a Task value",
+                Some(span.clone()),
+            ));
+        }
+        if !self.is_async {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5003,
+                "`await` is only allowed inside an async function",
+                Some(span.clone()),
+            ));
+        }
+        if reachable {
+            self.reject_using_resources_across_await(span);
+            self.move_task_expression(&operand, reachable);
+            self.check_call_effects(&[Effect::Task], None, reachable, span);
+        }
+        ExprKindDraft::Await {
+            operand: Box::new(operand),
+            ty: payload.map_or(Ty::Error, Ty::Known),
+        }
+    }
+
     fn check_try(
         &mut self,
         operand: &HirExpr,
@@ -3010,6 +3177,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             | TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
+            | TypeKind::Task(_)
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
@@ -3340,6 +3508,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                         CallTarget::Function(*function),
                         &signature.parameter_types,
                         signature.return_type,
+                        signature.is_async,
                         &signature.effects,
                         &ownership_modes,
                         Some(&signature.name_span),
@@ -3381,6 +3550,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                     CallTarget::Builtin(*function),
                     function.parameter_types(),
                     function.return_type(),
+                    false,
                     function.effects(),
                     function.parameter_modes(),
                     None,
@@ -3398,6 +3568,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         target: CallTarget,
         parameter_types: &[Type],
         return_type: Type,
+        is_async: bool,
         effects: &[Effect],
         ownership_modes: &[ParameterMode],
         callee_span: Option<&Span>,
@@ -3453,6 +3624,11 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
 
         self.check_call_effects(effects, callee_span, reachable, span);
+        let return_type = if is_async {
+            self.types.task(return_type)
+        } else {
+            return_type
+        };
         ExprKindDraft::Call {
             target,
             arguments: checked_arguments,
@@ -4232,6 +4408,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             ExprKindDraft::Field { ty, .. }
             | ExprKindDraft::TupleField { ty, .. }
             | ExprKindDraft::Constructor { ty, .. }
+            | ExprKindDraft::Await { ty, .. }
             | ExprKindDraft::Try { ty, .. }
             | ExprKindDraft::Match { ty, .. } => *ty,
             ExprKindDraft::Call { return_type, .. } => *return_type,
@@ -4324,6 +4501,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::JsonValue
+            | TypeKind::Task(_)
             | TypeKind::Resource(_) => false,
             TypeKind::Parameter(_) => false,
             TypeKind::Nominal {
@@ -4414,13 +4592,21 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         }
     }
 
+    fn register_scope_task(&mut self, local: LocalId) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.tasks.push(local);
+        }
+    }
+
     fn ownership_snapshot(&self) -> Vec<Option<OwnershipSnapshotEntry>> {
         self.locals
             .iter()
             .map(|local| {
                 local.as_ref().map(|local| OwnershipSnapshotEntry {
                     ownership: local.ownership,
+                    task: local.task,
                     consumed_reported: local.consumed_reported,
+                    task_reported: local.task_reported,
                 })
             })
             .collect()
@@ -4432,7 +4618,9 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 continue;
             };
             local.ownership = entry.ownership;
+            local.task = entry.task;
             local.consumed_reported = entry.consumed_reported;
+            local.task_reported = entry.task_reported;
         }
     }
 
@@ -4497,6 +4685,64 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 entry.ownership = state;
             }
         }
+        for (index, base_entry) in base.iter().copied().enumerate() {
+            let Some(base_entry) = base_entry else {
+                continue;
+            };
+            if !matches!(
+                base_entry.task,
+                TaskOwnership::Live | TaskOwnership::Consumed
+            ) {
+                continue;
+            }
+            let mut state = None;
+            let mut mismatch = false;
+            for branch in continuing {
+                let Some(branch) = branch.get(index).copied().flatten() else {
+                    mismatch = true;
+                    break;
+                };
+                match state {
+                    Some(current) if current != branch.task => {
+                        mismatch = true;
+                        break;
+                    }
+                    Some(_) => {}
+                    None => state = Some(branch.task),
+                }
+            }
+            if mismatch {
+                let Some(local_id) = self
+                    .locals
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|local| local.id)
+                else {
+                    continue;
+                };
+                let Some(local) = self.local(local_id) else {
+                    continue;
+                };
+                let mut diagnostic = Diagnostic::error(
+                    DiagnosticCode::E5002,
+                    format!(
+                        "task `{}` is not consistently awaited or cancelled across {context}",
+                        local.name
+                    ),
+                    Some(span.clone()),
+                );
+                diagnostic.related.push(RelatedDiagnostic {
+                    span: local.span.clone(),
+                    message: "task declared here".to_owned(),
+                });
+                self.diagnostics.push(diagnostic);
+                if let Some(entry) = merged[index].as_mut() {
+                    entry.task_reported = true;
+                }
+            } else if let (Some(state), Some(entry)) = (state, merged[index].as_mut()) {
+                entry.task = state;
+            }
+        }
         self.restore_ownership(&merged);
     }
 
@@ -4541,6 +4787,36 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 self.diagnostics.push(diagnostic);
             }
         }
+        for (index, base_entry) in base.iter().copied().enumerate() {
+            let Some(base_entry) = base_entry else {
+                continue;
+            };
+            if !matches!(
+                base_entry.task,
+                TaskOwnership::Live | TaskOwnership::Consumed
+            ) {
+                continue;
+            }
+            let current_entry = current.get(index).copied().flatten();
+            if current_entry.is_some_and(|entry| entry.task != base_entry.task) {
+                let Some(local_id) = self
+                    .locals
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|local| local.id)
+                else {
+                    continue;
+                };
+                let Some(local) = self.local(local_id) else {
+                    continue;
+                };
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E5002,
+                    format!("{message}: task `{}`", local.name),
+                    Some(span.clone()),
+                ));
+            }
+        }
         self.restore_ownership(base);
     }
 
@@ -4552,6 +4828,29 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             .unwrap_or_default();
         for local in resources {
             self.require_local_discharged(local, span, "before leaving its lexical scope");
+        }
+    }
+
+    fn require_scope_tasks_discharged(&mut self, scope: usize, span: &Span) {
+        let tasks = self
+            .scopes
+            .get(scope)
+            .map(|scope| scope.tasks.clone())
+            .unwrap_or_default();
+        for local in tasks {
+            self.require_local_task_discharged(local, span, "before leaving its lexical scope");
+        }
+    }
+
+    fn require_tasks_discharged_from(&mut self, from: usize, span: &Span, reason: &str) {
+        let tasks = self
+            .scopes
+            .iter()
+            .skip(from)
+            .flat_map(|scope| scope.tasks.iter().copied())
+            .collect::<BTreeSet<_>>();
+        for local in tasks {
+            self.require_local_task_discharged(local, span, reason);
         }
     }
 
@@ -4588,6 +4887,28 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         self.diagnostics.push(diagnostic);
     }
 
+    fn require_local_task_discharged(&mut self, local: LocalId, span: &Span, reason: &str) {
+        let Some(state) = self.local(local) else {
+            return;
+        };
+        if state.task != TaskOwnership::Live || state.task_reported {
+            return;
+        }
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticCode::E5002,
+            format!("task `{}` is not awaited {reason}", state.name),
+            Some(span.clone()),
+        );
+        diagnostic.related.push(RelatedDiagnostic {
+            span: state.span.clone(),
+            message: "task created here".to_owned(),
+        });
+        self.diagnostics.push(diagnostic);
+        if let Some(state) = self.local_mut(local) {
+            state.task_reported = true;
+        }
+    }
+
     fn close_scope(&mut self, scope: usize) {
         let Some(frame) = self.scopes.get(scope).cloned() else {
             return;
@@ -4601,23 +4922,89 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 state.ownership = Ownership::Consumed;
             }
         }
+        for local in frame.tasks {
+            if let Some(state) = self.local_mut(local) {
+                state.task = TaskOwnership::Consumed;
+            }
+        }
     }
 
     fn move_expression(&mut self, expression: &ExprDraft, reachable: bool) {
-        if !reachable
-            || !expression
-                .ty
-                .public()
-                .is_some_and(|ty| self.types.contains_resource(ty))
-        {
+        if !reachable {
+            return;
+        }
+        let public = expression.ty.public();
+        let resource = public.is_some_and(|ty| self.types.contains_resource(ty));
+        let task = public.is_some_and(|ty| self.types.task_payload(ty).is_some());
+        if !resource && !task {
             return;
         }
         match &expression.kind {
             ExprKindDraft::Local(local, _) => {
-                self.move_local(*local, &expression.span);
+                if resource {
+                    self.move_local(*local, &expression.span);
+                }
+                if task {
+                    self.move_task_local(*local, &expression.span);
+                }
             }
             ExprKindDraft::Group(inner) => self.move_expression(inner, reachable),
             _ => {}
+        }
+    }
+
+    fn move_task_expression(&mut self, expression: &ExprDraft, reachable: bool) {
+        if !reachable {
+            return;
+        }
+        match &expression.kind {
+            ExprKindDraft::Local(local, _) => self.move_task_local(*local, &expression.span),
+            ExprKindDraft::Group(inner) => self.move_task_expression(inner, reachable),
+            _ => {}
+        }
+    }
+
+    fn reject_using_resources_across_await(&mut self, span: &Span) {
+        let live = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.using_resources.iter().copied())
+            .filter_map(|id| {
+                let local = self.local(id)?;
+                (local.ownership == Ownership::Live)
+                    .then(|| (local.name.clone(), local.span.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (name, declaration) in live {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E4002,
+                format!("using resource `{name}` cannot remain live across `await`"),
+                Some(span.clone()),
+            );
+            diagnostic.related.push(RelatedDiagnostic {
+                span: declaration,
+                message: "using resource declared here".to_owned(),
+            });
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn move_task_local(&mut self, id: LocalId, span: &Span) {
+        let Some(local) = self.local_mut(id) else {
+            self.internal_error("resolved task local is absent from the local table", span);
+            return;
+        };
+        match local.task {
+            TaskOwnership::Live => local.task = TaskOwnership::Consumed,
+            TaskOwnership::Consumed => {
+                let name = local.name.clone();
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E5002,
+                    format!("task `{name}` was already consumed"),
+                    Some(span.clone()),
+                ));
+            }
+            TaskOwnership::NotTask | TaskOwnership::Uninitialized => {}
         }
     }
 
@@ -4885,6 +5272,10 @@ enum ExprKindDraft {
         arguments: Vec<ExprDraft>,
         return_type: Ty,
     },
+    Await {
+        operand: Box<ExprDraft>,
+        ty: Ty,
+    },
     Try {
         operand: Box<ExprDraft>,
         ty: Ty,
@@ -5003,6 +5394,7 @@ struct FunctionDraft {
     id: FunctionId,
     name: String,
     visibility: Visibility,
+    is_async: bool,
     return_type: Ty,
     effects: Vec<Effect>,
     actual_effects: Vec<Effect>,
@@ -5082,6 +5474,7 @@ impl FunctionDraft {
             name: self.name,
             visibility: self.visibility,
             signature: CheckedSignature {
+                is_async: self.is_async,
                 parameters,
                 return_type,
                 effects: self.effects,
@@ -5164,6 +5557,9 @@ impl ExprDraft {
                     .map(ExprDraft::into_public)
                     .collect::<Result<_, _>>()?,
             },
+            ExprKindDraft::Await { operand, .. } => {
+                CheckedExprKind::Await(Box::new(operand.into_public()?))
+            }
             ExprKindDraft::Try { operand, .. } => {
                 CheckedExprKind::Try(Box::new(operand.into_public()?))
             }

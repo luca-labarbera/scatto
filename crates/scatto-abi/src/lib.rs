@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.12.0";
+pub const ABI_VERSION: &str = "0.13.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -63,6 +63,11 @@ pub const MAX_ENV_ARGS_BYTES: usize = 64 * 1024 * 1024;
 pub const RUNTIME_GC_COLLECT_SYMBOL: &str = "scatto_rt_gc_collect";
 pub const RUNTIME_GC_STRESS_SYMBOL: &str = "scatto_rt_gc_stress";
 pub const RUNTIME_GC_LIVE_BYTES_SYMBOL: &str = "scatto_rt_gc_live_bytes";
+pub const RUNTIME_TASK_NEW_SYMBOL: &str = "scatto_rt_task_new";
+pub const RUNTIME_TASK_AWAIT_SYMBOL: &str = "scatto_rt_task_await";
+pub const RUNTIME_TASK_CANCEL_SYMBOL: &str = "scatto_rt_task_cancel";
+pub const TASK_STATUS_READY: i32 = 0;
+pub const TASK_STATUS_PENDING: i32 = 1;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
 pub const ROOT_DESCRIPTOR_MAGIC: u32 = 0x5343_5452;
@@ -204,6 +209,12 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_GC_LIVE_BYTES_SYMBOL,
 ];
 
+pub const M4_RUNTIME_SYMBOLS: &[&str] = &[
+    RUNTIME_TASK_NEW_SYMBOL,
+    RUNTIME_TASK_AWAIT_SYMBOL,
+    RUNTIME_TASK_CANCEL_SYMBOL,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +234,16 @@ mod tests {
         assert!(ENTRYPOINT_SYMBOL.is_ascii());
         assert!(M3_RUNTIME_SYMBOLS.contains(&RUNTIME_COPY_BYTES_SYMBOL));
         assert!(M3_RUNTIME_SYMBOLS.contains(&RUNTIME_ROOTS_PUSH_SYMBOL));
+        assert_eq!(
+            M4_RUNTIME_SYMBOLS,
+            [
+                RUNTIME_TASK_NEW_SYMBOL,
+                RUNTIME_TASK_AWAIT_SYMBOL,
+                RUNTIME_TASK_CANCEL_SYMBOL,
+            ]
+        );
+        assert_eq!(TASK_STATUS_READY, 0);
+        assert_eq!(TASK_STATUS_PENDING, 1);
         assert_eq!(TRAP_EXIT_CODE, 70);
     }
 }

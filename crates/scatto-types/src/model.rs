@@ -80,6 +80,7 @@ pub struct CheckedFunction {
 #[derive(Debug, Clone)]
 /// Fully typed function signature for the M1 subset.
 pub struct CheckedSignature {
+    pub is_async: bool,
     pub parameters: Vec<CheckedParameter>,
     pub return_type: Type,
     pub effects: Vec<Effect>,
@@ -145,6 +146,7 @@ pub enum CheckedExprKind {
         target: CallTarget,
         arguments: Vec<CheckedExpr>,
     },
+    Await(Box<CheckedExpr>),
     Try(Box<CheckedExpr>),
     Match {
         scrutinee: Box<CheckedExpr>,

@@ -126,6 +126,7 @@ pub enum TypeKind {
     RandomError,
     JsonValue,
     JsonError,
+    Task(Type),
     Array(Type),
     Map(Type, Type),
     Tuple(Vec<Type>),
@@ -323,6 +324,10 @@ impl TypeTable {
         self.intern(TypeKind::Array(element))
     }
 
+    pub fn task(&mut self, payload: Type) -> Type {
+        self.intern(TypeKind::Task(payload))
+    }
+
     pub fn map(&mut self, key: Type, value: Type) -> Type {
         self.intern(TypeKind::Map(key, value))
     }
@@ -354,6 +359,7 @@ impl TypeTable {
                 self.contains_resource(*ok) || self.contains_resource(*error)
             }
             TypeKind::Array(element) => self.contains_resource(*element),
+            TypeKind::Task(_) => false,
             TypeKind::Map(key, value) => {
                 self.contains_resource(*key) || self.contains_resource(*value)
             }
@@ -387,6 +393,50 @@ impl TypeTable {
         matches!(self.kind(ty), TypeKind::Resource(_))
     }
 
+    pub fn task_payload(&self, ty: Type) -> Option<Type> {
+        match self.kind(ty) {
+            TypeKind::Task(payload) => Some(*payload),
+            _ => None,
+        }
+    }
+
+    pub fn task_type(&self, payload: Type) -> Option<Type> {
+        self.interned.get(&TypeKind::Task(payload)).copied()
+    }
+
+    pub fn contains_task(&self, ty: Type) -> bool {
+        match self.kind(ty) {
+            TypeKind::Task(_) => true,
+            TypeKind::Tuple(elements) => {
+                elements.iter().any(|element| self.contains_task(*element))
+            }
+            TypeKind::Option(payload) => self.contains_task(*payload),
+            TypeKind::Result(ok, error) => self.contains_task(*ok) || self.contains_task(*error),
+            TypeKind::Array(element) => self.contains_task(*element),
+            TypeKind::Map(key, value) => self.contains_task(*key) || self.contains_task(*value),
+            TypeKind::Nominal { arguments, .. } => arguments
+                .iter()
+                .any(|argument| self.contains_task(*argument)),
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError
+            | TypeKind::IndexError
+            | TypeKind::FsError
+            | TypeKind::EnvError
+            | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
+            | TypeKind::Parameter(_)
+            | TypeKind::Resource(_) => false,
+        }
+    }
+
     /// The only permitted resource composite is `Result<Resource, non-resource>`.
     pub fn is_resource_result(&self, ty: Type) -> bool {
         match self.kind(ty) {
@@ -417,6 +467,7 @@ impl TypeTable {
                 self.contains_parameter(*ok, id) || self.contains_parameter(*error, id)
             }
             TypeKind::Array(element) => self.contains_parameter(*element, id),
+            TypeKind::Task(payload) => self.contains_parameter(*payload, id),
             TypeKind::Map(key, value) => {
                 self.contains_parameter(*key, id) || self.contains_parameter(*value, id)
             }
@@ -464,6 +515,10 @@ impl TypeTable {
             TypeKind::Array(element) => {
                 let element = self.substitute(element, substitutions);
                 self.array(element)
+            }
+            TypeKind::Task(payload) => {
+                let payload = self.substitute(payload, substitutions);
+                self.task(payload)
             }
             TypeKind::Map(key, value) => {
                 let key = self.substitute(key, substitutions);
@@ -559,6 +614,7 @@ impl TypeTable {
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
+            TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {
                 format!("Map<{}, {}>", self.name(*key), self.name(*value))
             }

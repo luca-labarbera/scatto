@@ -168,18 +168,11 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             "??calculate",
             "typed hole",
         ),
-        ("async fn main() -> Unit {}", "async", "async function"),
-        (
-            "fn main() -> Unit { let x = await load() }",
-            "await",
-            "await expression",
-        ),
         (
             "fn main() -> Unit { for item in items {} }",
             "for item in items {}",
             "for statement",
         ),
-        ("fn main(value: Task) -> Unit {}", "Task", "staged type"),
         (
             "fn main() -> Unit { let x = [1, 2] }",
             "[1, 2]",
@@ -198,6 +191,53 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             parsed.diagnostics
         );
     }
+}
+
+#[test]
+fn async_functions_await_and_task_types_parse_without_errors() {
+    let source = "\
+async fn load(value: Int) -> Int {
+    return value
+}
+
+async fn main() -> Unit effects [Task] {
+    let task: Task<Int> = load(42)
+    let value = await task
+}
+";
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    assert_eq!(
+        parsed
+            .syntax
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::FUNCTION_DECL)
+            .filter(|node| {
+                node.children_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .any(|token| token.kind() == SyntaxKind::ASYNC)
+            })
+            .count(),
+        2
+    );
+    assert_eq!(
+        parsed
+            .syntax
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::UNARY_EXPR)
+            .filter(|node| {
+                node.children_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .any(|token| token.kind() == SyntaxKind::AWAIT)
+            })
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -363,7 +403,7 @@ fn main() -> Int {
 }
 
 #[test]
-fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
+fn unknown_types_are_left_for_resolution() {
     let unknown = parse("fn main(value: LocalType) -> Unit { return }");
     assert!(
         unknown
@@ -372,16 +412,6 @@ fn unknown_types_are_left_for_resolution_but_staged_types_are_rejected() {
             .all(|diagnostic| diagnostic.code != DiagnosticCode::E0003),
         "unknown names must not become E0003: {:?}",
         unknown.diagnostics
-    );
-
-    let staged = parse("fn main(value: Task) -> Unit { return }");
-    assert!(
-        staged
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
-        "expected staged-type E0003, got {:?}",
-        staged.diagnostics
     );
 
     let containers = parse(
@@ -673,5 +703,17 @@ fn name_and_path_ranges_exclude_leading_trivia() {
     assert_eq!(
         usize::from(literal.text_range().start()),
         source.find("1").unwrap()
+    );
+
+    let await_source = "async fn main() -> Unit effects [Task] {\n    let task = load()\n    let value = await task\n}\n";
+    let parsed = parse(await_source);
+    let await_operand = parsed
+        .syntax
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::PATH && node.text() == "task")
+        .expect("await operand path exists");
+    assert_eq!(
+        usize::from(await_operand.text_range().start()),
+        await_source.rfind("task").unwrap()
     );
 }

@@ -197,6 +197,9 @@ fn dump_expr(
         CheckedExprKind::Try(operand) => {
             format!("try {}", dump_expr(program, function, operand))
         }
+        CheckedExprKind::Await(operand) => {
+            format!("await {}", dump_expr(program, function, operand))
+        }
         CheckedExprKind::Match { scrutinee, arms } => format!(
             "match {} [{}]",
             dump_expr(program, function, scrutinee),

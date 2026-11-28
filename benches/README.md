@@ -131,6 +131,9 @@ The complete raw report is
 
 ```sh
 ./scripts/cargo build --release -p scatto-cli --bin scatto --locked
+# The benchmark runner currently rebuilds the static runtime against the
+# debug getrandom artifact. Build it with the same toolchain first.
+./scripts/cargo build -p scatto-runtime --locked
 ./scripts/cargo run -p scatto-bench --offline -- run \
   --profile full --scatto target/release/scatto \
   --output benches/raw/m2.5-baseline-full.json

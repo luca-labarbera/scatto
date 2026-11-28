@@ -168,12 +168,6 @@ impl Parser<'_, '_> {
         }
 
         if self.at(SyntaxKind::ASYNC) {
-            let range = self.current_range();
-            self.error(
-                DiagnosticCode::E0003,
-                "async functions are not available in M1",
-                range,
-            );
             self.bump();
         }
 
@@ -468,19 +462,7 @@ impl Parser<'_, '_> {
             return;
         }
 
-        let path_start = self.index;
         self.parse_path();
-        let path_range = self.significant_range_since(path_start);
-        let path = self.path_text_since(path_start);
-        let staged_base = is_staged_type(&path);
-        if staged_base {
-            self.error(
-                DiagnosticCode::E0003,
-                "this type is not available in M1",
-                path_range,
-            );
-        }
-
         if self.at(SyntaxKind::LT) {
             self.parse_type_arg_list();
         }
@@ -816,15 +798,8 @@ impl Parser<'_, '_> {
         }
 
         self.start(SyntaxKind::UNARY_EXPR);
-        if self.at(SyntaxKind::AWAIT) {
-            let range = self.current_range();
-            self.error(
-                DiagnosticCode::E0003,
-                "await expressions are not available in M1",
-                range,
-            );
-        }
         self.bump();
+        self.bump_trivia();
         self.parse_unary_expression(allow_record_literal);
         self.finish();
         self.leave_depth();
@@ -1889,10 +1864,6 @@ fn binding_power(kind: SyntaxKind) -> Option<(u8, Associativity)> {
         SyntaxKind::PIPE_PIPE => (20, Associativity::Left),
         _ => return None,
     })
-}
-
-fn is_staged_type(path: &str) -> bool {
-    matches!(path, "Task")
 }
 
 fn to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {

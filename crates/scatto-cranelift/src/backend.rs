@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -138,6 +138,12 @@ struct DeclaredFunction {
     signature: ClifSignature,
 }
 
+struct AsyncPolls {
+    ids: BTreeMap<FunctionId, FuncId>,
+    payloads: BTreeMap<FunctionId, Type>,
+    signature: ClifSignature,
+}
+
 struct RuntimeIds {
     console: FuncId,
     console_string: FuncId,
@@ -176,6 +182,8 @@ struct RuntimeIds {
     json_as_int: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
+    task_new: FuncId,
+    task_await: FuncId,
 }
 
 struct RuntimeRefs {
@@ -216,6 +224,8 @@ struct RuntimeRefs {
     json_as_int: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
+    task_new: FuncRef,
+    task_await: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -285,6 +295,7 @@ pub fn emit_program_object_with_profile(
     }
 
     let runtime_ids = declare_runtime_imports(&mut module, call_conv)?;
+    let async_polls = declare_async_polls(&mut module, program, export, call_conv)?;
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
     let managed_descriptors = declare_managed_descriptors(&mut module, program, &layouts)?;
@@ -319,21 +330,38 @@ pub fn emit_program_object_with_profile(
         root_descriptors: &root_descriptors,
         managed_descriptors: &managed_descriptors,
         declared: &declared,
+        async_polls: &async_polls,
         program,
         layouts: &layouts,
     };
     for (function, declaration) in program.functions.iter().zip(declared.iter()) {
         define_mir_function(&mut module, &function_inputs, function, declaration)?;
     }
+    for function in async_polls.ids.keys() {
+        define_async_poll(
+            &mut module,
+            &async_polls,
+            &declared,
+            &layouts,
+            program,
+            *function,
+        )?;
+    }
 
     if let Some((wrapper_id, wrapper_signature, target_id, mode)) = export_target {
+        let inputs = ExportWrapperInputs {
+            declared: &declared,
+            mode,
+            program,
+            async_polls: &async_polls,
+            runtime_ids: &runtime_ids,
+        };
         define_export_wrapper(
             &mut module,
             wrapper_id,
             wrapper_signature,
-            &declared,
             target_id,
-            mode,
+            &inputs,
         )?;
     }
 
@@ -341,6 +369,168 @@ pub fn emit_program_object_with_profile(
         .finish()
         .emit()
         .map_err(|error| CodegenError::Emit(error.to_string()))
+}
+
+fn poll_clif_signature(call_conv: CallConv) -> ClifSignature {
+    let mut signature = ClifSignature::new(call_conv);
+    signature.params.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I32));
+    signature
+}
+
+fn declare_async_polls(
+    module: &mut ObjectModule,
+    program: &Program,
+    export: Option<&NativeExport>,
+    call_conv: CallConv,
+) -> Result<AsyncPolls, CodegenError> {
+    let mut ids = BTreeMap::new();
+    let mut targets = BTreeSet::new();
+    let mut payloads = BTreeMap::new();
+    for function in &program.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Inst::TaskCreate { function, .. } = instruction {
+                    targets.insert(*function);
+                }
+                if let Inst::TaskCreate {
+                    function, payload, ..
+                } = instruction
+                {
+                    payloads.insert(*function, *payload);
+                }
+            }
+        }
+    }
+    if let Some(export) = export
+        && export.mode == NativeExportMode::ProcessMain
+        && program
+            .functions
+            .iter()
+            .find(|function| function.id == export.function)
+            .is_some_and(|function| function.is_async)
+    {
+        targets.insert(export.function);
+    }
+    let signature = poll_clif_signature(call_conv);
+    for id in targets {
+        let symbol = format!("scatto_fn_poll_{}", id.as_u32());
+        let poll = module
+            .declare_function(&symbol, Linkage::Local, &signature)
+            .map_err(|error| CodegenError::Module(error.to_string()))?;
+        ids.insert(id, poll);
+    }
+    Ok(AsyncPolls {
+        ids,
+        payloads,
+        signature,
+    })
+}
+
+fn define_async_poll(
+    module: &mut ObjectModule,
+    polls: &AsyncPolls,
+    declared: &[DeclaredFunction],
+    layouts: &Layouts,
+    program: &Program,
+    function_id: FunctionId,
+) -> Result<(), CodegenError> {
+    let poll_id =
+        polls.ids.get(&function_id).copied().ok_or_else(|| {
+            CodegenError::Internal("async poll declaration is missing".to_owned())
+        })?;
+    let target = program
+        .functions
+        .get(function_id.as_u32() as usize)
+        .filter(|function| function.id == function_id)
+        .ok_or_else(|| CodegenError::Internal("async target disappeared".to_owned()))?;
+    let declaration = &declared[function_id.as_u32() as usize];
+    let needs_payload =
+        target.signature.return_type != Type::Unit || !target.signature.parameters.is_empty();
+    let payload = polls.payloads.get(&function_id).copied();
+    if needs_payload && payload.is_none() {
+        return Err(CodegenError::Internal(
+            "async poll payload type is missing".to_owned(),
+        ));
+    }
+    let result_offset = payload
+        .and_then(|payload| layouts.field_offset(payload, 0))
+        .or_else(|| (target.signature.return_type == Type::Unit).then_some(0))
+        .ok_or_else(|| CodegenError::Internal("task result field has no offset".to_owned()))?;
+
+    let mut context = Context::new();
+    context.func = ClifFunction::with_name_signature(
+        UserFuncName::user(0, poll_id.as_u32()),
+        polls.signature.clone(),
+    );
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let frame = builder.block_params(entry)[0];
+        let target_ref = module.declare_func_in_func(declaration.id, builder.func);
+        let mut arguments = Vec::new();
+        if is_aggregate_type(program, target.signature.return_type) {
+            arguments.push(builder.ins().iadd_imm_s(
+                frame,
+                i64::try_from(result_offset).map_err(|_| {
+                    CodegenError::Internal("task result offset exceeds i64".to_owned())
+                })?,
+            ));
+        }
+        for (index, parameter) in target.signature.parameters.iter().enumerate() {
+            let offset = payload
+                .and_then(|payload| layouts.field_offset(payload, index + 1))
+                .ok_or_else(|| {
+                    CodegenError::Internal("task parameter field has no offset".to_owned())
+                })?;
+            let offset = i32::try_from(offset).map_err(|_| {
+                CodegenError::Internal("task parameter offset exceeds i32".to_owned())
+            })?;
+            if is_aggregate_type(program, *parameter) {
+                arguments.push(builder.ins().iadd_imm_s(frame, i64::from(offset)));
+            } else if let Some(machine_type) = machine_type(program, *parameter) {
+                arguments.push(builder.ins().load(
+                    machine_type,
+                    MemFlagsData::trusted(),
+                    frame,
+                    offset,
+                ));
+            }
+        }
+        let call = builder.ins().call(target_ref, &arguments);
+        if !is_aggregate_type(program, target.signature.return_type)
+            && target.signature.return_type != Type::Unit
+        {
+            let value =
+                builder.inst_results(call).first().copied().ok_or_else(|| {
+                    CodegenError::Internal("async body returned no value".to_owned())
+                })?;
+            let machine_type =
+                machine_type(program, target.signature.return_type).ok_or_else(|| {
+                    CodegenError::Internal("async result has no machine type".to_owned())
+                })?;
+            builder.ins().store(
+                MemFlagsData::trusted(),
+                value,
+                frame,
+                i32::try_from(result_offset).map_err(|_| {
+                    CodegenError::Internal("task result offset exceeds i32".to_owned())
+                })?,
+            );
+            let _ = machine_type;
+        }
+        let ready = builder
+            .ins()
+            .iconst(types::I32, i64::from(scatto_abi::TASK_STATUS_READY));
+        builder.ins().return_(&[ready]);
+        builder.seal_all_blocks();
+    }
+    module
+        .define_function(poll_id, &mut context)
+        .map_err(|error| CodegenError::Module(format!("{error:?}")))
 }
 
 fn validate_export(program: &Program, export: Option<&NativeExport>) -> Result<(), CodegenError> {
@@ -376,6 +566,12 @@ fn validate_export(program: &Program, export: Option<&NativeExport>) -> Result<(
     {
         return Err(CodegenError::InvalidExport(format!(
             "function {} returns an aggregate; native aggregate exports are unavailable",
+            export.function.as_u32()
+        )));
+    }
+    if export.mode == NativeExportMode::Value && target.is_async {
+        return Err(CodegenError::InvalidExport(format!(
+            "function {} is async; only the process-entry task root can be exported",
             export.function.as_u32()
         )));
     }
@@ -652,6 +848,7 @@ fn collect_container_types(
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
     }
@@ -867,6 +1064,15 @@ fn collect_function_root_types(
             types.insert(ty, ());
         }
     }
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if let Inst::TaskCreate { payload, .. } = instruction
+                && contains_managed(program, layouts, *payload)?
+            {
+                types.insert(*payload, ());
+            }
+        }
+    }
     if contains_managed(program, layouts, function.signature.return_type)? {
         types.insert(function.signature.return_type, ());
     }
@@ -1015,6 +1221,34 @@ fn instruction_result_type(
                 .signature
                 .return_type,
         ),
+        Inst::TaskCreate {
+            result,
+            function: target,
+            ..
+        } => {
+            let target_function = program
+                .functions
+                .get(target.as_u32() as usize)
+                .filter(|candidate| candidate.id == *target)
+                .ok_or_else(|| {
+                    CodegenError::Internal("task target has no function signature".to_owned())
+                })?;
+            let ty = program
+                .types
+                .task_type(target_function.signature.return_type)
+                .ok_or_else(|| CodegenError::Internal("task target has no Task type".to_owned()))?;
+            (*result, ty)
+        }
+        Inst::TaskAwait { result, task } => {
+            let task_ty = *values.get(task).ok_or_else(|| {
+                CodegenError::Internal("await operand has no inferred type".to_owned())
+            })?;
+            let payload = program
+                .types
+                .task_payload(task_ty)
+                .ok_or_else(|| CodegenError::Internal("await operand is not a Task".to_owned()))?;
+            (*result, payload)
+        }
         Inst::ConsolePrintInt { result, .. }
         | Inst::ConsolePrintString { result, .. }
         | Inst::TestAssertEqInt { result, .. }
@@ -1151,6 +1385,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
     }
@@ -1204,6 +1439,10 @@ fn root_descriptor_node(
                 )];
                 6
             ],
+        }),
+        TypeKind::Task(_) => Ok(RootDescriptorNode::Scalar {
+            size: layout.size(),
+            align: layout.align(),
         }),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
             let fields = layouts.fields(ty).unwrap_or_default();
@@ -1345,6 +1584,10 @@ fn layout_descriptor_node(
                 )];
                 6
             ],
+        }),
+        TypeKind::Task(_) => Ok(RootDescriptorNode::Scalar {
+            size: layout.size(),
+            align: layout.align(),
         }),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } if layouts.fields(ty).is_some() => {
             let fields = layouts.fields(ty).unwrap_or_default();
@@ -1536,6 +1779,7 @@ struct MirFunctionInputs<'a> {
     root_descriptors: &'a RootDescriptors,
     managed_descriptors: &'a ManagedDescriptors,
     declared: &'a [DeclaredFunction],
+    async_polls: &'a AsyncPolls,
     program: &'a Program,
     layouts: &'a Layouts,
 }
@@ -1552,6 +1796,7 @@ fn define_mir_function(
         root_descriptors,
         managed_descriptors,
         declared,
+        async_polls,
         program,
         layouts,
     } = inputs;
@@ -1585,6 +1830,11 @@ fn define_mir_function(
             .iter()
             .map(|target| module.declare_func_in_func(target.id, builder.func))
             .collect::<Vec<_>>();
+        let poll_refs = async_polls
+            .ids
+            .iter()
+            .map(|(function, poll)| (*function, module.declare_func_in_func(*poll, builder.func)))
+            .collect::<BTreeMap<_, _>>();
         let runtime_refs = RuntimeRefs {
             console: module.declare_func_in_func(runtime_ids.console, builder.func),
             console_string: module.declare_func_in_func(runtime_ids.console_string, builder.func),
@@ -1626,6 +1876,8 @@ fn define_mir_function(
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
+            task_new: module.declare_func_in_func(runtime_ids.task_new, builder.func),
+            task_await: module.declare_func_in_func(runtime_ids.task_await, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -1634,6 +1886,11 @@ fn define_mir_function(
             .map(|((_, value), data)| (*value, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
         let managed_globals = managed_descriptors
+            .ids
+            .iter()
+            .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
+            .collect::<BTreeMap<_, _>>();
+        let root_globals = root_descriptors
             .ids
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
@@ -1720,9 +1977,11 @@ fn define_mir_function(
             blocks: &blocks,
             slots: &slots,
             function_refs: &function_refs,
+            poll_refs: &poll_refs,
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
+            root_globals: &root_globals,
             roots: &roots,
             return_slot,
             values: BTreeMap::new(),
@@ -1739,16 +1998,35 @@ fn define_mir_function(
         .map_err(|error| CodegenError::Module(format!("{error:?}")))
 }
 
+struct ExportWrapperInputs<'a> {
+    declared: &'a [DeclaredFunction],
+    mode: NativeExportMode,
+    program: &'a Program,
+    async_polls: &'a AsyncPolls,
+    runtime_ids: &'a RuntimeIds,
+}
+
 fn define_export_wrapper(
     module: &mut ObjectModule,
     wrapper_id: FuncId,
     signature: ClifSignature,
-    declared: &[DeclaredFunction],
     target_id: FunctionId,
-    mode: NativeExportMode,
+    inputs: &ExportWrapperInputs<'_>,
 ) -> Result<(), CodegenError> {
+    let ExportWrapperInputs {
+        declared,
+        mode,
+        program,
+        async_polls,
+        runtime_ids,
+    } = inputs;
     let target = declared
         .get(target_id.as_u32() as usize)
+        .ok_or_else(|| CodegenError::Internal("export target disappeared".to_owned()))?;
+    let target_function = program
+        .functions
+        .get(target_id.as_u32() as usize)
+        .filter(|function| function.id == target_id)
         .ok_or_else(|| CodegenError::Internal("export target disappeared".to_owned()))?;
     let mut context = Context::new();
     context.func =
@@ -1759,10 +2037,10 @@ fn define_export_wrapper(
         let entry = builder.create_block();
         builder.switch_to_block(entry);
         builder.seal_block(entry);
-        let target_ref = module.declare_func_in_func(target.id, builder.func);
-        let call = builder.ins().call(target_ref, &[]);
-        match mode {
+        match *mode {
             NativeExportMode::Value => {
+                let target_ref = module.declare_func_in_func(target.id, builder.func);
+                let call = builder.ins().call(target_ref, &[]);
                 if let Some(result) = builder.inst_results(call).first().copied() {
                     builder.ins().return_(&[result]);
                 } else {
@@ -1770,10 +2048,54 @@ fn define_export_wrapper(
                 }
             }
             NativeExportMode::ProcessMain => {
-                let success = builder.ins().iconst(types::I32, 0);
-                builder.ins().return_(&[success]);
+                if target_function.is_async {
+                    let poll = async_polls.ids.get(&target_id).copied().ok_or_else(|| {
+                        CodegenError::Internal(
+                            "async process entry has no poll function".to_owned(),
+                        )
+                    })?;
+                    let poll_ref = module.declare_func_in_func(poll, builder.func);
+                    let poll = builder.ins().func_addr(types::I64, poll_ref);
+                    let null = builder.ins().iconst(types::I64, 0);
+                    let align = builder.ins().iconst(types::I64, 8);
+                    let task_new = module.declare_func_in_func(runtime_ids.task_new, builder.func);
+                    let call = builder
+                        .ins()
+                        .call(task_new, &[poll, null, null, align, null]);
+                    let handle = builder.inst_results(call).first().copied().ok_or_else(|| {
+                        CodegenError::Internal(
+                            "async process entry task_new returned no handle".to_owned(),
+                        )
+                    })?;
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let valid = builder.ins().icmp(IntCC::NotEqual, handle, zero);
+                    let create_ok = builder.create_block();
+                    let create_failed = builder.create_block();
+                    builder
+                        .ins()
+                        .brif(valid, create_ok, &[], create_failed, &[]);
+                    builder.switch_to_block(create_failed);
+                    let failure = builder.ins().iconst(types::I32, 1);
+                    builder.ins().return_(&[failure]);
+                    builder.switch_to_block(create_ok);
+                    let task_await =
+                        module.declare_func_in_func(runtime_ids.task_await, builder.func);
+                    let call = builder.ins().call(task_await, &[handle, null, null, null]);
+                    let status = builder.inst_results(call).first().copied().ok_or_else(|| {
+                        CodegenError::Internal(
+                            "async process entry task_await returned no status".to_owned(),
+                        )
+                    })?;
+                    builder.ins().return_(&[status]);
+                } else {
+                    let target_ref = module.declare_func_in_func(target.id, builder.func);
+                    builder.ins().call(target_ref, &[]);
+                    let success = builder.ins().iconst(types::I32, 0);
+                    builder.ins().return_(&[success]);
+                }
             }
         }
+        builder.seal_all_blocks();
     }
     module
         .define_function(wrapper_id, &mut context)
@@ -1788,9 +2110,11 @@ struct FunctionEmitter<'a, 'b> {
     blocks: &'a [Block],
     slots: &'a [Option<StackSlot>],
     function_refs: &'a [FuncRef],
+    poll_refs: &'a BTreeMap<FunctionId, FuncRef>,
     runtime_refs: &'a RuntimeRefs,
     string_globals: &'a BTreeMap<ValueId, GlobalValue>,
     managed_globals: &'a BTreeMap<Type, GlobalValue>,
+    root_globals: &'a BTreeMap<Type, GlobalValue>,
     roots: &'a FunctionRoots,
     return_slot: Option<StackSlot>,
     values: BTreeMap<ValueId, MachineValue>,
@@ -2048,6 +2372,167 @@ impl FunctionEmitter<'_, '_> {
                 let base_ty = self.value_type(*base)?;
                 let (value, ty) = self.extract_variant_field(*base, base_ty, *tag, *index)?;
                 self.define(*result, value, ty)
+            }
+            Inst::TaskCreate {
+                result,
+                function,
+                arguments,
+                payload,
+            } => {
+                let payload_layout = self.layouts.layout(*payload).ok_or_else(|| {
+                    CodegenError::Internal("task payload has no layout".to_owned())
+                })?;
+                let payload_slot = create_stack_slot(self.builder, payload_layout);
+                for (index, argument) in arguments.iter().enumerate() {
+                    let offset =
+                        self.layouts
+                            .field_offset(*payload, index + 1)
+                            .ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "task argument has no field offset".to_owned(),
+                                )
+                            })?;
+                    let argument_ty = self.value_type(*argument)?;
+                    if is_aggregate_type(self.program, argument_ty) {
+                        let destination = self.builder.ins().stack_addr(
+                            types::I64,
+                            payload_slot,
+                            i32::try_from(offset).map_err(|_| {
+                                CodegenError::Internal(
+                                    "task argument offset exceeds i32".to_owned(),
+                                )
+                            })?,
+                        );
+                        let source = self.aggregate_address(*argument)?;
+                        let size = usize_to_i64(
+                            self.layouts
+                                .layout(argument_ty)
+                                .ok_or_else(|| {
+                                    CodegenError::Internal(
+                                        "task aggregate argument has no layout".to_owned(),
+                                    )
+                                })?
+                                .size(),
+                        )?;
+                        let size = self.builder.ins().iconst(types::I64, size);
+                        self.builder
+                            .ins()
+                            .call(self.runtime_refs.copy_bytes, &[destination, source, size]);
+                    } else if let Some(machine_ty) = machine_type(self.program, argument_ty) {
+                        let value = self.scalar(*argument)?;
+                        self.builder.ins().stack_store(
+                            machine_ty,
+                            value,
+                            payload_slot,
+                            i32::try_from(offset).map_err(|_| {
+                                CodegenError::Internal(
+                                    "task argument offset exceeds i32".to_owned(),
+                                )
+                            })?,
+                        );
+                    }
+                }
+                let poll = *self.poll_refs.get(function).ok_or_else(|| {
+                    CodegenError::Internal("task poll function is missing".to_owned())
+                })?;
+                let poll = self.builder.ins().func_addr(types::I64, poll);
+                let payload_address = self.builder.ins().stack_addr(types::I64, payload_slot, 0);
+                let payload_size = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(payload_layout.size())?);
+                let payload_align = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(payload_layout.align())?);
+                let descriptor = if let Some(global) = self.root_globals.get(payload).copied() {
+                    self.builder.ins().symbol_value(types::I64, global)
+                } else {
+                    self.builder.ins().iconst(types::I64, 0)
+                };
+                let call = self.builder.ins().call(
+                    self.runtime_refs.task_new,
+                    &[
+                        poll,
+                        payload_address,
+                        payload_size,
+                        payload_align,
+                        descriptor,
+                    ],
+                );
+                let task = self.call_result(call)?;
+                let target = self
+                    .program
+                    .functions
+                    .get(function.as_u32() as usize)
+                    .filter(|candidate| candidate.id == *function)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("task target function is missing".to_owned())
+                    })?;
+                let task_ty = self
+                    .program
+                    .types
+                    .task_type(target.signature.return_type)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("task target has no Task type".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(task), task_ty)
+            }
+            Inst::TaskAwait { result, task } => {
+                let task_ty = self.value_type(*task)?;
+                let payload = self.program.types.task_payload(task_ty).ok_or_else(|| {
+                    CodegenError::Internal("await operand is not a Task".to_owned())
+                })?;
+                let payload_layout = self.layouts.layout(payload).ok_or_else(|| {
+                    CodegenError::Internal("task result has no layout".to_owned())
+                })?;
+                let output_slot = (payload_layout.size() != 0)
+                    .then(|| create_stack_slot(self.builder, payload_layout));
+                let output = if let Some(slot) = output_slot {
+                    self.builder.ins().stack_addr(types::I64, slot, 0)
+                } else {
+                    self.builder.ins().iconst(types::I64, 0)
+                };
+                let offset = self.builder.ins().iconst(types::I64, 0);
+                let result_size = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(payload_layout.size())?);
+                let task = self.scalar(*task)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.task_await,
+                    &[task, output, offset, result_size],
+                );
+                let status = self.call_result(call)?;
+                let ok_block = self.builder.create_block();
+                let fail_block = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder
+                    .ins()
+                    .brif(success, ok_block, &[], fail_block, &[]);
+                self.builder.switch_to_block(fail_block);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok_block);
+                let value = if payload == Type::Unit {
+                    MachineValue::Unit
+                } else if is_aggregate_type(self.program, payload) {
+                    MachineValue::Aggregate(output)
+                } else {
+                    let machine_ty = machine_type(self.program, payload).ok_or_else(|| {
+                        CodegenError::Internal("task result has no machine type".to_owned())
+                    })?;
+                    let slot = output_slot.ok_or_else(|| {
+                        CodegenError::Internal("scalar task result has no storage".to_owned())
+                    })?;
+                    MachineValue::Scalar(self.builder.ins().stack_load(
+                        types::I64,
+                        machine_ty,
+                        slot,
+                        0,
+                    ))
+                };
+                self.define(*result, value, payload)
             }
             Inst::Call {
                 result,
@@ -3933,6 +4418,20 @@ fn declare_runtime_imports(
             &[],
             Some(types::I64),
         )?,
+        task_new: import(
+            module,
+            scatto_abi::RUNTIME_TASK_NEW_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        task_await: import(
+            module,
+            scatto_abi::RUNTIME_TASK_AWAIT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
     })
 }
 
@@ -4003,6 +4502,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::Bytes
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
+        | TypeKind::Task(_)
         | TypeKind::Resource(_) => Some(types::I64),
         TypeKind::Tuple(_)
         | TypeKind::Option(_)
@@ -4126,6 +4626,7 @@ mod tests {
                 source_path: "src/main.scatto".to_owned(),
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
+                is_async: false,
                 signature: Signature {
                     parameters: Vec::new(),
                     return_type: Type::Int,
@@ -4157,6 +4658,7 @@ mod tests {
                 source_path: "src/main.scatto".to_owned(),
                 module_path: "main".to_owned(),
                 name: "main".to_owned(),
+                is_async: false,
                 signature: Signature {
                     parameters: Vec::new(),
                     return_type: Type::Unit,

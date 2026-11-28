@@ -1,0 +1,101 @@
+# Native adapter and runtime entry-point inventory
+
+Status: P0 inventory for runtime ABI `0.13.0`. This is a point-in-time audit,
+not evidence that any entry point is safe under multiple managed workers.
+
+Scope: every `#[unsafe(no_mangle)]` `extern "C"` entry point in
+`crates/scatto-runtime/src` at the M4.1 working tree. Generated code may call
+these symbols; user Scatto code has no raw native-pointer ABI.
+
+## Classification key
+
+| Field | Values |
+|---|---|
+| Affinity | `H` shared heap/root state; `T` task table; `F` read-file table; `P` process/global state; `I` stateless scalar helper |
+| Blocking | `N` no blocking wait; `A` allocator/lock/GC path may stop the caller; `O` native I/O or entropy wait; `S` stdout write; `R` recursive task polling; `X` process termination; `C` CPU work |
+| Managed | `create`, `read`, `root`, or `none` |
+| Effect | Source effect when exposed, otherwise `internal`/`test` |
+| N>1 gate | Earliest ticket that must make the entry point worker-safe before enabling it |
+
+All rows currently have effective affinity to the single managed execution
+thread. The `N>1 gate` describes the required change, not a completed property.
+None of these classifications authorizes shared mutable managed values in
+source code.
+
+## Entry points
+
+| Entry point | Affinity | Blocking | Managed | Effect | N>1 gate |
+|---|---|---|---|---|---|
+| `scatto_rt_alloc` | H | A | create | internal | P2: registered worker allocation and safepoint |
+| `scatto_rt_roots_push` | H | N | root | internal | P1/P2: per-worker root stack |
+| `scatto_rt_roots_pop` | H | N | root | internal | P1/P2: per-worker root stack |
+| `scatto_rt_string_new` | H | A | create | pure | P2: worker-safe allocation |
+| `scatto_rt_bytes_new` | H | A | create | pure | P2: worker-safe allocation |
+| `scatto_rt_string_len` | H | N | read | pure | P2: frozen-object validation |
+| `scatto_rt_text_equal` | H | N | read | pure | P2: frozen-object validation |
+| `scatto_rt_text_char_count` | H | C | read | pure | P2: frozen-object validation |
+| `scatto_rt_text_from_utf8` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_text_to_utf8` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_text_slice` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_console_print_i64` | P | S | none | Console | P7: bounded worker output path |
+| `scatto_rt_console_print_string` | P | S | read | Console | P7: bounded worker output path |
+| `scatto_rt_test_assert_eq_i64` | P | X | none | test | P0/P3: test harness only; no worker claim |
+| `scatto_rt_test_assert_bool` | P | X | none | test | P0/P3: test harness only; no worker claim |
+| `scatto_rt_trap` | P | X | none | Trap/internal | P3: terminal failure coordination |
+| `scatto_rt_int_add` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_int_sub` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_int_mul` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_int_div` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_int_rem` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_int_neg` | I | N | none | pure | P3: no heap access; traps remain process-wide |
+| `scatto_rt_copy_bytes` | I | N | none | internal | P2: caller-owned ranges only; no collection |
+| `scatto_rt_fs_open` | F | O | read | FileRead | P7: blocking pool plus opaque handle ownership |
+| `scatto_rt_fs_read` | F/H | O+A | create/read | FileRead | P7: blocking pool plus worker-safe allocation |
+| `scatto_rt_fs_read_chunk` | F/H | O+A | create/read | FileRead | P7: no table lock during I/O; bounded worker path |
+| `scatto_rt_fs_close_read` | F | N | none | FileRead | P7: handle affinity and close rendezvous |
+| `scatto_rt_fs_write_atomic` | F/H | O+A | read | FileWrite | P7: blocking pool plus path policy on worker |
+| `scatto_rt_random_secure_bytes` | P/H | O+A | create | Random | P7: bounded entropy path and worker-safe allocation |
+| `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
+| `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
+| `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
+| `scatto_rt_json_as_string` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
+| `scatto_rt_json_as_int` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
+| `scatto_rt_time_monotonic_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
+| `scatto_rt_time_unix_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
+| `scatto_rt_env_get` | P/H | N | read/create | Env | P7: process policy and worker-safe result allocation |
+| `scatto_rt_env_args` | P/H | N | create/read | Env | P7: process policy, bounded copies and allocation |
+| `scatto_rt_array_empty` | H | A | create | pure | P2: worker-safe allocation |
+| `scatto_rt_array_len` | H | N | read | pure | P2: frozen-object validation |
+| `scatto_rt_array_get` | H | N | read | pure | P2: frozen-object validation |
+| `scatto_rt_array_push` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
+| `scatto_rt_array_set` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
+| `scatto_rt_map_empty` | H | A | create | pure | P2: worker-safe allocation |
+| `scatto_rt_map_get` | H | N | read | pure | P2: frozen-object validation |
+| `scatto_rt_map_insert` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
+| `scatto_rt_gc_collect` | H | A/X | root/read | internal/test | P2: coordinator-only collection |
+| `scatto_rt_gc_stress` | H | N | none | internal/test | P2: test coordinator only |
+| `scatto_rt_gc_live_bytes` | H | N | read | internal/test | P2: coordinator-only accounting |
+| `scatto_rt_task_new` | T | A | root/copy | Task | P1/P3: frame publication and bounded scheduler admission |
+| `scatto_rt_task_await` | T | R | root/copy | Task | P3: replace recursive polling with suspend/resume |
+| `scatto_rt_task_cancel` | T | N | none | Task | P3: full cancellation state machine |
+
+## Immediate blockers revealed by the inventory
+
+1. `scatto_rt_roots_push` and `_pop` operate on one global frame vector. They
+   cannot be called concurrently by independent workers until P1/P2.
+2. `scatto_rt_fs_read_chunk` holds the read-file table lock while performing
+   I/O and then allocates a managed object. P7 must separate the blocking
+   operation from the managed transition.
+3. `scatto_rt_task_await` recursively polls a child and immediately loops on
+   Pending. It is a sequential reference implementation, not an M:N executor.
+4. JSON, array/map and text helpers can allocate and therefore can trigger GC;
+   they require the worker/safepoint protocol before N>1 exposure.
+5. `scatto_rt_gc_collect`, `_gc_stress` and `_gc_live_bytes` are test/internal
+   controls. They must not become a public way to manipulate collector state.
+
+## Re-audit rule
+
+Any new `scatto_rt_*` symbol, changed blocking classification, changed managed
+pointer use or changed thread affinity requires an update to this document,
+`docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
+change. An unclassified symbol is unsupported under N>1 and fails closed.

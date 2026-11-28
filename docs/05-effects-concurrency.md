@@ -78,4 +78,16 @@ it cannot read environment, files or process arguments. Callers still declare
 
 Cooperative single managed thread reactor; async function invocation creates a lazy affine `Task<T>` (body begins on await/scheduled scope), creation alone does not execute body but caller declares callee effects conservatively. `await` allowed only in async fn; consumes task, returns its T; cancellation is `TaskError.Cancelled` at scope boundary; ordinary result/error unchanged. M4 first substage sequential async, then scoped parallel tasks. Lower async to state machine: frame with state, locals live across await, GC descriptors; poll returns Pending/Ready; waker schedules frame exactly once; task state New/Running/Waiting/Complete/Cancelled, terminal once. No user-defined unsafe Future polling. Runtime reactor may use Tokio internally as trusted native implementation (evaluate binary footprint and scheduling semantics); not expose Rust executor API. Blocking adapter offloads bounded native work with copies, never GC references. Timer uses monotonic clock. No detached tasks, implicit thread spawning, fire-and-forget, shared mutable captures, unbounded task creation by default. Scope owns children, joins before exit, on first error cancellation request siblings, wait for their cleanup, deterministic first error in completion order documented; cancellation cooperative at await/explicit checkpoints, not instantaneous. Deadline and timeout distinct from wall clock. All I/O operations have cancellation/timeout behavior. Resource may cross await only if adapter declares safe suspended state; initial M4 forbids `using` live across await except specifically reviewed async handles. User cannot ignore Task; checker E5002. Structured scope API details in 17; defer closures until grammar ADR, initial combinators accept tasks rather than callback syntax.
 
+M4.1 implements the first provisional slice in ADR 0031. Source async calls
+produce affine `Task<T>` values; the body starts at `await`, the caller records
+the callee effects, `await` requires `Task`, an async context and the `Task`
+effect, `E5003` rejects synchronous await and `E5002` covers lost, discarded,
+double-awaited or inconsistently joined tasks. Task parameters/returns,
+container placements and unresolved async payloads are rejected. Live `using`
+resources and resource-bearing async payloads are rejected until a reviewed
+suspension-safe adapter exists. The runtime has real Pending/Ready states,
+cancellation-before-start, precise pending-frame roots and generation-safe
+handles. Compiler-generated poll bodies still drain Ready; resumable source
+suspension remains the M4.1 gate.
+
 Later isolated workers: explicit serialize/deserialize typed values, no shared managed heap, resource/Task cannot cross. Use bounded mailboxes, backpressure, join, cancellation. Race-free language-level values by immutability/isolation, but native adapters and external resources still can race; never claim universal race freedom. No goroutine clone or arbitrary shared-memory atomics until separate design.

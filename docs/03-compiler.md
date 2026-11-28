@@ -75,6 +75,11 @@ sandbox.
    arguments spill earlier values through typed temporaries before reloading
    them in the join block.
 5. MIR: typed control-flow graph with basic blocks; parameters and temporaries; explicit terminators `Goto`, `Branch`, `SwitchTag`, `Return`, `Trap`; instructions `Const`, `Move`, `Call`, `ConsolePrintInt`, checked arithmetic, `MakeRecord`, `MakeVariant`, `GetField`, root operations, allocation, resource cleanup. Convert locals to SSA via block parameters or explicit stack locals then promote. Lower `?` to tag switch and error edge; `match` to tag/literal branches. Preserve evaluation order. No runtime generic reflection in M2. Verifier checks SSA dominance, operand type, terminator presence, valid tag, layout, root liveness, cleanup obligations; reject invalid MIR even in release.
+   M4.1 adds verified `TaskCreate` and `TaskAwait` instructions plus
+   compiler-generated Ready poll wrappers. Async source results remain `T` in
+   the body MIR, while call sites produce `Task<T>`; an async process entry is
+   rooted through the runtime task path. The compiler does not yet lower a
+   resumable state machine, so a Pending source suspension is not emitted.
 
    M2.1 implements fixed-width scalars and stack aggregates under ADR 0010.
    The current instructions are `Const`, `LoadLocal`, `StoreLocal`, scalar

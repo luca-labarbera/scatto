@@ -276,6 +276,7 @@ fn collect_expr(
             }
         }
         HirExprKind::Group(inner)
+        | HirExprKind::Await(inner)
         | HirExprKind::Try(inner)
         | HirExprKind::Unary(_, inner)
         | HirExprKind::Field { base: inner, .. }

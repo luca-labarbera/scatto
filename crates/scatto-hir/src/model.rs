@@ -746,6 +746,7 @@ pub struct Parameter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionSignature {
+    pub is_async: bool,
     pub type_parameters: Vec<TypeParameter>,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
@@ -793,6 +794,7 @@ pub enum HirExprKind {
         type_arguments: Vec<Type>,
         arguments: Vec<HirExpr>,
     },
+    Await(Box<HirExpr>),
     Try(Box<HirExpr>),
     Match {
         scrutinee: Box<HirExpr>,

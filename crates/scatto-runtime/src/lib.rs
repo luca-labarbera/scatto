@@ -13,6 +13,8 @@ use std::slice;
 use std::str;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+
+mod task;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod json;
@@ -1516,6 +1518,16 @@ fn collect_locked(heap: &mut HeapState) {
             );
         }
     }
+    for entry in task::root_snapshot() {
+        scan_root(
+            entry.address,
+            entry.descriptor,
+            0,
+            0,
+            &heap.objects,
+            &mut worklist,
+        );
+    }
 
     while let Some(payload) = worklist.pop() {
         let Some(&header) = heap.objects.get(&payload) else {
@@ -1721,6 +1733,166 @@ fn scan_root(
         objects,
         worklist,
     );
+}
+
+pub(crate) fn validate_task_root_descriptor(
+    descriptor: usize,
+    storage_size: usize,
+    storage_align: usize,
+) -> bool {
+    if descriptor == 0
+        || storage_size == 0
+        || !storage_align.is_power_of_two()
+        || storage_align == 0
+    {
+        return false;
+    }
+    let Some((size, align)) =
+        validate_root_descriptor_node(descriptor, descriptor, 0, storage_size, storage_size)
+    else {
+        return false;
+    };
+    size == storage_size && align == storage_align
+}
+
+fn validate_root_descriptor_node(
+    blob: usize,
+    node: usize,
+    depth: usize,
+    storage_size: usize,
+    root_storage_size: usize,
+) -> Option<(usize, usize)> {
+    if depth >= ROOT_DESCRIPTOR_MAX_DEPTH {
+        return None;
+    }
+    let blob_size = read_root_u32(blob, 36)? as usize;
+    if !(ROOT_HEADER_SIZE..=ROOT_DESCRIPTOR_MAX_SIZE).contains(&blob_size) {
+        return None;
+    }
+    let offset = node.checked_sub(blob)?;
+    if offset > blob_size || ROOT_HEADER_SIZE > blob_size - offset {
+        return None;
+    }
+    if read_root_u32(node, 0)? != ROOT_DESCRIPTOR_MAGIC
+        || read_root_u16(node, 4)? != ROOT_DESCRIPTOR_VERSION
+    {
+        return None;
+    }
+    let kind = read_root_u16(node, 6)?;
+    let size = read_root_u32(node, 8)? as usize;
+    let align = read_root_u32(node, 12)? as usize;
+    if size > storage_size || align == 0 || !align.is_power_of_two() {
+        return None;
+    }
+    let field_count = read_root_u32(node, 20)? as usize;
+    let fields_offset = read_root_u32(node, 24)? as usize;
+    let variant_count = read_root_u32(node, 28)? as usize;
+    let variants_offset = read_root_u32(node, 32)? as usize;
+
+    match kind {
+        ROOT_KIND_POINTER => {
+            if size < std::mem::size_of::<usize>() || field_count != 0 || variant_count != 0 {
+                return None;
+            }
+        }
+        ROOT_KIND_STRUCT => {
+            if variant_count != 0 {
+                return None;
+            }
+            validate_root_fields(
+                blob,
+                blob_size,
+                fields_offset,
+                field_count,
+                storage_size,
+                depth,
+            )?;
+        }
+        ROOT_KIND_ENUM => {
+            if field_count != 0 {
+                return None;
+            }
+            let tag_offset = read_root_u32(node, 16)? as usize;
+            if tag_offset.checked_add(4)? > size {
+                return None;
+            }
+            if variants_offset > blob_size
+                || variant_count.saturating_mul(ROOT_VARIANT_RECORD_SIZE)
+                    > blob_size.saturating_sub(variants_offset)
+            {
+                return None;
+            }
+            let variants_start = blob.checked_add(variants_offset)?;
+            for index in 0..variant_count {
+                let variant = variants_start.checked_add(index * ROOT_VARIANT_RECORD_SIZE)?;
+                let variant_field_count = read_root_u32(variant, 4)? as usize;
+                let variant_fields_offset = read_root_u32(variant, 8)? as usize;
+                validate_root_fields(
+                    blob,
+                    blob_size,
+                    variant_fields_offset,
+                    variant_field_count,
+                    storage_size,
+                    depth,
+                )?;
+            }
+        }
+        ROOT_KIND_SCALAR => {
+            if field_count != 0 || variant_count != 0 {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    if size > root_storage_size {
+        return None;
+    }
+    Some((size, align))
+}
+
+fn validate_root_fields(
+    blob: usize,
+    blob_size: usize,
+    fields_offset: usize,
+    field_count: usize,
+    storage_size: usize,
+    depth: usize,
+) -> Option<()> {
+    if field_count == 0 {
+        return Some(());
+    }
+    if fields_offset > blob_size
+        || field_count.saturating_mul(ROOT_FIELD_RECORD_SIZE)
+            > blob_size.saturating_sub(fields_offset)
+    {
+        return None;
+    }
+    let fields_start = blob.checked_add(fields_offset)?;
+    for index in 0..field_count {
+        let field = fields_start.checked_add(index * ROOT_FIELD_RECORD_SIZE)?;
+        let offset = read_root_u32(field, 0)? as usize;
+        let nested_offset = read_root_u32(field, 8)? as usize;
+        let nested = blob.checked_add(nested_offset)?;
+        if nested_offset.checked_add(ROOT_HEADER_SIZE)? > blob_size {
+            return None;
+        }
+        let (nested_size, _) =
+            validate_root_descriptor_node(blob, nested, depth + 1, storage_size, storage_size)?;
+        if offset.checked_add(nested_size)? > storage_size {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn read_root_u16(blob: usize, offset: usize) -> Option<u16> {
+    let address = blob.checked_add(offset)?;
+    Some(unsafe { ptr::read_unaligned(address as *const u16) })
+}
+
+fn read_root_u32(blob: usize, offset: usize) -> Option<u32> {
+    let address = blob.checked_add(offset)?;
+    Some(unsafe { ptr::read_unaligned(address as *const u32) })
 }
 
 fn scan_descriptor(
@@ -2875,7 +3047,7 @@ mod tests {
     };
     use std::path::PathBuf;
 
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[repr(C)]
     struct TestRootDescriptor {

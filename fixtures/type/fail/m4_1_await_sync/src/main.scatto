@@ -1,0 +1,8 @@
+async fn value() -> Int {
+    return 1
+}
+
+fn main() -> Unit effects [Task] {
+    let task = value()
+    let _result = await task
+}

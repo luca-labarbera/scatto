@@ -69,7 +69,8 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M3.4 | VERIFIED | Commit `1bc7db5`; affine `ReadFile`, `using` cleanup, generation-safe runtime ABI `0.5.0`, type/MIR/runtime/CLI tests and the first permission-gated `std.fs` subset under provisional ADR 0019. |
 | M3.5 | IN PROGRESS | Commits `197e4ff`, `e8cfd73`, `1e2aace`, `387f567`, `230c5ef`, `4783958`, `544bd95`, `e399b55` and `180f918`; ADR 0020 canonical read roots, ADR 0021 bounded `std.fs.read`, ADR 0022 atomic write, ADR 0023 clock intrinsics, ADR 0024 `std.env.get`, ADR 0027 bounded `std.random.secure_bytes`, ADR 0028 bounded five-function `std.json`, ADR 0029 bounded process arguments, the W4 baseline and the full 22-case B0/B1 baseline are implemented and tested. The `e399b55` fix makes Rust/Go comparison fingerprints independent of temporary run paths; two full runs matched all 22 cases. Runtime ABI is `0.12.0`. Remaining work is contract-blocked: `std.path` by G019 and the CLI/testkit subset by G025. |
 | M3.6 | VERIFIED | Commit `f0c9d19`; ADR 0030 local registry, exact/caret bounded resolver, canonical lock, verified gzip-tar archives, dependency module mapping, offline check/build consumption, explicit cache access records and LRU 512 MiB soft limit. Package, cache, CLI, conformance, workspace, fmt and Clippy evidence in `STATUS.md`. |
-| M4.1-M7.4 | PLANNED | Not started. |
+| M4.1 | IN PROGRESS | ADR 0031 lazy affine `Task<T>`, parser/HIR/checker support, `E5002`/`E5003`, runtime ABI `0.13.0`, generation-safe task table, cancellation, precise pending-frame roots, exact payload-root metadata checks, nested-await and aggregate native execution, and an async process-entry root are implemented. The compiler-generated poll still returns Ready only; resumable suspension/state restoration remains the M4.1 blocker, so the ticket is not verified. |
+| M4.2-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
 
@@ -99,6 +100,29 @@ full acceptance criteria and safety boundaries live in
 | X4.3 | X4.2 | PLANNED | macOS isolation provider research; no unsupported claim. |
 | X5.1 | M7.1 | PLANNED | Advisory snapshots, SBOM and security review. |
 | X5.2 | M7.1 | PLANNED | Full B2-B6/A1-A2 dedicated-runner gates. |
+
+## Multicore extension ledger
+
+The revision-1.0 multicore addendum is additive: P tickets do not renumber or
+silently complete the original M/X/B tickets. The normative dependencies and
+acceptance details are in `docs/extensions/27`-`39`; the live evidence ledger
+is `MULTICORE-STATUS.md`.
+
+| Ticket | Status | Dependency and gate |
+|---|---|---|
+| P0 | IN REVIEW | ADR 0032/0033/0034, complete native-entry inventory and the real single-worker B0/B1 baseline. D010/D013 owner review is still required. |
+| P1 | BLOCKED | P0 plus M4.1 resumable compiler frames. Worker context, worker-owned roots and safepoint hooks must preserve N=1 conformance. |
+| P2 | BLOCKED | P1. Shared-heap registration, root handoff, collection epochs, rendezvous reference and T-P04-P06/T-P13. |
+| P3 | BLOCKED | P2 plus M4.2 scope/reactor primitives. Actual managed M:N scheduler, bounded stealing, cancellation, shutdown and N>1 enablement gates. |
+| P4 | BLOCKED | P3 plus source-level Transfer/Share, suspension eligibility and bounded channels; T-P09-P10. |
+| P5 | BLOCKED | P3/P4 plus reviewed function-value grammar. `std.parallel` map/join and T-P08/P-B1/B2/B6/B7. |
+| P6 | BLOCKED | P5. Range/chunk/reduction APIs, trusted synchronization primitives and measured allocator/scheduler optimization. |
+| P7 | BLOCKED | P3/P4 and M4.3-M4.5. Adapter blocking/affinity audit, sandbox policy, stats gate and P-B4/B6/B9. |
+| P8 | BLOCKED | X3/M6 plus P5/P7. Go bridge, database concurrency recipes and production multicore release gate. |
+
+No multicore ticket may be marked VERIFIED from analysis alone. A pass requires
+the exact command/test, raw evidence, target and hardware, and an explicit
+statement of whether N>1 is enabled for user code.
 
 ## First coding sprint (agent checklist)
 

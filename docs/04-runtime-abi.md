@@ -96,6 +96,13 @@ as does a public Map iteration API; insertion order is retained for the future
 iteration contract. Managed task frames, native retained handles and concurrent
 collection remain later work.
 
+The current persistent representation copies the existing array or map payload
+on each update. One `array.push` or `map.insert` is therefore O(n), and a loop
+of n appends is O(n^2) in time and allocation. This preserves immutable
+aliasing and is the measured first implementation; structural sharing or a
+transient builder needs an ADR and benchmark evidence before changing the
+observable value semantics or runtime ABI.
+
 M3.4 concretization (ADR 0019): runtime ABI `0.5.0` adds the three filesystem
 symbols `scatto_rt_fs_open(path_result, output)`,
 `scatto_rt_fs_read_chunk(file, max_bytes, output)` and
@@ -221,6 +228,32 @@ runner has set the internal `SCATTO_ENV_ARGS_ALLOWED=1` marker after an
 `args = true` manifest request and an operator `env` grant. Direct execution
 fails closed with exit code `70`. The marker is not readable through
 `scatto_rt_env_get`.
+
+M4.1 tasks (ADR 0031): runtime ABI `0.13.0` adds
+`scatto_rt_task_new(poll_fn, payload, payload_size, payload_align,
+root_descriptor) -> i64`, `scatto_rt_task_await(handle, output,
+result_offset, result_size) -> i32` and `scatto_rt_task_cancel(handle) -> i32`.
+A task handle is a nonzero low-32-bit slot plus one and a nonzero high-32-bit
+generation. `task_new` copies an aligned payload of at most 1 MiB, validates
+the payload root descriptor against the exact size and alignment, and returns
+zero on invalid metadata or table exhaustion. The callback returns
+`TASK_STATUS_READY = 0` or `TASK_STATUS_PENDING = 1`.
+
+The bounded table holds at most 65,536 live tasks. `New`, `Running`, `Waiting`,
+`Complete` and `Cancelled` transitions are monotonic; terminal handles are
+consumed. A callback runs without the task-table lock so it may await a child
+task or trigger GC. Pending payloads remain precise GC roots until the task is
+consumed. Cancellation succeeds only before execution starts and returns 2 for
+a running or waiting callback. `task_await` returns 0 on success, 1 for an
+invalid/consumed/double-awaited handle, 2 for cancellation, 3 for callback or
+result-range failure and 4 for a terminal-state invariant failure.
+
+The sequential first compiler slice creates a lazy `TaskCreate`, copies
+arguments into a typed payload and drives it with `TaskAwait`. Nested awaits,
+scalar and aggregate results and managed captures are native-tested. The
+process wrapper roots an async `main` as a task and awaits it. Generated poll
+functions currently return Ready only; they do not yet save and restore a
+resumable source frame across Pending.
 
 M3.1 has no source-level constructor for arbitrary invalid Bytes. The runtime
 validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto

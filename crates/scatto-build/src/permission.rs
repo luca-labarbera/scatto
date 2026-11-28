@@ -299,6 +299,7 @@ fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> b
         CheckedExprKind::Group(inner)
         | CheckedExprKind::Field { base: inner, .. }
         | CheckedExprKind::TupleField { base: inner, .. }
+        | CheckedExprKind::Await(inner)
         | CheckedExprKind::Try(inner)
         | CheckedExprKind::Unary(_, inner) => scan_expression(inner, callees),
         CheckedExprKind::Tuple(elements) => elements

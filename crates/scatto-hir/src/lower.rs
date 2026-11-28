@@ -67,6 +67,7 @@ pub(crate) struct FunctionBuild {
     pub(crate) id: FunctionId,
     pub(crate) name: String,
     pub(crate) visibility: Visibility,
+    pub(crate) is_async: bool,
     pub(crate) type_parameters: Vec<TypeParameterBuild>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) parameter_type_nodes: Vec<Option<SyntaxNode>>,
@@ -83,6 +84,7 @@ pub(crate) struct FunctionBuild {
 impl FunctionBuild {
     pub(crate) fn signature(&self) -> FunctionSignature {
         FunctionSignature {
+            is_async: self.is_async,
             type_parameters: self
                 .type_parameters
                 .iter()
@@ -539,6 +541,7 @@ fn lower_function(
     } else {
         Visibility::Private
     };
+    let is_async = direct_token(function_node, SyntaxKind::ASYNC).is_some();
     let body_node = direct_child(function_node, SyntaxKind::BLOCK);
     let id = FunctionId::new(module.id, module.functions.len() as u32);
     namespace.insert(name.clone(), name_span.clone());
@@ -546,6 +549,7 @@ fn lower_function(
         id,
         name,
         visibility,
+        is_async,
         type_parameters,
         parameters,
         parameter_type_nodes,
@@ -619,6 +623,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "RandomError"
             | "Value"
             | "JsonError"
+            | "Task"
             | "Array"
             | "Map"
             | "Option"
@@ -935,9 +940,12 @@ fn resolve_type_ref_at(
         return Some(*ty);
     }
 
-    let base = if matches!(name.as_str(), "Option" | "Result" | "Array" | "Map") {
+    let base = if matches!(
+        name.as_str(),
+        "Option" | "Result" | "Array" | "Map" | "Task"
+    ) {
         let expected = match name.as_str() {
-            "Option" | "Array" => 1,
+            "Option" | "Array" | "Task" => 1,
             "Result" | "Map" => 2,
             _ => unreachable!("matched built-in generic type"),
         };
@@ -965,10 +973,10 @@ fn resolve_type_ref_at(
         }
         Some(match name.as_str() {
             "Option" => {
-                if types.contains_resource(resolved[0]) {
+                if types.contains_resource(resolved[0]) || types.contains_task(resolved[0]) {
                     diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E4003,
-                        "affine resources cannot be stored in Option",
+                        "affine resources and tasks cannot be stored in Option",
                         Some(span.clone()),
                     ));
                     return None;
@@ -977,6 +985,14 @@ fn resolve_type_ref_at(
             }
             "Result" => {
                 let result = types.result(resolved[0], resolved[1]);
+                if types.contains_task(resolved[0]) || types.contains_task(resolved[1]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "tasks cannot be stored in Result",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
                 if types.contains_resource(result) && !types.is_resource_result(result) {
                     diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E4003,
@@ -988,10 +1004,10 @@ fn resolve_type_ref_at(
                 result
             }
             "Array" => {
-                if types.contains_resource(resolved[0]) {
+                if types.contains_resource(resolved[0]) || types.contains_task(resolved[0]) {
                     diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E4003,
-                        "affine resources cannot be stored in Array",
+                        "affine resources and tasks cannot be stored in Array",
                         Some(span.clone()),
                     ));
                     return None;
@@ -999,10 +1015,14 @@ fn resolve_type_ref_at(
                 types.array(resolved[0])
             }
             "Map" => {
-                if types.contains_resource(resolved[0]) || types.contains_resource(resolved[1]) {
+                if types.contains_resource(resolved[0])
+                    || types.contains_resource(resolved[1])
+                    || types.contains_task(resolved[0])
+                    || types.contains_task(resolved[1])
+                {
                     diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E4003,
-                        "affine resources cannot be stored in Map",
+                        "affine resources and tasks cannot be stored in Map",
                         Some(span.clone()),
                     ));
                     return None;
@@ -1016,6 +1036,17 @@ fn resolve_type_ref_at(
                     return None;
                 }
                 types.map(resolved[0], resolved[1])
+            }
+            "Task" => {
+                if types.contains_resource(resolved[0]) || types.contains_task(resolved[0]) {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E5002,
+                        "Task payload must not contain a task or affine resource",
+                        Some(span.clone()),
+                    ));
+                    return None;
+                }
+                types.task(resolved[0])
             }
             _ => unreachable!("matched built-in generic type"),
         })
@@ -1072,6 +1103,14 @@ fn resolve_type_ref_at(
 
     let base = base?;
     if direct_token(type_ref, SyntaxKind::QUESTION).is_some() {
+        if types.contains_task(base) {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5002,
+                "tasks cannot be wrapped in Option",
+                Some(span),
+            ));
+            return None;
+        }
         Some(types.option(base))
     } else {
         Some(base)

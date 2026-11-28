@@ -52,7 +52,9 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         HirExprKind::Field { base, .. } | HirExprKind::TupleField { base, .. } => {
             collect_expr_calls(base, calls);
         }
-        HirExprKind::Try(expression) => collect_expr_calls(expression, calls),
+        HirExprKind::Await(expression) | HirExprKind::Try(expression) => {
+            collect_expr_calls(expression, calls);
+        }
         HirExprKind::Match { scrutinee, arms } => {
             collect_expr_calls(scrutinee, calls);
             for arm in arms {
@@ -789,8 +791,7 @@ fn main() -> Int {
 
 #[test]
 fn syntax_diagnostics_stop_hir_lowering_for_that_module() {
-    let analysis =
-        analyze_sources(&[("src/main.scatto", "fn main(value: Task) -> Unit { return }")]);
+    let analysis = analyze_sources(&[("src/main.scatto", "fn main() -> Unit { spawn 1 }")]);
 
     assert!(
         analysis

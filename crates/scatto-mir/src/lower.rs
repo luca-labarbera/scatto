@@ -54,6 +54,13 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
         .iter()
         .map(|declaration| (declaration.id, declaration.clone()))
         .collect::<BTreeMap<_, _>>();
+    let async_functions = program
+        .modules
+        .iter()
+        .flat_map(|module| module.functions.iter())
+        .filter(|function| function.signature.is_async)
+        .map(|function| function.id)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut types = program.types.clone();
 
     let mut functions = Vec::with_capacity(function_ids.len());
@@ -65,6 +72,7 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
                 &module.source_path,
                 &module_path,
                 &function_ids,
+                &async_functions,
                 &mut types,
                 &declarations,
             );
@@ -83,6 +91,7 @@ struct FunctionLowerer<'a> {
     source_path: &'a str,
     module_path: &'a str,
     function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
+    async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
     types: &'a mut scatto_hir::TypeTable,
     declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     locals: Vec<Local>,
@@ -125,6 +134,7 @@ impl<'a> FunctionLowerer<'a> {
         source_path: &'a str,
         module_path: &'a str,
         function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
+        async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
         types: &'a mut scatto_hir::TypeTable,
         declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
     ) -> Self {
@@ -153,6 +163,7 @@ impl<'a> FunctionLowerer<'a> {
             source_path,
             module_path,
             function_ids,
+            async_functions,
             types,
             declarations,
             locals,
@@ -215,6 +226,7 @@ impl<'a> FunctionLowerer<'a> {
             source_path: self.source_path.to_owned(),
             module_path: self.module_path.to_owned(),
             name: self.checked.name.clone(),
+            is_async: self.checked.signature.is_async,
             signature: Signature {
                 parameters: self
                     .checked
@@ -557,6 +569,11 @@ impl<'a> FunctionLowerer<'a> {
                     fields,
                 })
             }
+            CheckedExprKind::Await(operand) => {
+                let task = self.lower_expression(operand)?;
+                let result = self.new_value();
+                self.emit_value(Inst::TaskAwait { result, task })
+            }
             CheckedExprKind::Try(operand) => self.lower_try(operand, expression.ty),
             CheckedExprKind::Match { scrutinee, arms } => {
                 self.lower_match(scrutinee, arms, expression.ty)
@@ -581,18 +598,36 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 match target {
                     CallTarget::Function(function) => {
-                        let function = *self.function_ids.get(function).ok_or_else(|| {
+                        let mir_function = *self.function_ids.get(function).ok_or_else(|| {
                             self.invalid(
                                 "call target has no MIR function ID",
                                 Some(expression.span.clone()),
                             )
                         })?;
                         let result = self.new_value();
-                        self.emit_value(Inst::Call {
-                            result,
-                            function,
-                            arguments: values,
-                        })
+                        if self.async_functions.contains(function) {
+                            let Some(payload) = self.types.task_payload(expression.ty) else {
+                                return Err(self.invalid(
+                                    "async call result is not a Task",
+                                    Some(expression.span.clone()),
+                                ));
+                            };
+                            let mut fields = vec![payload];
+                            fields.extend(arguments.iter().map(|argument| argument.ty));
+                            let payload = self.types.tuple(fields);
+                            self.emit_value(Inst::TaskCreate {
+                                result,
+                                function: mir_function,
+                                arguments: values,
+                                payload,
+                            })
+                        } else {
+                            self.emit_value(Inst::Call {
+                                result,
+                                function: mir_function,
+                                arguments: values,
+                            })
+                        }
                     }
                     CallTarget::Builtin(BuiltinFunction::ConsolePrintInt) => {
                         let [argument] = values.as_slice() else {
@@ -1664,6 +1699,8 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::Extract { result, .. }
             | Inst::ExtractVariant { result, .. }
             | Inst::Call { result, .. }
+            | Inst::TaskCreate { result, .. }
+            | Inst::TaskAwait { result, .. }
             | Inst::ConsolePrintInt { result, .. }
             | Inst::ConsolePrintString { result, .. }
             | Inst::TextCharCount { result, .. }
@@ -1790,7 +1827,9 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::Try(_) | CheckedExprKind::Match { .. } => true,
-        CheckedExprKind::Unary(_, operand) => may_change_block(operand),
+        CheckedExprKind::Await(operand) | CheckedExprKind::Unary(_, operand) => {
+            may_change_block(operand)
+        }
         CheckedExprKind::Binary(HirBinaryOp::And | HirBinaryOp::Or, _, _) => true,
         CheckedExprKind::Binary(_, left, right) => {
             may_change_block(left) || may_change_block(right)

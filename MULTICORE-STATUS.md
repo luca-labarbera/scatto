@@ -1,0 +1,145 @@
+# Multicore Status Ledger
+
+Status: P0 decision package in review; owner approval pending. No N>1 mode is
+enabled or claimed.
+
+Pinned analysis commit: `e4649405d5b3dc04278b26cc9b1d3c0368d250b9`
+
+The worktree was dirty when analyzed. M4.1 changes were already present and
+were not edited by this analysis. No production N-greater-than-1 path exists.
+
+## Requirement ledger
+
+| MC | Requirement | Status | Evidence / blocker |
+|---|---|---|---|
+| MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
+| MC02 | Complete roots and worker-safe STW reference | Blocked | Heap and root frames are global; collector runs under one heap mutex |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Poll wrapper runs body to Ready; recursive await has no queue or resume frame |
+| MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
+| MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
+| MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
+| MC07 | Collector interface and classified reference stores | Blocked | No store inventory or collector abstraction beyond the current heap implementation |
+| MC08 | Explicit worker configuration, limits, affinity diagnostics | Blocked | Manifest has no runtime table; CLI has no worker flag; doctor does not report worker support |
+| MC09 | Bounded admission and terminal progress at saturation | Blocked | No scheduler or channel admission accounting exists |
+| MC10 | Watchdog, starvation metrics, wait diagnostics, profiling | Blocked | No runtime stats, task wait graph, or profiler event schema exists |
+| MC11 | Real performance and negative testing | Blocked | Existing B0/B1/W4 evidence is single-worker only; no T-P/P-B multicore measurements exist |
+
+## Ticket ledger
+
+| Ticket | Status | Note |
+|---|---|---|
+| P0 | In review | Revision-1.0 documents integrated; ADR 0032/0033/0034, the 52-entry-point inventory and the real single-worker baseline are recorded; owner acceptance of the D010/D013 amendments remains pending |
+| P1 | Blocked | Depends on P0 approval and M4.1 resumable-frame completion |
+| P2 | Blocked | Depends on P1 |
+| P3 | Blocked | Depends on P2 plus M4.2 scope/reactor primitives |
+| P4 | Blocked | Depends on P3 plus grammar/capability/diagnostic ADRs |
+| P5 | Blocked | Depends on P3/P4 plus function-value grammar ADR |
+| P6 | Blocked | Depends on P5 |
+| P7 | Blocked | Depends on P3/P4 and M4.3-M4.5 platform work |
+| P8 | Blocked | Depends on X3/M6 plus P5/P7 |
+
+## Critical issues
+
+| Issue | Severity | Owner / resolution |
+|---|---|---|
+| Poll protocol must distinguish internal `Yield` from `Pending` and `Waiting`; checkpoint order must publish roots, observe the GC epoch, check cancellation, then apply the budget | Critical for MC03/P3 | ADR 0033 owner must add it before P0 acceptance |
+| Root frames and heap state are global | Critical for MC02 | P1 moves roots to worker context; P2 adds epoch/rendezvous |
+| Recursive await on the caller's native stack | Critical for MC01/MC03 | P1/P3 replace it with suspend/resume and a bounded queue |
+| Generated polls execute the body to Ready | Critical for M4.1/P1 | MIR/Cranelift state-machine lowering with frame locals and resume states |
+| No Transfer/Share, channels, or suspension eligibility | High for MC09/P4 | P4 capability, group and channel contracts |
+| Function values and capturing closures are absent | High for MC05/P5-P6 | Grammar ADR, then named mapper, then closure conversion |
+| No runtime configuration, stats schema, or watchdog | High for MC08/MC10 | P1 resolver, P3 basic metrics, P7 operational schema |
+| Adapter inventory is documented but not executable-tested under N>1 | High for P7 | P7 per-symbol affinity, quiescence, cancellation and denial tests |
+
+## Baseline evidence
+
+Command:
+
+```sh
+./scripts/cargo test -p scatto-runtime -p scatto-mir -p scatto-conformance \
+  --locked --offline
+```
+
+Result: pass.
+
+- `scatto-conformance`: 8 library, 2 HIR, 2 native MIR, 1 native spike, 3
+  parse, and 2 type tests passed.
+- `scatto-mir`: 4 layout, 7 M2.1, 3 M2.2, 2 M3.2, and 24 MIR tests passed.
+- `scatto-runtime`: 53 passed and 9 ignored.
+- Doc tests: no failures.
+
+This is a correctness baseline only. No timing in this ledger is a multicore
+performance claim.
+
+Adapter inventory coverage check: all 52 `scatto_rt_*` symbols referenced by
+`crates/scatto-abi/src/lib.rs` are represented in
+`docs/22-native-adapter-inventory.md`; no extra runtime symbol is claimed by
+the inventory.
+
+P0 focused verification (after the diagnostic reservation and inventory
+update):
+
+```text
+./scripts/cargo test -q -p scatto-diagnostics --locked --offline
+5 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace test binaries passed
+```
+
+P0 quick benchmark baseline (release compiler, five samples, current dirty
+commit):
+
+| Case | Status | Median ms | p95 ms | Peak RSS MiB |
+|---|---|---:|---:|---:|
+| `w0-check` | ok | 6.430 | 6.881 | 3.8 |
+| `w0-run` | ok | 6.425 | 6.473 | 1.6 |
+| `w1-10k-check` | ok | 23.559 | 24.254 | 24.5 |
+| `w1-10k-build` | ok | 99.604 | 117.669 | 45.5 |
+
+Raw and generated evidence:
+`benches/raw/multicore-p0-baseline.json` and
+`benches/raw/multicore-p0-baseline.md`. These numbers are a single-worker
+regression baseline, not a parallel-speedup result.
+
+## Integrated revision-1.0 files
+
+- `AGENTS-MULTICORE.md`
+- `README-MULTICORE.md`
+- `docs/extensions/27-multicore-adr.md`
+- `docs/extensions/28-scheduler.md`
+- `docs/extensions/29-multicore-gc.md`
+- `docs/extensions/30-parallel-api.md`
+- `docs/extensions/31-integrations.md`
+- `docs/extensions/32-multicore-benchmarks.md`
+- `docs/extensions/33-multicore-roadmap.md`
+- `docs/extensions/34-multicore-references.md`
+- `docs/extensions/35-fairness-preemption.md`
+- `docs/extensions/36-allocation-gc-evolution.md`
+- `docs/extensions/37-parallel-closures-simd.md`
+- `docs/extensions/38-operations-backpressure.md`
+- `docs/extensions/39-final-gates.md`
+- `examples/extensions/multicore-recipes.md`
+
+## Open decisions
+
+1. D010 shared-heap multi-worker collector amendment: proposed in
+   `adr/0032-d010-shared-heap-multicore-collector.md`, not accepted.
+2. D013 first-class managed M:N scheduler amendment: proposed in
+   `adr/0033-d013-managed-mn-scheduler.md`, not accepted.
+3. ABI version and internal poll callback shape: still open.
+4. Concurrency diagnostics: proposed `E8001`-`E8005` in
+   `adr/0034-concurrency-diagnostic-reservation.md`; `E5003` unchanged.
+5. Grammar for named function values, options, and later capturing closures.
+6. Canonical `std.parallel` API shape.
+7. Runtime configuration precedence and direct-binary controls.
+8. Runtime metrics schema and benchmark schema extension.
+
+Do not mark any MC requirement passed until the corresponding executable test
+and raw evidence exist.

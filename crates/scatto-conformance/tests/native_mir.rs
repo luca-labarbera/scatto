@@ -21,11 +21,11 @@ struct NativeCase {
     stderr: &'static str,
 }
 
-fn work_dir() -> PathBuf {
+fn work_dir_for(name: &str) -> PathBuf {
     let root = env::var_os("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"));
-    root.join(format!("native-mir-{}", std::process::id()))
+    root.join(format!("native-mir-{}-{name}", std::process::id()))
 }
 
 fn lower_source(source: &str) -> Program {
@@ -80,7 +80,7 @@ int main(void) {
 
 #[test]
 fn verified_mir_executes_with_checked_native_semantics() {
-    let directory = work_dir();
+    let directory = work_dir_for("core");
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create native MIR work directory");
     let runtime_archive = common::build_runtime_archive(&directory);
@@ -769,4 +769,126 @@ fn main() -> Int {
     }
 
     fs::remove_dir_all(directory).expect("remove native MIR work directory");
+}
+
+#[test]
+fn async_process_entry_runs_lazy_nested_and_aggregate_tasks() {
+    let directory = work_dir_for("tasks");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create async native work directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let cases = [
+        (
+            "nested-lazy",
+            "\
+import std.io
+
+async fn delayed(value: Int) -> Int effects [Console] {
+    io.print_int(value)
+    return value + 1
+}
+
+async fn nested(value: Int) -> Int effects [Console, Task] {
+    let inner = delayed(value)
+    return await inner
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = nested(40)
+    io.print_int(1)
+    let value = await task
+    io.print_int(value)
+}
+",
+            "1\n40\n41\n",
+            false,
+        ),
+        (
+            "aggregate-result",
+            "\
+import std.io
+
+struct Pair {
+    left: Int,
+    right: Int,
+}
+
+async fn make(left: Int, right: Int) -> Pair {
+    return Pair { left: left, right: right }
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = make(20, 22)
+    let pair = await task
+    io.print_int(pair.left + pair.right)
+}
+",
+            "42\n",
+            false,
+        ),
+        (
+            "managed-capture",
+            "\
+import std.io
+
+async fn identity(value: String) -> String {
+    return value
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = identity(\"rooted\")
+    let value = await task
+    io.print(value)
+}
+",
+            "rooted\n",
+            true,
+        ),
+    ];
+
+    for (name, source, expected_stdout, gc_stress) in cases {
+        let case_directory = directory.join(name);
+        fs::create_dir_all(&case_directory).expect("create async case directory");
+        let program = lower_source(source);
+        let main = program
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("async main function");
+        assert!(main.is_async, "{name}: main must remain async in MIR");
+        let export = NativeExport::process_main(main.id);
+        let object = emit_program_object(&program, Some(&export)).expect("native async object");
+        let object_path = case_directory.join("main.o");
+        fs::write(&object_path, object).expect("write native async object");
+        let executable = case_directory.join(name);
+        SystemLinker::new(&linker)
+            .link(&object_path, &runtime_archive, &executable)
+            .expect("link async native program");
+
+        let mut command = Command::new(&executable);
+        if gc_stress {
+            command.env("SCATTO_GC_STRESS", "1");
+        }
+        let output = command.output().expect("execute async native program");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name} exited with {:?}; stderr: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected_stdout,
+            "{name} stdout mismatch"
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "{name} wrote stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fs::remove_dir_all(directory).expect("remove async native work directory");
 }

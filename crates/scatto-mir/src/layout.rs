@@ -137,6 +137,13 @@ impl Layouts {
             roots.insert(function.signature.return_type);
             roots.extend(function.signature.parameters.iter().copied());
             roots.extend(function.locals.iter().map(|local| local.ty));
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    if let crate::Inst::TaskCreate { payload, .. } = instruction {
+                        roots.insert(*payload);
+                    }
+                }
+            }
         }
         for ty in roots {
             layouts.compute(ty, 0, &mut BTreeSet::new())?;
@@ -272,6 +279,7 @@ impl Layouts {
             TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
                 Layout::new(8, 8)
             }
+            TypeKind::Task(_) => Layout::new(8, 8),
             TypeKind::JsonValue => Layout::new(16, 8),
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TextError => tagged_layout(Layout::new(0, 1))?,

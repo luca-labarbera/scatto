@@ -130,13 +130,13 @@ fn design_examples_are_lossless_and_only_use_explicit_stage_gates() {
             source_path.display(),
             parsed.diagnostics
         );
-        let implemented_example = source_path
-            .file_name()
-            .is_some_and(|name| name == "hello.scatto" || name == "result.scatto");
+        let implemented_example = source_path.file_name().is_some_and(|name| {
+            name == "hello.scatto" || name == "result.scatto" || name == "http.scatto"
+        });
         if implemented_example {
             assert!(
                 parsed.diagnostics.is_empty(),
-                "M2.1 example must parse cleanly: {:?}",
+                "implemented syntax example must parse cleanly: {:?}",
                 parsed.diagnostics
             );
         } else {

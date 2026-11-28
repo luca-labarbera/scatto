@@ -548,6 +548,13 @@ fn verify_instruction(
                         format!("call targets missing function {}", target.as_u32()),
                     )
                 })?;
+            if target_function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "direct call targets an async function; use TaskCreate",
+                ));
+            }
             if arguments.len() != target_function.signature.parameters.len() {
                 return Err(function_error(
                     function,
@@ -579,6 +586,88 @@ fn verify_instruction(
                 values,
                 seen_values,
             )
+        }
+        Inst::TaskCreate {
+            result,
+            function: target,
+            arguments,
+            payload,
+        } => {
+            let target_function = program
+                .functions
+                .get(target.as_u32() as usize)
+                .filter(|candidate| candidate.id == *target)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        format!("task creation targets missing function {}", target.as_u32()),
+                    )
+                })?;
+            if !target_function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TaskCreate targets a synchronous function",
+                ));
+            }
+            if arguments.len() != target_function.signature.parameters.len() {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "task argument count does not match the target signature",
+                ));
+            }
+            for (argument, expected) in arguments
+                .iter()
+                .zip(target_function.signature.parameters.iter())
+            {
+                let actual = value_type(function, block, *argument, values)?;
+                if actual != *expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!(
+                            "task argument type mismatch: expected {:?}, found {:?}",
+                            expected, actual
+                        ),
+                    ));
+                }
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "task payload has no aggregate layout",
+                )
+            })?;
+            let mut expected_fields = vec![target_function.signature.return_type];
+            expected_fields.extend(target_function.signature.parameters.iter().copied());
+            if fields != expected_fields {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "task payload fields do not match parameters plus result",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(target_function.signature.return_type)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "task payload type has no matching Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::TaskAwait { result, task } => {
+            let task_type = value_type(function, block, *task, values)?;
+            let payload = program.types.task_payload(task_type).ok_or_else(|| {
+                function_error(function, Some(block), "TaskAwait operand is not a Task")
+            })?;
+            define_value(function, block, *result, payload, values, seen_values)
         }
         Inst::ConsolePrintInt { result, argument } => {
             let argument_type = value_type(function, block, *argument, values)?;
@@ -1712,9 +1801,11 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError => true,
-        TypeKind::Array(_) | TypeKind::Map(_, _) | TypeKind::JsonValue | TypeKind::Resource(_) => {
-            false
-        }
+        TypeKind::Array(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::JsonValue
+        | TypeKind::Task(_)
+        | TypeKind::Resource(_) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
             .iter()

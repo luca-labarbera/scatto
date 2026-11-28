@@ -84,7 +84,9 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         HirExprKind::Field { base, .. } | HirExprKind::TupleField { base, .. } => {
             collect_expr_calls(base, calls);
         }
-        HirExprKind::Try(operand) => collect_expr_calls(operand, calls),
+        HirExprKind::Await(operand) | HirExprKind::Try(operand) => {
+            collect_expr_calls(operand, calls);
+        }
         HirExprKind::Match { scrutinee, arms } => {
             collect_expr_calls(scrutinee, calls);
             for arm in arms {

@@ -2,17 +2,20 @@
 
 Last updated: 2026-11-28.
 
-Current phase: M3.6 verified; M3.5 remains in progress. M0-M2.5, B0/B1,
-X0.1/X0.2, the managed
+Current phase: M4.1 in progress; the P0 multicore decision package is in
+review; M3.5 remains contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are
+verified. The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
 secure-random bytes, plus the bounded five-function JSON adapter and bounded
 process arguments, are implemented. M3.6 adds local package resolution,
 canonical locking, verified archives, dependency module loading and cache
-limits. The W4 managed data/text/JSON baseline and the first full 22-case B0/B1
-baseline are also recorded. ADR 0014-ADR 0030
-remain provisional pending owner review.
+limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
+runtime, precise pending roots, nested/aggregate native execution and an async
+process root; resumable source frames remain open. The W4 managed
+data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
+recorded. ADR 0014-ADR 0034 remain provisional pending owner review.
 
 ## M0.1 Bootstrap
 
@@ -1793,14 +1796,126 @@ exit 0
 exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 ```
 
+## M4.1 Lazy tasks and sequential runtime
+
+Status: IN PROGRESS under provisional ADR 0031. Runtime ABI `0.13.0`.
+
+- Parser/HIR/checker: `async fn`, `await` and `Task<T>` are enabled; async
+  context survives signatures. Operand trivia is excluded from semantic spans.
+  Task locals are affine, must be awaited exactly once on every continuing
+  path, and `E5002`/`E5003` carry declaration spans or async-context errors.
+- Placement rules: Task parameters/returns, async generics and resource-bearing
+  async payloads are rejected. A live `using` resource cannot cross `await`.
+- MIR/Cranelift: `TaskCreate` copies a typed scalar/aggregate payload and
+  `TaskAwait` copies a rooted result. The verifier rejects direct async calls,
+  non-async TaskCreate targets, malformed operands and payload mismatches.
+  Every async body gets a Ready poll wrapper. Async `main` is created as a
+  process-root task and awaited by the exported wrapper.
+- Runtime: a bounded generation-safe table owns `New`, `Running`, `Waiting`,
+  `Complete` and `Cancelled` records. Callbacks execute without the table lock,
+  so nested await and GC are deadlock-free. Cancellation before start, running
+  cancellation rejection, double await, output bounds, callback failure and
+  slot-generation reuse are tested.
+- GC: Pending payloads are precise roots. Root metadata is validated for exact
+  payload size and alignment before the payload copy, and managed String
+  captures survive explicit and per-allocation collection stress.
+- Native/CLI evidence: lazy effect order, nested tasks, aggregate results,
+  managed captures and `async fn main` execute through both the native MIR
+  harness and the public CLI.
+
+Remaining acceptance blocker:
+
+- Compiler-generated poll wrappers currently run the source body to Ready.
+  Runtime Pending behavior is tested, but there is no source-level suspension
+  point that returns Pending and restores compiler locals. M4.1 therefore
+  remains IN PROGRESS and M4.2 scoped/reactor work remains dependency-blocked.
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all test binaries passed, including runtime 53 passed/9 ignored,
+types 9 M4.1 tests, async native process cases and the 52-case CLI suite
+
+./scripts/cargo test -p scatto-conformance --locked --offline
+exit 0; 18 tests passed across the conformance binaries
+
+./scripts/cargo build --release --workspace --locked --offline
+exit 0; warm build 5.42 s (not a benchmark)
+
+target/release/scatto --version --json
+{"abi":"0.13.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+```
+
+## P0 Multicore Decision Package
+
+Status: IN REVIEW. This is a decision/audit package, not an N>1 runtime
+implementation.
+
+- ADR 0032 amends D010 with one shared precise nonmoving heap, worker-owned
+  roots, collection epochs and native-boundary quiescence. N=1 remains the only
+  enabled mode.
+- ADR 0033 amends D013 with a managed M:N scheduler, bounded admission,
+  resumable stackless frames, structured cancellation and no silent sequential
+  fallback.
+- ADR 0034 reserves `E8001`-`E8005` for Transfer/Share, suspension, callback
+  and unsupported function/closure diagnostics without changing `E5003`.
+- `docs/22-native-adapter-inventory.md` audits all 52 runtime
+  `#[unsafe(no_mangle)] extern "C"` entry points for ABI `0.13.0`, including
+  the global root/task/file tables and the recursive await path.
+- The real single-worker B0/B1 evidence remains under
+  `benches/raw/m3.5-full-baseline.{json,md}`; the focused P0 smoke is
+  `benches/raw/multicore-p0-baseline.{json,md}`. Neither is a parallel-speedup
+  result.
+
+Commands and actual outcomes:
+
+```text
+./scripts/cargo test -q -p scatto-diagnostics --locked --offline
+5 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace test binaries passed
+```
+
+The P0 ticket remains IN REVIEW until the owner explicitly accepts ADR 0032
+and ADR 0033. P1 is additionally blocked by the M4.1 resumable-frame gate.
+
+## Audit follow-up
+
+The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
+the live checkout:
+
+- A01 is fixed: `let _ = Result` is rejected as `E2014` before MIR/codegen.
+- A02 is fixed: poll wrappers are generated only for actual `TaskCreate`
+  targets plus an async process entry, so an unused async declaration with
+  parameters no longer breaks codegen.
+- A06 is fixed: the design-example parse expectation and the HIR staged-syntax
+  fixture reflect M4.1; fmt and Clippy pass.
+- A03, A04, A05, A07, A08 and A09 remain open. They require incremental-query
+  integration, pattern-recovery cleanup, TOCTOU hardening, persistent-container
+  complexity work, benchmark-runner packaging and a consolidated status/start
+  page respectively. The current O(n^2) repeated-container-append cost and the
+  benchmark runner's debug-runtime prerequisite are now documented; neither is
+  silently marked complete.
+
 ## Next ticket
 
-The JSON adapter, process arguments, full 22-case B0/B1 baseline and stable
-comparison keys are complete. M3.5 still has no remaining implementation-ready
-item: the CLI/testkit subset (G025) and `std.path` (G019) require owner
-contracts before implementation. M3.6 is verified under ADR 0030. The next
-dependency-ordered implementation ticket is M4.1 sequential async tasks, but
-its state-machine, cancellation and frame-root details require the ADR review
-that starts that ticket. M3.4 resource and permission tests,
-container/managed-runtime tests, release CLI tests and the B0/B1 harness must
-remain green.
+M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
+M3.6 is verified under ADR 0030. M4.1 has no remaining implementation-ready
+piece that does not require a resumable compiler frame; that frame and
+cancellation checkpoints are the prerequisite for M4.2 scoped scheduling.
+M3.4 resource and permission tests, managed-runtime tests, async native/CLI
+tests, release checks and the B0/B1 harness must remain green.

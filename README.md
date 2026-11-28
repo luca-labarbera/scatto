@@ -14,7 +14,7 @@
 
 > Native language design and implementation workspace.
 
-This repository contains the **design specification and a partial implementation, not yet a complete compiler**. Version: design 0.1.0, 2026-11-27. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
+This repository contains the **design specification and a partial implementation, not yet a complete compiler**. Version: design 0.1.0, 2026-11-28. All commands, APIs, examples and performance targets describe intended behavior unless explicitly identified as existing external software. The English specification is intended to be read directly by coding agents. `AGENTS.md` is the starting instruction file. No source code should be generated from assumptions outside these files.
 
 ## Product in one paragraph
 
@@ -47,7 +47,13 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 | `docs/19-implementation-plan.md` | Milestone execution plan, readiness gaps and verification gates |
 | `docs/20-m1-feature-gates.md` | Provisional parse/E0003 matrix for the M1 frontend |
 | `docs/21-m2-feature-gates.md` | Provisional M2.1 availability matrix |
+| `docs/22-native-adapter-inventory.md` | P0 audit of native entry points and their N>1 safety gates |
+| `SCATTO-AUDIT.md` | Independent point-in-time audit; live fixes are tracked in `STATUS.md` |
 | `AGENTS-ADDENDUM.md` | Additive extension working rules; subordinate to `AGENTS.md` |
+| `AGENTS-MULTICORE.md` | Multicore implementation rules; subordinate to the complete revision-1.0 addendum |
+| `README-MULTICORE.md` | Multicore design overview and revision map |
+| `MULTICORE-INTEGRATION-PLAN.md` | Dependency-ordered P0-P8 integration plan and evidence protocol |
+| `MULTICORE-STATUS.md` | Live MC/P ticket ledger; no availability claim without executable evidence |
 | `README-ADDENDUM.md` | Additive agent-tooling, interoperability and performance direction |
 | `docs/extensions/` | Staged extension tickets, schemas and explicit dependency gates |
 | `brand/` | Lightning, outlined logos, identity rules and typography |
@@ -57,18 +63,23 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M3.4 is verified and M3.5 is in
-   progress on canonical read/write roots, bounded `std.fs.read`, atomic
-   `std.fs.write_atomic`, clock intrinsics, restricted `std.env.get` and
-   secure-random bytes. The bounded five-function `std.json` slice and bounded
-   process arguments are also implemented under provisional ADR 0028 and ADR
-   0029. The remaining M3.5 adapters are contract-blocked: `std.path` (G019)
-   and CLI/testkit (G025). X0.1 and X0.2 are verified.
+2. Follow the ledger in `docs/12-roadmap.md`: M3.6 is verified, M3.5 remains
+   contract-blocked by `std.path` (G019) and the CLI/testkit subset (G025), and
+   M4.1 is in progress under ADR 0031. The M4.1 slice provides lazy
+   `Task<T>`, async/await checking, a bounded runtime state machine,
+   cancellation-before-start, precise pending roots, nested/aggregate native
+   execution and an async process root. Resumable compiler frames remain open.
+   X0.1 and X0.2 are verified.
 3. Read the additive extension material only after the original authority
    documents. B0/B1 are measured; X-tickets remain gated by their own
    dependencies.
 4. Keep all future features feature-gated. Do not silently relax the specification to make a demonstration compile.
 5. Commit a decision record before altering semantics or architecture. Never claim a target has been achieved until measured.
+
+The multicore revision is integrated as an additive P0-P8 track. P0 records the
+D010/D013 amendments, the native-entry-point inventory and the concurrency
+diagnostic reservation; N=1 remains the only supported managed mode. The
+current status and evidence live in `MULTICORE-STATUS.md`.
 
 ## Implementation status
 
@@ -139,7 +150,13 @@ command tree and flags. M3.6 adds a local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0030 remain provisional.
+0016-ADR 0031 remain provisional. M4.1 adds lazy `Task<T>` and `async fn`/
+`await` source support, affine task ownership with `E5002`/`E5003`, runtime ABI
+`0.13.0`, a generation-safe task table, cancellation, precise pending-frame
+roots and `async fn main`. Native and CLI tests cover nested awaits, aggregate
+results, managed captures under GC stress and lazy execution order. The
+compiler still returns Ready without saving a resumable source frame, so M4.1
+is not complete.
 
 ```sh
 ./scripts/cargo build --locked

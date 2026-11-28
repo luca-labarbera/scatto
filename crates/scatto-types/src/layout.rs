@@ -177,6 +177,7 @@ fn type_layout(
             (size, size)
         }
         TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => (8, 8),
+        TypeKind::Task(_) => (8, 8),
         TypeKind::JsonValue => (16, 8),
         TypeKind::NumericError => tagged_layout(0, 1)?,
         TypeKind::TextError => tagged_layout(0, 1)?,

@@ -87,6 +87,7 @@ pub struct Function {
     pub source_path: String,
     pub module_path: String,
     pub name: String,
+    pub is_async: bool,
     pub signature: Signature,
     pub params: Vec<LocalId>,
     pub locals: Vec<Local>,
@@ -194,6 +195,16 @@ pub enum Inst {
         result: ValueId,
         function: FunctionId,
         arguments: Vec<ValueId>,
+    },
+    TaskCreate {
+        result: ValueId,
+        function: FunctionId,
+        arguments: Vec<ValueId>,
+        payload: Type,
+    },
+    TaskAwait {
+        result: ValueId,
+        task: ValueId,
     },
     ConsolePrintInt {
         result: ValueId,

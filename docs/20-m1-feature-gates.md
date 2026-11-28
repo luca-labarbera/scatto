@@ -33,7 +33,7 @@ does not make a construct available.
 | Postfix `?` | yes | E0003 | M2.1 |
 | Holes | yes | E0003 | M5.2 |
 | Using/resources | yes | E0003 | M3.4 |
-| Async/await | yes | E0003 | M4 |
+| Async/await | yes | yes | M4.1 parser/HIR/checking/ready-task lowering |
 | For, distinct, refinement, where | yes | E0003 | M5 |
 | Trait/impl/class/macros/null/throw/try and other reserved words | yes | E0003 | No current release gate |
 

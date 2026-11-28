@@ -416,15 +416,24 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 }),
             SyntaxKind::MATCH_EXPR => self.resolve_match(node),
             SyntaxKind::UNARY_EXPR => {
-                let operator = direct_token(node, SyntaxKind::MINUS)
-                    .map(|_| UnaryOp::Negate)
-                    .or_else(|| direct_token(node, SyntaxKind::BANG).map(|_| UnaryOp::Not));
-                operator.zip(direct_expression_child(node)).map_or(
-                    HirExprKind::Invalid,
-                    |(operator, operand)| {
-                        HirExprKind::Unary(operator, Box::new(self.resolve_expression(&operand)))
-                    },
-                )
+                if direct_token(node, SyntaxKind::AWAIT).is_some() {
+                    direct_expression_child(node).map_or(HirExprKind::Invalid, |operand| {
+                        HirExprKind::Await(Box::new(self.resolve_expression(&operand)))
+                    })
+                } else {
+                    let operator = direct_token(node, SyntaxKind::MINUS)
+                        .map(|_| UnaryOp::Negate)
+                        .or_else(|| direct_token(node, SyntaxKind::BANG).map(|_| UnaryOp::Not));
+                    operator.zip(direct_expression_child(node)).map_or(
+                        HirExprKind::Invalid,
+                        |(operator, operand)| {
+                            HirExprKind::Unary(
+                                operator,
+                                Box::new(self.resolve_expression(&operand)),
+                            )
+                        },
+                    )
+                }
             }
             SyntaxKind::BINARY_EXPR => self.resolve_binary(node),
             _ => HirExprKind::Invalid,

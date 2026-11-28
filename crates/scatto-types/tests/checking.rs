@@ -242,6 +242,21 @@ fn discarded_non_unit_call_is_reported() {
 }
 
 #[test]
+fn result_values_cannot_be_discarded_with_a_wildcard_binding() {
+    let source = "import std.num\n\nfn main() -> Unit {\n    let _ = num.checked_add(9223372036854775807, 1)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert_eq!(
+        diagnostics(source, &result),
+        [(
+            DiagnosticCode::E2014,
+            "num.checked_add(9223372036854775807, 1)"
+        )]
+    );
+    assert!(result.program.is_none());
+}
+
+#[test]
 fn break_and_continue_outside_a_loop_are_rejected() {
     let source = "fn main() -> Unit {\n    break\n}\n\nfn other() -> Unit {\n    continue\n}\n";
     let result = check(&analyze_one(source));

@@ -26,10 +26,14 @@ clock intrinsics, restricted `std.env.get`, the read-only doctor extension and
 local CLI command discovery, bounded secure random and the five-function
 `std.json` slice and bounded process arguments. ADR 0030 adds a local package
 registry, canonical lock, verified archives, dependency module loading and
-cache limits. `std.path` is explicitly blocked on G019. It remains an early
-compiler: HIR and checking are still package-wide, function-level partial
-checking is not implemented, remote package registries/signing are absent and
-the CLI/testkit subset remains blocked by G025.
+cache limits. ADR 0031 starts M4.1 with lazy `Task<T>` values, async ownership
+checking, a bounded runtime state machine, cancellation, precise pending roots,
+nested and aggregate native execution, and an async process-entry root.
+Resumable source suspension is still open. `std.path` is explicitly blocked on
+G019. It remains an early compiler: HIR and checking are still package-wide,
+function-level partial checking is not implemented, remote package
+registries/signing are absent and the CLI/testkit subset remains blocked by
+G025.
 
 The implementation order is:
 
@@ -46,7 +50,9 @@ The implementation order is:
 9. M3.2: immutable Array/Map and variable-length managed descriptors.
 10. M3.3: closed effects and restricted permission preflight.
 11. M3.4-M3.6: resources, standard I/O and packages.
-12. M4.1-M4.5: structured async, networking and Linux support.
+12. M4.1-M4.5: structured async, networking and Linux support. M4.1 remains in
+    progress until compiler-generated polls can preserve and restore a source
+    frame across Pending.
 13. X1/X2/X3/X4/X5 as their documented prerequisites become available.
 14. M5-M7: refinements, agent interfaces, rewrite, ecosystem, hardening and
    1.0 readiness.
@@ -549,6 +555,38 @@ imports a fetched package. Remote registries, signatures, yanks/advisories,
 workspace/path dependencies, optional features and alias renaming remain
 unimplemented.
 
+### M4.1 Lazy tasks and sequential runtime
+
+Status: in progress under provisional ADR 0031. Runtime ABI `0.13.0`.
+
+Implemented:
+
+- `async fn`, `await` and `Task<T>` parse without trivia leaking into operand
+  spans; HIR and checked signatures retain async context.
+- Async calls produce affine task locals; `await` consumes them and requires an
+  async caller plus the `Task` effect. `E5002` covers discarded, lost,
+  double-awaited or branch-inconsistent tasks; `E5003` covers synchronous
+  await. Task parameters/returns, async generics and resource-bearing payloads
+  fail before MIR. A live `using` resource cannot cross await.
+- MIR keeps the source body and adds verified `TaskCreate`/`TaskAwait` plus a
+  generated Ready poll wrapper. The verifier rejects direct calls to async
+  functions, synchronous TaskCreate targets and malformed task operands or
+  payload layouts.
+- The runtime owns a bounded, generation-safe task table. Callbacks execute
+  outside the table lock; New/Running/Waiting/Complete/Cancelled transitions,
+  Pending/Ready, cancellation-before-start, double await, output ranges,
+  callback failures, slot reuse, nested await and managed payload roots are
+  tested.
+- Payload root metadata is validated for exact size/alignment before the copy.
+  An async `main` is created lazily and awaited by the process wrapper.
+- Native and CLI tests cover lazy side-effect order, nested tasks, aggregate
+  results, managed String capture under GC stress and `async fn main`.
+
+Remaining gate: compiler-generated poll bodies currently execute the source
+body to Ready. M4.1 cannot be marked verified until a Pending poll preserves
+locals and restores the exact resume point. M4.2 scope/reactor work depends on
+that frame representation.
+
 ### X0.1 Read-only doctor
 
 ADR 0025 defines schema version 1 for `scatto doctor [--json] [--verbose]` and
@@ -579,6 +617,25 @@ command is not catalogued. CLI tests validate the JSON schema, exact `run`
 flags, deterministic output, English/Italian ranking, `no_match`, query and
 limit bounds and usage exits. Search never executes a result, contacts the
 network or writes an index.
+
+### Multicore integration fence
+
+Revision 1.0 of the multicore addendum is integrated as a separate dependency
+track, without changing the original M/X numbering. `MULTICORE-INTEGRATION-PLAN.md`
+contains the detailed P0-P8 implementation order; `MULTICORE-STATUS.md` is the
+live evidence ledger.
+
+P0 now records ADR 0032 (D010 shared-heap collector amendment), ADR 0033
+(D013 managed M:N scheduler amendment), ADR 0034 (reserved concurrency
+diagnostics), and `docs/22-native-adapter-inventory.md`. These are
+decision/audit artifacts, not implementations of N>1. The only supported
+managed execution mode remains N=1 until the resumable-frame, worker-root,
+rendezvous and scheduler gates pass. A failure to enable N>1 must be reported
+as a failure, never hidden by a sequential fallback.
+
+The existing W0-W3, W4 and B0/B1 measurements remain the single-worker
+baseline. They are not multicore speedup evidence. P-B0 through P-B9 and
+T-P01 through T-P15 remain gated by their declared dependencies.
 
 ## Change control
 

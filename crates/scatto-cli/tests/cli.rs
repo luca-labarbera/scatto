@@ -300,7 +300,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.12.0");
+    assert_eq!(object["abi"], "0.13.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -527,6 +527,91 @@ fn main() -> Unit effects [Console] {
         String::from_utf8_lossy(&build.stderr)
     );
     assert!(build.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn async_main_builds_runs_and_preserves_lazy_task_evaluation() {
+    let project = TempProject::new("async-tasks");
+    project.source(
+        "\
+import std.io
+
+async fn delayed(value: Int) -> Int effects [Console] {
+    io.print_int(value)
+    return value + 1
+}
+
+async fn nested(value: Int) -> Int effects [Console, Task] {
+    let inner = delayed(value)
+    return await inner
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = nested(40)
+    io.print_int(1)
+    let value = await task
+    io.print_int(value)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"1\n40\n41\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn unused_async_function_with_parameters_does_not_break_codegen() {
+    let project = TempProject::new("unused-async");
+    project.source(
+        "\
+import std.io
+
+async fn double(value: Int) -> Int {
+    return value * 2
+}
+
+fn main() -> Unit effects [Console] {
+    io.print_int(42)
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
 
     let run = project.command(&["run"]);
     assert_eq!(
@@ -1645,7 +1730,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.12.0");
+    assert_eq!(report["compiler"]["abi"], "0.13.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()
