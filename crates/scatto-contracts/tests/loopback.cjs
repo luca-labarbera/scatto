@@ -28,6 +28,17 @@ async function serve(req, res) {
       return res.writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify(body).replace('"quantity":100', '"quantity":100.0000000000000001'));
     }
+    if (url.pathname === "/api/echo/bad-base64") {
+      return json(res, 200, { ...body, bytes: "AB==" });
+    }
+    if (url.pathname === "/api/echo/bad-int") {
+      return json(res, 200, { ...body, big: "-0" });
+    }
+    if (url.pathname === "/api/echo/missing-field") {
+      const { quantity, ...incomplete } = body;
+      assert.equal(quantity, 100);
+      return json(res, 200, incomplete);
+    }
     assert.equal(url.pathname, "/api/echo/a%2Fb%20%3F%F0%9F%8C%8D");
     assert.equal(url.searchParams.get("text"), "q + / 🌍");
     assert.equal(body.big, "-9223372036854775808");
@@ -77,6 +88,8 @@ async function serve(req, res) {
       res.write("x".repeat(80));
       res.end("x".repeat(80));
       return;
+    case "/api/projects/12": return json(res, 404, { tag: "NotFound", value: "unexpected" });
+    case "/api/projects/13": return json(res, 400, { tag: "InvalidInput" });
     default: throw new Error("unexpected route " + url.pathname);
   }
 }
@@ -111,7 +124,7 @@ async function main() {
     assert.equal((await get(1n)).status, 404);
     assert.equal((await get(2n)).status, 400);
     assert.deepEqual(await get(3n), { kind: "UnexpectedStatus", status: 418 });
-    for (const n of [4n, 5n, 6n, 9n]) assert.equal((await get(n)).kind, "Decode");
+    for (const n of [4n, 5n, 6n, 9n, 12n, 13n]) assert.equal((await get(n)).kind, "Decode");
     assert.equal((await get(10n)).kind, "Limit");
 
     const echo = { big: -9223372036854775808n, bytes: new Uint8Array([0, 1, 254, 255]),
@@ -124,6 +137,9 @@ async function main() {
     assert.equal(echoes.body.labels.__proto__, "safe");
     assert.equal(echoes.body.newField, undefined);
     assert.equal((await client.op_echo({ path: { segment: "rounded" }, body: echo })).kind, "Decode");
+    for (const segment of ["bad-base64", "bad-int", "missing-field"]) {
+      assert.equal((await client.op_echo({ path: { segment }, body: echo })).kind, "Decode");
+    }
     assert.equal(parse_ProjectId(-1n).ok, false);
 
     const before = requests;

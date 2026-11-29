@@ -22,6 +22,8 @@ Before adding workspace membership, the existing workspace passed `cargo test --
 
 The new crate was checked separately with `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` and `cargo clippy --all-targets --offline --locked -- -D warnings`. Both commands passed in a clean archive replay at `0d1f026`. `SCATTO_TSC` points to `tsc` from `npm ci --ignore-scripts --prefix crates/scatto-contracts/tests/toolchain`. `SCATTO_OAS_SCHEMA` points to the pinned OpenAPI schema file. The workspace and isolated crate counts are separate.
 
+The SDK loopback regression also rejects noncanonical Base64 and Int64, missing record fields and invalid enum payloads. The isolated test suite passed all 11 tests after adding these cases.
+
 ## Downstream tickets
 
 BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.
