@@ -33,14 +33,15 @@ Un perimetro v1 è deliberatamente limitato: un contratto completo per un subset
 | `tickets.json` | Grafo machine-readable dei ticket |
 | `contracts/contract-v1.schema.json` | Schema JSON proposto del contratto portabile |
 | `contracts/example.service.json` | Esempio di contratto completo, non un'API oggi implementata |
+| [`BACKEND-STATUS.md`](../../BACKEND-STATUS.md) | Stato dei ticket, prerequisiti e verifiche effettive |
 
 ### Come usarlo
 
-1. Estrai l'archivio fuori dalla radice del repository. Non sovrascrivere AGENTS.md.
-2. Dai al nuovo agente il file `01-HANDOFF-AGENTE.md`, tutti gli altri file dell'archivio e l'accesso al repository.
-3. L'agente riallinea la baseline a HEAD corrente, verifica le ownership col principale ed esegue il primo ticket indipendente autorizzato.
-4. I documenti sono in italiano per scelta progettuale; ADR, specifiche normative, codice, diagnostica canonica e documentazione da integrare nel repository vanno redatti in inglese come D028.
+1. Leggi il [mandato backend](01-HANDOFF-AGENTE.md) insieme alle [istruzioni del repository](../../AGENTS.md).
+2. Usa la baseline storica per ricostruire il contesto e il registro backend per verificare lo stato effettivo.
+3. Riallinea la baseline a HEAD corrente, verifica le assegnazioni dei componenti condivisi e scegli il primo ticket indipendente.
+4. La proposta originale è in italiano. ADR, specifiche normative, codice, diagnostica canonica e documentazione integrata seguono l'inglese previsto da D028.
 
 **Risultato dimostrativo richiesto:** un servizio di gestione progetti con utenti, PostgreSQL, API versionata, autorizzazioni, file, eventi in tempo reale, job persistiti, telemetria e client React/Expo generato. Deve essere realmente compilato e distribuito; non una dashboard che usa un mock al posto del backend.
 
-La baseline è stata verificata tramite documenti e inventario del repository, non tramite una nuova esecuzione di test. Nessun file del repository è stato modificato per produrre questo pacchetto.
+La fotografia originale si basava su documenti e inventario del repository. I risultati dei test rieseguiti dopo l'importazione sono nel registro backend.
