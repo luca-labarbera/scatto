@@ -116,3 +116,28 @@ fn flags_unexpected_status_and_enum_and_overlapping_new_endpoints() {
         );
     }
 }
+
+#[test]
+fn moved_route_reports_only_new_precedence_over_a_retained_operation() {
+    let mut old = example();
+    let mut current = old["operations"][2].clone();
+    current["id"] = json!("getCurrent");
+    current["path"] = json!("/projects/current");
+    current["parameters"] = json!([]);
+    old["operations"].as_array_mut().unwrap().push(current);
+    let mut new = old.clone();
+    let reason = "moved route can take priority over an existing operation";
+
+    new["operations"][4]["path"] = json!("/projects/latest");
+    let report = diff(&parse(&old), &parse(&new));
+    assert!(report.changes.iter().any(|change| {
+        change.operation_id == "getCurrent"
+            && change.reason == reason
+            && change.category == Compatibility::ReviewRequired
+            && change.pointer == "/operations/2/path"
+    }));
+
+    new["operations"][4]["path"] = json!("/archive/latest");
+    let report = diff(&parse(&old), &parse(&new));
+    assert!(!report.changes.iter().any(|change| change.reason == reason));
+}

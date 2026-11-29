@@ -72,7 +72,24 @@ pub fn diff(old: &Contract, new: &Contract) -> Diff {
         }
     }
     for (id, (index, op)) in &new_ops {
-        if !old_ops.contains_key(id) {
+        if let Some((_, previous)) = old_ops.get(id) {
+            if (previous.method != op.method || previous.path != op.path)
+                && old_ops.iter().any(|(other_id, (_, other))| {
+                    other_id != id
+                        && new_ops.get(other_id).is_some_and(|(_, retained)| {
+                            retained.method == other.method && retained.path == other.path
+                        })
+                        && newly_shadows(op, previous, other)
+                })
+            {
+                report.add(
+                    id,
+                    format!("/operations/{index}/path"),
+                    Compatibility::ReviewRequired,
+                    "moved route can take priority over an existing operation",
+                );
+            }
+        } else {
             let steals = old_ops.values().any(|(_, old)| shadows(op, old));
             let (category, reason) = if steals {
                 (
@@ -157,6 +174,30 @@ fn shadows(new: &Operation, old: &Operation) -> bool {
     };
     a.len() == b.len() && priority(&a) > priority(&b)
         && a.iter().zip(&b).all(|(left, right)| !matches!((left, right), (Segment::Literal(x), Segment::Literal(y)) if x != y))
+}
+
+fn newly_shadows(new: &Operation, previous: &Operation, other: &Operation) -> bool {
+    if !shadows(new, other) {
+        return false;
+    }
+    if !shadows(previous, other) {
+        return true;
+    }
+    // The old route already won on the whole intersection if all its
+    // literals are forced by either of the two intersecting templates.
+    let previous = parse_path(&previous.path).expect("validated route");
+    let new = parse_path(&new.path).expect("validated route");
+    let other = parse_path(&other.path).expect("validated route");
+    previous
+        .iter()
+        .zip(new.iter().zip(&other))
+        .any(|(before, (after, victim))| match before {
+            Segment::Parameter(_) => false,
+            Segment::Literal(literal) => {
+                !matches!(after, Segment::Literal(value) if value == literal)
+                    && !matches!(victim, Segment::Literal(value) if value == literal)
+            }
+        })
 }
 
 fn compare_operation<'a>(

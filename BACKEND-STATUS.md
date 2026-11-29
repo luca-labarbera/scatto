@@ -14,7 +14,7 @@ The [release-mode microbenchmark](docs/backend-production-track/evidence/be01-ma
 
 ## BE-02 — Active
 
-The directional wire compatibility comparison and versioned report schema are implemented. Three isolated Rust tests verify the report, including its golden changes, response variance and route overlap. See the [proposed ADR](docs/backend-production-track/BE-02-ADR.md). CLI completion depends on BE-01 integration.
+The directional wire compatibility comparison and versioned report schema are implemented. Four isolated Rust tests verify the report, including its golden changes, response variance and route overlap. A moved route now requires review if it can take priority over an unchanged route for requests where the old route did not take priority. See the [proposed ADR](docs/backend-production-track/BE-02-ADR.md). CLI completion depends on BE-01 integration.
 
 ## Baseline regression
 
@@ -23,6 +23,8 @@ Before adding workspace membership, the existing workspace passed `cargo test --
 The new crate was checked separately with `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` and `cargo clippy --all-targets --offline --locked -- -D warnings`. Both commands passed in a clean archive replay at `0d1f026`. `SCATTO_TSC` points to `tsc` from `npm ci --ignore-scripts --prefix crates/scatto-contracts/tests/toolchain`. `SCATTO_OAS_SCHEMA` points to the pinned OpenAPI schema file. The workspace and isolated crate counts are separate.
 
 The SDK loopback regression also rejects noncanonical Base64 and Int64, missing record fields and invalid enum payloads. The isolated test suite passed all 11 tests after adding these cases.
+
+After adding the BE-02 route regression, the same isolated test command passed 12 tests and Clippy passed with warnings denied.
 
 ## Downstream tickets
 
