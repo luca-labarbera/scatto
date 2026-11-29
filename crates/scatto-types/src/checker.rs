@@ -1147,20 +1147,32 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 let direct_resource = ty
                     .public()
                     .is_some_and(|ty| self.types.is_direct_resource(ty));
-                if let Some(ty) = ty.public()
-                    && !direct_resource
-                {
-                    self.diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::E4003,
-                        format!(
-                            "`using` requires a direct affine resource, found `{}`",
-                            self.types.name(ty)
-                        ),
-                        Some(value.span.clone()),
-                    ));
+                let closable = ty
+                    .public()
+                    .is_some_and(|ty| self.types.is_closable_resource(ty));
+                if let Some(ty) = ty.public() {
+                    if !direct_resource {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E4003,
+                            format!(
+                                "`using` requires a direct affine resource, found `{}`",
+                                self.types.name(ty)
+                            ),
+                            Some(value.span.clone()),
+                        ));
+                    } else if !closable {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E4003,
+                            format!(
+                                "`using` requires a resource with a close path; `{}` is not closable in this slice",
+                                self.types.name(ty)
+                            ),
+                            Some(value.span.clone()),
+                        ));
+                    }
                 }
                 self.move_expression(&value, reachable);
-                match (*local, direct_resource) {
+                match (*local, closable) {
                     (Some(local), true) => {
                         if let Some(state) = self.local_mut(local) {
                             state.ty = Some(ty);

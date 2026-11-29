@@ -1376,11 +1376,11 @@ fn verify_instruction(
         }
         Inst::ResourceClose { result, resource } => {
             let resource_type = value_type(function, block, *resource, values)?;
-            if !program.types.is_direct_resource(resource_type) {
+            if !program.types.is_closable_resource(resource_type) {
                 return Err(function_error(
                     function,
                     Some(block),
-                    format!("resource close requires a resource, found {resource_type:?}"),
+                    format!("resource close requires a closable resource, found {resource_type:?}"),
                 ));
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)

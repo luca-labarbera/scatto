@@ -462,6 +462,16 @@ impl TypeTable {
         matches!(self.kind(ty), TypeKind::Resource(_))
     }
 
+    /// Whether this resource has a reviewed runtime close path.
+    ///
+    /// `Response` is affine but has no per-kind close symbol in this slice
+    /// (M4.3a), so it is deliberately not closable: `using` bindings and
+    /// checkpoint cleanup must fail closed rather than route a `Response`
+    /// handle into the `ReadFile` close path.
+    pub fn is_closable_resource(&self, ty: Type) -> bool {
+        matches!(self.kind(ty), TypeKind::Resource(ResourceKind::ReadFile))
+    }
+
     pub fn task_payload(&self, ty: Type) -> Option<Type> {
         match self.kind(ty) {
             TypeKind::Task(payload) => Some(*payload),
@@ -799,6 +809,8 @@ mod tests {
             TypeKind::Opaque(OpaqueKind::HttpError)
         ));
         assert!(table.is_direct_resource(Type::Response));
+        assert!(table.is_closable_resource(Type::ReadFile));
+        assert!(!table.is_closable_resource(Type::Response));
         assert!(table.contains_resource(Type::ResponseHttpResult));
         assert!(!table.contains_resource(Type::RequestOptions));
         assert_eq!(table.name(Type::RequestOptions), "RequestOptions");
