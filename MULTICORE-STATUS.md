@@ -85,6 +85,7 @@ availability claim.
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS with a stable local identity under ADR 0055; the P2 registry remains open |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | Resumable and checkpoint entry points could bypass owner-thread rejection | Resolved for P1 N=1 | Thread-affinity tests cover `task_await_into` and `task_checkpoint`; both exit 70 with the deterministic foreign-thread diagnostic before parent or dispatch lookup. |
+| Resource cleanup could be bypassed by nesting a resource in an aggregate | Resolved for the current resource model | Type tests reject `ReadFile` in record fields and generic arguments with `E4003`; composite cleanup remains a future decision only if a new composite type is admitted. |
 | `PollRequest` output is still a native stack destination | Resolved for source suspension | The legacy root `task_await` still copies into the root caller's native frame by design. `task_await_into` stores only a descriptor-validated parent-frame offset and result size; internal child polls use no caller-stack destination. |
 | No waiter edge or retained terminal result for resumable await | Resolved | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. ADR 0042 connects it to compiler-generated Pending/resume. |
 | Queue Yield exists; multi-task scheduling remains absent | Resolved for N=1 | Bounded FIFO, coalescing, queue-full rollback, queued cancellation, single-worker multi-task dispatch and generated async-loop budget checkpoints are implemented. A parked parent's child is dispatched through the same queue. |
@@ -358,6 +359,15 @@ This is still N=1. Native-boundary quiescence, public arbitrary-scope APIs, a
 real GC rendezvous and N>1 remain open. `std.task.timeout` later lands under
 ADR 0060; generated async-loop checkpoints and N=1 GC-epoch observation are
 recorded in the next sections.
+
+### P1 resource-containment negative evidence
+
+- `resources_cannot_be_stored_in_user_aggregates` checks that a `ReadFile`
+  field is rejected with `E4003`.
+- `resources_cannot_be_used_as_generic_arguments_or_nested_payloads` checks
+  that `Box<ReadFile>` cannot be constructed or returned as a resource escape.
+- Both pass on the current checker without a semantic or ABI change. A future
+  composite-resource ADR must replace these expectations deliberately.
 
 ## P1 worker execution-budget evidence
 

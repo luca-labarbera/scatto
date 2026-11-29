@@ -217,3 +217,40 @@ fn resource_parameter_must_be_discharged_or_returned() {
         [DiagnosticCode::E4002]
     );
 }
+
+#[test]
+fn resources_cannot_be_stored_in_user_aggregates() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             struct Holder {\n\
+                 file: ReadFile,\n\
+             }\n\
+             \n\
+             fn main() -> Result<Unit, FsError> effects [FileRead] {\n\
+                 return Ok(())\n\
+             }\n",
+        ),
+        [DiagnosticCode::E4003]
+    );
+}
+
+#[test]
+fn resources_cannot_be_used_as_generic_arguments_or_nested_payloads() {
+    assert_eq!(
+        error_codes(
+            "import std.fs\n\
+             \n\
+             struct Box<T> {\n\
+                 value: T,\n\
+             }\n\
+             \n\
+             fn hold() -> Box<ReadFile> effects [FileRead] {\n\
+                 let file = fs.open(\"data.txt\")?\n\
+                 return Box { value: file }\n\
+             }\n",
+        ),
+        [DiagnosticCode::E4003]
+    );
+}
