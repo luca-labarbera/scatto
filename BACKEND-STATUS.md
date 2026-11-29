@@ -26,6 +26,8 @@ The SDK loopback regression also rejects noncanonical Base64 and Int64, missing 
 
 After adding the BE-02 route regression, the same isolated test command passed 12 tests and Clippy passed with warnings denied.
 
+An additional BE-02 regression checks that narrowing an already higher-priority route does not introduce a spurious shadowing warning. All five compatibility tests and isolated Clippy passed.
+
 The BE-01 SDK now joins decoded response fragments in batches and skips empty chunks. The isolated suite and Clippy passed again after a streaming regression split a UTF-8 response into single-byte chunks interleaved with empty chunks.
 
 ## Downstream tickets

@@ -141,3 +141,42 @@ fn moved_route_reports_only_new_precedence_over_a_retained_operation() {
     let report = diff(&parse(&old), &parse(&new));
     assert!(!report.changes.iter().any(|change| change.reason == reason));
 }
+
+#[test]
+fn narrowing_a_route_already_higher_priority_does_not_add_shadowing() {
+    let old = json!({
+        "schema_version": 1,
+        "service": "routes",
+        "version": "1.0.0",
+        "types": [],
+        "operations": [
+            {
+                "id": "generic", "method": "GET", "path": "/{first}/{second}",
+                "security": "public", "body": null,
+                "parameters": [
+                    {"name": "first", "location": "path", "required": true, "type": {"kind": "string"}},
+                    {"name": "second", "location": "path", "required": true, "type": {"kind": "string"}}
+                ],
+                "responses": [{"status": 200, "body": null}]
+            },
+            {
+                "id": "specific", "method": "GET", "path": "/a/{second}",
+                "security": "public", "body": null,
+                "parameters": [
+                    {"name": "second", "location": "path", "required": true, "type": {"kind": "string"}}
+                ],
+                "responses": [{"status": 200, "body": null}]
+            }
+        ]
+    });
+    let mut new = old.clone();
+    new["operations"][1]["path"] = json!("/a/fixed");
+    new["operations"][1]["parameters"] = json!([]);
+    let report = diff(&parse(&old), &parse(&new));
+    assert!(report.changes.iter().any(|change| {
+        change.operation_id == "specific" && change.category == Compatibility::Breaking
+    }));
+    assert!(!report.changes.iter().any(|change| {
+        change.reason == "moved route can take priority over an existing operation"
+    }));
+}
