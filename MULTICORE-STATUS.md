@@ -469,9 +469,9 @@ Implementation commit `c8e7862`; ADR 0051, runtime ABI `0.18.0`:
 
 ## P1 await ownership cleanup evidence
 
-Isolated branch `p1-checkpoint-cancellation`, implementation commits
-`da383a0`, `c1eb316`, `8bc51cd`, `d013b06` and `20ba92c`; pending integration
-with the active compiler cleanup work.
+Integrated into `main` at `364d42e` on top of A03. Final rebased implementation
+commits are `35553e4`, `621c336`, `f4e3aa0`, `40e6b25` and `7a0b5fc`; the
+contract clarification follows in `bb99a8e`.
 
 - Cancelling a `Runnable` parent after a child has become retained `Complete`
   releases both records. A child handle can no longer survive without the
