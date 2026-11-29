@@ -59,9 +59,9 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
-          target/release/scatto-release package \
-            --compiler target/release/scatto \
-            --runtime target/release/libscatto_runtime.a \
+          "$CARGO_TARGET_DIR/release/scatto-release" package \
+            --compiler "$CARGO_TARGET_DIR/release/scatto" \
+            --runtime "$CARGO_TARGET_DIR/release/libscatto_runtime.a" \
             --source-root . \
             --output dist/release \
             --source-commit "$SOURCE_COMMIT"
@@ -69,7 +69,7 @@ jobs:
         run: |
           archive=$(find dist/release -maxdepth 1 -name 'scatto-*.tar.gz' ! -name 'scatto-target-*' -print -quit)
           test -n "$archive"
-          target/release/scatto-release smoke --archive "$archive" --work-dir target/release-smoke
+          "$CARGO_TARGET_DIR/release/scatto-release" smoke --archive "$archive" --work-dir "$CARGO_TARGET_DIR/release-smoke"
       - name: Upload unsigned internal artifacts
         uses: actions/upload-artifact@v5
         with:
