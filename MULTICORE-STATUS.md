@@ -464,6 +464,23 @@ with the active compiler cleanup work.
 This slice does not change public timeout admission, live `using` cleanup,
 worker registration, a multi-worker GC rendezvous or N>1 availability.
 
+## P1 cancellation contract clarification
+
+`docs/24-p1-runnable-queue-contract.md` now matches ADR 0039, ADR 0051 and the
+runtime tests:
+
+- pre-start `New`/`Runnable` cancellation removes the task directly;
+- a non-active `Waiting` subtree is removed with its queued entries exactly
+  once;
+- `Running` or active work records a sticky request and returns status `2`;
+- a `Waiting` handle with an external waiter is rejected because P1 has no
+  transitive cancellation protocol.
+
+The executable evidence remains
+`cancelling_a_waiting_parent_removes_the_waiter_subtree_once`,
+`cancelling_a_running_awaited_child_reports_running` and the checkpoint
+cancellation tests. No runtime behavior changed in this documentation fix.
+
 ## P1 internal deadline evidence
 
 Implementation commit `44a9718`; ADR 0052, runtime ABI remains `0.18.0`:

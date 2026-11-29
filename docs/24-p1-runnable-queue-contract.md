@@ -100,8 +100,8 @@ poll_count: u64
 
 `queued` means exactly one queue slot exists. `notified` records a wake that
 arrived while the task was `Running`. `poll_count` counts dispatches, not the
-number of source awaits. A cooperative cancellation-request flag is P3 scope
-work; P1 keeps the existing pre-start cancellation contract.
+number of source awaits. `cancel_requested` is the sticky P1 request delivered
+by ADR 0051 at eligible checkpoints and reused by ADR 0052 deadlines.
 
 ## Queue API
 
@@ -271,14 +271,19 @@ request and the raw stack pointer must remain absent from `TaskRecord`.
 
 ## Cancellation
 
-The P1 public cancellation contract is unchanged from M4.1: a task that has not
-started execution can be cancelled. In queue terms:
+P1 combines M4.1 pre-start cancellation with the waiter, checkpoint and
+deadline contracts added by ADR 0039, ADR 0051 and ADR 0052. In queue terms:
 
 - `New` or `Runnable` before its first poll: transition to `Cancelled`, remove
   its queue slot if present, and release accounting once.
-- `Running` or `Waiting`: return the existing “already running” status `2`,
+- `Waiting` without an external waiter: remove its complete non-active
+  `waiting_on` subtree, including queued entries, exactly once under ADR 0039.
+  The cancelled parent is not resumed merely to observe a later checkpoint.
+- `Running` or active: return the existing “already running” status `2`,
   record a sticky cancellation request, and leave the live task state intact.
   ADR 0051 delivers that request at an eligible generated checkpoint.
+- `Waiting` with an external waiter: reject the cancellation handle as invalid;
+  P1 has no sibling or transitive cancellation protocol.
 - `Complete`/`Cancelled`: reject a stale handle.
 
 A stale wake after cancellation must not enqueue the task. Cancellation is not
@@ -298,7 +303,7 @@ a GC rendezvous and does not imply an immediate native-stack unwind.
 | Q-08 | Ready and wake/cancel race | Exactly one terminal transition; stale wake ignored |
 | Q-09 | Nested await through the queue | No task-table lock in callback; GC stress passes |
 | Q-10 | Queue-full rollback | Task count, queue count and flags return to baseline |
-| Q-11 | Pre-start cancellation in New and Runnable | State, slot and wake accounting release exactly once; Running/Waiting still return 2 |
+| Q-11 | Cancellation in New, Runnable, Waiting and Running | Pre-start and non-active waiting subtree release once; Running/active returns 2 with a sticky request; an externally awaited handle is rejected |
 | Q-12 | Existing M4.1/P1 native and CLI tests | Byte-identical behavior; no N>1 claim |
 | Q-13 | Wake-timer ordering, replacement, external-wake cancellation and queue saturation | One due wake, stale timer ignored, due entry retained on saturation |
 | Q-14 | Cancellation-deadline arming, replacement, parked wake, running checkpoint and queue saturation | One terminal cancellation, completion wins if earlier, due entry retained on saturation |
@@ -373,9 +378,9 @@ Steps 1 and 2 are implemented in `crates/scatto-runtime/src/task.rs`:
 - Every fresh or resumed poll revalidates the bound result range and rejects a
   changed request, including a resumed range outside the payload.
 - Unit tests cover Q-01, Q-02, Q-03, all Runnable/Running/Waiting coalescing in
-  Q-05, Q-10, Q-11 (queued), the Ready-wins portion of Q-08 and queue rollback.
-  Tests use a small parameterized capacity; production capacity remains
-  `MAX_TASKS`.
+  Q-05, Q-10, Q-11 for queued, waiting-subtree and running paths, the
+  Ready-wins portion of Q-08 and queue rollback. Tests use a small
+  parameterized capacity; production capacity remains `MAX_TASKS`.
 
 `task_await` now schedules the root, dispatches any queued handle, and uses an
 internal request for non-root tasks. `task_await_into` provides the
