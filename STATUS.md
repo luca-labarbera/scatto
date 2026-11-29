@@ -3470,7 +3470,10 @@ join/try_join2/timeout surface under ADR 0060, including sibling cancellation,
 first-cause priority, monotonic deadlines and ABI `0.20.0`. Arbitrary scope
 blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
 I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
-M4.3 remains contract-blocked by undefined network APIs. M4.5 internal release
+M4.3 has a verified internal HTTPS transport foundation under ADR 0066, with
+bounded GET, TLS/hostname verification, timeout/redirect/body limits and a
+local TLS fixture. `std.http` is not exposed until the Task-return contract and
+reactor completion/wake path are defined and tested. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified

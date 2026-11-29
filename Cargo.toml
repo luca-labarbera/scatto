@@ -14,6 +14,7 @@ members = [
     "crates/scatto-hir",
     "crates/scatto-interface",
     "crates/scatto-link",
+    "crates/scatto-net",
     "crates/scatto-lsp",
     "crates/scatto-mir",
     "crates/scatto-package",
@@ -46,6 +47,8 @@ lsp-server = "=0.10.0"
 lsp-types = "=0.97.0"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-io", "macros"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "=2.2.0"
 rowan = "=0.16.1"
 salsa = { version = "=0.28.6", default-features = false, features = ["macros", "inventory", "accumulator", "salsa_unstable"] }
 semver = "=1.0.28"
@@ -66,6 +69,7 @@ scatto-interface = { path = "crates/scatto-interface" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-lsp = { path = "crates/scatto-lsp" }
 scatto-mir = { path = "crates/scatto-mir" }
+scatto-net = { path = "crates/scatto-net" }
 scatto-package = { path = "crates/scatto-package" }
 scatto-release = { path = "crates/scatto-release" }
 scatto-source = { path = "crates/scatto-source" }

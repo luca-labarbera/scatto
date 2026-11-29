@@ -1,0 +1,17 @@
+[package]
+name = "scatto-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+libc.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+rcgen = "=0.14.10"
+

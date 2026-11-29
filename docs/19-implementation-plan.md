@@ -75,8 +75,9 @@ The implementation order is:
     reactor I/O, the multi-worker registry, real GC rendezvous and N>1 remain
     open. ADR 0055 supplies only a stable local TLS worker identity/state.
     Current blocking filesystem and entropy adapters use the ADR 0053 native
-    transition. M4.3 remains blocked by missing normative network API
-    signatures. M4.5 has passed the
+    transition. M4.3 has a verified internal transport foundation under ADR
+    0066, but its public HTTP API remains blocked by the missing normative
+    Task-return contract and reactor integration. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
     CI under ADR 0046 and has deterministic internal release/target-kit
     packaging under ADR 0061; public signing and publication remain open.
