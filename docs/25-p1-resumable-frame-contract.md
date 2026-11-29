@@ -20,8 +20,9 @@ running tasks without changing ABI `0.18.0`. ADR 0053 adds fail-closed native
 transition quiescence for the current blocking filesystem and entropy
 adapters. ADR 0054 adds ordered affine-resource cleanup to
 cancellation/deadline checkpoints, so loops with live `using` bindings no
-longer skip the checkpoint. Composite ownership, public timeout admission, a
-real concurrent GC rendezvous, the multi-worker registry, reactor I/O and N>1
+longer skip the checkpoint. ADR 0060 supplies the public structured
+`std.task.timeout` surface used by end-user tasks. Composite ownership, a real
+concurrent GC rendezvous, the multi-worker registry, reactor I/O and N>1
 scheduling remain open.
 
 ## Scope

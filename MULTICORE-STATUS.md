@@ -48,7 +48,7 @@ N-greater-than-1 path exists.
 |---|---|---|---|
 | MC01 | One managed pool, actual M:N, work stealing, no silent fallback | Blocked | No scheduler, worker pool, or valid N-greater-than-1 configuration exists; P0 ADR and P1-P3 required |
 | MC02 | Complete roots and worker-safe STW reference | Blocked | Root frames are TLS worker-owned at N=1, but the heap and collection epoch remain process-global; P2 adds rendezvous |
-| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames, the per-worker budget, generated async-loop checkpoints, cooperative cancellation and internal deadlines exist under ADRs 0041/0042/0044/0045/0051/0052. Fairness, public timeout admission and N>1 evidence remain absent |
+| MC03 | Budgeted resumable checkpoints, fairness, cancellation distinct from GC | Blocked | Bounded queue dispatch, mandatory Pending wake, resumable frames, the per-worker budget, generated async-loop checkpoints, cooperative cancellation, internal deadlines and the public structured `std.task.timeout` combinator exist under ADRs 0041/0042/0044/0045/0051/0052/0060. Fairness and N>1 evidence remain absent |
 | MC04 | Worker-local allocation interface; measured cache | Blocked | Allocation is a global mutex path; no worker-local cache or evidence |
 | MC05 | Safe immutable capturing closures | Blocked | First-class function values are rejected; no closure representation exists |
 | MC06 | SIMD-ready internal MIR and scalar equivalence plan | Blocked | No vector MIR/intrinsic design; Cranelift-specific path needs review |
@@ -63,7 +63,7 @@ N-greater-than-1 path exists.
 | Ticket | Status | Note |
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
-| P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup and terminal resume rejection. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Public timeout admission, composite resource cleanup, the multi-worker registry and a real multi-worker GC rendezvous remain. |
+| P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, the public structured `std.task.timeout` surface under ADR 0060 / ABI `0.20.0`, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup, terminal resume rejection, `join2`, `try_join2` and timeout. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Composite resource cleanup, the multi-worker registry and a real multi-worker GC rendezvous remain. |
 | P2 | Blocked; design and model ready | Depends on P1. Registry/STW slice, lock order and tests are specified in `P-TICKET-READINESS.md`; the executable contract model is `crates/scatto-runtime/tests/multicore_model.rs`. The global allocation mutex remains the P2 reference; worker-local allocation is P6, not P2. |
 | P3 | Blocked; pre-review and model ready | Depends on P2 plus M4.2 scope/reactor primitives. The shared model covers task/queue/wake/cancel/timer invariants, bounded local deque/injector fallback, finite-probe stealing and duplicate rejection; the real global active stack, queue ownership and timer/park boundaries remain unresolved. |
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
@@ -135,13 +135,15 @@ cargo test -p scatto-runtime \
   --test p_ticket_docs
 ```
 
-Result: 47 tests passed (`25 + 12 + 9 + 1`), 0 failed. The model covers P2/P3
+Result: 61 tests passed (`27 + 17 + 10 + 2 + 5 affinity`), 0 failed. The model covers P2/P3
 worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
 interleavings, the 128-unit budget contract, bounded local deque/injector
 fallback, finite-probe stealing, P4 group/capability/MPSC
 contracts, P5 chunking/ordered output, P6 closure/allocator contracts, P7
 configuration/stats contracts, P8 bridge/DB ownership and the 54-symbol P7
-classification. This is not T-P runtime evidence and does not enable N > 1.
+classification. The P2 model also checks a frozen external-root graph through
+a task frame to a retained result and rejects a root published after the
+freeze. This is not T-P runtime evidence and does not enable N > 1.
 
 The full workspace suite and lint gate also passed:
 
@@ -352,9 +354,10 @@ Implementation commit `d170d5e` under ADR 0042 and runtime ABI `0.16.0`:
   Clippy all exit 0. Runtime: 81 passed, 10 ignored. CLI: 53 passed.
   Conformance integration suite: 21 passed, 1 ignored.
 
-This is still N=1. Native-boundary quiescence, public scope/timeout APIs, a real
-GC rendezvous and N>1 remain open. Generated async-loop checkpoints and N=1
-GC-epoch observation are recorded in the next sections.
+This is still N=1. Native-boundary quiescence, public arbitrary-scope APIs, a
+real GC rendezvous and N>1 remain open. `std.task.timeout` later lands under
+ADR 0060; generated async-loop checkpoints and N=1 GC-epoch observation are
+recorded in the next sections.
 
 ## P1 worker execution-budget evidence
 
@@ -494,8 +497,9 @@ contract clarification follows in `bb99a8e`.
 - Runtime suite on the isolated branch: 109 passed, 19 ignored; release
   workspace Clippy, conformance and all-target workspace tests are green.
 
-This slice does not change public timeout admission, live `using` cleanup,
-worker registration, a multi-worker GC rendezvous or N>1 availability.
+This slice does not change live `using` cleanup, worker registration, a
+multi-worker GC rendezvous or N>1 availability; the public `std.task.timeout`
+surface later lands under ADR 0060.
 
 ## P1 cancellation contract clarification
 
@@ -697,27 +701,30 @@ the staged integration did not alter or reword any supplied specification.
 13. P1 generated budget checkpoints in ADR 0045: empty async-loop checkpoints,
     exact checkpoint resume, `resume_reason = 2` and runtime ABI `0.17.0` are
     implemented; ADR 0049 adds N=1 GC-epoch observation at the checkpoint.
-    Owner review, a real multi-worker rendezvous, public timeout admission and
-    native-boundary quiescence remained open at that point.
+    Owner review, a real multi-worker rendezvous and native-boundary quiescence
+    remained open at that point; public task timeout is later added by ADR 0060.
 14. P1 checkpoint cancellation in ADR 0051: running cancellation is
     cooperative at eligible async-loop checkpoints under ABI `0.18.0`, with
-    terminal poll status `5` and resume reason `3`; public timeout admission
-    and live `using` cleanup remain open at that point.
+    terminal poll status `5` and resume reason `3`; live `using` cleanup
+    remains open at that point.
 15. P1 internal deadline in ADR 0052: parked and running tasks receive
     monotonic cancellation requests at eligible checkpoints under unchanged
-    ABI `0.18.0`; public timeout admission and live `using` cleanup remained
-    open at that point.
+    ABI `0.18.0`; live `using` cleanup remained open at that point.
 16. P1 native transitions in ADR 0053: blocking filesystem and entropy adapters
     reject managed access while native-quiescent and materialize results after
     exit; multi-worker registration and a real rendezvous remain P2.
 17. P1 checkpoint cleanup in ADR 0054: cancellation and internal deadlines
     close live direct `using` resources in reverse lexical order before the
-    terminal state; public timeout admission, composite resource cleanup and
-    the P2 multi-worker registry remain open.
+    terminal state; composite resource cleanup and the P2 multi-worker
+    registry remain open.
 18. P1 worker identity in ADR 0055: the single TLS managed worker has a stable
     nonzero identity and explicit Starting/Managed/NativeQuiescent lifecycle.
     This is local context state; the P2 multi-worker registry, shared root
     enumeration, GC rendezvous and N>1 remain open.
+19. M4.2 structured tasks in ADR 0060: `std.task.join2`, `try_join2` and
+    `timeout` are compiler-recognised public intrinsics under `await`, with
+    ABI `0.20.0`, native success/error/timeout cases and bounded N=1 cleanup.
+    Arbitrary scopes, composite resource cleanup and N>1 remain open.
 19. P4 task-group/channel surface: exact affine API, endpoint ownership and
     suspension-eligibility ADR.
 20. P5 callback surface: function-type grammar, named-function reference

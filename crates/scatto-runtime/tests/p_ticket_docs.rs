@@ -75,3 +75,26 @@ fn p7_documents_match_the_compiled_abi_version() {
         "classification ABI version is stale"
     );
 }
+
+#[test]
+fn p1_ledger_does_not_disclaim_the_implemented_task_timeout_surface() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ledger = std::fs::read_to_string(root.join("MULTICORE-STATUS.md"))
+        .expect("read multicore status ledger");
+    let plan = std::fs::read_to_string(root.join("MULTICORE-INTEGRATION-PLAN.md"))
+        .expect("read multicore integration plan");
+
+    for (name, text) in [
+        ("MULTICORE-STATUS.md", ledger),
+        ("MULTICORE-INTEGRATION-PLAN.md", plan),
+    ] {
+        assert!(
+            !text.contains("public timeout admission"),
+            "{name} still reports the implemented std.task.timeout surface as missing"
+        );
+        assert!(
+            !text.contains("public scope/timeout APIs"),
+            "{name} still groups the implemented timeout surface with arbitrary scopes"
+        );
+    }
+}
