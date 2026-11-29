@@ -647,6 +647,11 @@ Required tests:
 - Thread-affinity negative test: roots push/pop, task polling and collection
   from an unregistered helper thread fail without mutating the owner's roots or
   the shared heap. The child-process exit code and diagnostic are deterministic.
+- `crates/scatto-runtime/tests/thread_affinity.rs` now also rejects
+  `scatto_rt_task_await_into` and `scatto_rt_task_checkpoint` from an
+  unregistered helper thread with exit 70 and the same deterministic
+  diagnostic. This covers the resumable-parent and generated-checkpoint
+  surfaces added after the original affinity test.
 - Existing M4.1 native and CLI cases remain byte-for-byte correct.
 
 Exit gate:

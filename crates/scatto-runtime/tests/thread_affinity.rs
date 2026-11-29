@@ -11,6 +11,12 @@ unsafe extern "C" {
         result_offset: usize,
         result_size: usize,
     ) -> i32;
+    fn scatto_rt_task_await_into(
+        child: i64,
+        parent_result_offset: usize,
+        result_size: usize,
+    ) -> i32;
+    fn scatto_rt_task_checkpoint() -> i32;
 }
 
 fn run_ignored_child(test: &str) -> std::process::Output {
@@ -80,4 +86,38 @@ fn foreign_thread_task_child() {
 #[test]
 fn foreign_thread_task_poll_is_rejected() {
     assert_foreign_thread_rejected("foreign_thread_task_child");
+}
+
+#[test]
+#[ignore = "child process test"]
+fn foreign_thread_task_await_into_child() {
+    scatto_runtime::scatto_rt_gc_collect();
+    eprintln!("{OWNER_READY_MARKER}");
+    let _ = std::thread::spawn(|| {
+        // SAFETY: the foreign-thread check exits before parent or child lookup.
+        unsafe { scatto_rt_task_await_into(1, 0, 0) };
+    })
+    .join();
+}
+
+#[test]
+fn foreign_thread_task_await_into_is_rejected() {
+    assert_foreign_thread_rejected("foreign_thread_task_await_into_child");
+}
+
+#[test]
+#[ignore = "child process test"]
+fn foreign_thread_task_checkpoint_child() {
+    scatto_runtime::scatto_rt_gc_collect();
+    eprintln!("{OWNER_READY_MARKER}");
+    let _ = std::thread::spawn(|| {
+        // SAFETY: the foreign-thread check exits before dispatch inspection.
+        unsafe { scatto_rt_task_checkpoint() };
+    })
+    .join();
+}
+
+#[test]
+fn foreign_thread_task_checkpoint_is_rejected() {
+    assert_foreign_thread_rejected("foreign_thread_task_checkpoint_child");
 }
