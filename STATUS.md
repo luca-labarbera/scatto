@@ -2988,7 +2988,7 @@ the live checkout:
   repeated-container-append cost remains documented and is not silently marked
   complete.
 
-- A03 is fixed in the working tree under provisional ADR 0056: Salsa stores the
+- A03 is fixed in `1bfa76b` under provisional ADR 0056: Salsa stores the
   immutable Rowan green tree per source, `analyzed_workspace` feeds those
   snapshots to HIR, and `AnalysisStats.syntax_parses` verifies that HIR performs
   no second parse. The project check loader uses the same query graph for its
@@ -3002,6 +3002,27 @@ the live checkout:
   `examples/getting-started/checked-arithmetic.sctt`; a workspace CLI test
   runs generated `hello`, then replaces its source with the checked example
   and executes `check`, `fmt --check`, `test` and `run`.
+
+A03 verification on `1bfa76b`:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 33 scatto-build
+unit tests, 10 scatto-db tests, 5 scatto-lsp tests and 71 CLI tests
+
+target/debug/scatto-bench run --profile quick \
+  --case startup --case w0-check \
+  --scatto target/release/scatto --runner-id a03-cached-syntax
+startup: median 6.044 ms, p95 6.537 ms, 5 samples
+w0-check: median 6.427 ms, p95 6.543 ms, 5 samples
+2/2 cases executed successfully; no formal performance budget change is claimed
+```
 
 A04 verification on `8ac156a`:
 
