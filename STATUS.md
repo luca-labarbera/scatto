@@ -3022,6 +3022,11 @@ exit 0; all workspace test binaries passed, including 73 CLI tests and
 6 scatto-types M5.2 tests
 ```
 
+GitHub Actions run `46245556809` at commit `0a0bd8d` completed successfully in
+3m43s. Linux x86_64 passed format, Clippy, serial runtime tests, all workspace
+targets and native conformance; the release build remained skipped because the
+push was not a version tag or manual dispatch.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
