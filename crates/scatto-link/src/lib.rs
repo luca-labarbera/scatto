@@ -12,6 +12,7 @@ const MAX_DIAGNOSTIC_CHARS: usize = 8_192;
 pub enum LinkInputKind {
     Object,
     RuntimeArchive,
+    AdapterArchive,
 }
 
 impl fmt::Display for LinkInputKind {
@@ -19,6 +20,7 @@ impl fmt::Display for LinkInputKind {
         match self {
             Self::Object => formatter.write_str("object"),
             Self::RuntimeArchive => formatter.write_str("runtime archive"),
+            Self::AdapterArchive => formatter.write_str("network adapter archive"),
         }
     }
 }
@@ -126,6 +128,23 @@ impl SystemLinker {
         runtime_archive: &Path,
         output: &Path,
     ) -> Result<(), LinkError> {
+        self.link_objects_with_adapter(objects, runtime_archive, None, output)
+    }
+
+    /// Links ordered object inputs, one runtime archive and an optional network
+    /// adapter archive, replacing the output only on success.
+    ///
+    /// The adapter archive is linked after the base runtime so its
+    /// `scatto_net_`-prefixed entry points resolve against the shared runtime
+    /// symbols. It is supplied only when a program uses the `Network` effect
+    /// (ADR 0067, packaging option 2); the base runtime stays TLS-free.
+    pub fn link_objects_with_adapter(
+        &self,
+        objects: &[&Path],
+        runtime_archive: &Path,
+        adapter_archive: Option<&Path>,
+        output: &Path,
+    ) -> Result<(), LinkError> {
         if objects.is_empty() {
             return Err(LinkError::EmptyObjects);
         }
@@ -133,6 +152,9 @@ impl SystemLinker {
             require_file(LinkInputKind::Object, object)?;
         }
         require_file(LinkInputKind::RuntimeArchive, runtime_archive)?;
+        if let Some(adapter_archive) = adapter_archive {
+            require_file(LinkInputKind::AdapterArchive, adapter_archive)?;
+        }
 
         let parent = output
             .parent()
@@ -151,7 +173,13 @@ impl SystemLinker {
 
         let _ = fs::remove_file(&temporary_output);
         let mut command = Command::new(&self.executable);
-        configure_linker_command(&mut command, objects, runtime_archive, &temporary_output);
+        configure_linker_command(
+            &mut command,
+            objects,
+            runtime_archive,
+            adapter_archive,
+            &temporary_output,
+        );
         let result = command.output().map_err(|source| LinkError::CannotStart {
             linker: self.executable.clone(),
             source,
@@ -181,6 +209,7 @@ fn configure_linker_command(
     command: &mut Command,
     objects: &[&Path],
     runtime_archive: &Path,
+    adapter_archive: Option<&Path>,
     output: &Path,
 ) {
     #[cfg(target_os = "macos")]
@@ -193,6 +222,10 @@ fn configure_linker_command(
         .arg(output)
         .args(objects)
         .arg(runtime_archive);
+
+    if let Some(adapter_archive) = adapter_archive {
+        command.arg(adapter_archive);
+    }
 
     #[cfg(target_os = "linux")]
     command.args([
@@ -337,5 +370,47 @@ mod tests {
                 .count(),
             MAX_DIAGNOSTIC_CHARS
         );
+    }
+
+    fn link_arguments(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn adapter_archive_is_linked_after_the_base_runtime_only_when_supplied() {
+        let object = Path::new("main.o");
+        let runtime = Path::new("libscatto_runtime.a");
+        let adapter = Path::new("libscatto_net_adapter.a");
+        let output = Path::new("program");
+
+        let mut without = Command::new("cc");
+        configure_linker_command(&mut without, &[object], runtime, None, output);
+        let arguments = link_arguments(&without);
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument == "libscatto_runtime.a")
+        );
+        assert!(
+            !arguments
+                .iter()
+                .any(|argument| argument == "libscatto_net_adapter.a")
+        );
+
+        let mut with = Command::new("cc");
+        configure_linker_command(&mut with, &[object], runtime, Some(adapter), output);
+        let arguments = link_arguments(&with);
+        let runtime_index = arguments
+            .iter()
+            .position(|argument| argument == "libscatto_runtime.a")
+            .expect("base runtime archive");
+        let adapter_index = arguments
+            .iter()
+            .position(|argument| argument == "libscatto_net_adapter.a")
+            .expect("network adapter archive");
+        assert!(adapter_index > runtime_index);
     }
 }

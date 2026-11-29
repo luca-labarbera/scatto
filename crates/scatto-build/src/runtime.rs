@@ -55,6 +55,30 @@ pub fn resolve_runtime_archive(
     }
 }
 
+/// Resolves the optional network adapter archive (ADR 0067, option 2).
+///
+/// Returns `Ok(None)` when neither an explicit path nor a sidecar archive is
+/// present, so programs that do not use the `Network` effect link no TLS
+/// adapter and the base runtime stays TLS-free. An explicit path that does not
+/// name a file is rejected rather than silently ignored.
+pub fn resolve_net_adapter_archive(
+    explicit: Option<&Path>,
+    executable: &Path,
+) -> Result<Option<PathBuf>, RuntimeArchiveError> {
+    if let Some(explicit) = explicit {
+        return if explicit.is_file() {
+            Ok(Some(explicit.to_path_buf()))
+        } else {
+            Err(RuntimeArchiveError::ExplicitMissing(explicit.to_path_buf()))
+        };
+    }
+    let Some(directory) = executable.parent() else {
+        return Ok(None);
+    };
+    let candidate = directory.join(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME);
+    Ok(candidate.is_file().then_some(candidate))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -111,6 +135,35 @@ mod tests {
         assert!(matches!(
             resolve_runtime_archive(None, &directory.join("scatto")),
             Err(RuntimeArchiveError::SidecarMissing(_))
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn net_adapter_is_optional_and_only_found_when_present() {
+        let directory = test_dir("net-adapter");
+        let executable = directory.join("scatto");
+
+        assert_eq!(
+            resolve_net_adapter_archive(None, &executable).unwrap(),
+            None
+        );
+
+        let adapter = directory.join(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME);
+        fs::write(&adapter, b"adapter").unwrap();
+        assert_eq!(
+            resolve_net_adapter_archive(None, &executable).unwrap(),
+            Some(adapter.clone())
+        );
+        assert_eq!(
+            resolve_net_adapter_archive(Some(&adapter), &executable).unwrap(),
+            Some(adapter)
+        );
+
+        let missing = directory.join("missing-adapter.a");
+        assert!(matches!(
+            resolve_net_adapter_archive(Some(&missing), &executable),
+            Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
         ));
         fs::remove_dir_all(directory).unwrap();
     }

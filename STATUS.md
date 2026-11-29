@@ -3508,8 +3508,11 @@ The owner chose packaging option 2 (decision D102/ADR 0067): an opt-in
 before network access) and the thread-safe bounded reactor ingress
 `scatto_runtime::reactor::ReactorInbox` (post from any thread, managed-side
 drain, generation-checked) are landed and tested; the scheduler drain, the MIR
-`std.http.get` lowering, the runtime `Response` layout and the builder/linker
-selection remain open. M4.5 internal release
+`std.http.get` lowering and the runtime `Response` layout remain open. The link
+plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
+adapter archive after the base runtime and `resolve_net_adapter_archive` finds
+`libscatto_net_adapter.a` beside the compiler (returning `None` when absent);
+builder effect-based selection is the remaining wiring. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified
