@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "service": "WorkspaceTeam",
+  "version": "1.0.0",
+  "types": [
+    {
+      "name": "ProjectId",
+      "kind": "scalar",
+      "base": "i64",
+      "constraints": {
+        "min_int": "1",
+        "max_int": "9223372036854775807"
+      }
+    },
+    {
+      "name": "Project",
+      "kind": "record",
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "ref",
+            "name": "ProjectId"
+          }
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string"
+          }
+        },
+        {
+          "name": "description",
+          "type": {
+            "kind": "option",
+            "item": {
+              "kind": "string"
+            }
+          }
+        },
+        {
+          "name": "archived",
+          "type": {
+            "kind": "bool"
+          }
+        }
+      ]
+    },
+    {
+      "name": "NewProject",
+      "kind": "record",
+      "fields": [
+        {
+          "name": "title",
+          "type": {
+            "kind": "string"
+          }
+        },
+        {
+          "name": "description",
+          "type": {
+            "kind": "option",
+            "item": {
+              "kind": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Problem",
+      "kind": "enum",
+      "variants": [
+        {
+          "tag": "Unauthorized"
+        },
+        {
+          "tag": "NotFound"
+        },
+        {
+          "tag": "Forbidden"
+        },
+        {
+          "tag": "InvalidInput",
+          "value": {
+            "kind": "string"
+          }
+        },
+        {
+          "tag": "Internal"
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "id": "listProjects",
+      "method": "GET",
+      "path": "/projects",
+      "security": "bearer",
+      "parameters": [
+        {
+          "name": "limit",
+          "location": "query",
+          "required": false,
+          "type": {
+            "kind": "i32"
+          }
+        }
+      ],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "kind": "array",
+            "item": {
+              "kind": "ref",
+              "name": "Project"
+            }
+          }
+        },
+        {
+          "status": 401,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 403,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 500,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        }
+      ]
+    },
+    {
+      "id": "createProject",
+      "method": "POST",
+      "path": "/projects",
+      "security": "bearer",
+      "parameters": [],
+      "body": {
+        "kind": "ref",
+        "name": "NewProject"
+      },
+      "responses": [
+        {
+          "status": 201,
+          "body": {
+            "kind": "ref",
+            "name": "Project"
+          }
+        },
+        {
+          "status": 401,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 403,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 422,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 500,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        }
+      ]
+    },
+    {
+      "id": "getProject",
+      "method": "GET",
+      "path": "/projects/{id}",
+      "security": "bearer",
+      "parameters": [
+        {
+          "name": "id",
+          "location": "path",
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "ProjectId"
+          }
+        }
+      ],
+      "body": null,
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "kind": "ref",
+            "name": "Project"
+          }
+        },
+        {
+          "status": 401,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 403,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 404,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 500,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deleteProject",
+      "method": "DELETE",
+      "path": "/projects/{id}",
+      "security": "bearer",
+      "parameters": [
+        {
+          "name": "id",
+          "location": "path",
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "ProjectId"
+          }
+        }
+      ],
+      "body": null,
+      "responses": [
+        {
+          "status": 204,
+          "body": null
+        },
+        {
+          "status": 401,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 403,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 404,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        },
+        {
+          "status": 500,
+          "body": {
+            "kind": "ref",
+            "name": "Problem"
+          }
+        }
+      ]
+    }
+  ]
+}

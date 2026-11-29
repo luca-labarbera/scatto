@@ -1,0 +1,397 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "e558d044fafeb82d60067c680fc01fe4b9c74b71",
+  "status": "proposed_not_implemented",
+  "first_ticket": "BE-01",
+  "tickets": [
+    {
+      "id": "BE-01",
+      "title": "ServiceContract/OpenAPI/TypeScript",
+      "requires": [],
+      "external_gates": [
+        "M3.6",
+        "M4.5"
+      ],
+      "ownership": "backend",
+      "spec": "04-CONTRATTI-E-SDK.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-02",
+      "title": "API compatibility diff",
+      "requires": [
+        "BE-01"
+      ],
+      "external_gates": [],
+      "ownership": "backend",
+      "spec": "04-CONTRATTI-E-SDK.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-03",
+      "title": "Collection iteration",
+      "requires": [],
+      "external_gates": [
+        "M3.2"
+      ],
+      "ownership": "core-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-04",
+      "title": "Affine builders",
+      "requires": [
+        "BE-03"
+      ],
+      "external_gates": [
+        "M3.4",
+        "P1 resource cleanup contract"
+      ],
+      "ownership": "core-runtime-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-05",
+      "title": "Ergonomics and Result entry",
+      "requires": [
+        "BE-03",
+        "BE-06",
+        "BE-07"
+      ],
+      "external_gates": [],
+      "ownership": "core-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-06",
+      "title": "Function values and closures",
+      "requires": [],
+      "external_gates": [
+        "M4.2",
+        "P1 frame/GC contracts"
+      ],
+      "ownership": "core-runtime-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-07",
+      "title": "Explicit static interfaces",
+      "requires": [
+        "BE-06"
+      ],
+      "external_gates": [
+        "M2.2",
+        "M2.3"
+      ],
+      "ownership": "core-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-08",
+      "title": "Typed codecs and refinement",
+      "requires": [
+        "BE-01"
+      ],
+      "external_gates": [
+        "M5.1",
+        "M5.5 codec baseline"
+      ],
+      "ownership": "core-runtime-lease",
+      "spec": "03-LINGUAGGIO.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-09",
+      "title": "Checked service contract extraction",
+      "requires": [
+        "BE-01",
+        "BE-02",
+        "BE-08",
+        "BE-10"
+      ],
+      "external_gates": [
+        "M5.2 semantic snapshot and query gates"
+      ],
+      "ownership": "semantic-cli-lease",
+      "spec": "04-CONTRATTI-E-SDK.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-10",
+      "title": "HTTP web service framework",
+      "requires": [
+        "BE-01",
+        "BE-06",
+        "BE-07",
+        "BE-08"
+      ],
+      "external_gates": [
+        "M4.3",
+        "M4.4",
+        "M6.3 web baseline",
+        "X3.1",
+        "M6.1"
+      ],
+      "ownership": "backend-adapter-lease",
+      "spec": "05-WEB-DATA-RUNTIME.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-11",
+      "title": "Typed SQL database migrations",
+      "requires": [
+        "BE-07",
+        "BE-08"
+      ],
+      "external_gates": [
+        "M5.5",
+        "M6.2 SQLite baseline",
+        "M6.3 PostgreSQL/Redis baseline",
+        "X3.2",
+        "X3.5",
+        "P7 adapter-specific suspension contract"
+      ],
+      "ownership": "backend-adapter-semantic-lease",
+      "spec": "05-WEB-DATA-RUNTIME.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-12",
+      "title": "Auth and authorization",
+      "requires": [
+        "BE-10",
+        "BE-11"
+      ],
+      "external_gates": [
+        "M4.3 crypto",
+        "M6.1 config/testkit"
+      ],
+      "ownership": "backend",
+      "spec": "05-WEB-DATA-RUNTIME.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-13",
+      "title": "Streaming realtime and transfer",
+      "requires": [
+        "BE-07",
+        "BE-10",
+        "BE-12"
+      ],
+      "external_gates": [
+        "M4.3 reactor I/O",
+        "P4/P7 stream resource contract",
+        "M6 storage/ws package baseline"
+      ],
+      "ownership": "backend-adapter-lease",
+      "spec": "05-WEB-DATA-RUNTIME.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-14",
+      "title": "Durable jobs and outbox",
+      "requires": [
+        "BE-08",
+        "BE-11"
+      ],
+      "external_gates": [
+        "M6.4 jobs baseline",
+        "P3/P4",
+        "P7"
+      ],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-15",
+      "title": "Operations and deployment",
+      "requires": [
+        "BE-10",
+        "BE-11",
+        "BE-13",
+        "BE-14"
+      ],
+      "external_gates": [
+        "M4.5",
+        "P7",
+        "X4.1",
+        "X4.2 for OS isolation claims"
+      ],
+      "ownership": "backend-runtime-ci-lease",
+      "spec": "07-TOOLCHAIN-DEPLOY-QUALITA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-16",
+      "title": "Swift Kotlin Python SDKs",
+      "requires": [
+        "BE-01",
+        "BE-02"
+      ],
+      "external_gates": [],
+      "ownership": "backend",
+      "spec": "04-CONTRATTI-E-SDK.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-17",
+      "title": "Developer toolchain",
+      "requires": [
+        "BE-09",
+        "BE-15"
+      ],
+      "external_gates": [
+        "M2.4",
+        "X1.2",
+        "X2.1",
+        "X2.2",
+        "X2.3"
+      ],
+      "ownership": "toolchain-lease",
+      "spec": "07-TOOLCHAIN-DEPLOY-QUALITA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-18",
+      "title": "Registry and release",
+      "requires": [
+        "BE-15",
+        "BE-17"
+      ],
+      "external_gates": [
+        "M3.6",
+        "M7.1",
+        "X5.1",
+        "owner trust/registry decisions"
+      ],
+      "ownership": "release-lease",
+      "spec": "07-TOOLCHAIN-DEPLOY-QUALITA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-19",
+      "title": "Linux ARM64 and cross targets",
+      "requires": [],
+      "external_gates": [
+        "M4.5",
+        "D032 target expansion ADR"
+      ],
+      "ownership": "linker-release-ci-lease",
+      "spec": "07-TOOLCHAIN-DEPLOY-QUALITA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-20",
+      "title": "Reference app and competitive gate",
+      "requires": [
+        "BE-01",
+        "BE-02",
+        "BE-03",
+        "BE-04",
+        "BE-05",
+        "BE-06",
+        "BE-07",
+        "BE-08",
+        "BE-09",
+        "BE-10",
+        "BE-11",
+        "BE-12",
+        "BE-13",
+        "BE-14",
+        "BE-15",
+        "BE-16",
+        "BE-17",
+        "BE-18",
+        "BE-19",
+        "BE-21",
+        "BE-22",
+        "BE-23",
+        "BE-24",
+        "BE-25"
+      ],
+      "external_gates": [
+        "P0-P8",
+        "X5.2",
+        "M7.1 release quality gates",
+        "owner release review"
+      ],
+      "ownership": "integration",
+      "spec": "07-TOOLCHAIN-DEPLOY-QUALITA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-21",
+      "title": "Decimal and money",
+      "requires": [
+        "BE-08",
+        "BE-11"
+      ],
+      "external_gates": [],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-22",
+      "title": "Cache",
+      "requires": [
+        "BE-07",
+        "BE-11"
+      ],
+      "external_gates": [
+        "M6.1 testkit",
+        "P3-P4"
+      ],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-23",
+      "title": "Mail",
+      "requires": [
+        "BE-08",
+        "BE-10"
+      ],
+      "external_gates": [
+        "M4.3 TLS"
+      ],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-24",
+      "title": "SSR templating",
+      "requires": [
+        "BE-07",
+        "BE-10",
+        "BE-12",
+        "BE-13"
+      ],
+      "external_gates": [],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    },
+    {
+      "id": "BE-25",
+      "title": "Typed RPC",
+      "requires": [
+        "BE-09",
+        "BE-10"
+      ],
+      "external_gates": [],
+      "ownership": "backend",
+      "spec": "06-ECOSISTEMA.md",
+      "status": "proposed"
+    }
+  ],
+  "external_gate_note": "Baseline predicate, not requirement to independently finish an entire M milestone if BE implements a specific clause. Coordinate single ownership of shared implementation."
+}
