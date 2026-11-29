@@ -161,6 +161,10 @@ enum ModelError {
         worker: WorkerId,
         roots: usize,
     },
+    RootPublishedAfterFreeze {
+        root: ExternalRoot,
+        epoch: u64,
+    },
     CancelNotRequested(TaskId),
     CompletedResultWins(TaskId),
     ResultNotRetained(TaskId),
@@ -179,6 +183,121 @@ enum LockDomain {
     HeapAllocator = 1,
     TaskTableAndQueues = 2,
     AdapterLocal = 3,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ExternalRoot {
+    WorkerStack(WorkerId),
+    TaskFrame(TaskId),
+    RetainedResult(TaskId),
+    Timer(TaskId),
+    NativeHandle(u64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RootNode {
+    published_in_epoch: u64,
+    target: Option<usize>,
+}
+
+#[derive(Debug, Default)]
+struct ExternalRootModel {
+    nodes: BTreeMap<usize, RootNode>,
+    roots: BTreeMap<ExternalRoot, usize>,
+    next_node: usize,
+    snapshots: BTreeMap<u64, BTreeSet<usize>>,
+}
+
+impl ExternalRootModel {
+    fn allocate(&mut self) -> usize {
+        let node = self.next_node;
+        self.next_node += 1;
+        self.nodes.insert(
+            node,
+            RootNode {
+                published_in_epoch: 0,
+                target: None,
+            },
+        );
+        node
+    }
+
+    fn publish(
+        &mut self,
+        root: ExternalRoot,
+        epoch: u64,
+        target: Option<usize>,
+    ) -> Result<usize, ModelError> {
+        let node = self.next_node;
+        self.next_node += 1;
+        self.nodes.insert(
+            node,
+            RootNode {
+                published_in_epoch: epoch,
+                target,
+            },
+        );
+        self.roots.insert(root, node);
+        Ok(node)
+    }
+
+    fn validate_frozen_snapshot(&self, frozen_epoch: u64) -> Result<(), ModelError> {
+        for (root, node) in &self.roots {
+            let published = self
+                .nodes
+                .get(node)
+                .expect("live root node")
+                .published_in_epoch;
+            if published > frozen_epoch {
+                return Err(ModelError::RootPublishedAfterFreeze {
+                    root: *root,
+                    epoch: frozen_epoch,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, frozen_epoch: u64) -> Result<BTreeSet<usize>, ModelError> {
+        self.validate_frozen_snapshot(frozen_epoch)?;
+        let mut visited = BTreeSet::new();
+        let mut pending = self.roots.values().copied().collect::<Vec<_>>();
+        while let Some(node) = pending.pop() {
+            if !visited.insert(node) {
+                continue;
+            }
+            if let Some(target) = self.nodes.get(&node).expect("live root node").target {
+                pending.push(target);
+            }
+        }
+        Ok(visited)
+    }
+
+    fn mark(&mut self, frozen_epoch: u64) -> Result<BTreeSet<usize>, ModelError> {
+        let reachable = self.snapshot(frozen_epoch)?;
+        self.snapshots.insert(frozen_epoch, reachable.clone());
+        Ok(reachable)
+    }
+
+    fn sweep(&mut self, frozen_epoch: u64) -> Result<usize, ModelError> {
+        let reachable = self
+            .snapshots
+            .get(&frozen_epoch)
+            .cloned()
+            .ok_or(ModelError::Invariant("sweep without a frozen snapshot"))?;
+        self.validate_frozen_snapshot(frozen_epoch)?;
+        let unreachable = self
+            .nodes
+            .keys()
+            .copied()
+            .filter(|node| !reachable.contains(node))
+            .collect::<Vec<_>>();
+        for node in &unreachable {
+            self.nodes.remove(node);
+        }
+        self.roots.retain(|_, node| !unreachable.contains(node));
+        Ok(unreachable.len())
+    }
 }
 
 fn check_lock_order(domains: &[LockDomain]) -> Result<(), ModelError> {
@@ -1366,6 +1485,52 @@ fn concurrent_collection_requests_coalesce_to_one_epoch() {
     assert_eq!(registry.request_collection(13), Ok(11));
     registry.abort_epoch().expect("abort");
     assert_eq!(registry.request_collection(14), Ok(14));
+}
+
+#[test]
+fn frozen_root_snapshot_follows_task_frame_to_retained_result() {
+    let mut roots = ExternalRootModel::default();
+    let value = roots
+        .publish(ExternalRoot::RetainedResult(8), 4, None)
+        .expect("retained value");
+    let frame = roots
+        .publish(ExternalRoot::TaskFrame(7), 4, Some(value))
+        .expect("frame root");
+    let garbage = roots.allocate();
+
+    let reachable = roots.mark(4).expect("mark frozen roots");
+    assert!(
+        reachable.contains(&value),
+        "task frame value was not marked"
+    );
+    assert!(
+        reachable.contains(&frame),
+        "retained result was not followed through its task frame"
+    );
+    assert!(!reachable.contains(&garbage), "unrooted garbage was marked");
+}
+
+#[test]
+fn root_published_after_freeze_aborts_sweep() {
+    let mut roots = ExternalRootModel::default();
+    let frame = roots
+        .publish(ExternalRoot::WorkerStack(1), 7, None)
+        .expect("worker root");
+    roots
+        .publish(ExternalRoot::Timer(3), 7, Some(frame))
+        .expect("timer root");
+    roots.mark(7).expect("mark");
+    roots
+        .publish(ExternalRoot::NativeHandle(99), 8, None)
+        .expect("late native root");
+
+    assert_eq!(
+        roots.sweep(7),
+        Err(ModelError::RootPublishedAfterFreeze {
+            root: ExternalRoot::NativeHandle(99),
+            epoch: 7,
+        })
+    );
 }
 
 #[test]

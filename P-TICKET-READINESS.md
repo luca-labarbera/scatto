@@ -105,6 +105,8 @@ Required evidence:
   `cargo test -p scatto-runtime --test multicore_model`. It covers worker
   states, epoch/rendezvous/abort, lock order, task transitions, wake/cancel
   races, queue saturation, retained results, child timers and subtree cleanup.
+  It also follows a frozen external-root graph through a task frame to a
+  retained result and aborts when a root is published after the freeze.
   This is model evidence only and does not satisfy the runtime T-P cases.
 - T-P04 forced collection at allocation, poll, steal-equivalent and idle
   worker boundaries.
