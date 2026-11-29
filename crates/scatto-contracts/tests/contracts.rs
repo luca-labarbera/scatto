@@ -1,8 +1,13 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use scatto_contracts::output::{
+    SdkOutputState, inspect_typescript, publish_openapi, publish_typescript,
+};
 use scatto_contracts::{
     BundleState, MAX_DOCUMENT_BYTES, SCHEMA, ValidationReport, canonical_json, contract_hash,
     emit_openapi, emit_typescript, emit_typescript_bundle, parse_and_validate,
@@ -311,6 +316,131 @@ fn validates_generated_openapi() {
 }
 
 struct Scratch(PathBuf);
+
+fn output_scratch(case: &str) -> Scratch {
+    let path = std::env::temp_dir().join(format!("scatto-contract-{}-{case}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    Scratch(path)
+}
+
+fn assert_no_staging_files(path: &Path) {
+    assert!(fs::read_dir(path).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".scatto-contract-")
+    }));
+}
+
+#[test]
+fn publishes_sdk_as_complete_bundle_and_preserves_existing_outputs() {
+    let scratch = output_scratch("sdk-output");
+    let path = scratch.0.join("sdk");
+    let contract = parse_and_validate(EXAMPLE.as_bytes()).unwrap();
+    let old = emit_typescript_bundle(&contract);
+    assert_eq!(
+        inspect_typescript(&path, &old).unwrap(),
+        SdkOutputState::Missing
+    );
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| publish_typescript(&path, &old));
+        publish_typescript(&path, &old).unwrap();
+        first.join().unwrap().unwrap();
+    });
+    assert_eq!(
+        inspect_typescript(&path, &old).unwrap(),
+        SdkOutputState::Fresh
+    );
+
+    let mut source = example();
+    source["version"] = json!("2.0.0");
+    let new_contract = parse_and_validate(&serde_json::to_vec(&source).unwrap()).unwrap();
+    let new = emit_typescript_bundle(&new_contract);
+    assert_eq!(
+        inspect_typescript(&path, &new).unwrap(),
+        SdkOutputState::Stale
+    );
+    assert_eq!(
+        publish_typescript(&path, &new).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(path.join("sdk.ts")).unwrap(), old.source);
+
+    let empty = scratch.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    publish_typescript(&empty, &new).unwrap();
+    assert_eq!(
+        inspect_typescript(&empty, &new).unwrap(),
+        SdkOutputState::Fresh
+    );
+    let edited_source = empty.join("sdk.ts");
+    fs::write(&edited_source, "edited source").unwrap();
+    assert_eq!(
+        inspect_typescript(&empty, &new).unwrap(),
+        SdkOutputState::UnownedOrModified
+    );
+    assert_eq!(
+        publish_typescript(&empty, &new).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(&edited_source).unwrap(), "edited source");
+
+    let unowned = scratch.0.join("unowned");
+    fs::create_dir(&unowned).unwrap();
+    fs::write(unowned.join("unrelated.txt"), "keep").unwrap();
+    assert_eq!(
+        inspect_typescript(&unowned, &old).unwrap(),
+        SdkOutputState::UnownedOrModified
+    );
+    assert_eq!(
+        publish_typescript(&unowned, &old).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        fs::read_to_string(unowned.join("unrelated.txt")).unwrap(),
+        "keep"
+    );
+
+    let alias = scratch.0.join("alias");
+    symlink(&path, &alias).unwrap();
+    assert_eq!(
+        inspect_typescript(&alias, &old).unwrap(),
+        SdkOutputState::UnownedOrModified
+    );
+    assert_eq!(
+        publish_typescript(&alias, &old).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_no_staging_files(&scratch.0);
+}
+
+#[test]
+fn publishes_openapi_without_overwriting_files_or_following_target_symlinks() {
+    let scratch = output_scratch("openapi-output");
+    let path = scratch.0.join("openapi.json");
+    let contract = parse_and_validate(EXAMPLE.as_bytes()).unwrap();
+    publish_openapi(&path, &contract).unwrap();
+    publish_openapi(&path, &contract).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), emit_openapi(&contract));
+
+    let alias = scratch.0.join("alias.json");
+    symlink(&path, &alias).unwrap();
+    assert_eq!(
+        publish_openapi(&alias, &contract).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
+
+    fs::write(&path, "user content").unwrap();
+    assert_eq!(
+        publish_openapi(&path, &contract).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "user content");
+    assert_no_staging_files(&scratch.0);
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {

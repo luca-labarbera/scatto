@@ -6,6 +6,7 @@ mod compatibility;
 mod json;
 mod model;
 mod openapi;
+pub mod output;
 mod typescript;
 mod validation;
 

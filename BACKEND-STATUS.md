@@ -6,7 +6,7 @@ Baseline `607209c`, matching GitHub `main` on 2026-11-29. Backend branch `backen
 
 Backend & Web owns `crates/scatto-contracts`, `docs/backend-production-track` and this file. M3.6 and M4.5 are present in the repository ledger and accepted ADRs. The primary checkout is working on the internal M4.3 TLS transport. The baseline has no public `std.http` API.
 
-The portable Rust model, validation, SHA-256 identity, OpenAPI emitter and Fetch SDK generator are implemented in the isolated crate. The generator emits a per-file SHA-256 manifest and classifies current, stale and modified bundles in memory. The [ADR proposal](docs/backend-production-track/BE-01-ADR.md) records pending integration and HTTP status semantics. The integration lease and ADR number were requested from the primary agent. Workspace membership, CLI dispatch, discovery, atomic filesystem publication, stale checking through the CLI and packaged binary verification remain BE-01 acceptance items.
+The portable Rust model, validation, SHA-256 identity, OpenAPI emitter and Fetch SDK generator are implemented in the isolated crate. The filesystem adapter publishes complete artifacts atomically and checks freshness on disk. It supports idempotent generation and preserves existing stale, edited and unrelated outputs. Changed artifacts require a new destination. The [ADR proposal](docs/backend-production-track/BE-01-ADR.md) records the publication policy, pending integration and HTTP status semantics. The integration lease and ADR number were requested from the primary agent. Workspace membership, CLI dispatch, discovery, stale checking through the CLI and packaged binary verification remain BE-01 acceptance items.
 
 Isolated verification on Apple M4 Pro arm64, macOS 27.3, Rust 1.97.1, Node 26.7.0 and TypeScript 5.9.3 passed eight BE-01 tests, including golden generation, strict SDK typechecking, HTTP loopback and validation against the [official OpenAPI schema](https://spec.openapis.org/oas/3.1/schema/2022-10-07), SHA-256 `da01ba28852cac0de53893797cb8d1942bc3b05084f526dcc216717dec314ed0`. The isolated workspace uses the dependency versions already pinned by the repository.
 
@@ -35,6 +35,8 @@ The BE-01 SDK now joins decoded response fragments in batches and skips empty ch
 BE-01 request validation also rejects undeclared top-level input fields and path or query parameter names. The isolated suite passed 13 tests including strict TypeScript compilation and HTTP loopback. Isolated Clippy passed with warnings denied.
 
 An additional targeted BE-01 test rejects mutually recursive named records and expanded type graphs deeper than 32, asserting diagnostic BE0109. The targeted test and isolated Clippy passed.
+
+With local artifact publication enabled in the isolated crate, `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` passed 17 tests including TypeScript and OpenAPI. Isolated `cargo clippy --offline --locked --all-targets -- -D warnings` and repository `cargo fmt --all -- --check` passed.
 
 ## Downstream tickets
 

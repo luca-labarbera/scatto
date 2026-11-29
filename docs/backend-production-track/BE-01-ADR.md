@@ -24,7 +24,9 @@ Embedding service metadata in source and exporting through the semantic engine b
 
 The SDK needs ES2022 and a Fetch-compatible platform with streaming responses, web text encoders and AbortSignal. It performs bounded tree processing within the documented 32-level depth and 1,048,576-node caps. A browser with opaque redirects can report the information loss as a typed error. The external SDK toolchain is for verification only. The [validation report](contracts/validation-v1.schema.json) and [TypeScript artifact manifest](contracts/typescript-manifest-v1.schema.json) both have versioned schemas.
 
-Run the Rust tests, the official OpenAPI schema check and the strict TypeScript HTTP loopback test. The CLI integration additionally needs atomic output, output ownership, stale detection, discovery and workspace and release regression checks.
+The filesystem adapter stages artifacts beside the requested destination. It publishes a complete OpenAPI file through a hard link and a complete TypeScript bundle through a directory rename. An output with identical bytes can be published again. The TypeScript publication requires a new or empty output directory. Existing stale and edited bundles are preserved, and the freshness check reports their state. Changed OpenAPI output needs a new destination file. The caller supplies an existing parent directory. The atomicity guarantee covers visibility on the local filesystem.
+
+Run the Rust tests, the official OpenAPI schema check and the strict TypeScript HTTP loopback test. Filesystem tests cover simultaneous identical publishers, stale and edited output, unowned files, and symbolic links at the destination. The CLI integration still needs dispatch, discovery, end-to-end exit checks and workspace and release regression checks.
 
 ## Migration and impacted specifications
 
