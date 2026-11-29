@@ -1,0 +1,316 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Instant;
+
+use scatto_contracts::{
+    BundleState, MAX_DOCUMENT_BYTES, SCHEMA, canonical_json, contract_hash, emit_openapi,
+    emit_typescript, emit_typescript_bundle, parse_and_validate,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const EXAMPLE: &str =
+    include_str!("../../../docs/backend-production-track/contracts/example.service.json");
+
+fn example() -> Value {
+    serde_json::from_str(EXAMPLE).unwrap()
+}
+
+#[test]
+fn manifest_distinguishes_fresh_stale_and_edited_source() {
+    let contract = parse_and_validate(EXAMPLE.as_bytes()).unwrap();
+    let old = emit_typescript_bundle(&contract);
+    let mut data = example();
+    data["version"] = json!("2.0.0");
+    let contract = parse_and_validate(&serde_json::to_vec(&data).unwrap()).unwrap();
+    let new = emit_typescript_bundle(&contract);
+    assert_eq!(
+        new.state(new.source.as_bytes(), new.manifest.as_bytes()),
+        BundleState::Fresh
+    );
+    assert_eq!(
+        new.state(old.source.as_bytes(), old.manifest.as_bytes()),
+        BundleState::Stale
+    );
+    assert_eq!(
+        new.state(new.source.as_bytes(), old.manifest.as_bytes()),
+        BundleState::UnownedOrModified
+    );
+    assert_eq!(
+        new.state(new.source.as_bytes(), b"{}"),
+        BundleState::UnownedOrModified
+    );
+    let manifest: Value = serde_json::from_str(&new.manifest).unwrap();
+    assert_eq!(manifest["contract_sha256"], contract_hash(&contract));
+    assert_eq!(
+        manifest["files"]["sdk.ts"],
+        format!("{:x}", Sha256::digest(&new.source))
+    );
+}
+
+fn rejects(original: &Value, code: &str, pointer: &str) {
+    let diagnostics = parse_and_validate(&serde_json::to_vec(original).unwrap()).unwrap_err();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == code && d.pointer == pointer),
+        "expected {code} at {pointer}, received {diagnostics:?}"
+    );
+}
+
+#[test]
+fn validates_schema_and_canonicalizes_collections() {
+    let schema = serde_json::from_str(SCHEMA).unwrap();
+    assert!(
+        jsonschema::validator_for(&schema)
+            .unwrap()
+            .is_valid(&example())
+    );
+    let contract = parse_and_validate(EXAMPLE.as_bytes()).unwrap();
+    let mut reordered = example();
+    let types = reordered["types"].as_array_mut().unwrap();
+    types.reverse();
+    for named in types {
+        if let Some(fields) = named.get_mut("fields").and_then(Value::as_array_mut) {
+            fields.reverse();
+        }
+        if let Some(variants) = named.get_mut("variants").and_then(Value::as_array_mut) {
+            variants.reverse();
+        }
+    }
+    let ops = reordered["operations"].as_array_mut().unwrap();
+    ops.reverse();
+    for op in ops {
+        op["responses"].as_array_mut().unwrap().reverse();
+    }
+    let transformed = parse_and_validate(&serde_json::to_vec(&reordered).unwrap()).unwrap();
+    assert_eq!(canonical_json(&contract), canonical_json(&transformed));
+    assert_eq!(contract_hash(&contract), contract_hash(&transformed));
+    assert_eq!(emit_openapi(&contract), emit_openapi(&transformed));
+    assert_eq!(emit_typescript(&contract), emit_typescript(&transformed));
+    assert_eq!(contract_hash(&contract).len(), 64);
+    let openapi_hash = format!("{:x}", Sha256::digest(emit_openapi(&contract)));
+    let sdk_hash = format!("{:x}", Sha256::digest(emit_typescript(&contract)));
+    assert_eq!(
+        openapi_hash,
+        "0352b6802d6bb734591d8088c10af8ada6a11b37305810a9b4aa9acc89dbb492"
+    );
+    assert_eq!(
+        sdk_hash,
+        "100f2e60a2111c76ee50472ac826f1efa7b56afb05bbd8ed3669a2c2e8a57d5f"
+    );
+}
+
+#[test]
+fn rejects_invalid_json_and_schema_at_the_boundary() {
+    let duplicate = br#"{"nested":{"a/b~c":0,"a\u002fb~c":1}}"#;
+    for (data, code, pointer) in [
+        (duplicate.as_slice(), "BE0103", "/nested/a~1b~0c"),
+        (b"1e400".as_slice(), "BE0102", ""),
+        (&[255], "BE0102", ""),
+        (b"{} {}".as_slice(), "BE0102", ""),
+        (&vec![b' '; MAX_DOCUMENT_BYTES + 1], "BE0101", ""),
+    ] {
+        let diagnostics = parse_and_validate(data).unwrap_err();
+        assert_eq!(
+            (diagnostics[0].code, diagnostics[0].pointer.as_str()),
+            (code, pointer)
+        );
+    }
+    let mut data = example();
+    data["types"][3]["variants"][0]["value"] = Value::Null;
+    rejects(&data, "BE0104", "/types/3");
+    let mut data = example();
+    data["version"] = json!("1.01.0");
+    rejects(&data, "BE0105", "/version");
+    let mut data = example();
+    data["types"][0]["name"] = json!("X\n");
+    rejects(&data, "BE0104", "/types/0");
+    let huge = format!("{}0{}", "[".repeat(40), "]".repeat(40));
+    assert_eq!(
+        parse_and_validate(huge.as_bytes()).unwrap_err()[0].code,
+        "BE0101"
+    );
+}
+
+#[test]
+fn rejects_invalid_references_constraints_and_inputs() {
+    let mut data = example();
+    data["types"][1]["fields"][0]["type"]["name"] = json!("Missing");
+    rejects(&data, "BE0108", "/types/1/fields/0/type/name");
+    data["types"][1]["fields"][0]["type"]["name"] = json!("Project");
+    rejects(&data, "BE0109", "/types/1/fields/0/type/name");
+    let mut data = example();
+    data["types"][0]["constraints"]["max_int"] = json!("9223372036854775808");
+    rejects(&data, "BE0107", "/types/0/constraints");
+    let mut data = example();
+    data["types"][1]["name"] = json!("ProjectId");
+    rejects(&data, "BE0106", "/types/1/name");
+    let mut data = example();
+    data["operations"][1]["id"] = data["operations"][0]["id"].clone();
+    rejects(&data, "BE0106", "/operations/1/id");
+    let mut data = example();
+    data["operations"][2]["parameters"][0]["required"] = json!(false);
+    rejects(&data, "BE0111", "/operations/2/parameters/0");
+    let mut data = example();
+    data["operations"][3]["responses"][0]["body"] = json!({"kind":"bool"});
+    rejects(&data, "BE0112", "/operations/3/responses/0/body");
+}
+
+#[test]
+fn detects_ambiguous_routes_and_groups_cross_method_templates() {
+    let mut data = example();
+    let mut op = data["operations"][2].clone();
+    op["id"] = json!("getProjectAgain");
+    op["path"] = json!("/projects/{key}");
+    op["parameters"][0]["name"] = json!("key");
+    data["operations"].as_array_mut().unwrap().push(op);
+    rejects(&data, "BE0110", "/operations/4/path");
+    data["operations"][4]["method"] = json!("PUT");
+    let validated = parse_and_validate(&serde_json::to_vec(&data).unwrap()).unwrap();
+    let output: Value = serde_json::from_str(&emit_openapi(&validated)).unwrap();
+    let paths = output["paths"].as_object().unwrap();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(
+        paths["/projects/{id}"]["put"]["parameters"][0]["name"],
+        "id"
+    );
+    assert_eq!(
+        paths["/projects/{id}"]["put"]["parameters"][0]["x-scatto-parameter-name"],
+        "key"
+    );
+    data["operations"][4]["method"] = json!("GET");
+    data["operations"][4]["path"] = json!("/projects/current");
+    data["operations"][4]["parameters"] = json!([]);
+    assert!(parse_and_validate(&serde_json::to_vec(&data).unwrap()).is_ok());
+}
+
+fn sdk_contract() -> scatto_contracts::Contract {
+    let mut data = example();
+    data["operations"][2]["responses"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "status": 400, "body": {"kind": "ref", "name": "Problem"}
+        }));
+    data["operations"].as_array_mut().unwrap().push(json!({
+        "id": "echo", "method": "POST", "path": "/echo/{segment}", "security": "public",
+        "parameters": [
+            {"name": "segment", "location": "path", "required": true, "type": {"kind": "string"}},
+            {"name": "text", "location": "query", "required": false, "type": {"kind": "string"}}
+        ],
+        "body": {"kind": "ref", "name": "Echo"},
+        "responses": [{"status": 200, "body": {"kind": "ref", "name": "Echo"}}]
+    }));
+    data["types"].as_array_mut().unwrap().push(json!({
+        "name": "Echo", "kind": "record", "fields": [
+            {"name": "big", "type": {"kind": "i64"}},
+            {"name": "bytes", "type": {"kind": "bytes"}},
+            {"name": "labels", "type": {"kind": "map", "item": {"kind": "string"}}},
+            {"name": "value", "type": {"kind": "f64"}}
+        ]
+    }));
+    parse_and_validate(&serde_json::to_vec(&data).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "requires SCATTO_OAS_SCHEMA pointing to the official OpenAPI 3.1 schema"]
+fn validates_generated_openapi() {
+    let path = std::env::var_os("SCATTO_OAS_SCHEMA").expect("set SCATTO_OAS_SCHEMA");
+    let schema = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let output = serde_json::from_str(&emit_openapi(&sdk_contract())).unwrap();
+    let errors: Vec<_> = validator.iter_errors(&output).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+#[ignore = "requires Node and SCATTO_TSC pointing to a TypeScript 5.9.3 tsc"]
+fn generates_a_strict_typescript_sdk_and_exercises_real_http() {
+    let tsc = std::env::var_os("SCATTO_TSC").expect("set SCATTO_TSC");
+    let root =
+        Scratch(std::env::temp_dir().join(format!("scatto-be01-sdk-{}", std::process::id())));
+    fs::create_dir(&root.0).unwrap();
+    fs::write(root.0.join("sdk.ts"), emit_typescript(&sdk_contract())).unwrap();
+    let minimal = parse_and_validate(
+        br#"{
+        "schema_version":1,"service":"Simple","version":"1.0.0","types":[],
+        "operations":[{"id":"then","method":"GET","path":"/","security":"public",
+            "parameters":[],"body":null,"responses":[{"status":204,"body":null}]}]
+    }"#,
+    )
+    .unwrap();
+    fs::write(root.0.join("minimal.ts"), emit_typescript(&minimal)).unwrap();
+    fs::write(root.0.join("types.ts"), include_str!("types.ts")).unwrap();
+    fs::write(root.0.join("loopback.cjs"), include_str!("loopback.cjs")).unwrap();
+    let compiled = Command::new(tsc)
+        .current_dir(&root.0)
+        .args([
+            "--strict",
+            "--noUncheckedIndexedAccess",
+            "--exactOptionalPropertyTypes",
+            "--noUnusedLocals",
+            "--target",
+            "ES2022",
+            "--lib",
+            "ES2022,DOM",
+            "--module",
+            "commonjs",
+            "sdk.ts",
+            "types.ts",
+            "minimal.ts",
+        ])
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    assert!(
+        Command::new("node")
+            .current_dir(&root.0)
+            .arg("loopback.cjs")
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+#[ignore = "manual warm benchmark, run with --release --ignored --nocapture"]
+fn portable_contract_benchmark() {
+    let contract = parse_and_validate(EXAMPLE.as_bytes()).unwrap();
+    let _: String = emit_openapi(&contract);
+    let _: String = emit_typescript(&contract);
+    let samples: Vec<_> = (0..200)
+        .map(|_| {
+            let start = Instant::now();
+            let contract = parse_and_validate(std::hint::black_box(EXAMPLE.as_bytes())).unwrap();
+            std::hint::black_box((
+                contract_hash(&contract),
+                emit_openapi(&contract),
+                emit_typescript(&contract),
+            ));
+            start.elapsed().as_nanos()
+        })
+        .collect();
+    let mut sorted = samples.clone();
+    sorted.sort_unstable();
+    println!(
+        "{}",
+        json!({
+            "fixture_bytes": EXAMPLE.len(),
+            "cache": "warm",
+            "samples_ns": samples,
+            "p50_ns": sorted[99],
+            "p95_ns": sorted[189],
+            "p99_ns": sorted[197],
+        })
+    );
+}

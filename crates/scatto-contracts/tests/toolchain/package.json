@@ -1,0 +1,7 @@
+{
+  "name": "scatto-contract-sdk-verification",
+  "private": true,
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
