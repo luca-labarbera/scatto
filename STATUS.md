@@ -3478,9 +3478,15 @@ signatures, an affine opaque `Response` consumed exactly once, an immutable
 `RequestOptions` produced only by `defaults()`, the closed ten-variant
 `HttpError`, a generation-checked completion slot driven by a dedicated reactor
 I/O thread with no blocking in the managed poll, and completion-wins
-`Timeout`/`Cancelled` mapping. `std.http` is not exposed to source yet: the
-ADR 0067 slices S1-S5 (type/checker recognition, MIR/runtime layout, reactor
-I/O thread, timeout/cancellation, end-to-end) remain open. M4.5 internal release
+`Timeout`/`Cancelled` mapping. `std.http` is not exposed to source yet: ADR
+0067 slices S1b-S5 (builtin recognition, MIR/runtime layout, reactor I/O thread,
+timeout/cancellation, end-to-end) remain open. Slice S1a landed at commit
+`88e4d6c`: the opaque `RequestOptions`/`Header`/`HttpError` types, the
+affine `Response` resource and the http result types are interned with managed
+handle layouts `(8, 8)`; `cargo fmt --all -- --check`, Clippy `-D warnings` for
+the touched crates and `cargo test --workspace --all-targets --locked` pass.
+No source surface or runtime ABI change is claimed; S1b (builtin recognition and
+consume-exactly-once checks) remains open. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified
