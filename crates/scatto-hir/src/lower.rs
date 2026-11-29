@@ -254,6 +254,7 @@ fn lower_import(
     module.imports.push(HirImport {
         path: module_path,
         alias,
+        span: span_for_node(&module.source_path, import_node),
         alias_span,
         path_span: parts.span,
         target,

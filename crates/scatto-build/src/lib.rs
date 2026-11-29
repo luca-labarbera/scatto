@@ -1,5 +1,6 @@
 //! Project discovery, checking, native build orchestration and execution.
 
+mod agent_actions;
 mod documentation;
 mod error;
 mod format;
@@ -13,6 +14,10 @@ mod runtime;
 mod semantic;
 mod template;
 
+pub use agent_actions::{
+    MAX_ACTION_ITEMS, PlannedTest, ProposedDiagnostic, ProposedEdit, ProposedFixReport,
+    TestPlanReason, TestPlanReport, propose_fix, test_plan,
+};
 pub use documentation::{
     DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,
     PublicType, PublicVariant,
@@ -31,7 +36,7 @@ pub use permission::{PermissionError, Permissions, RunPolicy};
 pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};
 pub use project::{
     ARTIFACT_RELATIVE_PATH, BuildOptions, BuildOutput, BuildProfile, BuildTimings, CheckOutput,
-    Project, RunOutput, default_cache_root,
+    LOCK_RELATIVE_PATH, MANIFEST_RELATIVE_PATH, Project, RunOutput, default_cache_root,
 };
 pub use runner::{TestReport, TestResult};
 pub use runtime::{RuntimeArchiveError, resolve_runtime_archive};

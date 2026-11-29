@@ -17,8 +17,8 @@ use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
     BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
     add_dependency, context as semantic_context, create_project, fetch_dependencies,
-    impact as semantic_impact, inspect as semantic_inspect, parse_add_argument,
-    references as semantic_references, remove_dependency, resolve_runtime_archive,
+    impact as semantic_impact, inspect as semantic_inspect, parse_add_argument, propose_fix,
+    references as semantic_references, remove_dependency, resolve_runtime_archive, test_plan,
     update_dependencies,
 };
 use scatto_effects::Capability;
@@ -57,6 +57,10 @@ const ARG_PAGE: &str = "page";
 const ARG_HOLE: &str = "hole";
 const ARG_SYMBOL: &str = "symbol";
 const ARG_COMPACT: &str = "compact";
+const ARG_SAFE: &str = "safe";
+const ARG_AFFECTED: &str = "affected";
+const ARG_CHANGED: &str = "changed";
+const ARG_PLAN: &str = "plan";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_INSPECT_HOLE: &str = "inspect-hole";
 const COMMAND_CONTEXT: &str = "context";
@@ -64,6 +68,8 @@ const COMMAND_INSPECT: &str = "inspect";
 const COMMAND_REFERENCES: &str = "references";
 const COMMAND_IMPACT: &str = "impact";
 const COMMAND_MCP: &str = "mcp";
+const COMMAND_FIX: &str = "fix";
+const COMMAND_TEST_PLAN: &str = "test-plan";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
 const COMMAND_NEW: &str = "new";
@@ -314,6 +320,61 @@ pub fn command() -> Command {
                 .about("Serve read-only semantic tools over MCP stdio"),
         )
         .subcommand(
+            Command::new(COMMAND_FIX)
+                .about("Propose compiler-supported source fixes without applying them")
+                .arg(
+                    Arg::new(ARG_SAFE)
+                        .long("safe")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Return only edits marked safe by the compiler"),
+                )
+                .arg(
+                    Arg::new(ARG_DRY_RUN)
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Required: never apply edits in this release"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 proposed-fix report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the proposal unless the project revision still matches"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_TEST_PLAN)
+                .about("Select tests affected by explicit changed paths without executing them")
+                .arg(
+                    Arg::new(ARG_CHANGED)
+                        .long(ARG_CHANGED)
+                        .value_name("PATH")
+                        .action(ArgAction::Append)
+                        .help("Changed project-relative path; repeat for multiple paths"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 test-plan report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the plan unless the project revision still matches"),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_BUILD)
                 .about("Build dist/program without executing it")
                 .arg(
@@ -360,7 +421,38 @@ pub fn command() -> Command {
                         .help("Report files that differ without writing"),
                 ),
         )
-        .subcommand(Command::new(COMMAND_TEST).about("Build and run project tests"))
+        .subcommand(
+            Command::new(COMMAND_TEST)
+                .about("Build and run project tests")
+                .arg(
+                    Arg::new(ARG_AFFECTED)
+                        .long("affected")
+                        .action(ArgAction::SetTrue)
+                        .help("Run only tests selected by explicit changed paths"),
+                )
+                .arg(
+                    Arg::new(ARG_CHANGED)
+                        .long(ARG_CHANGED)
+                        .value_name("PATH")
+                        .action(ArgAction::Append)
+                        .requires(ARG_AFFECTED)
+                        .help("Changed project-relative path; repeat for multiple paths"),
+                )
+                .arg(
+                    Arg::new(ARG_PLAN)
+                        .long("plan")
+                        .action(ArgAction::SetTrue)
+                        .requires(ARG_AFFECTED)
+                        .conflicts_with(ARG_JSON)
+                        .help("Print the selected test IDs without executing them"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write the schema-v1 test-plan report without executing tests"),
+                ),
+        )
         .subcommand(
             Command::new(COMMAND_DOCTOR)
                 .about("Inspect local toolchain and project health without changing state")
@@ -597,10 +689,12 @@ where
         Some((COMMAND_REFERENCES, matches)) => run_references(matches, stdout, stderr),
         Some((COMMAND_IMPACT, matches)) => run_impact(matches, stdout, stderr),
         Some((COMMAND_MCP, _)) => run_mcp(stderr),
+        Some((COMMAND_FIX, matches)) => run_fix(matches, stdout, stderr),
+        Some((COMMAND_TEST_PLAN, matches)) => run_test_plan(matches, stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
         Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
-        Some((COMMAND_TEST, _)) => run_tests(stdout, stderr),
+        Some((COMMAND_TEST, matches)) => run_tests(matches, stdout, stderr),
         Some((COMMAND_DOCTOR, matches)) => doctor::run(
             matches.get_flag(ARG_JSON),
             matches.get_flag(ARG_VERBOSE),
@@ -1337,9 +1431,145 @@ fn run_format(
     }
 }
 
-fn run_tests(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+fn run_fix(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
     let Some(project) = open_project(stderr)? else {
         return Ok(EXIT_USAGE);
+    };
+    let report = match propose_fix(&project) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if let Some(expected) = matches.get_one::<String>(ARG_REVISION)
+        && expected != &report.revision
+    {
+        writeln!(
+            stderr,
+            "scatto: stale revision: expected {expected}, current {}",
+            report.revision
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let json = serde_json::to_string(&report)
+        .map_err(|error| io::Error::other(format!("cannot serialize proposed fixes: {error}")))?;
+    if json.len() > semantic::MAX_SEMANTIC_BYTES {
+        writeln!(
+            stderr,
+            "scatto: proposed fix report exceeds the {}-byte response limit",
+            semantic::MAX_SEMANTIC_BYTES
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    writeln!(stdout, "{json}")?;
+    Ok(0)
+}
+
+fn run_test_plan(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let changed = changed_paths(matches);
+    let report = match test_plan(&project, &changed) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if let Some(expected) = matches.get_one::<String>(ARG_REVISION)
+        && expected != &report.revision
+    {
+        writeln!(
+            stderr,
+            "scatto: stale revision: expected {expected}, current {}",
+            report.revision
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let json = serde_json::to_string(&report)
+        .map_err(|error| io::Error::other(format!("cannot serialize test plan: {error}")))?;
+    if json.len() > semantic::MAX_SEMANTIC_BYTES {
+        writeln!(
+            stderr,
+            "scatto: test plan exceeds the {}-byte response limit",
+            semantic::MAX_SEMANTIC_BYTES
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    writeln!(stdout, "{json}")?;
+    Ok(0)
+}
+
+fn changed_paths(matches: &clap::ArgMatches) -> Vec<String> {
+    matches
+        .get_many::<String>(ARG_CHANGED)
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+fn run_tests(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    if matches.get_flag(ARG_JSON) {
+        let changed = changed_paths(matches);
+        let report = match test_plan(&project, &changed) {
+            Ok(report) => report,
+            Err(error) => {
+                writeln!(stderr, "scatto: {error}")?;
+                return Ok(EXIT_DIAGNOSTIC);
+            }
+        };
+        let json = serde_json::to_string(&report)
+            .map_err(|error| io::Error::other(format!("cannot serialize test plan: {error}")))?;
+        if json.len() > semantic::MAX_SEMANTIC_BYTES {
+            writeln!(
+                stderr,
+                "scatto: test plan exceeds the {}-byte response limit",
+                semantic::MAX_SEMANTIC_BYTES
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+        writeln!(stdout, "{json}")?;
+        return Ok(0);
+    }
+    let selected = if matches.get_flag(ARG_AFFECTED) {
+        let changed = changed_paths(matches);
+        let plan = match test_plan(&project, &changed) {
+            Ok(plan) => plan,
+            Err(error) => {
+                writeln!(stderr, "scatto: {error}")?;
+                return Ok(EXIT_DIAGNOSTIC);
+            }
+        };
+        if matches.get_flag(ARG_PLAN) {
+            for test in &plan.tests {
+                writeln!(stdout, "{}", test.id)?;
+            }
+            return Ok(0);
+        }
+        plan.tests
+            .iter()
+            .map(|test| test.id.clone())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
     };
     let options = match build_options(false) {
         Ok(options) => options,
@@ -1348,7 +1578,18 @@ fn run_tests(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8>
             return Ok(EXIT_USAGE);
         }
     };
-    match project.test(&options) {
+    if matches.get_flag(ARG_PLAN) {
+        for test in &selected {
+            writeln!(stdout, "{test}")?;
+        }
+        return Ok(0);
+    }
+    let test_result = if matches.get_flag(ARG_AFFECTED) {
+        project.test_selected(&options, &selected)
+    } else {
+        project.test(&options)
+    };
+    match test_result {
         Ok(report) => {
             write_test_report(&project, &report, stdout, stderr)?;
             if report.success() {

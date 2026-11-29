@@ -781,11 +781,11 @@ the six implemented read-only tools. The integration test launches the real
 binary and calls every tool, including a typed-hole inspection and an
 out-of-scope root rejection.
 
-Still open for M5.2: `propose-fix`, `test-plan`, safe-fix applicability and
-affected-test selection. The overview names the intended read-only behavior,
-but does not define the source-change baseline or a selection input that can
-distinguish affected tests without guessing. They remain unexposed until an
-explicit contract exists.
+ADR 0065 adds compiler-safe dry-run fixes, explicit-path affected-test plans,
+and their read-only MCP tools. Selection traverses checked call and module
+import edges; uncertain inputs select the full suite. M5.2 is verified: the
+MCP integration test exercises all eight tools, and workspace format, Clippy
+and all-target tests pass.
 
 ### Multicore integration fence
 

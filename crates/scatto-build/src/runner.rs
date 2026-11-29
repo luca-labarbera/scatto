@@ -59,6 +59,22 @@ struct TestSpec {
 
 impl Project {
     pub fn test(&self, options: &BuildOptions) -> Result<TestReport, BuildError> {
+        self.test_filtered(options, None)
+    }
+
+    pub fn test_selected(
+        &self,
+        options: &BuildOptions,
+        selected: &[String],
+    ) -> Result<TestReport, BuildError> {
+        self.test_filtered(options, Some(selected))
+    }
+
+    fn test_filtered(
+        &self,
+        options: &BuildOptions,
+        selected: Option<&[String]>,
+    ) -> Result<TestReport, BuildError> {
         let _lock = self.acquire_lock()?;
         if !options.runtime_archive.is_file() {
             return Err(BuildError::RuntimeArchiveMissing(
@@ -76,7 +92,14 @@ impl Project {
             path: self.root().to_path_buf(),
             source: io::Error::other("successful test check produced no checked program"),
         })?;
-        let tests = discover_tests(&checked_program);
+        let mut tests = discover_tests(&checked_program);
+        if let Some(selected) = selected {
+            let selected = selected
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>();
+            tests.retain(|test| selected.contains(&test.id));
+        }
         if tests.is_empty() {
             return Ok(TestReport {
                 results: Vec::new(),

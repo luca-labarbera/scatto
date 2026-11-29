@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto proposed safe fixes v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "dry_run",
+    "source_kind",
+    "diagnostics",
+    "edits",
+    "truncated",
+    "analysis_complete"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "dry_run": { "const": true },
+    "source_kind": { "const": "compiler_safe_fixes" },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    },
+    "edits": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/edit" }
+    },
+    "truncated": { "type": "boolean" },
+    "analysis_complete": { "type": "boolean" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "span",
+        "safe_fixes",
+        "review_fixes"
+      ],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[EWI][0-9]{4}$" },
+        "severity": { "enum": ["error", "warning", "info"] },
+        "message": { "type": "string" },
+        "span": {
+          "anyOf": [
+            { "$ref": "#/$defs/span" },
+            { "type": "null" }
+          ]
+        },
+        "safe_fixes": { "type": "integer", "minimum": 0 },
+        "review_fixes": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "edit": {
+      "type": "object",
+      "required": [
+        "path",
+        "start_byte",
+        "end_byte",
+        "source_hash",
+        "replacement",
+        "applicability"
+      ],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 },
+        "source_hash": { "type": "string", "minLength": 1 },
+        "replacement": { "type": "string" },
+        "applicability": { "const": "safe" }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": ["path", "start_byte", "end_byte"],
+      "properties": {
+        "path": { "type": "string" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

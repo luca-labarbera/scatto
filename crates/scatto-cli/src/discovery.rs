@@ -197,6 +197,44 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["fix"],
+        keywords: &[
+            "fix",
+            "repair",
+            "safe",
+            "dry-run",
+            "diagnostic",
+            "edit",
+            "correzione",
+            "ripara",
+        ],
+        aliases: &[
+            "propose safe diagnostic fixes",
+            "preview compiler fixes",
+            "proponi correzioni sicure",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["test-plan"],
+        keywords: &[
+            "test",
+            "affected",
+            "changed",
+            "plan",
+            "select",
+            "tests",
+            "pianifica",
+            "test interessati",
+        ],
+        aliases: &[
+            "plan affected tests",
+            "select tests for changed paths",
+            "seleziona i test interessati",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["build"],
         keywords: &[
             "build",

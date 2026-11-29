@@ -1729,7 +1729,9 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 "scatto_impact",
                 "scatto_inspect",
                 "scatto_inspect_hole",
+                "scatto_propose_fix",
                 "scatto_references",
+                "scatto_test_plan",
             ]
         );
 
@@ -1828,6 +1830,40 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 .as_ref()
                 .and_then(|value| value["success"].as_bool()),
             Some(false)
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
+        let fixes = client
+            .call_tool(CallToolRequestParams::new("scatto_propose_fix").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(fixes.is_error, Some(false));
+        assert_eq!(
+            fixes
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["dry_run"].as_bool()),
+            Some(true)
+        );
+
+        let arguments =
+            serde_json::from_value(serde_json::json!({"changed": ["src/util.sctt"]})).unwrap();
+        let plan = client
+            .call_tool(CallToolRequestParams::new("scatto_test_plan").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(plan.is_error, Some(false));
+        assert_eq!(
+            plan.structured_content
+                .as_ref()
+                .and_then(|value| value["tests"].as_array().map(Vec::len)),
+            Some(0)
+        );
+        assert_eq!(
+            plan.structured_content
+                .as_ref()
+                .and_then(|value| value["schema_version"].as_u64()),
+            Some(1)
         );
 
         let outside = serde_json::from_value(serde_json::json!({
@@ -3564,6 +3600,118 @@ fn test_command_executes_assertions_in_separate_processes() {
     );
     assert!(tests.stderr.is_empty());
     assert!(!project.root.join(".scatto/test").exists());
+}
+
+#[test]
+fn propose_fix_is_a_bounded_dry_run_with_exact_source_hash() {
+    let project = TempProject::new("proposed-fix");
+    let source = "import std.io\n\nfn main() -> Unit {\n}\n";
+    project.source(source);
+
+    let output = project.command(&["fix", "--safe", "--dry-run", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/proposed-fix.schema.json",
+        &report,
+        "proposed-fix",
+    );
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["analysis_complete"], false);
+    assert_eq!(report["diagnostics"][0]["code"], "E2013");
+    assert_eq!(report["edits"].as_array().unwrap().len(), 1);
+    assert_eq!(report["edits"][0]["path"], "src/main.sctt");
+    assert_eq!(report["edits"][0]["start_byte"], 0);
+    assert_eq!(report["edits"][0]["end_byte"], 14);
+    assert_eq!(report["edits"][0]["replacement"], "");
+    assert_eq!(report["edits"][0]["applicability"], "safe");
+    assert_eq!(
+        fs::read_to_string(project.root.join("src/main.sctt")).unwrap(),
+        source
+    );
+
+    let stale = project.command(&[
+        "fix",
+        "--safe",
+        "--dry-run",
+        "--json",
+        "--revision",
+        "stale",
+    ]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale revision"));
+}
+
+#[test]
+fn test_plan_selects_transitive_tests_and_affected_runner_executes_only_them() {
+    let project = TempProject::new("test-plan");
+    project.source(HELLO);
+    project.write(
+        "src/math.sctt",
+        "pub fn answer() -> Int {\n    return 42\n}\n\npub fn unrelated() -> Int {\n    return 7\n}\n",
+    );
+    project.write(
+        "tests/smoke.sctt",
+        "import math\nimport std.test\n\nfn test_answer() -> Unit {\n    test.assert_eq_int(42, math.answer())\n}\n",
+    );
+    project.write(
+        "tests/other.sctt",
+        "import std.test\n\nfn test_unrelated() -> Unit {\n    test.assert_bool(true)\n}\n",
+    );
+
+    let plan = project.command(&["test-plan", "--json", "--changed", "src/math.sctt"]);
+    assert_eq!(
+        plan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let report: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/test-plan.schema.json",
+        &report,
+        "test-plan",
+    );
+    assert_eq!(report["full_suite"], false);
+    assert_eq!(report["changed"], serde_json::json!(["src/math.sctt"]));
+    assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(report["tests"][0]["id"], "tests.smoke::test_answer");
+
+    let run = project.command(&["test", "--affected", "--changed", "src/math.sctt"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        run.stdout,
+        b"test tests.smoke::test_answer ... ok\n1 tests passed\n"
+    );
+}
+
+#[test]
+fn test_plan_falls_back_to_the_full_suite_for_manifest_changes() {
+    let project = TempProject::new("test-plan-fallback");
+    project.source(HELLO);
+    project.write(
+        "tests/smoke.sctt",
+        "import std.test\n\nfn test_smoke() -> Unit {\n    test.assert_bool(true)\n}\n",
+    );
+
+    let plan = project.command(&["test-plan", "--json", "--changed", "scatto.toml"]);
+    assert_eq!(plan.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(report["full_suite"], true);
+    assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(report["tests"][0]["id"], "tests.smoke::test_smoke");
 }
 
 #[test]

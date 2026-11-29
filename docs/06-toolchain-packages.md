@@ -128,8 +128,16 @@ project root. It exposes only implemented read-only tools:
 `scatto_context`, `scatto_inspect`, `scatto_check`, `scatto_references`,
 `scatto_impact` and `scatto_inspect_hole`. The server shares the CLI JSON and
 revision checks, rejects out-of-scope roots, and never builds, executes tests,
-fetches URLs, spawns shells or applies edits. `propose-fix` and `test-plan`
-remain unexposed until their contracts exist.
+fetches URLs, spawns shells or applies edits. ADR 0065 adds the read-only
+`scatto_propose_fix` and `scatto_test_plan` tools.
+
+`scatto fix --safe --dry-run --json [--revision H]` emits only compiler-safe,
+non-overlapping edits with BLAKE3 source hashes; review fixes are counted, not
+emitted. Reports carry revision, completeness and truncation, and are bounded
+to 64 KiB. `scatto test-plan --changed PATH... --json [--revision H]` requires
+explicit paths. `scatto test --affected --changed PATH... [--plan|--json]`
+executes exactly the selected tests only when neither reporting flag is supplied.
+Selection and conservative fallback are specified in ADR 0065.
 
 X1.1 adds the local offline subset of `scatto audit [--json] [--strict]`.
 ADR 0047 defines schema version 1 and rule version 1. The command validates the

@@ -21,6 +21,7 @@ pub enum SemanticQueryError {
     Project(ProjectError),
     NotFound(String),
     Ambiguous(String),
+    Invalid(String),
 }
 
 impl fmt::Display for SemanticQueryError {
@@ -32,6 +33,7 @@ impl fmt::Display for SemanticQueryError {
                 formatter,
                 "semantic symbol `{symbol}` is ambiguous; use the canonical symbol ID"
             ),
+            Self::Invalid(message) => formatter.write_str(message),
         }
     }
 }

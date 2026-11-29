@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use scatto_build::{Project, context, impact, inspect, references};
+use scatto_build::{Project, context, impact, inspect, propose_fix, references, test_plan};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -61,6 +61,24 @@ pub struct CheckInput {
     pub revision: Option<String>,
     #[serde(default = "default_schema_version")]
     pub schema_version: u8,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct TestPlanInput {
+    #[serde(default)]
+    pub changed: Vec<String>,
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct FixInput {
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub revision: Option<String>,
 }
 
 fn default_schema_version() -> u8 {
@@ -210,6 +228,42 @@ impl ScattoMcpServer {
         };
         parse_json(json, "check")
     }
+
+    async fn scatto_propose_fix_json(
+        &self,
+        params: Parameters<FixInput>,
+    ) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let project = self.project(params.root.as_deref())?;
+        let report = propose_fix(&project).map_err(|error| error.to_string())?;
+        if let Some(expected) = params.revision.as_deref()
+            && expected != report.revision
+        {
+            return Err(format!(
+                "stale revision: expected {expected}, current {}",
+                report.revision
+            ));
+        }
+        bounded_json(&report, "proposed fixes")
+    }
+
+    async fn scatto_test_plan_json(
+        &self,
+        params: Parameters<TestPlanInput>,
+    ) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let project = self.project(params.root.as_deref())?;
+        let report = test_plan(&project, &params.changed).map_err(|error| error.to_string())?;
+        if let Some(expected) = params.revision.as_deref()
+            && expected != report.revision
+        {
+            return Err(format!(
+                "stale revision: expected {expected}, current {}",
+                report.revision
+            ));
+        }
+        bounded_json(&report, "test plan")
+    }
 }
 
 fn semantic_limit(limit: Option<u16>) -> Result<usize, String> {
@@ -228,6 +282,40 @@ fn parse_json(json: String, tool: &str) -> Result<Json<Value>, String> {
     let value: Value = serde_json::from_str(&json)
         .map_err(|error| format!("{tool} produced invalid JSON: {error}"))?;
     Ok(Json(value))
+}
+
+fn bounded_json<T: Serialize + Clone>(report: &T, tool: &str) -> Result<Json<Value>, String> {
+    let json = serde_json::to_string(report)
+        .map_err(|error| format!("cannot serialize {tool}: {error}"))?;
+    if json.len() <= semantic::MAX_SEMANTIC_BYTES {
+        return parse_json(json, tool);
+    }
+    let mut value = serde_json::to_value(report)
+        .map_err(|error| format!("cannot serialize {tool}: {error}"))?;
+    let has_items = ["tests", "edits", "diagnostics", "reasons"]
+        .iter()
+        .any(|key| value.get(*key).is_some());
+    if !has_items {
+        return Err(format!(
+            "{tool} exceeds the {}-byte response limit",
+            semantic::MAX_SEMANTIC_BYTES
+        ));
+    }
+    for key in ["tests", "edits", "diagnostics", "reasons"] {
+        if let Some(items) = value.get_mut(key).and_then(Value::as_array_mut) {
+            items.clear();
+        }
+    }
+    value["truncated"] = Value::Bool(true);
+    let json = serde_json::to_string(&value)
+        .map_err(|error| format!("cannot serialize truncated {tool}: {error}"))?;
+    if json.len() > semantic::MAX_SEMANTIC_BYTES {
+        return Err(format!(
+            "truncated {tool} still exceeds the {}-byte response limit",
+            semantic::MAX_SEMANTIC_BYTES
+        ));
+    }
+    parse_json(json, tool)
 }
 
 #[tool_router(router = tool_router)]
@@ -287,6 +375,28 @@ impl ScattoMcpServer {
     )]
     async fn scatto_check(&self, params: Parameters<CheckInput>) -> Result<Json<Value>, String> {
         self.scatto_check_json(params).await
+    }
+
+    #[tool(
+        name = "scatto_propose_fix",
+        description = "Propose only compiler-marked safe text edits. Dry-run: never applies source changes."
+    )]
+    async fn scatto_propose_fix(
+        &self,
+        params: Parameters<FixInput>,
+    ) -> Result<Json<Value>, String> {
+        self.scatto_propose_fix_json(params).await
+    }
+
+    #[tool(
+        name = "scatto_test_plan",
+        description = "Select affected tests from explicit changed paths without executing tests."
+    )]
+    async fn scatto_test_plan(
+        &self,
+        params: Parameters<TestPlanInput>,
+    ) -> Result<Json<Value>, String> {
+        self.scatto_test_plan_json(params).await
     }
 }
 

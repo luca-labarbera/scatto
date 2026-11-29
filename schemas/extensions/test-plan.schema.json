@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto affected test plan v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "changed",
+    "tests",
+    "full_suite",
+    "reasons",
+    "truncated",
+    "analysis_complete"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "changed": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "tests": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/test" }
+    },
+    "full_suite": { "type": "boolean" },
+    "reasons": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/reason" }
+    },
+    "truncated": { "type": "boolean" },
+    "analysis_complete": { "type": "boolean" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "test": {
+      "type": "object",
+      "required": ["id", "source_path", "function", "reason"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "source_path": { "type": "string", "minLength": 1 },
+        "function": { "type": "string", "minLength": 1 },
+        "reason": { "enum": ["affected", "full_suite"] }
+      },
+      "additionalProperties": false
+    },
+    "reason": {
+      "type": "object",
+      "required": ["path", "reason"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

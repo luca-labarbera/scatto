@@ -3157,7 +3157,7 @@ open.
 
 ## M5.2 Typed holes and semantic CLI
 
-Status: IN PROGRESS. ADR 0057 implements the first typed-hole slice:
+Status: VERIFIED. ADR 0057 implements the first typed-hole slice:
 `HOLE_EXPR` parsing, deterministic module-local `HoleId` values in HIR,
 contextual `E5001` diagnostics, a poisoned continuation record and build/run
 blocking before MIR. No runtime ABI or source code generation changed.
@@ -3203,10 +3203,41 @@ integration test lists the exact tool set, invokes all six tools, verifies
 typed-hole and diagnostics-v2 output, and rejects a root outside the server
 scope.
 
-Still open: `propose-fix`/`test-plan`, safe-fix applicability and affected-test
-selection. The existing overview names the intended operations but does not
-define a change baseline or a selection input, so no command or MCP tool is
-exposed by guessing.
+ADR 0065 closes the remaining slice with explicit, revision-aware inputs:
+
+- `scatto fix --safe --dry-run --json [--revision H]` is dry-run only and
+  emits non-overlapping compiler-safe edits with exact BLAKE3 source hashes.
+  Review fixes are counted, not emitted. The command never writes source.
+- `scatto test-plan --changed PATH... --json [--revision H]`,
+  `scatto test --affected --changed PATH... [--plan|--json]` and the normal
+  `scatto test` share the checker's test inventory. Changed paths are explicit;
+  no Git or other VCS state is inspected. Changed source modules propagate
+  transitively through checked calls and module imports to dependent tests.
+  Changed test modules select their own tests. Missing modules, a changed
+  module without discoverable tests, a manifest/lock/non-source path, a path
+  absent from the snapshot, or an incomplete check snapshot forces the full
+  suite instead of a false-green empty selection.
+- `--json` and `--plan` are read-only and never execute tests. A real
+  `test --affected` run executes exactly the planned IDs.
+- MCP exposes `scatto_propose_fix` and `scatto_test_plan` as read-only tools
+  with the fixed root, stale-revision rejection and bounded output. No tool
+  applies edits or executes tests.
+- The schemas are `schemas/extensions/proposed-fix.schema.json` and
+  `schemas/extensions/test-plan.schema.json`.
+
+Closing verification:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 82 CLI tests and
+2 agent-action tests
+```
 
 Targeted evidence so far:
 
@@ -3446,9 +3477,9 @@ publication remain gated. X1.1 is verified
 under ADR 0047. The X1.2 deterministic public documentation core is verified
 under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
 while doctests, external-link checks, doc diff and richer metadata remain
-deferred. M5.2 has typed-hole syntax, bounded `inspect-hole`, read-only
-`context`/`inspect`/`references`/`impact` and six stdio MCP tools under ADR
-0057/0058/0063/0064; safe-fix proposals and test planning still need their
-selection contracts, so X2.1 remains gated by that full surface.
+deferred. M5.2 is verified: typed-hole syntax, bounded `inspect-hole`,
+read-only `context`/`inspect`/`references`/`impact`, dry-run safe fixes,
+explicit-path affected-test planning and eight stdio MCP tools under ADR
+0057/0058/0063/0064/0065.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

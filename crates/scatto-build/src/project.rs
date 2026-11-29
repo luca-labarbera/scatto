@@ -24,6 +24,8 @@ use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
 use crate::{BuildError, Manifest, RunPolicy};
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
+pub const MANIFEST_RELATIVE_PATH: &str = "scatto.toml";
+pub const LOCK_RELATIVE_PATH: &str = "scatto.lock";
 pub(crate) const ENTRY_SOURCE_PATH: &str = "src/main.sctt";
 pub(crate) const ENTRY_FUNCTION_NAME: &str = "main";
 const CACHE_NAMESPACE: &str = "executables";

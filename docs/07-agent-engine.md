@@ -37,8 +37,8 @@ exact-type candidates and revision-bound pagination. `build` and `run` still
 stop before MIR. ADR 0063 adds read-only `context`, `inspect`, `references` and
 `impact` over the same checked project snapshot. ADR 0064 exposes the six
 implemented semantic tools through MCP stdio with a fixed root, revision
-bounds, paging and 64 KiB responses. Safe-fix proposals and test planning
-remain staged.
+bounds, paging and 64 KiB responses. ADR 0065 adds bounded safe-fix
+proposals and affected-test planning with explicit changed paths.
 
 ## LSP and MCP
 
@@ -56,9 +56,10 @@ MCP adapter via stdio only first release, tools `scatto_context`, `scatto_inspec
 
 ADR 0064 implements the first six tools with `rmcp` 3.12.0 over stdio. The
 server root is canonical and fixed at startup; every request is parsed by the
-SDK and uses the shared CLI serializers. `scatto_propose_fix` and
-`scatto_test_plan` are intentionally absent from the router until a contract
-defines proposed-edit provenance and affected-test selection.
+SDK and uses the shared CLI serializers. ADR 0065 adds `scatto_propose_fix`
+and `scatto_test_plan`: both are read-only, revision checked, fixed-root tools
+that neither execute tests nor apply edits. Changed paths are explicit, and
+unknown dependencies remain conservative as specified in that ADR.
 
 ## Agent evaluation
 

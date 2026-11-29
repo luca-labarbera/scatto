@@ -1148,6 +1148,7 @@ pub enum HirStmt {
 pub struct HirImport {
     pub path: ModulePath,
     pub alias: String,
+    pub span: Span,
     pub alias_span: Span,
     pub path_span: Span,
     pub target: Option<ModuleTarget>,

@@ -77,7 +77,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M4.4 | PLANNED | Depends on M4.3 and its phase restrictions. |
 | M4.5 | VERIFIED (internal CI) | ADR 0046 verifies host execution and ADR 0061/G029 adds deterministic `scatto-release` toolchain archives and target kits, source-commit/hash manifests, traversal-safe extraction and an extracted smoke test without Cargo/Rust. Release workflow run `46258877158` at `a4c4a78` passed packaging, extracted smoke and artifact upload for Linux x86_64 and macOS arm64. Public signing, SBOM, complete third-party notice bundle and publication remain open. |
 | M5.1 | PLANNED | Distinct/refinement types not started. |
-| M5.2 | IN PROGRESS | ADR 0057 implements typed-hole syntax, module-local HIR IDs, contextual `E5001`, poisoned continued checking and build/run blocking. ADR 0058 adds diagnostics schema v2, bounded schema-v1 `inspect-hole` with checked bindings, obligations and deterministic candidates, plus a shared project/semantic revision algorithm and revision-bound pagination. ADR 0063 adds read-only `context`, `inspect`, `references` and `impact` with four schema-v1 contracts; ADR 0064 adds the stdio MCP server exposing the six implemented read-only tools. Safe-fix proposals, test planning and their MCP tools remain open because their change-selection contracts are not yet defined. |
+| M5.2 | VERIFIED | ADR 0057 implements typed-hole syntax, module-local HIR IDs, contextual `E5001`, poisoned continued checking and build/run blocking. ADR 0058 adds diagnostics schema v2, bounded schema-v1 `inspect-hole` with checked bindings, obligations and deterministic candidates, plus a shared project/semantic revision algorithm and revision-bound pagination. ADR 0063 adds read-only `context`, `inspect`, `references` and `impact` with four schema-v1 contracts; ADR 0064 adds the stdio MCP server. ADR 0065 adds bounded dry-run safe-fix proposals, explicit-path affected-test planning and both read-only MCP tools. Workspace fmt, Clippy and all-target tests pass; the MCP integration test verifies all eight tools. |
 | M5.3-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger
@@ -96,7 +96,7 @@ full acceptance criteria and safety boundaries live in
 | X1.2 | M3.6+ | VERIFIED (core) | Deterministic public API docs and local search index from checked HIR under ADR 0048; Markdown/HTML/schema-v1 JSON, public filtering, effects/resources, relative source links and atomic writes. ADR 0050 adds advisory/strict missing-doc checking and local Markdown link/image validation with project-root containment. Doctests, external-link checks, doc diff and richer metadata remain deferred. |
 | X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |
 | X2.2 | M5.2 | PLANNED | Explain, schema, skills export and retrieval-only ask. |
-| X2.3 | M5.2 | IN PROGRESS | The M5.2 six-tool read-only semantic subset is implemented under ADR 0064; search, explain, ask and schema tools remain for their own tickets. |
+| X2.3 | M5.2 | IN PROGRESS | The M5.2 read-only semantic tools include the six under ADR 0064 and two agent-action tools under ADR 0065; search, explain, ask and schema tools remain for their own tickets. |
 | X2.4 | M5.4 | PLANNED | Opt-in model-assisted ask and A2 evaluation. |
 | X3.1 | M3.4 + M4.5 | PLANNED | Cosigned native adapter descriptors and copied buffers. |
 | X3.2 | M5.5 + M6.2 | PLANNED | SQLite schema/query binding with prepared statements. |
