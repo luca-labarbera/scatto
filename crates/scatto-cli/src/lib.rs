@@ -18,8 +18,8 @@ use scatto_build::{
     BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
     add_dependency, context as semantic_context, create_project, fetch_dependencies,
     impact as semantic_impact, inspect as semantic_inspect, parse_add_argument, propose_fix,
-    references as semantic_references, remove_dependency, resolve_runtime_archive, test_plan,
-    update_dependencies,
+    references as semantic_references, remove_dependency, resolve_net_adapter_archive,
+    resolve_runtime_archive, test_plan, update_dependencies,
 };
 use scatto_effects::Capability;
 use scatto_package::ResolverEnvironment;
@@ -1725,6 +1725,9 @@ fn build_options(release: bool) -> Result<BuildOptions, String> {
     let runtime_archive = configured_runtime_archive()?;
     let linker = configured_linker();
     let mut options = BuildOptions::new(linker, runtime_archive);
+    if let Some(adapter_archive) = configured_net_adapter_archive()? {
+        options = options.with_adapter_archive(adapter_archive);
+    }
     options.profile = if release {
         BuildProfile::Release
     } else {
@@ -1738,6 +1741,13 @@ fn configured_runtime_archive() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
     let explicit = env::var_os("SCATTO_RUNTIME_ARCHIVE").map(PathBuf::from);
     resolve_runtime_archive(explicit.as_deref(), &executable).map_err(|error| error.to_string())
+}
+
+fn configured_net_adapter_archive() -> Result<Option<PathBuf>, String> {
+    let executable = env::current_exe()
+        .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
+    let explicit = env::var_os("SCATTO_NET_ADAPTER_ARCHIVE").map(PathBuf::from);
+    resolve_net_adapter_archive(explicit.as_deref(), &executable).map_err(|error| error.to_string())
 }
 
 fn configured_linker() -> PathBuf {

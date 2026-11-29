@@ -11,17 +11,120 @@ use scatto_cache::Cache;
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
 use scatto_db::WorkspaceState;
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
-use scatto_hir::{Analysis, AnalysisOptions, ModuleSource, Type};
+use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSource, Type};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
 use scatto_source::{SourceLimits, Vfs};
-use scatto_types::{CheckedProgram, TypedHole, check};
+use scatto_types::{
+    CheckedBlock, CheckedExpr, CheckedExprKind, CheckedProgram, CheckedStmt, ElseBranch, TypedHole,
+    check,
+};
 
 use crate::error::ProjectError;
 use crate::packages::prepare_dependencies;
 use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
 use crate::{BuildError, Manifest, RunPolicy};
+
+/// Whether the program calls a compiler-recognised `std.http` operation.
+///
+/// This is the precise adapter trigger (ADR 0067 option 2): only a program
+/// that actually issues an HTTP operation needs the adapter symbols, so a
+/// program that merely declares the broader `Network` effect still links no
+/// TLS adapter.
+fn program_requires_network(program: &CheckedProgram) -> bool {
+    program
+        .modules
+        .iter()
+        .flat_map(|module| module.functions.iter())
+        .any(|function| block_uses_http(&function.body))
+}
+
+fn block_uses_http(block: &CheckedBlock) -> bool {
+    block.statements.iter().any(statement_uses_http)
+}
+
+fn statement_uses_http(statement: &CheckedStmt) -> bool {
+    match statement {
+        CheckedStmt::Using { value, .. }
+        | CheckedStmt::Let { value, .. }
+        | CheckedStmt::Assign { value, .. } => expression_uses_http(value),
+        CheckedStmt::Return { value, .. } => value.as_ref().is_some_and(expression_uses_http),
+        CheckedStmt::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            expression_uses_http(condition)
+                || block_uses_http(then_block)
+                || else_branch.as_ref().is_some_and(|branch| match branch {
+                    ElseBranch::Block(block) => block_uses_http(block),
+                    ElseBranch::If(statement) => statement_uses_http(statement),
+                })
+        }
+        CheckedStmt::While {
+            condition, body, ..
+        } => expression_uses_http(condition) || block_uses_http(body),
+        CheckedStmt::Expr { expr, .. } => expression_uses_http(expr),
+        CheckedStmt::Break { .. } | CheckedStmt::Continue { .. } => false,
+    }
+}
+
+fn expression_uses_http(expression: &CheckedExpr) -> bool {
+    match &expression.kind {
+        CheckedExprKind::Call { target, arguments } => {
+            matches!(
+                target,
+                CallTarget::Builtin(function) if function.module() == BuiltinModule::StdHttp
+            ) || arguments.iter().any(expression_uses_http)
+        }
+        CheckedExprKind::TaskIntrinsic {
+            intrinsic,
+            arguments,
+        } => {
+            intrinsic.module() == BuiltinModule::StdHttp
+                || arguments.iter().any(expression_uses_http)
+        }
+        CheckedExprKind::Group(inner)
+        | CheckedExprKind::Await(inner)
+        | CheckedExprKind::Try(inner)
+        | CheckedExprKind::Field { base: inner, .. }
+        | CheckedExprKind::TupleField { base: inner, .. }
+        | CheckedExprKind::Unary(_, inner) => expression_uses_http(inner),
+        CheckedExprKind::Tuple(elements) => elements.iter().any(expression_uses_http),
+        CheckedExprKind::Struct { fields, .. } => fields
+            .iter()
+            .any(|field| expression_uses_http(&field.value)),
+        CheckedExprKind::Constructor { arguments, .. } => {
+            arguments.iter().any(expression_uses_http)
+        }
+        CheckedExprKind::Match { scrutinee, arms } => {
+            expression_uses_http(scrutinee)
+                || arms.iter().any(|arm| expression_uses_http(&arm.value))
+        }
+        CheckedExprKind::Binary(_, left, right) => {
+            expression_uses_http(left) || expression_uses_http(right)
+        }
+        _ => false,
+    }
+}
+
+/// Selects the adapter archive for the link step.
+///
+/// A program that reaches `Network` must supply the adapter archive; the base
+/// runtime stays TLS-free and no adapter is linked otherwise.
+fn select_adapter_archive(
+    requires_network: bool,
+    configured: Option<PathBuf>,
+) -> Result<Option<PathBuf>, BuildError> {
+    if !requires_network {
+        return Ok(None);
+    }
+    configured
+        .map(Some)
+        .ok_or(BuildError::MissingNetworkAdapter)
+}
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
 pub const MANIFEST_RELATIVE_PATH: &str = "scatto.toml";
@@ -42,6 +145,9 @@ pub struct BuildOptions {
     pub profile: BuildProfile,
     pub linker: PathBuf,
     pub runtime_archive: PathBuf,
+    /// Optional network adapter archive, linked only when the program uses the
+    /// `Network` effect (ADR 0067, packaging option 2).
+    pub adapter_archive: Option<PathBuf>,
     pub cache_root: Option<PathBuf>,
 }
 
@@ -51,8 +157,14 @@ impl BuildOptions {
             profile: BuildProfile::Debug,
             linker: linker.into(),
             runtime_archive: runtime_archive.into(),
+            adapter_archive: None,
             cache_root: None,
         }
+    }
+
+    pub fn with_adapter_archive(mut self, archive: impl Into<PathBuf>) -> Self {
+        self.adapter_archive = Some(archive.into());
+        self
     }
 
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
@@ -450,10 +562,15 @@ impl Project {
         let _ = fs::remove_file(&object_path);
         write_object(&object_path, &object)?;
         timings.object_write = Some(object_write_started.elapsed());
+        let adapter_archive = select_adapter_archive(
+            program_requires_network(&checked_program),
+            options.adapter_archive.clone(),
+        )?;
         let link_started = Instant::now();
-        let link_result = SystemLinker::new(&options.linker).link(
-            &object_path,
+        let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter(
+            &[&object_path],
             &options.runtime_archive,
+            adapter_archive.as_deref(),
             &artifact,
         );
         let _ = fs::remove_file(&object_path);
@@ -932,6 +1049,48 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn adapter_archive_is_selected_only_when_network_is_required() {
+        let archive = PathBuf::from("libscatto_net_adapter.a");
+        assert_eq!(select_adapter_archive(false, None).unwrap(), None);
+        assert_eq!(
+            select_adapter_archive(false, Some(archive.clone())).unwrap(),
+            None
+        );
+        assert!(matches!(
+            select_adapter_archive(true, None),
+            Err(BuildError::MissingNetworkAdapter)
+        ));
+        assert_eq!(
+            select_adapter_archive(true, Some(archive.clone())).unwrap(),
+            Some(archive)
+        );
+    }
+
+    #[test]
+    fn program_requires_network_only_when_a_std_http_call_is_present() {
+        let plain = check(&scatto_hir::analyze([ModuleSource::new(
+            "src/main.sctt",
+            "fn main() -> Unit effects [Network] {\n    return\n}\n",
+        )]))
+        .program
+        .expect("checked plain program");
+        assert!(!program_requires_network(&plain));
+
+        let http = check(&scatto_hir::analyze([ModuleSource::new(
+            "src/main.sctt",
+            "import std.http\n\n\
+             async fn fetch() -> Result<String, HttpError> effects [Network, Task] {\n\
+                 let options = http.defaults()\n\
+                 let body = (await http.body_text((await http.get(\"https://example.com/\", options))?, 8))?\n\
+                 return Ok(body)\n\
+             }\n",
+        )]))
+        .program
+        .expect("checked http program");
+        assert!(program_requires_network(&http));
+    }
 
     struct TempParent(PathBuf);
 

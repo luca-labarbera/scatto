@@ -3512,7 +3512,11 @@ drain, generation-checked) are landed and tested; the scheduler drain, the MIR
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
 adapter archive after the base runtime and `resolve_net_adapter_archive` finds
 `libscatto_net_adapter.a` beside the compiler (returning `None` when absent);
-builder effect-based selection is the remaining wiring. M4.5 internal release
+selection is wired at the precise trigger: the builder links the adapter only
+when the checked program actually calls a `std.http` operation (not merely when
+it declares the broader `Network` effect), the CLI resolves the adapter beside
+the compiler or from `SCATTO_NET_ADAPTER_ARCHIVE`, and a network program without
+the adapter fails with `MissingNetworkAdapter`. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified

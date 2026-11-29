@@ -127,6 +127,7 @@ pub enum BuildError {
     Project(ProjectError),
     Diagnostics(DiagnosticReport),
     RuntimeArchiveMissing(PathBuf),
+    MissingNetworkAdapter,
     Lower(LowerError),
     Codegen(CodegenError),
     Link(LinkError),
@@ -153,6 +154,7 @@ impl BuildError {
             Self::Diagnostics(_) => 1,
             Self::Project(error) => error.exit_code(),
             Self::RuntimeArchiveMissing(_) => 2,
+            Self::MissingNetworkAdapter => 2,
             Self::Codegen(CodegenError::UnsupportedTarget(_)) => 4,
             Self::Lower(_)
             | Self::Codegen(_)
@@ -177,6 +179,11 @@ impl fmt::Display for BuildError {
             Self::RuntimeArchiveMissing(path) => {
                 write!(formatter, "runtime archive not found at {}", path.display())
             }
+            Self::MissingNetworkAdapter => write!(
+                formatter,
+                "program uses the Network effect but the network adapter archive ({} or SCATTO_NET_ADAPTER_ARCHIVE) is missing",
+                scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME
+            ),
             Self::Lower(error) => write!(formatter, "MIR lowering failed: {error}"),
             Self::Codegen(error) => write!(formatter, "native code generation failed: {error}"),
             Self::Link(error) => error.fmt(formatter),
