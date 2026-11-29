@@ -3495,7 +3495,14 @@ MIR rejects every `std.http` call with "std.http is recognised but not yet
 executable (M4.3a reactor slice)", so `check` accepts and `build`/`run` fail
 with an actionable message. `HttpError` variants are not yet pattern-matchable
 and the runtime ABI is unchanged; S1c/S2 (MIR, runtime layout and the reactor
-completion path) remain open. M4.5 internal release
+completion path) remain open. The `Response` close-path hazard flagged by the
+multicore track is closed: only `ReadFile` is closable (`is_closable_resource`),
+the checker rejects `using` on a non-closable resource with `E4003` and the MIR
+verifier rejects `ResourceClose` on a non-closable resource (unit test plus a
+hand-built verifier fixture). `std.http` execution needs an opt-in network
+runtime adapter because the default `libscatto_runtime.a` stays TLS-free
+(ADR 0066); this packaging gate is provisional decision D102/ADR 0067, fixed by
+the S3 ADR. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified
