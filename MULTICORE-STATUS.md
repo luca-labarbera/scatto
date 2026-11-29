@@ -455,8 +455,8 @@ with the active compiler cleanup work.
   `internal_ready_without_a_waiter_is_consumed`,
   `lost_wake_releases_the_full_waiting_subtree` and
   `deep_await_ownership_chain_is_removed_iteratively`.
-- Release microbenchmark: depth 1/64/512/8192 measured 42/1000/8000/134834 ns
-  median removal time, or 15.6-16.5 ns marginal cost per owned task. Raw
+- Release microbenchmark: depth 1/64/512/8192 measured 42/1000/7875/132042 ns
+  median removal time, or 15.4-16.1 ns marginal cost per owned task. Raw
   evidence is in `benches/raw/p1-await-cleanup-microbench.md`.
 - Runtime suite on the isolated branch: 109 passed, 19 ignored; release
   workspace Clippy, conformance and all-target workspace tests are green.

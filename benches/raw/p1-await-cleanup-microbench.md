@@ -8,10 +8,10 @@ Date: 2026-11-28
 - OS: macOS 27.3.
 - Toolchain: `rustc 1.97.1` (`8bab26f4f`, Homebrew), LLVM `22.1.8`.
 - Cargo: `1.97.1` (`c980f4866`, Homebrew).
-- Repository base before the benchmark addition:
-  `f8f6f1ae91fa017d247c9c3a1d1cd49587c3c2fe`.
+- Repository base for this rerun:
+  `a4b6410c6fc26e67686e746664619ed52dece509`.
 - Test executable SHA-256:
-  `08fb6b41cefccc2d0071ff1a093c354809db1a19178fb28e76e159bbe6089845`.
+  `90de24ed9e1bd7ad116a7f0a68974575ff7dfa12d2924d8113c99612154501e2`.
 - Profile: Cargo `release`.
 - Clock: three warmup samples discarded, then 20 measured samples.
 - Fixture: an acyclic `await_destination` chain built before timing.
@@ -30,14 +30,14 @@ cargo test -p scatto-runtime --release --lib \
 ```text
 depth=1 samples=20 median_remove_ns=42.0 median_ns_per_task=42.0
 depth=64 samples=20 median_remove_ns=1000.0 median_ns_per_task=15.6
-depth=512 samples=20 median_remove_ns=8000.0 median_ns_per_task=15.6
-depth=8192 samples=20 median_remove_ns=134834.0 median_ns_per_task=16.5
+depth=512 samples=20 median_remove_ns=7875.0 median_ns_per_task=15.4
+depth=8192 samples=20 median_remove_ns=132042.0 median_ns_per_task=16.1
 ```
 
 ## Interpretation
 
 Removal remains linear and iterative through depth 8,192. The marginal cost is
-about 15.6-16.5 ns per owned task on this host, while the single-record case is
+about 15.4-16.1 ns per owned task on this host, while the single-record case is
 42 ns. This is a correctness and stack-safety measurement for cancellation and
 pre-resume failure cleanup, not a normal poll-path throughput result, a
 multicore scaling claim or an admission-policy measurement.
