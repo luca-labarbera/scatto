@@ -3164,6 +3164,9 @@ blocking before MIR. No runtime ABI or source code generation changed.
 
 Implementation commit: `eb176ae` (`feat: check typed holes`).
 
+Semantic query and MCP implementation commit: `1ff5b60` (`feat(m5.2): add
+semantic queries and MCP stdio`).
+
 Implemented:
 
 - `??name` is an expression; `??` without a name is `E0002`.
@@ -3240,7 +3243,7 @@ GitHub Actions run `46245556809` at commit `0a0bd8d` completed successfully in
 targets and native conformance; the release build remained skipped because the
 push was not a version tag or manual dispatch.
 
-Current M5.2 verification on the semantic/MCP working tree:
+Current M5.2 verification at `1ff5b60`:
 
 ```text
 ./scripts/cargo fmt --all -- --check
