@@ -3032,9 +3032,9 @@ Known limits:
 
 ## M4.5 Linux x86_64 host preflight
 
-Status: IN PROGRESS. Host compilation, linking and the complete automated test
-suite are verified on Linux x86_64. Target-kit/release packaging remains blocked
-by G029 and is not claimed.
+Status: ACCEPTED under ADR 0046. Host compilation, linking and the complete
+automated test suite are verified on Linux x86_64. Target-kit and release
+packaging are implemented under ADR 0061.
 
 ADR 0046 fixes the supported host triples as `aarch64-apple-darwin` and
 `x86_64-unknown-linux-gnu` and keeps compilation host-only. Cranelift now
@@ -3094,6 +3094,58 @@ The complete job took 10m12s including a cold optimized build. This does not
 claim a Linux performance baseline, macOS ARM64 CI, cross-compilation, musl,
 Linux arm64 or Windows support. The macOS suite remains locally green under the
 same changes.
+
+### M4.5 internal release packaging
+
+ADR 0061 resolves G029. `scatto-release` packages the current host compiler,
+runtime sidecar, schemas, useful documentation, project licenses, notices and
+version/target manifests into deterministic toolchain and target-kit archives.
+The archives carry a full source commit, component hashes, SHA-256 sidecars and
+`signed: false`; they are internal artifacts, not authenticated public
+releases.
+
+Implementation commit: `46515b5` (`feat(m4.5): add deterministic host release
+packaging`).
+
+Local macOS arm64 verification on 2026-11-29:
+
+```text
+rustc 1.97.1
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 77 CLI tests,
+9 MIR/native tests with 1 benchmark ignored and native spike passed
+
+./scripts/cargo build --release -p scatto-cli -p scatto-runtime \
+  -p scatto-release --locked
+exit 0
+
+scatto-release package ...
+source_commit=46515b58eb1fb0170f4c5f0c5868885346970105
+toolchain=scatto-0.1.0-aarch64-apple-darwin.tar.gz
+toolchain_sha256=e54202c0e897d26682efe086a436064f8940c8c1a6f04ff38ead4c4d744a4a65
+target_kit=scatto-target-aarch64-apple-darwin-abi-0.20.0-0.1.0.tar.gz
+target_kit_sha256=9675a2586dbcd976731e005d844105f9bb0085328763a3c3788b059fc2843888
+
+repeat package:
+toolchain_sha256=e54202c0e897d26682efe086a436064f8940c8c1a6f04ff38ead4c4d744a4a65
+target_kit_sha256=9675a2586dbcd976731e005d844105f9bb0085328763a3c3788b059fc2843888
+
+scatto-release smoke --archive <toolchain archive> --work-dir <clean directory>
+status=ok; extracted check --json, build, run, doctor --json and --version --json
+passed; run stdout exactly "42\n"; ABI/target metadata matched
+```
+
+The separate `.github/workflows/release.yml` runs only for `v*` tags and manual
+dispatch, builds and smoke-tests Linux x86_64 and macOS arm64 artifacts, and
+uploads unsigned private workflow artifacts. It does not publish a GitHub
+Release. The first hosted run and public signing/SBOM/notices/publication
+remain open.
 
 ## M5.2 Typed holes and semantic CLI
 
@@ -3333,8 +3385,9 @@ join/try_join2/timeout surface under ADR 0060, including sibling cancellation,
 first-cause priority, monotonic deadlines and ABI `0.20.0`. Arbitrary scope
 blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
 I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
-M4.3 remains contract-blocked by undefined network APIs. The next unblocked
-package work is M4.5 G029 target-kit and release packaging. X1.1 is verified
+M4.3 remains contract-blocked by undefined network APIs. M4.5 internal release
+packaging is implemented under ADR 0061; only its first hosted release-workflow
+run remains to be observed. X1.1 is verified
 under ADR 0047. The X1.2 deterministic public documentation core is verified
 under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
 while doctests, external-link checks, doc diff and richer metadata remain
