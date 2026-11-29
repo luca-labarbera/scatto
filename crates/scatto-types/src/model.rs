@@ -19,9 +19,52 @@ pub struct CheckResult {
 /// A source hole and the exact type expected by its immediate context.
 pub struct TypedHole {
     pub id: HoleId,
+    pub public_id: String,
     pub name: String,
-    pub expected_type: Option<Type>,
+    pub expected_type: Option<String>,
     pub span: Span,
+    pub function: Option<HoleFunction>,
+    pub bindings: Vec<HoleBinding>,
+    pub moved_bindings: Vec<HoleBinding>,
+    pub effects_allowed: Vec<String>,
+    pub resource_obligations: Vec<HoleObligation>,
+    pub task_obligations: Vec<HoleObligation>,
+    pub candidates: Vec<HoleCandidate>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoleFunction {
+    pub id: String,
+    pub name: String,
+    pub signature: String,
+    pub is_async: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoleBinding {
+    pub id: u32,
+    pub name: String,
+    pub ty: String,
+    pub span: Span,
+    pub mutable: bool,
+    pub kind: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoleObligation {
+    pub name: String,
+    pub ty: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoleCandidate {
+    pub id: String,
+    pub signature: String,
+    pub effects: Vec<String>,
+    pub origin: String,
+    pub consumption: String,
 }
 
 #[derive(Debug, Clone)]

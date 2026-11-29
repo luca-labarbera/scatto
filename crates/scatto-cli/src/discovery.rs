@@ -69,6 +69,31 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["inspect-hole"],
+        keywords: &[
+            "inspect",
+            "hole",
+            "typed hole",
+            "semantic",
+            "bindings",
+            "candidates",
+            "revision",
+            "paginate",
+            "buco",
+            "ispeziona",
+            "contesto",
+            "candidati",
+        ],
+        aliases: &[
+            "inspect a typed hole",
+            "show hole bindings and candidates",
+            "continue hole candidate pagination",
+            "ispeziona un buco tipizzato",
+            "mostra binding e candidati",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["build"],
         keywords: &[
             "build",

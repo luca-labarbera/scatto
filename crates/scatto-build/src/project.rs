@@ -16,7 +16,7 @@ use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
 use scatto_source::{SourceLimits, Vfs};
-use scatto_types::{CheckedProgram, check};
+use scatto_types::{CheckedProgram, TypedHole, check};
 
 use crate::error::ProjectError;
 use crate::packages::prepare_dependencies;
@@ -63,6 +63,7 @@ impl BuildOptions {
 pub struct CheckOutput {
     report: DiagnosticReport,
     checked: Option<CheckedProgram>,
+    holes: Vec<TypedHole>,
     interfaces: Option<PackageInterface>,
 }
 
@@ -81,6 +82,10 @@ impl CheckOutput {
 
     pub fn checked(&self) -> Option<&CheckedProgram> {
         self.checked.as_ref()
+    }
+
+    pub fn holes(&self) -> &[TypedHole] {
+        &self.holes
     }
 
     pub fn interfaces(&self) -> Option<&PackageInterface> {
@@ -204,6 +209,7 @@ impl Project {
         Ok(CheckOutput {
             report,
             checked: checked.program,
+            holes: checked.holes,
             interfaces,
         })
     }
@@ -222,15 +228,17 @@ impl Project {
         }
         let packages = prepare_dependencies(&self.root, self.manifest.dependencies())
             .map_err(ProjectError::Package)?;
+        let package_fingerprint = packages.fingerprint;
         sources.extend(packages.sources);
         let interface_sources = sources.clone();
-        let workspace = WorkspaceState::from_sources_with_options(
+        let workspace = WorkspaceState::from_sources_with_scope_options(
             sources
                 .iter()
                 .map(|source| (source.path().to_owned(), source.text().to_owned())),
             AnalysisOptions {
                 test_mode: include_tests,
             },
+            package_fingerprint,
         )
         .map_err(ProjectError::Workspace)?;
         let mut analysis = workspace.analysis();
@@ -242,15 +250,7 @@ impl Project {
             validate_test_signatures(&mut owned);
             analysis = Arc::new(owned);
         }
-        let revision = if packages.fingerprint.is_empty() {
-            vfs.source_revision().to_owned()
-        } else {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(b"scatto-project-revision-v1\0");
-            hasher.update(vfs.source_revision().as_bytes());
-            hasher.update(packages.fingerprint.as_bytes());
-            hasher.finalize().to_hex().to_string()
-        };
+        let revision = workspace.revision();
         Ok(LoadedAnalysis {
             analysis,
             sources: interface_sources,

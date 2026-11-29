@@ -10,7 +10,8 @@ mod model;
 pub use model::{
     CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFieldInit, CheckedFunction,
     CheckedLocal, CheckedMatchArm, CheckedModule, CheckedParameter, CheckedPattern,
-    CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt, ElseBranch, TypedHole,
+    CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt, ElseBranch, HoleBinding,
+    HoleCandidate, HoleFunction, HoleObligation, TypedHole,
 };
 
 /// Checks a name-resolved M1 analysis and builds a fully typed scalar AST.

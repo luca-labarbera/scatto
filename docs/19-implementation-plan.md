@@ -757,9 +757,17 @@ unknown. Generic template/instance visits deduplicate by `HoleId`. Formatter
 and editor handling preserve `??name` and the LSP receives the same diagnostic
 through the existing semantic snapshot.
 
-Still open for M5.2: `inspect-hole` with in-scope bindings and deterministic
-candidates, `context`/`references`/`impact`/`propose-fix`/`test-plan` JSON
-contracts, MCP stdio, and bound/pagination fixtures. Those surfaces are not
+ADR 0058 now implements the approved inspection contract: schema-v2
+`check --json` carries a bounded hole inventory, and `inspect-hole
+MODULE#ORDINAL --json` returns checked bindings, moved state, allowed effects,
+resource/task obligations, deterministic exact-type candidates, explicit
+completeness and opaque revision-bound pagination. Project checks and semantic
+workspaces share the same revision algorithm and dependency-scope fingerprint.
+Responses are capped at 64 KiB and 200 candidates; stale revisions and cursors
+fail explicitly.
+
+Still open for M5.2: `context`/`references`/`impact`/`propose-fix`/`test-plan`
+JSON contracts, safe-fix integration and MCP stdio. Those surfaces are not
 invented from the overview tables.
 
 ### Multicore integration fence

@@ -5,8 +5,9 @@ Last updated: 2026-11-29.
 Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
 for staged implementation and P1 is in progress; M3.5 remains
 contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. M5.2 has
-started with typed-hole syntax and checking under ADR 0057; its semantic CLI
-and MCP surfaces remain open. The managed
+typed-hole syntax, checking, diagnostics v2 and bounded `inspect-hole`
+inspection under ADR 0057/0058; its remaining semantic queries and MCP surface
+remain open. The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
@@ -2988,9 +2989,16 @@ Implemented:
 - The canonical formatter keeps `??name` adjacent and idempotent.
 - The checked-in `examples/hole.sctt` remains negative with `E5001`.
 
-Still open: `inspect-hole` bindings/candidates, bounded semantic query JSON,
-`references`/`impact`/`propose-fix`/`test-plan`, MCP stdio and full M5.2
-acceptance. No schema or wire behavior is claimed for those commands.
+ADR 0058 adds diagnostics schema v2 and the bounded schema-v1 `inspect-hole`
+contract. The checker retains checked bindings, moved state, allowed effects,
+resource/task obligations and deterministic exact-type candidates; the CLI
+rejects stale revisions and cross-query pagination tokens, caps responses at
+64 KiB/200 candidates and shares the project revision algorithm with the
+semantic database.
+
+Still open: `context`/`references`/`impact`/`propose-fix`/`test-plan`, safe-fix
+integration, MCP stdio and full M5.2 acceptance. No schema or wire behavior is
+claimed for those commands.
 
 Targeted evidence so far:
 

@@ -24,6 +24,7 @@ scatto-diagnostics.workspace = true
 scatto-effects.workspace = true
 scatto-lsp.workspace = true
 scatto-package.workspace = true
+scatto-types.workspace = true
 semver.workspace = true
 serde_json.workspace = true
 pulldown-cmark.workspace = true

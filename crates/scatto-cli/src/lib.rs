@@ -3,6 +3,7 @@ mod discovery;
 mod doc;
 mod doctor;
 mod metadata;
+mod semantic;
 
 use std::env;
 use std::ffi::OsString;
@@ -47,7 +48,12 @@ const ARG_DRY_RUN: &str = "dry-run";
 const ARG_STRICT: &str = "strict";
 const ARG_FORMAT: &str = "format";
 const ARG_OUTPUT: &str = "output";
+const ARG_SCHEMA_VERSION: &str = "schema-version";
+const ARG_REVISION: &str = "revision";
+const ARG_PAGE: &str = "page";
+const ARG_HOLE: &str = "hole";
 const COMMAND_CHECK: &str = "check";
+const COMMAND_INSPECT_HOLE: &str = "inspect-hole";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
 const COMMAND_NEW: &str = "new";
@@ -96,8 +102,54 @@ pub fn command() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Write the schema-v1 diagnostic report to stdout"),
                 )
+                .arg(
+                    Arg::new(ARG_SCHEMA_VERSION)
+                        .long("schema-version")
+                        .value_name("VERSION")
+                        .value_parser(["1", "2"])
+                        .default_value("1")
+                        .requires(ARG_JSON)
+                        .help("Select diagnostic schema v1 (default) or v2 with holes"),
+                )
                 .arg(offline_flag())
                 .arg(locked_flag()),
+        )
+        .subcommand(
+            Command::new(COMMAND_INSPECT_HOLE)
+                .about("Inspect one typed hole and its checked semantic context")
+                .arg(
+                    Arg::new(ARG_HOLE)
+                        .value_name("ID")
+                        .required(true)
+                        .help("Public hole ID in module#ordinal form"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 hole inspection report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the query unless the project revision still matches"),
+                )
+                .arg(
+                    Arg::new(ARG_PAGE)
+                        .long("page")
+                        .value_name("TOKEN")
+                        .help("Continue a revision-bound candidate page"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("200")
+                        .value_parser(semantic::parse_limit)
+                        .help("Return between 1 and 200 candidates"),
+                ),
         )
         .subcommand(
             Command::new(COMMAND_BUILD)
@@ -376,7 +428,8 @@ where
     }
 
     match matches.subcommand() {
-        Some((COMMAND_CHECK, matches)) => run_check(matches.get_flag(ARG_JSON), stdout, stderr),
+        Some((COMMAND_CHECK, matches)) => run_check(matches, stdout, stderr),
+        Some((COMMAND_INSPECT_HOLE, matches)) => run_inspect_hole(matches, stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
         Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
@@ -755,7 +808,11 @@ fn run_lsp(stderr: &mut impl Write) -> io::Result<u8> {
     }
 }
 
-fn run_check(json: bool, stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<u8> {
+fn run_check(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
     let Some(project) = open_project(stderr)? else {
         return Ok(EXIT_USAGE);
     };
@@ -763,11 +820,25 @@ fn run_check(json: bool, stdout: &mut impl Write, stderr: &mut impl Write) -> io
         Ok(checked) => checked,
         Err(error) => return write_project_error(&error, stderr),
     };
-    if json {
-        let value = checked
-            .report()
-            .to_json()
-            .map_err(|error| io::Error::other(format!("cannot serialize diagnostics: {error}")))?;
+    if matches.get_flag(ARG_JSON) {
+        let schema_version = matches
+            .get_one::<String>(ARG_SCHEMA_VERSION)
+            .map(String::as_str)
+            .unwrap_or("1");
+        let value = match schema_version {
+            "1" => checked.report().to_json().map_err(|error| {
+                io::Error::other(format!("cannot serialize diagnostics: {error}"))
+            })?,
+            "2" => semantic::check_v2_json(&checked).map_err(|error| {
+                io::Error::other(format!("cannot serialize diagnostics: {error}"))
+            })?,
+            value => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported diagnostic schema version `{value}`"),
+                ));
+            }
+        };
         writeln!(stdout, "{value}")?;
     } else if !checked.report().diagnostics().is_empty() {
         stderr.write_all(checked.report().render_human().as_bytes())?;
@@ -776,6 +847,46 @@ fn run_check(json: bool, stdout: &mut impl Write, stderr: &mut impl Write) -> io
         Ok(0)
     } else {
         Ok(EXIT_DIAGNOSTIC)
+    }
+}
+
+fn run_inspect_hole(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let checked = match project.check() {
+        Ok(checked) => checked,
+        Err(error) => return write_project_error(&error, stderr),
+    };
+    let Some(public_id) = matches.get_one::<String>(ARG_HOLE) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "inspect-hole requires a public hole ID",
+        ));
+    };
+    let limit = matches
+        .get_one::<usize>(ARG_LIMIT)
+        .copied()
+        .unwrap_or(semantic::MAX_SEMANTIC_ITEMS);
+    match semantic::inspect_hole_json(
+        &checked,
+        public_id,
+        matches.get_one::<String>(ARG_REVISION).map(String::as_str),
+        matches.get_one::<String>(ARG_PAGE).map(String::as_str),
+        limit,
+    ) {
+        Ok(value) => {
+            writeln!(stdout, "{value}")?;
+            Ok(0)
+        }
+        Err(message) => {
+            writeln!(stderr, "scatto: {message}")?;
+            Ok(EXIT_DIAGNOSTIC)
+        }
     }
 }
 

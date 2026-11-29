@@ -4,15 +4,17 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity
 use scatto_hir::{
     Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
     FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HirTypeDecl, HoleId, LocalId, LocalKind, ModuleId, NominalTypeId,
-    ParameterMode, Type, TypeKind, TypeParamId, TypeTable, UnaryOp, ValueRef, Visibility,
+    HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, LocalId, LocalKind, ModuleId,
+    ModuleTarget, NominalTypeId, ParameterMode, Type, TypeKind, TypeParamId, TypeTable, UnaryOp,
+    ValueRef, Visibility,
 };
 
 use crate::model::{
     CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFieldInit, CheckedFunction,
     CheckedLocal, CheckedMatchArm, CheckedModule, CheckedParameter, CheckedPattern,
     CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt,
-    ElseBranch as CheckedElseBranch, TypedHole,
+    ElseBranch as CheckedElseBranch, HoleBinding, HoleCandidate, HoleFunction, HoleObligation,
+    TypedHole,
 };
 
 const MAX_DIAGNOSTICS: usize = 1_000;
@@ -824,6 +826,7 @@ enum TaskOwnership {
 
 #[derive(Clone, Default)]
 struct ScopeFrame {
+    locals: Vec<LocalId>,
     ordinary_resources: Vec<LocalId>,
     using_resources: Vec<LocalId>,
     tasks: Vec<LocalId>,
@@ -939,6 +942,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             }
             if binding.kind == LocalKind::Parameter && task == TaskOwnership::Live {
                 scopes[0].tasks.push(binding.id);
+            }
+            if binding.kind == LocalKind::Parameter {
+                scopes[0].locals.push(binding.id);
             }
             locals[index] = Some(LocalState {
                 id: binding.id,
@@ -1154,6 +1160,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                             state.consumed_reported = false;
                         }
                         self.register_scope_resource(local, true);
+                        self.register_scope_local(local);
                     }
                     (Some(local), false) => {
                         if let Some(state) = self.local_mut(local) {
@@ -1228,6 +1235,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     if task {
                         self.register_scope_task(*local);
                     }
+                    self.register_scope_local(*local);
                 }
                 if local.is_none() && resource {
                     self.diagnostics.push(Diagnostic::error(
@@ -1750,30 +1758,221 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         let expected_type = expected
             .and_then(Ty::public)
             .filter(|ty| *ty != Type::Error);
+        let expected_name = expected_type.map(|ty| self.types.name(ty));
         let message = match expected_type {
-            Some(ty) => format!(
+            Some(_) => format!(
                 "typed hole `{name}` requires a value of type `{}`",
-                self.types.name(ty)
+                expected_name.as_deref().unwrap_or("<error>")
             ),
             None => format!("typed hole `{name}` has no expected type; add a type annotation"),
         };
         let mut diagnostic = Diagnostic::error(DiagnosticCode::E5001, message, Some(span.clone()));
-        if let Some(ty) = expected_type {
-            diagnostic.expected = Some(self.types.name(ty));
+        if let Some(ty) = &expected_name {
+            diagnostic.expected = Some(ty.clone());
         }
         if !self.holes.contains_key(&id) {
+            let module_path = self
+                .context
+                .analysis
+                .module(id.module())
+                .map_or_else(|| "<unknown>".to_owned(), |module| module.path.to_string());
+            let function_id = format!("{module_path}::{}", self.function.name);
+            let function = HoleFunction {
+                id: function_id,
+                name: self.function.name.clone(),
+                signature: function_signature_text(self.types, self.function),
+                is_async: self.function.signature.is_async,
+            };
+            let (bindings, moved_bindings) = self.hole_bindings();
+            let resource_obligations = self.hole_obligations(true);
+            let task_obligations = self.hole_obligations(false);
+            let candidates = expected_type
+                .map(|ty| self.hole_candidates(ty))
+                .unwrap_or_default();
+            let effects_allowed = self
+                .declared_effects
+                .iter()
+                .map(|effect| effect.name().to_owned())
+                .collect();
             self.diagnostics.push(diagnostic);
             self.holes.insert(
                 id,
                 TypedHole {
                     id,
+                    public_id: format!("{module_path}#{}", id.index()),
                     name: name.to_owned(),
-                    expected_type,
+                    expected_type: expected_name,
                     span: span.clone(),
+                    function: Some(function),
+                    bindings,
+                    moved_bindings,
+                    effects_allowed,
+                    resource_obligations,
+                    task_obligations,
+                    candidates,
                 },
             );
         }
         ExprKindDraft::Hole(expected.unwrap_or(Ty::Error))
+    }
+
+    fn hole_bindings(&self) -> (Vec<HoleBinding>, Vec<HoleBinding>) {
+        let mut bindings = Vec::new();
+        let mut moved = Vec::new();
+        for local in self.scoped_locals() {
+            let Some(state) = self
+                .locals
+                .get(local.as_u32() as usize)
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let binding = HoleBinding {
+                id: local.as_u32(),
+                name: state.name.clone(),
+                ty: state
+                    .ty
+                    .and_then(Ty::public)
+                    .map_or_else(|| "<unresolved>".to_owned(), |ty| self.types.name(ty)),
+                span: state.span.clone(),
+                mutable: state.mutable,
+                kind: local_kind_name(state.kind).to_owned(),
+                state: local_state_name(self.types, state),
+            };
+            if binding.state == "moved" {
+                moved.push(binding.clone());
+            }
+            bindings.push(binding);
+        }
+        (bindings, moved)
+    }
+
+    fn hole_obligations(&self, resource: bool) -> Vec<HoleObligation> {
+        self.scoped_locals()
+            .into_iter()
+            .filter_map(|local| {
+                let state = self.locals.get(local.as_u32() as usize)?.as_ref()?;
+                let live = if resource {
+                    state.ownership == Ownership::Live
+                } else {
+                    state.task == TaskOwnership::Live
+                };
+                if !live {
+                    return None;
+                }
+                Some(HoleObligation {
+                    name: state.name.clone(),
+                    ty: state
+                        .ty
+                        .and_then(Ty::public)
+                        .map_or_else(|| "<unresolved>".to_owned(), |ty| self.types.name(ty)),
+                    state: local_state_name(self.types, state),
+                })
+            })
+            .collect()
+    }
+
+    fn scoped_locals(&self) -> Vec<LocalId> {
+        let mut seen = BTreeSet::new();
+        self.scopes
+            .iter()
+            .flat_map(|scope| scope.locals.iter().copied())
+            .filter(|local| seen.insert(*local))
+            .collect()
+    }
+
+    fn hole_candidates(&mut self, expected: Type) -> Vec<HoleCandidate> {
+        let current_module = self.function.id.module();
+        let mut source_modules = BTreeSet::from([current_module]);
+        let mut builtin_modules = BTreeSet::new();
+        if let Some(module) = self.context.analysis.module(current_module) {
+            for import in &module.imports {
+                match import.target {
+                    Some(ModuleTarget::Source(id)) => {
+                        source_modules.insert(id);
+                    }
+                    Some(ModuleTarget::Builtin(module)) => {
+                        builtin_modules.insert(module);
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for module in &self.context.analysis.modules {
+            let is_current = module.id == current_module;
+            if !is_current && !source_modules.contains(&module.id) {
+                continue;
+            }
+            for function in &module.functions {
+                if !is_current && function.visibility != Visibility::Public {
+                    continue;
+                }
+                if function.signature.is_async
+                    || !function.signature.type_parameters.is_empty()
+                    || function.signature.return_type != Some(expected)
+                    || !effects_subset(&function.signature.effects, &self.declared_effects)
+                {
+                    continue;
+                }
+                candidates.push(HoleCandidate {
+                    id: format!("{}::{}", module.path, function.name),
+                    signature: function_signature_text(self.types, function),
+                    effects: function
+                        .signature
+                        .effects
+                        .iter()
+                        .map(|effect| effect.name().to_owned())
+                        .collect(),
+                    origin: "function".to_owned(),
+                    consumption: "call".to_owned(),
+                });
+            }
+            for declaration in &module.types {
+                if (!is_current && declaration.visibility != Visibility::Public)
+                    || !declaration.type_parameters.is_empty()
+                {
+                    continue;
+                }
+                let Some(nominal) = self.types.nominal_type(declaration.id) else {
+                    continue;
+                };
+                if nominal != expected {
+                    continue;
+                }
+                for variant in &declaration.variants {
+                    candidates.push(HoleCandidate {
+                        id: format!("{}::{}.{}", module.path, declaration.name, variant.name),
+                        signature: constructor_signature_text(self.types, declaration, variant),
+                        effects: Vec::new(),
+                        origin: "constructor".to_owned(),
+                        consumption: "constructor".to_owned(),
+                    });
+                }
+            }
+        }
+        for builtin in BuiltinFunction::ALL {
+            if !builtin_modules.contains(&builtin.module())
+                || builtin.return_type() != expected
+                || !effects_subset(builtin.effects(), &self.declared_effects)
+            {
+                continue;
+            }
+            candidates.push(HoleCandidate {
+                id: format!("{}::{}", builtin.module().name(), builtin.name()),
+                signature: builtin_signature_text(self.types, *builtin),
+                effects: builtin
+                    .effects()
+                    .iter()
+                    .map(|effect| effect.name().to_owned())
+                    .collect(),
+                origin: "builtin".to_owned(),
+                consumption: "call".to_owned(),
+            });
+        }
+        candidates.sort_by(|left, right| left.id.cmp(&right.id));
+        candidates
     }
 
     fn check_integer_literal(
@@ -2925,6 +3124,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 if resource {
                     self.register_scope_resource(*local, false);
                 }
+                self.register_scope_local(*local);
                 PatternKindDraft::Binding(*local)
             }
             HirPatternKind::Bool(value) => {
@@ -4710,6 +4910,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
     }
 
+    fn register_scope_local(&mut self, local: LocalId) {
+        if let Some(scope) = self.scopes.last_mut()
+            && !scope.locals.contains(&local)
+        {
+            scope.locals.push(local);
+        }
+    }
+
     fn register_scope_task(&mut self, local: LocalId) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.tasks.push(local);
@@ -5874,6 +6082,128 @@ impl ElseDraft {
             Self::If(statement) => Ok(CheckedElseBranch::If(Box::new(statement.into_public()?))),
         }
     }
+}
+
+fn function_signature_text(types: &TypeTable, function: &HirFunction) -> String {
+    let signature = &function.signature;
+    let generics = if signature.type_parameters.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<{}>",
+            signature
+                .type_parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let parameters = signature
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let ty = parameter
+                .ty
+                .map(|ty| types.name(ty))
+                .unwrap_or_else(|| "<unresolved>".to_owned());
+            format!("{}: {ty}", parameter.name)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let return_type = signature
+        .return_type
+        .map(|ty| types.name(ty))
+        .unwrap_or_else(|| "Unit".to_owned());
+    let effects = effects_text(&signature.effects);
+    let asynchronous = if signature.is_async { "async " } else { "" };
+    format!(
+        "{asynchronous}fn {}{generics}({parameters}) -> {return_type} {effects}",
+        function.name
+    )
+}
+
+fn constructor_signature_text(
+    types: &TypeTable,
+    declaration: &HirTypeDecl,
+    variant: &HirVariant,
+) -> String {
+    let payload = variant
+        .payload
+        .iter()
+        .map(|ty| types.name(*ty))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "constructor {}.{}({payload}) -> {}",
+        declaration.name, variant.name, declaration.name
+    )
+}
+
+fn builtin_signature_text(types: &TypeTable, builtin: BuiltinFunction) -> String {
+    let parameters = builtin
+        .parameter_types()
+        .iter()
+        .map(|ty| types.name(*ty))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let return_type = types.name(builtin.return_type());
+    format!(
+        "fn {}.{}({parameters}) -> {return_type} [{}]",
+        builtin.module().name(),
+        builtin.name(),
+        builtin
+            .effects()
+            .iter()
+            .map(|effect| effect.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn effects_text(effects: &[Effect]) -> String {
+    format!(
+        "[{}]",
+        effects
+            .iter()
+            .map(|effect| effect.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn effects_subset(required: &[Effect], allowed: &BTreeSet<Effect>) -> bool {
+    required.iter().all(|effect| allowed.contains(effect))
+}
+
+fn local_kind_name(kind: LocalKind) -> &'static str {
+    match kind {
+        LocalKind::Parameter => "parameter",
+        LocalKind::Let => "let",
+        LocalKind::Using => "using",
+    }
+}
+
+fn local_state_name(_types: &TypeTable, state: &LocalState) -> String {
+    if state.ownership == Ownership::Consumed {
+        return "moved".to_owned();
+    }
+    if state.ownership == Ownership::Uninitialized {
+        return "uninitialized".to_owned();
+    }
+    if state.task == TaskOwnership::Consumed {
+        return "task_consumed".to_owned();
+    }
+    if state.task == TaskOwnership::Uninitialized {
+        return "task_uninitialized".to_owned();
+    }
+    if state.ownership == Ownership::Live {
+        return "live_resource".to_owned();
+    }
+    if state.task == TaskOwnership::Live {
+        return "live_task".to_owned();
+    }
+    "available".to_owned()
 }
 
 #[cfg(test)]

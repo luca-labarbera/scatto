@@ -1386,6 +1386,7 @@ fn typed_holes_are_reported_by_check_and_block_build() {
     assert!(check.stderr.is_empty());
     let report: Value = serde_json::from_slice(&check.stdout).unwrap();
     assert_eq!(report["success"], false);
+    assert!(report.get("holes").is_none());
     assert_eq!(report["diagnostics"][0]["code"], "E5001");
     assert!(
         report["diagnostics"][0]["message"]
@@ -1398,6 +1399,102 @@ fn typed_holes_are_reported_by_check_and_block_build() {
     assert!(build.stdout.is_empty());
     assert!(String::from_utf8_lossy(&build.stderr).contains("E5001"));
     assert!(!project.root.join("dist/program").exists());
+}
+
+#[test]
+fn check_schema_v2_exposes_the_typed_hole_inventory() {
+    let project = TempProject::new("typed-hole-v2");
+    project.source(
+        "pub fn answer() -> Int {\n    return 42\n}\n\nfn main() -> Int {\n    let base = 10\n    let _ = base\n    return ??calculate\n}\n",
+    );
+
+    let check = project.command(&["check", "--json", "--schema-version", "2"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(check.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    validate_diagnostics_v2_schema(&report);
+    assert_eq!(report["schema_version"], 2);
+    assert_eq!(report["success"], false);
+    assert_eq!(report["holes"].as_array().unwrap().len(), 1);
+    assert_eq!(report["holes"][0]["id"], "main#0");
+    assert_eq!(report["holes"][0]["name"], "calculate");
+    assert_eq!(report["holes"][0]["expected_type"], "I64");
+    assert_eq!(report["holes"][0]["span"]["path"], "src/main.sctt");
+    assert_eq!(report["holes"][0]["analysis_complete"], true);
+    assert_eq!(report["holes_truncated"], false);
+    assert_eq!(report["diagnostics"][0]["code"], "E5001");
+}
+
+#[test]
+fn inspect_hole_is_revision_bound_and_candidate_paginated() {
+    let project = TempProject::new("typed-hole-inspect");
+    project.source(
+        "pub fn answer() -> Int {\n    return 42\n}\n\nfn helper(value: Int) -> Int {\n    return value\n}\n\nfn main() -> Int {\n    let base = 10\n    let _ = base\n    return ??calculate\n}\n",
+    );
+    let check = project.command(&["check", "--json", "--schema-version", "2"]);
+    assert_eq!(check.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    let revision = report["revision"].as_str().unwrap();
+
+    let first = project.command(&[
+        "inspect-hole",
+        "main#0",
+        "--json",
+        "--revision",
+        revision,
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    validate_inspect_hole_schema(&first);
+    assert_eq!(first["schema_version"], 1);
+    assert_eq!(first["revision"], revision);
+    assert_eq!(first["hole"]["id"], "main#0");
+    assert_eq!(first["function"]["id"], "main::main");
+    assert_eq!(first["bindings"][0]["name"], "base");
+    assert_eq!(first["bindings"][0]["type"], "I64");
+    assert_eq!(first["candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(first["candidates"][0]["id"], "main::answer");
+    assert_eq!(first["truncated"], true);
+    let next_page = first["next_page"].as_str().unwrap();
+
+    let second = project.command(&[
+        "inspect-hole",
+        "main#0",
+        "--json",
+        "--revision",
+        revision,
+        "--page",
+        next_page,
+        "--limit",
+        "10",
+    ]);
+    assert_eq!(
+        second.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second["candidates"][0]["id"], "main::helper");
+    assert_eq!(second["candidates"][1]["id"], "main::main");
+    assert_eq!(second["truncated"], false);
+    assert!(second["next_page"].is_null());
+
+    project.source("fn main() -> Int {\n    return ??calculate\n}\n");
+    let stale = project.command(&["inspect-hole", "main#0", "--json", "--revision", revision]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("stale revision"),
+        "{}",
+        String::from_utf8_lossy(&stale.stderr)
+    );
 }
 
 #[test]
@@ -2835,6 +2932,27 @@ fn validate_cli_search_schema(value: &Value) {
     let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
     validator.validate(value).unwrap();
+}
+
+fn validate_diagnostics_v2_schema(value: &Value) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/diagnostics-v2.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "diagnostics v2 report does not match schema: {value:#}"
+    );
+}
+
+fn validate_inspect_hole_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/inspect-hole.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "inspect-hole report does not match schema: {value:#}"
+    );
 }
 
 fn validate_audit_schema(value: &Value) {

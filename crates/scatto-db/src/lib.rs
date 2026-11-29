@@ -33,6 +33,8 @@ pub struct WorkspaceInput {
     #[returns(ref)]
     pub sources: Vec<SourceInput>,
     pub test_mode: bool,
+    #[returns(deref)]
+    pub scope_fingerprint: String,
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -83,11 +85,12 @@ pub fn parsed_source(db: &dyn salsa::Database, source: SourceInput) -> Arc<Sourc
 
 #[salsa::tracked(returns(clone))]
 pub fn workspace_revision(db: &dyn salsa::Database, workspace: WorkspaceInput) -> String {
-    revision(
+    revision_scoped(
         workspace
             .sources(db)
             .iter()
             .map(|source| (source.path(db), source.text(db))),
+        workspace.scope_fingerprint(db),
     )
 }
 
@@ -169,8 +172,16 @@ impl WorkspaceState {
     }
 
     pub fn with_options(options: AnalysisOptions) -> Self {
+        Self::with_scoped_options(options, "")
+    }
+
+    pub fn with_scoped_options(
+        options: AnalysisOptions,
+        scope_fingerprint: impl Into<String>,
+    ) -> Self {
         let db = ScattoDatabase::default();
-        let workspace = WorkspaceInput::new(&db, Vec::new(), options.test_mode);
+        let workspace =
+            WorkspaceInput::new(&db, Vec::new(), options.test_mode, scope_fingerprint.into());
         Self {
             db,
             workspace,
@@ -188,7 +199,15 @@ impl WorkspaceState {
         sources: impl IntoIterator<Item = (String, String)>,
         options: AnalysisOptions,
     ) -> Result<Self, String> {
-        let mut state = Self::with_options(options);
+        Self::from_sources_with_scope_options(sources, options, "")
+    }
+
+    pub fn from_sources_with_scope_options(
+        sources: impl IntoIterator<Item = (String, String)>,
+        options: AnalysisOptions,
+        scope_fingerprint: impl Into<String>,
+    ) -> Result<Self, String> {
+        let mut state = Self::with_scoped_options(options, scope_fingerprint);
         let mut sorted = sources.into_iter().collect::<Vec<_>>();
         sorted.sort_by(|left, right| left.0.cmp(&right.0));
         for (path, text) in sorted {
@@ -317,6 +336,13 @@ impl Default for WorkspaceState {
 }
 
 pub fn revision<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    revision_scoped(sources, "")
+}
+
+pub fn revision_scoped<'a>(
+    sources: impl IntoIterator<Item = (&'a str, &'a str)>,
+    scope_fingerprint: &str,
+) -> String {
     let mut sorted = sources.into_iter().collect::<Vec<_>>();
     sorted.sort_by(|left, right| left.0.cmp(right.0));
     let mut hasher = blake3::Hasher::new();
@@ -324,6 +350,7 @@ pub fn revision<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -> St
     field(&mut hasher, DB_SCHEMA_VERSION.to_string().as_bytes());
     field(&mut hasher, env!("CARGO_PKG_VERSION").as_bytes());
     field(&mut hasher, EDITION.as_bytes());
+    field(&mut hasher, scope_fingerprint.as_bytes());
     for (path, text) in sorted {
         field(&mut hasher, path.as_bytes());
         field(&mut hasher, text.as_bytes());

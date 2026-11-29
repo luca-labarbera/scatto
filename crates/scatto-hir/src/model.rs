@@ -475,6 +475,45 @@ pub enum BuiltinFunction {
 }
 
 impl BuiltinFunction {
+    pub const ALL: &'static [Self] = &[
+        Self::ConsolePrintInt,
+        Self::ConsolePrintString,
+        Self::NumericCheckedAdd,
+        Self::NumericCheckedSub,
+        Self::NumericCheckedMul,
+        Self::NumericCheckedDiv,
+        Self::NumericToI32,
+        Self::TimeMonotonicMs,
+        Self::TimeUnixMs,
+        Self::RandomSecureBytes,
+        Self::JsonParse,
+        Self::JsonStringify,
+        Self::JsonField,
+        Self::JsonAsString,
+        Self::JsonAsInt,
+        Self::TextCharCount,
+        Self::TextFromUtf8,
+        Self::TextToUtf8,
+        Self::TextSlice,
+        Self::ArrayEmpty,
+        Self::ArrayLen,
+        Self::ArrayGet,
+        Self::ArrayPush,
+        Self::ArraySet,
+        Self::MapEmpty,
+        Self::MapGet,
+        Self::MapInsert,
+        Self::FsOpen,
+        Self::FsRead,
+        Self::FsReadChunk,
+        Self::FsCloseRead,
+        Self::FsWriteAtomic,
+        Self::EnvGet,
+        Self::EnvArgs,
+        Self::TestAssertEqInt,
+        Self::TestAssertBool,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::ConsolePrintInt => "print_int",

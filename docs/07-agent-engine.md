@@ -26,13 +26,16 @@ remain available through the CRLF mapping.
 
 `??calculate_discount` is parsed as expression with unique ID within module; allowed in `check` and IDE, emits E5001 and a diagnostic with expected type from context. Introduce poisoned typed placeholder for continued checking of independent code; if unknown expected type report explicitly. `build`, `run`, publish, release always fail with holes. Hole cannot exist in const, type signature, permission or native bridge; no default value or runtime placeholder generated. Inspect returns in-scope bindings (including moved state), candidate functions by compatible exact type/effects, expected result and context; candidate list deterministic, not LLM guess. Do not suppress real errors independent of hole. `rewrite` emits holes for unconverted expressions only when type known; otherwise block file and record migration gap.
 
-M5.2 currently implements the syntax, HIR identity, revision-compatible
-checking and blocking behavior under ADR 0057: each source hole receives a
-module-local `HoleId`, one `E5001` with its contextual type when known, and an
-error in the checked program. `check --json` and the LSP therefore expose the
-hole normally, while `build` and `run` stop before MIR. The `inspect-hole`
-payload, candidate search, safe-fix integration and MCP tools remain staged
-because their complete schemas are not yet specified.
+M5.2 implements the syntax, HIR identity, revision-compatible checking, blocking
+behavior, diagnostics v2 and bounded hole inspection under ADR 0057 and ADR
+0058. Each source hole receives a module-local `HoleId`, one `E5001` with its
+contextual type when known, and an error in the checked program. `check --json`
+keeps the closed v1 envelope; `check --json --schema-version 2` adds the hole
+inventory. `inspect-hole MODULE#ORDINAL --json` returns checked bindings,
+consumption state, allowed effects, resource/task obligations, deterministic
+exact-type candidates and revision-bound pagination. `build` and `run` still
+stop before MIR. Safe-fix integration, the remaining semantic queries and MCP
+tools remain staged.
 
 ## LSP and MCP
 

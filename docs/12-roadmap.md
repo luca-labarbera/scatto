@@ -77,7 +77,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M4.4 | PLANNED | Depends on M4.3 and its phase restrictions. |
 | M4.5 | IN PROGRESS | Commit `aef25dc`, Linux CI run `46163259536` and ADR 0046: `x86_64-unknown-linux-gnu` passes workspace tests, native conformance and release build with Rust 1.97.1/GCC 13.3. Target-kit/release packaging remains G029. |
 | M5.1 | PLANNED | Distinct/refinement types not started. |
-| M5.2 | IN PROGRESS | ADR 0057 implements typed-hole syntax, module-local HIR IDs, contextual `E5001`, poisoned continued checking and build/run blocking. `inspect-hole`, semantic CLI queries and MCP stdio remain open; no JSON shape is invented. |
+| M5.2 | IN PROGRESS | ADR 0057 implements typed-hole syntax, module-local HIR IDs, contextual `E5001`, poisoned continued checking and build/run blocking. ADR 0058 adds diagnostics schema v2, bounded schema-v1 `inspect-hole` with checked bindings, obligations and deterministic candidates, plus a shared project/semantic revision algorithm and revision-bound pagination. The remaining semantic queries, safe-fix integration and MCP stdio remain open. |
 | M5.3-M7.4 | PLANNED | Not started. |
 
 ## Additive extension ledger

@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto inspect-hole v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "hole",
+    "function",
+    "bindings",
+    "moved_bindings",
+    "effects_allowed",
+    "resource_obligations",
+    "task_obligations",
+    "candidates",
+    "analysis_complete",
+    "truncated",
+    "next_page"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hole": {
+      "$ref": "#/$defs/hole"
+    },
+    "function": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/function"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    },
+    "moved_bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    },
+    "effects_allowed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "resource_obligations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/obligation"
+      }
+    },
+    "task_obligations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/obligation"
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/candidate"
+      }
+    },
+    "analysis_complete": {
+      "type": "boolean"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "next_page": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "span": {
+      "type": "object",
+      "required": [
+        "path",
+        "start_byte",
+        "end_byte"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "start_byte": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_byte": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "hole": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "expected_type",
+        "span",
+        "analysis_complete"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "analysis_complete": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "function": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "signature",
+        "is_async"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_async": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "type",
+        "span",
+        "mutable",
+        "kind",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "mutable": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "parameter",
+            "let",
+            "using"
+          ]
+        },
+        "state": {
+          "enum": [
+            "available",
+            "live_resource",
+            "live_task",
+            "uninitialized",
+            "task_uninitialized",
+            "task_consumed",
+            "moved"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "obligation": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "state"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "id",
+        "signature",
+        "effects",
+        "origin",
+        "consumption"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "enum": [
+            "function",
+            "constructor",
+            "builtin"
+          ]
+        },
+        "consumption": {
+          "enum": [
+            "call",
+            "constructor"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
