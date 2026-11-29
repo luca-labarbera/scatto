@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod artifacts;
+mod compatibility;
 mod json;
 mod model;
 mod openapi;
@@ -18,6 +19,7 @@ pub use artifacts::{
     BundleState, TYPESCRIPT_MANIFEST_FILE, TYPESCRIPT_SOURCE_FILE, TypeScriptBundle,
     emit_typescript_bundle,
 };
+pub use compatibility::{Change, Compatibility, Diff, diff};
 use model::Service;
 
 pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;

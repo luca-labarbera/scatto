@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto ServiceContract compatibility report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "old_hash", "new_hash", "changes"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "old_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+    "new_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operation_id", "pointer", "category", "reason"],
+        "properties": {
+          "operation_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "pointer": {"type": "string", "pattern": "^(?:/(?:[^~/]|~[01])*)*$"},
+          "category": {"enum": ["backward_compatible", "review_required", "breaking"]},
+          "reason": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

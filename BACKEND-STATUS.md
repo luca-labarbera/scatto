@@ -1,0 +1,27 @@
+# Backend & Web Production Track
+
+Baseline `607209c`, matching GitHub `main` on 2026-11-29. Backend branch `backend/production-track`. See the [track documents](docs/backend-production-track/00-LEGGIMI.md) and [ticket graph](docs/backend-production-track/tickets.json).
+
+## BE-01 — Active
+
+Backend & Web owns `crates/scatto-contracts`, `docs/backend-production-track` and this file. M3.6 and M4.5 are present in the repository ledger and accepted ADRs. The primary checkout is working on the internal M4.3 TLS transport. The baseline has no public `std.http` API.
+
+The portable Rust model, validation, SHA-256 identity, OpenAPI emitter and Fetch SDK generator are implemented in the isolated crate. The generator emits a per-file SHA-256 manifest and classifies current, stale and modified bundles in memory. The [ADR proposal](docs/backend-production-track/BE-01-ADR.md) records pending integration and HTTP status semantics. The integration lease and ADR number were requested from the primary agent. Workspace membership, CLI dispatch, discovery, atomic filesystem publication, stale checking through the CLI and packaged binary verification remain BE-01 acceptance items.
+
+Isolated verification on Apple M4 Pro arm64, macOS 27.3, Rust 1.97.1, Node 26.7.0 and TypeScript 5.9.3 passed seven BE-01 tests, including golden generation, strict SDK typechecking, HTTP loopback and validation against the [official OpenAPI schema](https://spec.openapis.org/oas/3.1/schema/2022-10-07), SHA-256 `da01ba28852cac0de53893797cb8d1942bc3b05084f526dcc216717dec314ed0`. The isolated workspace uses the dependency versions already pinned by the repository.
+
+The [release-mode microbenchmark](docs/backend-production-track/evidence/be01-macos-arm64.json) records 200 warm samples of parsing, validation, hashing and generation. The measured p50/p95/p99 were 200/251/321 µs with a process peak RSS of 7,127,040 bytes. The measurement uses the example contract and excludes the compiler, HTTP and other languages. Run the release test executable under `/usr/bin/time -l` with `--exact portable_contract_benchmark --ignored --nocapture`.
+
+## BE-02 — Active
+
+The directional wire compatibility comparison and versioned report schema are implemented. Three isolated Rust tests verify the report, including its golden changes, response variance and route overlap. See the [proposed ADR](docs/backend-production-track/BE-02-ADR.md). CLI completion depends on BE-01 integration.
+
+## Baseline regression
+
+Before adding workspace membership, the existing workspace passed `cargo test --offline --workspace --all-targets --locked` (699 passed, 25 ignored), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`. The separate `cargo test -p scatto-conformance --locked --offline` run passed 24 tests with one ignored benchmark. [GitHub CI for the baseline](https://github.com/luca-labarbera/scatto/actions/runs/46265546245) completed successfully.
+
+The new crate was checked separately with `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` using `SCATTO_TSC` and `SCATTO_OAS_SCHEMA`, and with `cargo clippy --all-targets --offline --locked -- -D warnings`. The workspace and isolated crate counts are separate.
+
+## Downstream tickets
+
+BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.
