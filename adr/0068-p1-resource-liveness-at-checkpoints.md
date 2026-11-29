@@ -1,10 +1,10 @@
 # ADR 0068: affine resource liveness at async checkpoints
 
-Status: PROPOSED - owner decision required. Nothing here is implemented,
-ratified or activated: no source syntax, checker rule, cleanup behavior, MIR
-form, lowering change or runtime ABI change. The document records a reachable
-P1 resource-lifetime gap, the viable options and a recommendation so the owner
-can decide before any implementation starts.
+Status: ACCEPTED by the owner on 2026-11-29: Option 1, static rejection of any
+affine resource value live at an eligible checkpoint. Implemented and verified
+in commit `96f7d9a`; checker-only, no MIR, lowering or runtime ABI change.
+Option 2 remains the documented alternative if a future use case requires
+holding an undischarged acquisition across suspension.
 
 Date: 2026-11-29
 
@@ -155,6 +155,33 @@ If Option 1 is ratified (all in `scatto-types`):
 - positive regression: `using` across `await` keeps exactly its current
   diagnostic.
 
+### Implemented slice (Option 1, commit `96f7d9a`)
+
+All touchpoints already exist; no new type, MIR or ABI machinery is needed:
+
+- `ScopeFrame` already separates `ordinary_resources` and `using_resources`,
+  and `register_scope_resource(local, using)` keeps them disjoint
+  (`crates/scatto-types/src/checker.rs`). Resource-bearing `let`/`match`
+  bindings, including `Result<ReadFile, FsError>`, are already registered as
+  ordinary resources; `Ty::contains_resource` classifies them
+  (`crates/scatto-hir/src/types.rs`).
+- Generalize `reject_using_resources_across_await` to iterate
+  `using_resources` and `ordinary_resources`. Keep the current message for
+  `using`; use the same `E4002` code and "cannot remain live across `await`"
+  wording with the declaration as the related span for ordinary resources and
+  composites. Call sites stay where the checker already evaluates `await`.
+- Add the header rule inside `check_while`: when the enclosing function is
+  async, reject live *ordinary* resource locals before checking the body.
+  `using` bindings at that point stay accepted because the ADR 0054 cleanup
+  closes them; that is probe C. The check sees only enclosing scopes by
+  construction, so locals declared inside the body cannot false-positive.
+- Updated `adr/0019` (restriction list), `adr/0054` (record extension),
+  `docs/05-effects-concurrency.md`, `docs/25-p1-resumable-frame-contract.md`,
+  `docs/00-decisions.md` and `MULTICORE-STATUS.md`.
+- Coordination: the lease on `crates/scatto-types/src/checker.rs` was announced
+  to the S1/std.http owner before editing; the change is additive and does not
+  add types.
+
 If Option 2 is ratified, additionally:
 
 - tag-guarded close of a live `Result` local on cancellation, exactly once;
@@ -190,7 +217,23 @@ If Option 2 is ratified, additionally:
   narrower and complete statement: resource liveness at checkpoints, direct
   and composite.
 
-## Impacted specifications (only after ratification)
+## Verification
+
+Implementation commit `96f7d9a`:
+
+- `crates/scatto-types` suite green, including the six new tests: ordinary and
+  composite resources rejected across `await` and at an async `while` header;
+  `using` at an async `while` header and ordinary resources in a non-async
+  loop stay accepted.
+- `scatto-mir`, `scatto-conformance` (including the `native_mir` C ABI probes)
+  and `scatto-cli` integration suites green.
+- `cargo fmt --all -- --check` clean; `clippy -p scatto-types --all-targets`
+  with `-D warnings` clean.
+- One full-workspace `--all-targets` attempt hit a transient `E0460` artifact
+  mismatch caused by a concurrent cargo build in the shared target directory;
+  the affected `native_mir` suite passed on isolated re-run.
+
+## Impacted specifications
 
 - `docs/00-decisions.md` (new row or amendment of D011/D051/D085-D088)
 - `adr/0019-m3.4-affine-resources-and-cleanup.md` (restriction amendment)
@@ -209,6 +252,6 @@ Code references used above:
 
 ```sh
 rg -n "fn lower_while|fn active_using_locals" crates/scatto-mir/src/lower.rs
-rg -n "fn reject_using_resources_across_await" crates/scatto-types/src/checker.rs
+rg -n "fn reject_resources_across_await|fn reject_ordinary_resources_at_async_loop_header" crates/scatto-types/src/checker.rs
 rg -n "struct ReadFileTable|fn close" crates/scatto-runtime/src/lib.rs
 ```

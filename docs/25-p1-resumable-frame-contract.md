@@ -254,6 +254,9 @@ root-publication sequence, but returns internal `Yield` instead of `Pending`.
 - A checkpoint carries the direct resources active at its lexical point in
   reverse creation order. On cancellation it closes each resource once before
   writing the terminal resume state. A budget `Yield` does not close them.
+- Only `using` resources may be live at a checkpoint. The checker rejects an
+  ordinary direct resource or a resource-bearing composite there (ADR 0068),
+  so the cleanup list never needs a non-`using` close.
 - A cancelled task performs that generated cleanup and terminates; it is never
   resumed for ordinary progress.
 - No native unwind is used to abandon a frame.

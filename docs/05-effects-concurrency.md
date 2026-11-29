@@ -91,6 +91,11 @@ handles. M4.1 is the sequential ready-completion slice under ADR 0035; its
 compiler-generated poll bodies drain Ready. Source-level Pending/Ready
 resumption, a waker and the reactor are the M4.2 gate, not an M4.1 claim.
 
+ADR 0068 extends the suspension rule beyond `using`: an ordinary direct
+resource or the acquisition `Result<ReadFile, FsError>` cannot remain live
+across `await` or across a loop inside an async function (`E4002`), so an
+eligible checkpoint never holds an unowned resource.
+
 ADR 0060 keeps N=1 and adds the approved M4.2 structured surface:
 `await std.task.join2(a, b)`, `await std.task.try_join2(a, b)` and
 `await std.task.timeout(task, timeout_ms)`. The three names are compiler

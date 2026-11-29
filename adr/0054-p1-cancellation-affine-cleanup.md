@@ -50,6 +50,9 @@ depend on backend local storage.
 - The initial implementation covers direct resource values only. Composite
   resource ownership, general destructors, cancellation during a close failure
   and native cleanup callbacks require a separate contract.
+- ADR 0068 closes the non-`using` side statically: ordinary resource values and
+  resource-bearing composites may not be live at an eligible checkpoint, so
+  this cleanup list stays `using`-only and never needs a non-`using` close.
 
 ## Alternatives rejected
 
