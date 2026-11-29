@@ -3485,8 +3485,17 @@ timeout/cancellation, end-to-end) remain open. Slice S1a landed at commit
 affine `Response` resource and the http result types are interned with managed
 handle layouts `(8, 8)`; `cargo fmt --all -- --check`, Clippy `-D warnings` for
 the touched crates and `cargo test --workspace --all-targets --locked` pass.
-No source surface or runtime ABI change is claimed; S1b (builtin recognition and
-consume-exactly-once checks) remains open. M4.5 internal release
+Slice S1b landed at commit `3a5d31d`: `std.http` is a recognised builtin module
+with the five trusted signatures from `17-library-api.md`; `await
+std.http.get/body_bytes/body_text` type-check to the awaited Result, require the
+`Network`/`Task` effects, consume the affine `Response` (`E4001` on reuse,
+`E4002` on a live dropped response) and reject an un-awaited call with `E2001`;
+`std.http.defaults()`/`close()` use the synchronous path. Execution stays gated:
+MIR rejects every `std.http` call with "std.http is recognised but not yet
+executable (M4.3a reactor slice)", so `check` accepts and `build`/`run` fail
+with an actionable message. `HttpError` variants are not yet pattern-matchable
+and the runtime ABI is unchanged; S1c/S2 (MIR, runtime layout and the reactor
+completion path) remain open. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified
