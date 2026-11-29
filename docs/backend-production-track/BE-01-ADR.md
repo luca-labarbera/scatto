@@ -8,7 +8,7 @@ Existing services can supply explicit interface contracts before Scatto has HTTP
 
 ## Decision
 
-Compile the embedded Draft 2020-12 schema using the existing pinned, offline-configured `jsonschema` workspace dependency. Reject duplicate JSON members during deserialization, then validate cross-reference, constraints, route and graph rules against a typed model. Canonical JSON sorts object keys and unordered declarations. SHA-256 identifies its UTF-8 bytes.
+Compile the embedded Draft 2020-12 schema using the existing pinned, offline-configured `jsonschema` workspace dependency. Reject duplicate JSON members during deserialization, then validate cross-reference, constraints, route and graph rules against a typed model. Check integer token spellings before accepting rounded values as integers. Canonical JSON sorts object keys and unordered declarations. SHA-256 identifies its UTF-8 bytes.
 
 Emit OpenAPI 3.1.0 as JSON. Equivalent templates for different methods share one Path Item. The first canonical operation supplies the placeholder names, and a renamed parameter carries its original name as `x-scatto-parameter-name`. Scatto's route precedence remains part of the contract semantics.
 

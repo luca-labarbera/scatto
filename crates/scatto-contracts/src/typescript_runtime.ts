@@ -98,6 +98,22 @@ function charge(budget: Budget, bytes: number): void {
   budget.left -= bytes;
   if (budget.left < 0) fail("Limit", "payload exceeds byte limit");
 }
+
+class WireNumber {
+  constructor(readonly number: number, readonly token: string) {}
+
+  isInteger(): boolean {
+    const parts = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(this.token)!;
+    const fraction = parts[2] ?? "";
+    const decimalPlaces = fraction.length - Number(parts[3] ?? "0");
+    if (decimalPlaces <= 0) return true;
+    const digits = parts[1]! + fraction;
+    let last = digits.length - 1;
+    while (last >= 0 && digits[last] === "0") last--;
+    return last < 0 || digits.length - 1 - last >= decimalPlaces;
+  }
+}
+
 function scalar(kind: string, value: unknown, budget: Budget): unknown {
   switch (kind) {
     case "bool": if (typeof value !== "boolean") invalid(); return value;
@@ -109,9 +125,14 @@ function scalar(kind: string, value: unknown, budget: Budget): unknown {
       }
       return value;
     case "i32":
+      if (value instanceof WireNumber) {
+        if (!value.isInteger()) invalid();
+        value = value.number;
+      }
       if (typeof value !== "number" || !Number.isInteger(value) || value < -2147483648 || value > 2147483647) invalid();
       return value;
     case "f64":
+      if (value instanceof WireNumber) value = value.number;
       if (typeof value !== "number" || !Number.isFinite(value)) invalid();
       return value;
     case "i64": {
@@ -265,8 +286,10 @@ function parsePayload(text: string): unknown {
     const token = read(atoms);
     if (token === "null") return null;
     if (token === "true" || token === "false") return token === "true";
-    if (token === undefined || !Number.isFinite(Number(token))) invalid();
-    return Number(token);
+    if (token === undefined) invalid();
+    const number = Number(token);
+    if (!Number.isFinite(number)) invalid();
+    return Number.isInteger(number) && /[.eE]/.test(token) ? new WireNumber(number, token) : number;
   }
   const result = value(0);
   space();

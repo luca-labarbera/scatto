@@ -98,7 +98,7 @@ fn validates_schema_and_canonicalizes_collections() {
     );
     assert_eq!(
         sdk_hash,
-        "100f2e60a2111c76ee50472ac826f1efa7b56afb05bbd8ed3669a2c2e8a57d5f"
+        "abd2360fde2b291137c83a799c92977b392c7bd85ad7009b16f9780395479a94"
     );
 }
 
@@ -127,6 +127,17 @@ fn rejects_invalid_json_and_schema_at_the_boundary() {
     let mut data = example();
     data["types"][0]["name"] = json!("X\n");
     rejects(&data, "BE0104", "/types/0");
+    let fractional = EXAMPLE.replace(
+        "\"schema_version\": 1",
+        "\"schema_version\": 1.00000000000000001",
+    );
+    let diagnostics = parse_and_validate(fractional.as_bytes()).unwrap_err();
+    assert_eq!(
+        (diagnostics[0].code, diagnostics[0].pointer.as_str()),
+        ("BE0104", "/schema_version")
+    );
+    let integral = EXAMPLE.replace("\"schema_version\": 1", "\"schema_version\": 0.10e1");
+    assert!(parse_and_validate(integral.as_bytes()).is_ok());
     let huge = format!("{}0{}", "[".repeat(40), "]".repeat(40));
     assert_eq!(
         parse_and_validate(huge.as_bytes()).unwrap_err()[0].code,
@@ -208,6 +219,7 @@ fn sdk_contract() -> scatto_contracts::Contract {
             {"name": "big", "type": {"kind": "i64"}},
             {"name": "bytes", "type": {"kind": "bytes"}},
             {"name": "labels", "type": {"kind": "map", "item": {"kind": "string"}}},
+            {"name": "quantity", "type": {"kind": "i32"}},
             {"name": "value", "type": {"kind": "f64"}}
         ]
     }));

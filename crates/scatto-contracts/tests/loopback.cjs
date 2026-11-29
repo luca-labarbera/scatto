@@ -19,16 +19,22 @@ async function serve(req, res) {
   const url = new URL(req.url, "http://localhost");
   if (url.pathname.startsWith("/api/echo/")) {
     assert.equal(req.headers.authorization, undefined);
-    assert.equal(url.pathname, "/api/echo/a%2Fb%20%3F%F0%9F%8C%8D");
-    assert.equal(url.searchParams.get("text"), "q + / 🌍");
     assert.equal(req.headers["content-type"], "application/json");
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));
+    assert.equal(body.quantity, 100);
+    if (url.pathname === "/api/echo/rounded") {
+      return res.writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify(body).replace('"quantity":100', '"quantity":100.0000000000000001'));
+    }
+    assert.equal(url.pathname, "/api/echo/a%2Fb%20%3F%F0%9F%8C%8D");
+    assert.equal(url.searchParams.get("text"), "q + / 🌍");
     assert.equal(body.big, "-9223372036854775808");
     assert.equal(body.bytes, "AAH+/w==");
     assert.equal(Object.hasOwn(body.labels, "__proto__"), true);
-    return json(res, 200, { ...body, newField: "ignored" });
+    return res.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ ...body, newField: "ignored" }).replace('"quantity":100', '"quantity":1e2'));
   }
   assert.equal(req.headers.authorization, "Bearer local-test");
   if (url.pathname === "/api/projects") {
@@ -109,13 +115,15 @@ async function main() {
     assert.equal((await get(10n)).kind, "Limit");
 
     const echo = { big: -9223372036854775808n, bytes: new Uint8Array([0, 1, 254, 255]),
-      labels: { ["__proto__"]: "safe", "🌍": "🌍" }, value: 1.5 };
+      labels: { ["__proto__"]: "safe", "🌍": "🌍" }, quantity: 100, value: 1.5 };
     const echoes = await client.op_echo({ path: { segment: "a/b ?🌍" }, query: { text: "q + / 🌍" }, body: echo });
     assert.equal(echoes.status, 200);
     assert.equal(echoes.body.big, echo.big);
+    assert.equal(echoes.body.quantity, echo.quantity);
     assert.deepEqual(echoes.body.bytes, echo.bytes);
     assert.equal(echoes.body.labels.__proto__, "safe");
     assert.equal(echoes.body.newField, undefined);
+    assert.equal((await client.op_echo({ path: { segment: "rounded" }, body: echo })).kind, "Decode");
     assert.equal(parse_ProjectId(-1n).ok, false);
 
     const before = requests;
