@@ -204,3 +204,128 @@ fn async_generic_function_is_staged_at_its_name() {
         [(DiagnosticCode::E0003, "identity")]
     );
 }
+
+#[test]
+fn ordinary_resource_cannot_cross_await() {
+    let source = "import std.fs\n\
+                  \n\
+                  async fn value() -> Int {\n\
+                  \x20   return 1\n\
+                  }\n\
+                  \n\
+                  async fn main() -> Result<Unit, FsError> effects [FileRead, Task] {\n\
+                  \x20   let file = fs.open(\"data.txt\")?\n\
+                  \x20   let task = value()\n\
+                  \x20   let _value = await task\n\
+                  \x20   fs.close_read(file)\n\
+                  \x20   return Ok(())\n\
+                  }\n";
+    let result = check_one(source);
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E4002, "await task")]
+    );
+}
+
+#[test]
+fn resource_bearing_result_cannot_cross_await() {
+    let source = "import std.fs\n\
+                  \n\
+                  async fn value() -> Int {\n\
+                  \x20   return 1\n\
+                  }\n\
+                  \n\
+                  async fn main() -> Result<Unit, FsError> effects [FileRead, Task] {\n\
+                  \x20   let pending = fs.open(\"data.txt\")\n\
+                  \x20   let task = value()\n\
+                  \x20   let _value = await task\n\
+                  \x20   let _closed = match pending {\n\
+                  \x20       Ok(file) => fs.close_read(file),\n\
+                  \x20       Err(_) => (),\n\
+                  \x20   }\n\
+                  \x20   return Ok(())\n\
+                  }\n";
+    let result = check_one(source);
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E4002, "await task")]
+    );
+}
+
+#[test]
+fn ordinary_resource_cannot_live_across_async_while_header() {
+    let source = "import std.fs\n\
+                  \n\
+                  async fn main() -> Result<Unit, FsError> effects [FileRead] {\n\
+                  \x20   let file = fs.open(\"data.txt\")?\n\
+                  \x20   let stop = 0\n\
+                  \x20   while stop > 100 {\n\
+                  \x20       let _probe = fs.read_chunk(file, 0)\n\
+                  \x20   }\n\
+                  \x20   fs.close_read(file)\n\
+                  \x20   return Ok(())\n\
+                  }\n";
+    let result = check_one(source);
+    let codes = diagnostics(source, &result)
+        .into_iter()
+        .map(|(code, _)| code)
+        .collect::<Vec<_>>();
+    assert_eq!(codes, [DiagnosticCode::E4002]);
+}
+
+#[test]
+fn resource_bearing_result_cannot_live_across_async_while_header() {
+    let source = "import std.fs\n\
+                  \n\
+                  async fn main() -> Result<Unit, FsError> effects [FileRead] {\n\
+                  \x20   let pending = fs.open(\"data.txt\")\n\
+                  \x20   let stop = 0\n\
+                  \x20   while stop > 100 {\n\
+                  \x20       let _probe = stop\n\
+                  \x20   }\n\
+                  \x20   let _closed = match pending {\n\
+                  \x20       Ok(file) => fs.close_read(file),\n\
+                  \x20       Err(_) => (),\n\
+                  \x20   }\n\
+                  \x20   return Ok(())\n\
+                  }\n";
+    let result = check_one(source);
+    let codes = diagnostics(source, &result)
+        .into_iter()
+        .map(|(code, _)| code)
+        .collect::<Vec<_>>();
+    assert_eq!(codes, [DiagnosticCode::E4002]);
+}
+
+#[test]
+fn using_resource_across_async_while_header_is_accepted() {
+    assert_ok(
+        "import std.fs\n\
+         \n\
+         async fn main() -> Result<Unit, FsError> effects [FileRead] {\n\
+         \x20   using file = fs.open(\"data.txt\")?\n\
+         \x20   let stop = 0\n\
+         \x20   while stop > 100 {\n\
+         \x20       let _probe = fs.read_chunk(file, 0)\n\
+         \x20   }\n\
+         \x20   return Ok(())\n\
+         }\n",
+    );
+}
+
+#[test]
+fn ordinary_resource_in_non_async_while_is_accepted() {
+    assert_ok(
+        "import std.fs\n\
+         \n\
+         fn main() -> Result<Unit, FsError> effects [FileRead] {\n\
+         \x20   let file = fs.open(\"data.txt\")?\n\
+         \x20   let stop = 0\n\
+         \x20   while stop > 100 {\n\
+         \x20       let _probe = fs.read_chunk(file, 0)\n\
+         \x20   }\n\
+         \x20   fs.close_read(file)\n\
+         \x20   return Ok(())\n\
+         }\n",
+    );
+}

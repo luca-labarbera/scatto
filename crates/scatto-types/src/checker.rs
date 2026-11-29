@@ -495,6 +495,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::JsonError
         | TypeKind::PathError
         | TypeKind::TaskError
+        | TypeKind::Opaque(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -624,6 +625,7 @@ impl CallInference {
             | TypeKind::JsonError
             | TypeKind::PathError
             | TypeKind::TaskError
+            | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => false,
         }
     }
@@ -663,6 +665,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::JsonError
         | TypeKind::PathError
         | TypeKind::TaskError
+        | TypeKind::Opaque(_)
         | TypeKind::Resource(_) => true,
     }
 }
@@ -1618,6 +1621,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         reachable: bool,
     ) -> StatementResult {
         let constant = constant_bool(condition);
+        if reachable && self.is_async {
+            self.reject_ordinary_resources_at_async_loop_header(span);
+        }
         let condition_base = self.ownership_snapshot();
         let condition = self.check_expression_expected(condition, reachable, Some(Ty::Bool));
         self.expect_condition(condition.ty, &condition.span, "`while`");
@@ -3008,7 +3014,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             ));
         }
         if reachable {
-            self.reject_using_resources_across_await(span);
+            self.reject_resources_across_await(span);
             self.move_task_expression(&operand, reachable);
             self.check_call_effects(&[Effect::Task], None, reachable, span);
         }
@@ -3129,7 +3135,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             ));
         }
         if reachable {
-            self.reject_using_resources_across_await(span);
+            self.reject_resources_across_await(span);
             self.move_task_expression(&first, reachable);
             self.move_task_expression(&second, reachable);
             self.check_call_effects(&[Effect::Task], None, reachable, span);
@@ -3706,6 +3712,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
             | TypeKind::Task(_)
+            | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
@@ -5090,6 +5097,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Map(_, _)
             | TypeKind::JsonValue
             | TypeKind::Task(_)
+            | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => false,
             TypeKind::Parameter(_) => false,
             TypeKind::Nominal {
@@ -5560,11 +5568,50 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
     }
 
-    fn reject_using_resources_across_await(&mut self, span: &Span) {
+    fn reject_resources_across_await(&mut self, span: &Span) {
         let live = self
             .scopes
             .iter()
-            .flat_map(|scope| scope.using_resources.iter().copied())
+            .flat_map(|scope| {
+                scope
+                    .using_resources
+                    .iter()
+                    .map(|id| (*id, true))
+                    .chain(scope.ordinary_resources.iter().map(|id| (*id, false)))
+            })
+            .filter_map(|(id, using)| {
+                let local = self.local(id)?;
+                (local.ownership == Ownership::Live)
+                    .then(|| (local.name.clone(), local.span.clone(), using))
+            })
+            .collect::<Vec<_>>();
+        for (name, declaration, using) in live {
+            let (message, related_message) = if using {
+                (
+                    format!("using resource `{name}` cannot remain live across `await`"),
+                    "using resource declared here",
+                )
+            } else {
+                (
+                    format!("resource-bearing value `{name}` cannot remain live across `await`"),
+                    "resource declared here",
+                )
+            };
+            let mut diagnostic =
+                Diagnostic::error(DiagnosticCode::E4002, message, Some(span.clone()));
+            diagnostic.related.push(RelatedDiagnostic {
+                span: declaration,
+                message: related_message.to_owned(),
+            });
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn reject_ordinary_resources_at_async_loop_header(&mut self, span: &Span) {
+        let live = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.ordinary_resources.iter().copied())
             .filter_map(|id| {
                 let local = self.local(id)?;
                 (local.ownership == Ownership::Live)
@@ -5574,12 +5621,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         for (name, declaration) in live {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E4002,
-                format!("using resource `{name}` cannot remain live across `await`"),
+                format!(
+                    "resource-bearing value `{name}` cannot remain live across a loop in an async function"
+                ),
                 Some(span.clone()),
             );
             diagnostic.related.push(RelatedDiagnostic {
                 span: declaration,
-                message: "using resource declared here".to_owned(),
+                message: "resource declared here".to_owned(),
             });
             self.diagnostics.push(diagnostic);
         }
