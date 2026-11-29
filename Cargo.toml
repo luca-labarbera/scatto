@@ -15,6 +15,7 @@ members = [
     "crates/scatto-interface",
     "crates/scatto-link",
     "crates/scatto-net",
+    "crates/scatto-net-adapter",
     "crates/scatto-lsp",
     "crates/scatto-mir",
     "crates/scatto-package",

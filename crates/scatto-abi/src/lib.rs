@@ -1,5 +1,15 @@
 pub const ABI_VERSION: &str = "0.20.0";
 
+/// Opt-in network adapter archive resolved beside the compiler when a checked
+/// program uses the `Network` effect (ADR 0067, packaging option 2). The base
+/// `libscatto_runtime.a` stays TLS-free.
+pub const NET_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_net_adapter.a";
+/// Adapter ABI version reported by the adapter's `scatto_net_adapter_abi`.
+///
+/// Adapter-owned symbols use the `scatto_net_` prefix and are deliberately
+/// excluded from [`ALL_RUNTIME_SYMBOLS`], which inventories the base runtime.
+pub const NET_ADAPTER_ABI_VERSION: u64 = 1;
+
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
 pub const RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL: &str = "scatto_rt_test_assert_eq_i64";

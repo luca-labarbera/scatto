@@ -1957,6 +1957,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-net-adapter"
+version = "0.1.0"
+dependencies = [
+ "scatto-abi",
+ "scatto-net",
+]
+
+[[package]]
 name = "scatto-package"
 version = "0.1.0"
 dependencies = [

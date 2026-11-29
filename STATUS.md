@@ -3500,9 +3500,16 @@ multicore track is closed: only `ReadFile` is closable (`is_closable_resource`),
 the checker rejects `using` on a non-closable resource with `E4003` and the MIR
 verifier rejects `ResourceClose` on a non-closable resource (unit test plus a
 hand-built verifier fixture). `std.http` execution needs an opt-in network
-runtime adapter because the default `libscatto_runtime.a` stays TLS-free
-(ADR 0066); this packaging gate is provisional decision D102/ADR 0067, fixed by
-the S3 ADR. M4.5 internal release
+adapter because the default `libscatto_runtime.a` stays TLS-free (ADR 0066).
+The owner chose packaging option 2 (decision D102/ADR 0067): an opt-in
+`libscatto_net_adapter.a` with `scatto_net_`-prefixed symbols and
+`NET_ADAPTER_ABI_VERSION = 1`. The `scatto-net-adapter` static-library crate
+(handshake plus a verified transport entry point that rejects non-HTTPS URLs
+before network access) and the thread-safe bounded reactor ingress
+`scatto_runtime::reactor::ReactorInbox` (post from any thread, managed-side
+drain, generation-checked) are landed and tested; the scheduler drain, the MIR
+`std.http.get` lowering, the runtime `Response` layout and the builder/linker
+selection remain open. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified

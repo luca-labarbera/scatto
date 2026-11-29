@@ -20,6 +20,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod json;
 mod path;
+pub mod reactor;
 
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
 // stable symbol and code contract end to end.
