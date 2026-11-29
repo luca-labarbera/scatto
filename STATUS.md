@@ -2973,6 +2973,8 @@ Status: IN PROGRESS. ADR 0057 implements the first typed-hole slice:
 contextual `E5001` diagnostics, a poisoned continuation record and build/run
 blocking before MIR. No runtime ABI or source code generation changed.
 
+Implementation commit: `eb176ae` (`feat: check typed holes`).
+
 Implemented:
 
 - `??name` is an expression; `??` without a name is `E0002`.
