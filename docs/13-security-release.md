@@ -43,6 +43,10 @@ component hashes. Archives are deterministic, extracted with traversal and
 entry/type/size checks, and smoke-tested in an environment with no Cargo, Rust
 or runtime override. The release workflow runs only for version tags and manual
 dispatches; it uploads private unsigned artifacts and does not publish them.
+Hosted run `46258877158` at `a4c4a78` completed successfully for both supported
+hosts, including packaging, extracted smoke tests and upload. Signing, SBOM
+generation, the complete dependency notice bundle and publication remain open
+approval gates.
 
 ## Compatibility
 

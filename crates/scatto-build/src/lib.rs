@@ -10,6 +10,7 @@ mod process;
 mod project;
 mod runner;
 mod runtime;
+mod semantic;
 mod template;
 
 pub use documentation::{
@@ -34,4 +35,10 @@ pub use project::{
 };
 pub use runner::{TestReport, TestResult};
 pub use runtime::{RuntimeArchiveError, resolve_runtime_archive};
+pub use semantic::{
+    ContextReport, DependencyContext, FieldDetail, FunctionSummary, ImpactReport, InspectReport,
+    IssueContext, ModuleContext, PackageContext, ParameterDetail, ReferenceRecord,
+    ReferencesReport, SEMANTIC_SCHEMA_VERSION, SemanticQueryError, SymbolDetail, SymbolReference,
+    TypeSummary, VariantDetail, context, impact, inspect, references,
+};
 pub use template::{MAIN_TEMPLATE, TEST_TEMPLATE, TemplateError, create_project};

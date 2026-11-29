@@ -114,6 +114,23 @@ Search is local and read-only, never executes the returned command and accepts
 only the flags implemented by this slice. The versioned output is validated
 against `schemas/extensions/cli-search.schema.json`.
 
+M5.2 adds read-only `context`, `inspect`, `references` and `impact` semantic
+commands under ADR 0063. Each command checks one project snapshot, supports an
+optional expected revision, uses opaque page tokens bound to the query and
+revision, and caps output at 200 items and 64 KiB. `context` can omit dependency
+archive hashes with `--compact`; the other commands accept a canonical symbol
+ID or an unambiguous `module.name`. The four schema-v1 outputs are
+`schemas/context.schema.json`, `schemas/inspect.schema.json`,
+`schemas/references.schema.json` and `schemas/impact.schema.json`.
+
+ADR 0064 adds `scatto mcp`, a stdio-only MCP server with a fixed canonical
+project root. It exposes only implemented read-only tools:
+`scatto_context`, `scatto_inspect`, `scatto_check`, `scatto_references`,
+`scatto_impact` and `scatto_inspect_hole`. The server shares the CLI JSON and
+revision checks, rejects out-of-scope roots, and never builds, executes tests,
+fetches URLs, spawns shells or applies edits. `propose-fix` and `test-plan`
+remain unexposed until their contracts exist.
+
 X1.1 adds the local offline subset of `scatto audit [--json] [--strict]`.
 ADR 0047 defines schema version 1 and rule version 1. The command validates the
 project manifest, lock presence/staleness, exact local-registry package

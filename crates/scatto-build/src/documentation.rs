@@ -407,7 +407,7 @@ fn line_number(source: &str, offset: usize) -> usize {
         .count()
 }
 
-fn documentation_map(source: &str) -> BTreeMap<usize, String> {
+pub(crate) fn documentation_map(source: &str) -> BTreeMap<usize, String> {
     let tokens = lex(source).tokens;
     let mut result = BTreeMap::new();
     let mut index = 0;

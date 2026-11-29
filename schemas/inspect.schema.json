@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto symbol inspection v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "symbol",
+    "direct_references",
+    "analysis_complete",
+    "truncated",
+    "next_page"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "symbol": { "$ref": "#/$defs/symbol" },
+    "direct_references": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/reference" }
+    },
+    "analysis_complete": { "type": "boolean" },
+    "truncated": { "type": "boolean" },
+    "next_page": { "type": ["string", "null"] }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "symbol": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "module",
+        "source_path",
+        "local",
+        "visibility",
+        "span",
+        "signature",
+        "docs",
+        "is_async",
+        "effects",
+        "actual_effects",
+        "contains_resource",
+        "parameters",
+        "fields",
+        "variants"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "module": { "type": "string", "minLength": 1 },
+        "source_path": { "type": "string", "minLength": 1 },
+        "local": { "type": "boolean" },
+        "visibility": { "type": "string", "minLength": 1 },
+        "span": { "$ref": "#/$defs/span" },
+        "signature": { "type": "string", "minLength": 1 },
+        "docs": { "type": ["string", "null"] },
+        "is_async": { "type": ["boolean", "null"] },
+        "effects": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "actual_effects": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "contains_resource": { "type": "boolean" },
+        "parameters": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/parameter" }
+        },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/field" }
+        },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/variant" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "parameter": {
+      "type": "object",
+      "required": ["name", "ty", "contains_resource"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ty": { "type": "string", "minLength": 1 },
+        "contains_resource": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "field": {
+      "type": "object",
+      "required": ["name", "ty", "visibility", "docs", "span"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ty": { "type": "string", "minLength": 1 },
+        "visibility": { "type": "string", "minLength": 1 },
+        "docs": { "type": ["string", "null"] },
+        "span": { "$ref": "#/$defs/span" }
+      },
+      "additionalProperties": false
+    },
+    "variant": {
+      "type": "object",
+      "required": ["name", "payload", "docs", "span"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "payload": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "docs": { "type": ["string", "null"] },
+        "span": { "$ref": "#/$defs/span" }
+      },
+      "additionalProperties": false
+    },
+    "reference": {
+      "type": "object",
+      "required": ["kind", "source_symbol", "span", "confidence"],
+      "properties": {
+        "kind": { "enum": ["call", "read", "type"] },
+        "source_symbol": { "type": "string", "minLength": 1 },
+        "span": { "$ref": "#/$defs/span" },
+        "confidence": { "enum": ["definite", "conservative", "unknown"] }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": ["path", "start_byte", "end_byte"],
+      "properties": {
+        "path": { "type": "string" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

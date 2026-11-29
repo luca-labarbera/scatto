@@ -62,6 +62,9 @@ impl BuildOptions {
 #[derive(Debug)]
 pub struct CheckOutput {
     report: DiagnosticReport,
+    analysis: Arc<Analysis>,
+    sources: Vec<ModuleSource>,
+    local_paths: Vec<String>,
     checked: Option<CheckedProgram>,
     holes: Vec<TypedHole>,
     interfaces: Option<PackageInterface>,
@@ -78,6 +81,18 @@ impl CheckOutput {
 
     pub fn success(&self) -> bool {
         self.report.success()
+    }
+
+    pub fn analysis(&self) -> &Analysis {
+        &self.analysis
+    }
+
+    pub fn sources(&self) -> &[ModuleSource] {
+        &self.sources
+    }
+
+    pub fn local_paths(&self) -> &[String] {
+        &self.local_paths
     }
 
     pub fn checked(&self) -> Option<&CheckedProgram> {
@@ -189,25 +204,31 @@ impl Project {
         include_tests: bool,
         include_interfaces: bool,
     ) -> Result<CheckOutput, ProjectError> {
-        let loaded = self.load_analysis(include_tests)?;
-        let interfaces = if include_interfaces && loaded.analysis.diagnostics.is_empty() {
-            Some(
-                compute_interfaces(&loaded.analysis, &loaded.sources)
-                    .map_err(ProjectError::Interface)?,
-            )
+        let LoadedAnalysis {
+            analysis,
+            sources,
+            local_paths,
+            revision,
+        } = self.load_analysis(include_tests)?;
+        let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
+            Some(compute_interfaces(&analysis, &sources).map_err(ProjectError::Interface)?)
         } else {
             None
         };
-        let checked = check(&loaded.analysis);
-        let report = DiagnosticReport::new(loaded.revision, checked.diagnostics.clone()).map_err(
-            |error| ProjectError::Io {
-                operation: "create diagnostic report",
-                path: self.root.clone(),
-                source: io::Error::other(error.to_string()),
-            },
-        )?;
+        let checked = check(&analysis);
+        let report =
+            DiagnosticReport::new(revision, checked.diagnostics.clone()).map_err(|error| {
+                ProjectError::Io {
+                    operation: "create diagnostic report",
+                    path: self.root.clone(),
+                    source: io::Error::other(error.to_string()),
+                }
+            })?;
         Ok(CheckOutput {
             report,
+            analysis,
+            sources,
+            local_paths,
             checked: checked.program,
             holes: checked.holes,
             interfaces,

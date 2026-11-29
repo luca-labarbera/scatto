@@ -1592,6 +1592,265 @@ fn inspect_hole_is_revision_bound_and_candidate_paginated() {
 }
 
 #[test]
+fn semantic_queries_report_checked_context_references_and_impact() {
+    let project = TempProject::new("semantic-queries");
+    project.write(
+        "src/util.sctt",
+        "/// Adds one.\npub fn inc(value: Int) -> Int {\n    return value + 1\n}\n\npub fn call_inc(value: Int) -> Int {\n    return inc(value)\n}\n",
+    );
+    project.source("import util as util\n\nfn main() -> Int {\n    return util.call_inc(41)\n}\n");
+
+    let context = project.command(&["context", "--json", "--limit", "1"]);
+    assert_eq!(
+        context.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&context.stderr)
+    );
+    let context: Value = serde_json::from_slice(&context.stdout).unwrap();
+    validate_context_schema(&context);
+    assert_eq!(context["schema_version"], 1);
+    assert_eq!(context["analysis_complete"], true);
+    assert_eq!(context["truncated"], true);
+    let revision = context["revision"].as_str().unwrap();
+    let next_page = context["next_page"].as_str().unwrap();
+
+    let continuation = project.command(&[
+        "context",
+        "--json",
+        "--limit",
+        "10",
+        "--revision",
+        revision,
+        "--page",
+        next_page,
+    ]);
+    assert_eq!(
+        continuation.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&continuation.stderr)
+    );
+    let continuation: Value = serde_json::from_slice(&continuation.stdout).unwrap();
+    validate_context_schema(&continuation);
+    assert_eq!(continuation["truncated"], false);
+
+    let inspect = project.command(&["inspect", "util.inc", "--json", "--revision", revision]);
+    assert_eq!(
+        inspect.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&inspect.stderr)
+    );
+    let inspect: Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    validate_inspect_symbol_schema(&inspect);
+    assert_eq!(inspect["symbol"]["name"], "inc");
+    assert_eq!(inspect["symbol"]["kind"], "function");
+    assert_eq!(inspect["symbol"]["docs"], "Adds one.");
+    assert_eq!(inspect["direct_references"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        inspect["direct_references"][0]["source_symbol"],
+        "temp_project::util::fn::call_inc"
+    );
+    assert_eq!(inspect["direct_references"][0]["kind"], "call");
+
+    let references = project.command(&["references", "util.inc", "--json"]);
+    assert_eq!(
+        references.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&references.stderr)
+    );
+    let references: Value = serde_json::from_slice(&references.stdout).unwrap();
+    validate_references_schema(&references);
+    assert_eq!(references["references"].as_array().unwrap().len(), 1);
+
+    let impact = project.command(&["impact", "util.inc", "--json"]);
+    assert_eq!(
+        impact.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&impact.stderr)
+    );
+    let impact: Value = serde_json::from_slice(&impact.stdout).unwrap();
+    validate_impact_schema(&impact);
+    assert_eq!(impact["direct"][0]["name"], "call_inc");
+    assert_eq!(impact["transitive"][0]["name"], "main");
+    assert_eq!(impact["confidence"], "definite");
+
+    let stale = project.command(&["context", "--json", "--revision", "stale"]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale revision"));
+
+    let missing = project.command(&["inspect", "util.missing", "--json"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("was not found"));
+}
+
+#[test]
+fn mcp_stdio_exposes_only_implemented_read_only_tools() {
+    use rmcp::ServiceExt;
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::transport::TokioChildProcess;
+
+    let project = TempProject::new("mcp-stdio");
+    project.write(
+        "src/util.sctt",
+        "/// Adds one.\npub fn inc(value: Int) -> Int {\n    return value + 1\n}\n",
+    );
+    project.source(
+        "import util as util\n\nfn main() -> Int {\n    return util.inc(41)\n}\n\nfn incomplete() -> Int {\n    return ??calculate\n}\n",
+    );
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_scatto"));
+        command.arg("mcp").current_dir(&project.root);
+        let transport = TokioChildProcess::new(command).unwrap();
+        let client = tokio::time::timeout(std::time::Duration::from_secs(10), ().serve(transport))
+            .await
+            .expect("MCP client startup timed out")
+            .expect("MCP client must connect");
+
+        let tools = client.list_all_tools().await.unwrap();
+        let mut names = tools
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "scatto_check",
+                "scatto_context",
+                "scatto_impact",
+                "scatto_inspect",
+                "scatto_inspect_hole",
+                "scatto_references",
+            ]
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"symbol": "util.inc"})).unwrap();
+        let result = client
+            .call_tool(CallToolRequestParams::new("scatto_inspect").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        assert_eq!(
+            result
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["symbol"]["docs"].as_str()),
+            Some("Adds one.")
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"limit": 1})).unwrap();
+        let context = client
+            .call_tool(CallToolRequestParams::new("scatto_context").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(context.is_error, Some(false));
+        assert_eq!(
+            context
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["schema_version"].as_u64()),
+            Some(1)
+        );
+        assert_eq!(
+            context
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["truncated"].as_bool()),
+            Some(true)
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"symbol": "util.inc"})).unwrap();
+        let references = client
+            .call_tool(CallToolRequestParams::new("scatto_references").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(references.is_error, Some(false));
+        assert_eq!(
+            references
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["references"].as_array().map(Vec::len)),
+            Some(1)
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"symbol": "util.inc"})).unwrap();
+        let impact = client
+            .call_tool(CallToolRequestParams::new("scatto_impact").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(impact.is_error, Some(false));
+        assert_eq!(
+            impact
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["direct"][0]["name"].as_str()),
+            Some("main")
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"hole": "main#0"})).unwrap();
+        let hole = client
+            .call_tool(CallToolRequestParams::new("scatto_inspect_hole").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(hole.is_error, Some(false));
+        assert_eq!(
+            hole.structured_content
+                .as_ref()
+                .and_then(|value| value["hole"]["name"].as_str()),
+            Some("calculate")
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({"schema_version": 2})).unwrap();
+        let check = client
+            .call_tool(CallToolRequestParams::new("scatto_check").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(check.is_error, Some(false));
+        assert_eq!(
+            check
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["holes"].as_array().map(Vec::len)),
+            Some(1)
+        );
+        assert_eq!(
+            check
+                .structured_content
+                .as_ref()
+                .and_then(|value| value["success"].as_bool()),
+            Some(false)
+        );
+
+        let outside = serde_json::from_value(serde_json::json!({
+            "symbol": "util.inc",
+            "root": "/"
+        }))
+        .unwrap();
+        let error = client
+            .call_tool(CallToolRequestParams::new("scatto_inspect").with_arguments(outside))
+            .await
+            .expect("tool error response");
+        assert_eq!(error.is_error, Some(true));
+        assert!(
+            serde_json::to_string(&error)
+                .unwrap()
+                .contains("outside the server scope")
+        );
+
+        client.cancel().await.unwrap();
+    });
+}
+
+#[test]
 fn typed_holes_prevent_execution_of_an_existing_artifact() {
     let project = TempProject::new("typed-hole-stale");
     project.source(HELLO);
@@ -3046,6 +3305,32 @@ fn validate_inspect_hole_schema(value: &Value) {
     assert!(
         validator.is_valid(value),
         "inspect-hole report does not match schema: {value:#}"
+    );
+}
+
+fn validate_context_schema(value: &Value) {
+    validate_schema("../../schemas/context.schema.json", value, "context");
+}
+
+fn validate_inspect_symbol_schema(value: &Value) {
+    validate_schema("../../schemas/inspect.schema.json", value, "inspect");
+}
+
+fn validate_references_schema(value: &Value) {
+    validate_schema("../../schemas/references.schema.json", value, "references");
+}
+
+fn validate_impact_schema(value: &Value) {
+    validate_schema("../../schemas/impact.schema.json", value, "impact");
+}
+
+fn validate_schema(relative_schema: &str, value: &Value, label: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative_schema);
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "{label} report does not match schema: {value:#}"
     );
 }
 

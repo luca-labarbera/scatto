@@ -216,12 +216,18 @@ and a validated native join descriptor. Arbitrary scope syntax, composite
 resource cleanup, a multi-worker registry, real GC rendezvous and N>1 remain
 open.
 M4.5 has deterministic host-only toolchain and target-kit packaging under
-ADR 0061, verified locally on macOS arm64 and covered by a separate
-tag/manual-dispatch release workflow for Linux x86_64 and macOS arm64.
+ADR 0061, verified locally on macOS arm64 and by the first green
+tag/manual-dispatch release workflow for Linux x86_64 and macOS arm64. The
+workflow uploaded unsigned internal artifacts; public signing, SBOM and
+publication remain separate gates.
 M5.2 now parses and checks typed holes under ADR 0057: `??name` receives a
 module-local identity, one `E5001` with its contextual expected type, and a
 poisoned checker result that blocks `build` and `run` before code generation.
-Semantic `inspect-hole`, query commands and MCP remain staged.
+ADR 0058 adds diagnostics schema v2 and bounded `inspect-hole`; ADR 0063 adds
+the read-only `context`, `inspect`, `references` and `impact` queries over a
+checked project snapshot. ADR 0064 exposes the six implemented read-only
+queries through MCP stdio. Safe-fix proposals and test planning remain staged
+because their change-selection contracts are not yet defined.
 
 ```sh
 ./scripts/cargo build --locked

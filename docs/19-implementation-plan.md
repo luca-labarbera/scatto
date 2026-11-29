@@ -10,12 +10,14 @@ implementation stops until the conflict is recorded in an ADR.
 ## Current baseline
 
 Updated 2026-11-29 after M4.5 internal packaging, the M3.5 and M4.2 N=1
-closures, the first M5.2 slices, X0.1, X0.2, the X1.1 local audit slice and
+closures, the M5.2 typed-hole, semantic-query and MCP slices, X0.1, X0.2, the
+X1.1 local audit slice and
 the X1.2 public documentation core.
 M0.1-M0.3, M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1, X0.2, X1.1 and the X1.2
 documentation generator are verified; M3.5 and M4.2 N=1 are verified, M5.2 has
-started its typed-hole/checking slice, and M4.5 has verified host
-compile/link/conformance plus internal packaging evidence. The
+typed-hole checking plus read-only semantic queries and MCP, and M4.5 has
+verified host compile/link/conformance, internal packaging and the first green
+hosted release-workflow run. The
 workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
 resolved HIR, a checked AST and verified MIR for fixed-width scalars and stack
@@ -771,9 +773,19 @@ workspaces share the same revision algorithm and dependency-scope fingerprint.
 Responses are capped at 64 KiB and 200 candidates; stale revisions and cursors
 fail explicitly.
 
-Still open for M5.2: `context`/`references`/`impact`/`propose-fix`/`test-plan`
-JSON contracts, safe-fix integration and MCP stdio. Those surfaces are not
-invented from the overview tables.
+ADR 0063 adds schema-v1 `context`, `inspect`, `references` and `impact`
+queries. They share the checked project snapshot, canonical symbol IDs,
+64 KiB/200-item bounds and revision-bound page tokens. ADR 0064 adds a
+stdio-only MCP server over `rmcp` 3.12.0 with a fixed canonical root and exactly
+the six implemented read-only tools. The integration test launches the real
+binary and calls every tool, including a typed-hole inspection and an
+out-of-scope root rejection.
+
+Still open for M5.2: `propose-fix`, `test-plan`, safe-fix applicability and
+affected-test selection. The overview names the intended read-only behavior,
+but does not define the source-change baseline or a selection input that can
+distinguish affected tests without guessing. They remain unexposed until an
+explicit contract exists.
 
 ### Multicore integration fence
 

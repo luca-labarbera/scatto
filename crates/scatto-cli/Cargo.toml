@@ -29,9 +29,14 @@ scatto-types.workspace = true
 semver.workspace = true
 serde_json.workspace = true
 pulldown-cmark.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
 jsonschema.workspace = true
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 sha2.workspace = true
 tar.workspace = true

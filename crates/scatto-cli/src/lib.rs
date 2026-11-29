@@ -2,6 +2,7 @@ mod audit;
 mod discovery;
 mod doc;
 mod doctor;
+mod mcp;
 mod metadata;
 mod semantic;
 
@@ -15,8 +16,10 @@ use std::time::Duration;
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
     BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
-    add_dependency, create_project, fetch_dependencies, parse_add_argument, remove_dependency,
-    resolve_runtime_archive, update_dependencies,
+    add_dependency, context as semantic_context, create_project, fetch_dependencies,
+    impact as semantic_impact, inspect as semantic_inspect, parse_add_argument,
+    references as semantic_references, remove_dependency, resolve_runtime_archive,
+    update_dependencies,
 };
 use scatto_effects::Capability;
 use scatto_package::ResolverEnvironment;
@@ -52,8 +55,15 @@ const ARG_SCHEMA_VERSION: &str = "schema-version";
 const ARG_REVISION: &str = "revision";
 const ARG_PAGE: &str = "page";
 const ARG_HOLE: &str = "hole";
+const ARG_SYMBOL: &str = "symbol";
+const ARG_COMPACT: &str = "compact";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_INSPECT_HOLE: &str = "inspect-hole";
+const COMMAND_CONTEXT: &str = "context";
+const COMMAND_INSPECT: &str = "inspect";
+const COMMAND_REFERENCES: &str = "references";
+const COMMAND_IMPACT: &str = "impact";
+const COMMAND_MCP: &str = "mcp";
 const COMMAND_BUILD: &str = "build";
 const COMMAND_RUN: &str = "run";
 const COMMAND_NEW: &str = "new";
@@ -150,6 +160,158 @@ pub fn command() -> Command {
                         .value_parser(semantic::parse_limit)
                         .help("Return between 1 and 200 candidates"),
                 ),
+        )
+        .subcommand(
+            Command::new(COMMAND_CONTEXT)
+                .about("Inspect the project's checked module and signature context")
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 semantic context report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_COMPACT)
+                        .long("compact")
+                        .action(ArgAction::SetTrue)
+                        .help("Omit dependency archive hashes from the compact report"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the query unless the project revision still matches"),
+                )
+                .arg(
+                    Arg::new(ARG_PAGE)
+                        .long("page")
+                        .value_name("TOKEN")
+                        .help("Continue a revision-bound context page"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("200")
+                        .value_parser(semantic::parse_limit)
+                        .help("Return between 1 and 200 symbols"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_INSPECT)
+                .about("Inspect one checked source symbol and its direct references")
+                .arg(
+                    Arg::new(ARG_SYMBOL)
+                        .value_name("SYMBOL")
+                        .required(true)
+                        .help("Canonical symbol ID or unambiguous MODULE.SYMBOL"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 symbol report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the query unless the project revision still matches"),
+                )
+                .arg(
+                    Arg::new(ARG_PAGE)
+                        .long("page")
+                        .value_name("TOKEN")
+                        .help("Continue a revision-bound reference page"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("200")
+                        .value_parser(semantic::parse_limit)
+                        .help("Return between 1 and 200 direct references"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_REFERENCES)
+                .about("List checked references to one source symbol")
+                .arg(
+                    Arg::new(ARG_SYMBOL)
+                        .value_name("SYMBOL")
+                        .required(true)
+                        .help("Canonical symbol ID or unambiguous MODULE.SYMBOL"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 references report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the query unless the project revision still matches"),
+                )
+                .arg(
+                    Arg::new(ARG_PAGE)
+                        .long("page")
+                        .value_name("TOKEN")
+                        .help("Continue a revision-bound reference page"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("200")
+                        .value_parser(semantic::parse_limit)
+                        .help("Return between 1 and 200 references"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_IMPACT)
+                .about("List direct and transitive source dependents of one symbol")
+                .arg(
+                    Arg::new(ARG_SYMBOL)
+                        .value_name("SYMBOL")
+                        .required(true)
+                        .help("Canonical symbol ID or unambiguous MODULE.SYMBOL"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .required(true)
+                        .help("Write the schema-v1 impact report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_REVISION)
+                        .long("revision")
+                        .value_name("HASH")
+                        .help("Reject the query unless the project revision still matches"),
+                )
+                .arg(
+                    Arg::new(ARG_PAGE)
+                        .long("page")
+                        .value_name("TOKEN")
+                        .help("Continue a revision-bound impact page"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("200")
+                        .value_parser(semantic::parse_limit)
+                        .help("Return between 1 and 200 dependents"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_MCP)
+                .about("Serve read-only semantic tools over MCP stdio"),
         )
         .subcommand(
             Command::new(COMMAND_BUILD)
@@ -430,6 +592,11 @@ where
     match matches.subcommand() {
         Some((COMMAND_CHECK, matches)) => run_check(matches, stdout, stderr),
         Some((COMMAND_INSPECT_HOLE, matches)) => run_inspect_hole(matches, stdout, stderr),
+        Some((COMMAND_CONTEXT, matches)) => run_context(matches, stdout, stderr),
+        Some((COMMAND_INSPECT, matches)) => run_inspect(matches, stdout, stderr),
+        Some((COMMAND_REFERENCES, matches)) => run_references(matches, stdout, stderr),
+        Some((COMMAND_IMPACT, matches)) => run_impact(matches, stdout, stderr),
+        Some((COMMAND_MCP, _)) => run_mcp(stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
         Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
         Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
@@ -886,6 +1053,176 @@ fn run_inspect_hole(
         Err(message) => {
             writeln!(stderr, "scatto: {message}")?;
             Ok(EXIT_DIAGNOSTIC)
+        }
+    }
+}
+
+fn run_context(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let report = match semantic_context(&project) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let limit = matches
+        .get_one::<usize>(ARG_LIMIT)
+        .copied()
+        .unwrap_or(semantic::MAX_SEMANTIC_ITEMS);
+    finish_semantic_json(
+        semantic::context_json(
+            report,
+            matches.get_flag(ARG_COMPACT),
+            matches.get_one::<String>(ARG_REVISION).map(String::as_str),
+            matches.get_one::<String>(ARG_PAGE).map(String::as_str),
+            limit,
+        ),
+        stdout,
+        stderr,
+    )
+}
+
+fn run_inspect(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let Some(symbol) = matches.get_one::<String>(ARG_SYMBOL) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "inspect requires a symbol",
+        ));
+    };
+    let report = match semantic_inspect(&project, symbol) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let limit = matches
+        .get_one::<usize>(ARG_LIMIT)
+        .copied()
+        .unwrap_or(semantic::MAX_SEMANTIC_ITEMS);
+    finish_semantic_json(
+        semantic::inspect_json(
+            report,
+            matches.get_one::<String>(ARG_REVISION).map(String::as_str),
+            matches.get_one::<String>(ARG_PAGE).map(String::as_str),
+            limit,
+        ),
+        stdout,
+        stderr,
+    )
+}
+
+fn run_references(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let Some(symbol) = matches.get_one::<String>(ARG_SYMBOL) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "references requires a symbol",
+        ));
+    };
+    let report = match semantic_references(&project, symbol) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let limit = matches
+        .get_one::<usize>(ARG_LIMIT)
+        .copied()
+        .unwrap_or(semantic::MAX_SEMANTIC_ITEMS);
+    finish_semantic_json(
+        semantic::references_json(
+            report,
+            matches.get_one::<String>(ARG_REVISION).map(String::as_str),
+            matches.get_one::<String>(ARG_PAGE).map(String::as_str),
+            limit,
+        ),
+        stdout,
+        stderr,
+    )
+}
+
+fn run_impact(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(project) = open_project(stderr)? else {
+        return Ok(EXIT_USAGE);
+    };
+    let Some(symbol) = matches.get_one::<String>(ARG_SYMBOL) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "impact requires a symbol",
+        ));
+    };
+    let report = match semantic_impact(&project, symbol) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let limit = matches
+        .get_one::<usize>(ARG_LIMIT)
+        .copied()
+        .unwrap_or(semantic::MAX_SEMANTIC_ITEMS);
+    finish_semantic_json(
+        semantic::impact_json(
+            report,
+            matches.get_one::<String>(ARG_REVISION).map(String::as_str),
+            matches.get_one::<String>(ARG_PAGE).map(String::as_str),
+            limit,
+        ),
+        stdout,
+        stderr,
+    )
+}
+
+fn finish_semantic_json(
+    result: Result<String, String>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    match result {
+        Ok(value) => {
+            writeln!(stdout, "{value}")?;
+            Ok(0)
+        }
+        Err(message) => {
+            writeln!(stderr, "scatto: {message}")?;
+            Ok(EXIT_DIAGNOSTIC)
+        }
+    }
+}
+
+fn run_mcp(stderr: &mut impl Write) -> io::Result<u8> {
+    match mcp::run_stdio() {
+        Ok(()) => Ok(0),
+        Err(error) => {
+            writeln!(stderr, "scatto mcp: {error}")?;
+            Ok(EXIT_INTERNAL)
         }
     }
 }

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto semantic references v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "symbol",
+    "references",
+    "truncated",
+    "next_page"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "symbol": { "type": "string", "minLength": 1 },
+    "references": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/reference" }
+    },
+    "truncated": { "type": "boolean" },
+    "next_page": { "type": ["string", "null"] }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "reference": {
+      "type": "object",
+      "required": ["kind", "source_symbol", "span", "confidence"],
+      "properties": {
+        "kind": { "enum": ["call", "read", "type"] },
+        "source_symbol": { "type": "string", "minLength": 1 },
+        "span": { "$ref": "#/$defs/span" },
+        "confidence": { "enum": ["definite", "conservative", "unknown"] }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": ["path", "start_byte", "end_byte"],
+      "properties": {
+        "path": { "type": "string" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

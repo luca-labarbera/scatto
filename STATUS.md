@@ -6,10 +6,12 @@ Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
 verified with `std.path` under the current ABI `0.20.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
-verified. M5.2 has
-typed-hole syntax, checking, diagnostics v2 and bounded `inspect-hole`
-inspection under ADR 0057/0058; its remaining semantic queries and MCP surface
-remain open. The managed
+verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
+`inspect-hole` inspection under ADR 0057/0058, the read-only
+`context`/`inspect`/`references`/`impact` family under ADR 0063 and six MCP
+stdio tools under ADR 0064. M4.5 packaging is verified by the first green
+hosted release-workflow run. Safe-fix proposals and test planning remain open.
+The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
@@ -3144,8 +3146,14 @@ passed; run stdout exactly "42\n"; ABI/target metadata matched
 The separate `.github/workflows/release.yml` runs only for `v*` tags and manual
 dispatch, builds and smoke-tests Linux x86_64 and macOS arm64 artifacts, and
 uploads unsigned private workflow artifacts. It does not publish a GitHub
-Release. The first hosted run and public signing/SBOM/notices/publication
-remain open.
+Release.
+
+The first hosted release run, `46258877158` at commit `a4c4a78`, completed
+successfully in 5m25s. Both `Package aarch64-apple-darwin` and
+`Package x86_64-unknown-linux-gnu` passed every step: release tests, optimized
+toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
+and unsigned artifact upload. Public signing/SBOM/notices/publication remain
+open.
 
 ## M5.2 Typed holes and semantic CLI
 
@@ -3176,9 +3184,26 @@ rejects stale revisions and cross-query pagination tokens, caps responses at
 64 KiB/200 candidates and shares the project revision algorithm with the
 semantic database.
 
-Still open: `context`/`references`/`impact`/`propose-fix`/`test-plan`, safe-fix
-integration, MCP stdio and full M5.2 acceptance. No schema or wire behavior is
-claimed for those commands.
+ADR 0063 adds read-only `context`, `inspect`, `references` and `impact` over a
+checked project snapshot. Canonical IDs use
+`package::module_path::function|struct|enum::name`; `module.name` is accepted
+only when unique. The schemas are `schemas/context.schema.json`,
+`schemas/inspect.schema.json`, `schemas/references.schema.json` and
+`schemas/impact.schema.json`. Responses use the same 64 KiB/200-item bounds,
+revision checks and opaque query-bound cursors.
+
+ADR 0064 adds `scatto mcp`, using `rmcp` 3.12.0 with server, stdio and macro
+features and Tokio 1.54.1. The server fixes its canonical project root and
+exposes `scatto_context`, `scatto_inspect`, `scatto_check`,
+`scatto_references`, `scatto_impact` and `scatto_inspect_hole`. The real-binary
+integration test lists the exact tool set, invokes all six tools, verifies
+typed-hole and diagnostics-v2 output, and rejects a root outside the server
+scope.
+
+Still open: `propose-fix`/`test-plan`, safe-fix applicability and affected-test
+selection. The existing overview names the intended operations but does not
+define a change baseline or a selection input, so no command or MCP tool is
+exposed by guessing.
 
 Targeted evidence so far:
 
@@ -3214,6 +3239,32 @@ GitHub Actions run `46245556809` at commit `0a0bd8d` completed successfully in
 3m43s. Linux x86_64 passed format, Clippy, serial runtime tests, all workspace
 targets and native conformance; the release build remained skipped because the
 push was not a version tag or manual dispatch.
+
+Current M5.2 verification on the semantic/MCP working tree:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test -p scatto-cli --test cli --locked
+79 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 79 CLI tests,
+7 scatto-types M5.2 tests, 113 runtime tests with 19 ignored and the
+native conformance suite
+
+./scripts/cargo test -p scatto-conformance --locked
+8 harness tests, 2 HIR, 8 native MIR with 1 ignored, 1 native spike,
+3 parse fixtures and 2 type fixtures passed
+
+./scripts/cargo build --release -p scatto-cli -p scatto-runtime \
+  -p scatto-release --locked
+exit 0 in 56.00s
+```
 
 ## Audit follow-up
 
@@ -3386,13 +3437,15 @@ first-cause priority, monotonic deadlines and ABI `0.20.0`. Arbitrary scope
 blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
 I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
 M4.3 remains contract-blocked by undefined network APIs. M4.5 internal release
-packaging is implemented under ADR 0061; only its first hosted release-workflow
-run remains to be observed. X1.1 is verified
+packaging is verified under ADR 0061, including successful hosted run
+`46258877158` on both supported hosts; public signing, SBOM, notices and
+publication remain gated. X1.1 is verified
 under ADR 0047. The X1.2 deterministic public documentation core is verified
 under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
 while doctests, external-link checks, doc diff and richer metadata remain
-deferred. M5.2 has typed-hole syntax and bounded `inspect-hole` under ADR
-0057/0058; the remaining semantic queries, safe-fix integration and MCP stdio
-still need their dedicated contracts; X2.1 remains gated by that full surface.
+deferred. M5.2 has typed-hole syntax, bounded `inspect-hole`, read-only
+`context`/`inspect`/`references`/`impact` and six stdio MCP tools under ADR
+0057/0058/0063/0064; safe-fix proposals and test planning still need their
+selection contracts, so X2.1 remains gated by that full surface.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto semantic impact v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "revision",
+    "symbol",
+    "direct",
+    "transitive",
+    "confidence",
+    "truncated",
+    "next_page"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "symbol": { "type": "string", "minLength": 1 },
+    "direct": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/symbol" }
+    },
+    "transitive": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/symbol" }
+    },
+    "confidence": { "enum": ["definite", "mixed", "unknown"] },
+    "truncated": { "type": "boolean" },
+    "next_page": { "type": ["string", "null"] }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "symbol": {
+      "type": "object",
+      "required": ["id", "kind", "name", "module", "span"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "module": { "type": "string", "minLength": 1 },
+        "span": { "$ref": "#/$defs/span" }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": ["path", "start_byte", "end_byte"],
+      "properties": {
+        "path": { "type": "string" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}
