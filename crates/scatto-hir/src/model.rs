@@ -154,6 +154,7 @@ pub enum Constructor {
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
     PathError(PathErrorVariant),
+    TaskError(TaskErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -339,6 +340,42 @@ pub enum PathErrorVariant {
     TooLong,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TaskErrorVariant {
+    Cancelled,
+    Timeout,
+    InvalidTimeout,
+    Limit,
+}
+
+impl TaskErrorVariant {
+    pub const ALL: [Self; 4] = [
+        Self::Cancelled,
+        Self::Timeout,
+        Self::InvalidTimeout,
+        Self::Limit,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Cancelled => 0,
+            Self::Timeout => 1,
+            Self::InvalidTimeout => 2,
+            Self::Limit => 3,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Cancelled" => Some(Self::Cancelled),
+            "Timeout" => Some(Self::Timeout),
+            "InvalidTimeout" => Some(Self::InvalidTimeout),
+            "Limit" => Some(Self::Limit),
+            _ => None,
+        }
+    }
+}
+
 impl PathErrorVariant {
     pub const ALL: [Self; 2] = [Self::Invalid, Self::TooLong];
 
@@ -417,6 +454,7 @@ pub enum BuiltinModule {
     StdTime,
     StdRandom,
     StdJson,
+    StdTask,
     StdTest,
 }
 
@@ -434,6 +472,7 @@ impl BuiltinModule {
             Self::StdTime => "std.time",
             Self::StdRandom => "std.random",
             Self::StdJson => "std.json",
+            Self::StdTask => "std.task",
             Self::StdTest => "std.test",
         }
     }
@@ -451,6 +490,7 @@ impl BuiltinModule {
             "std.time" => Some(Self::StdTime),
             "std.random" => Some(Self::StdRandom),
             "std.json" => Some(Self::StdJson),
+            "std.task" => Some(Self::StdTask),
             "std.test" => Some(Self::StdTest),
             _ => None,
         }
@@ -506,6 +546,9 @@ pub enum BuiltinFunction {
     PathExtension,
     PathStem,
     PathIsAbsolute,
+    TaskJoin2,
+    TaskTryJoin2,
+    TaskTimeout,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -553,6 +596,9 @@ impl BuiltinFunction {
         Self::PathExtension,
         Self::PathStem,
         Self::PathIsAbsolute,
+        Self::TaskJoin2,
+        Self::TaskTryJoin2,
+        Self::TaskTimeout,
         Self::TestAssertEqInt,
         Self::TestAssertBool,
     ];
@@ -598,6 +644,9 @@ impl BuiltinFunction {
             Self::PathExtension => "extension",
             Self::PathStem => "stem",
             Self::PathIsAbsolute => "is_absolute",
+            Self::TaskJoin2 => "join2",
+            Self::TaskTryJoin2 => "try_join2",
+            Self::TaskTimeout => "timeout",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -641,6 +690,7 @@ impl BuiltinFunction {
             | Self::PathExtension
             | Self::PathStem
             | Self::PathIsAbsolute => BuiltinModule::StdPath,
+            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => BuiltinModule::StdTask,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -685,6 +735,7 @@ impl BuiltinFunction {
             | Self::PathStem
             | Self::PathIsAbsolute => &[Type::String],
             Self::PathJoin => &[Type::String, Type::String],
+            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => &[],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -725,6 +776,7 @@ impl BuiltinFunction {
                 Type::PathOptionStringResult
             }
             Self::PathIsAbsolute => Type::PathBoolResult,
+            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => Type::Error,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -774,6 +826,7 @@ impl BuiltinFunction {
             }
             Self::FsWriteAtomic => &[Effect::FileWrite],
             Self::EnvGet | Self::EnvArgs => &[Effect::Env],
+            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => &[Effect::Task],
         }
     }
 
@@ -832,6 +885,9 @@ impl BuiltinFunction {
             (BuiltinModule::StdPath, "extension") => Some(Self::PathExtension),
             (BuiltinModule::StdPath, "stem") => Some(Self::PathStem),
             (BuiltinModule::StdPath, "is_absolute") => Some(Self::PathIsAbsolute),
+            (BuiltinModule::StdTask, "join2") => Some(Self::TaskJoin2),
+            (BuiltinModule::StdTask, "try_join2") => Some(Self::TaskTryJoin2),
+            (BuiltinModule::StdTask, "timeout") => Some(Self::TaskTimeout),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,

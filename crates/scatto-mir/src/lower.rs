@@ -13,7 +13,7 @@ use scatto_types::{
 
 use crate::model::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, Terminator, TrapCode, UnaryOp, ValueId,
+    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -510,6 +510,88 @@ impl<'a> FunctionLowerer<'a> {
         Ok(())
     }
 
+    fn lower_task_intrinsic(
+        &mut self,
+        intrinsic: BuiltinFunction,
+        arguments: &[CheckedExpr],
+        result_ty: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        let [first_argument, second_argument] = arguments else {
+            return Err(self.invalid(
+                "task intrinsic requires exactly two checked arguments",
+                Some(span.clone()),
+            ));
+        };
+        let first = self.lower_expression(first_argument)?;
+        let second = self.lower_expression(second_argument)?;
+        let first_payload = self.types.task_payload(first_argument.ty).ok_or_else(|| {
+            self.invalid(
+                "task intrinsic first argument has no task payload",
+                Some(span.clone()),
+            )
+        })?;
+
+        let (combinator, first_output_ty, second_output_ty, error_output_ty) = match intrinsic {
+            BuiltinFunction::TaskJoin2 => {
+                let second_payload =
+                    self.types.task_payload(second_argument.ty).ok_or_else(|| {
+                        self.invalid(
+                            "task intrinsic second argument has no task payload",
+                            Some(span.clone()),
+                        )
+                    })?;
+                (
+                    TaskCombinator::Join2,
+                    first_payload,
+                    Some(second_payload),
+                    None,
+                )
+            }
+            BuiltinFunction::TaskTryJoin2 => {
+                let second_payload =
+                    self.types.task_payload(second_argument.ty).ok_or_else(|| {
+                        self.invalid(
+                            "task intrinsic second argument has no task payload",
+                            Some(span.clone()),
+                        )
+                    })?;
+                let scatto_hir::TypeKind::Result(_, error) = self.types.kind(first_payload) else {
+                    return Err(self.invalid(
+                        "try_join2 first payload is not a Result",
+                        Some(span.clone()),
+                    ));
+                };
+                (
+                    TaskCombinator::TryJoin2,
+                    first_payload,
+                    Some(second_payload),
+                    Some(*error),
+                )
+            }
+            BuiltinFunction::TaskTimeout => (TaskCombinator::Timeout, first_payload, None, None),
+            _ => {
+                return Err(self.invalid("unsupported task intrinsic", Some(span.clone())));
+            }
+        };
+
+        let destination = self.allocate_temporary(result_ty);
+        let first_output = self.allocate_temporary(first_output_ty);
+        let second_output = second_output_ty.map(|ty| self.allocate_temporary(ty));
+        let error_output = error_output_ty.map(|ty| self.allocate_temporary(ty));
+        let result = self.new_value();
+        self.emit_value(Inst::TaskCombinator {
+            result,
+            combinator,
+            destination,
+            first,
+            second: Some(second),
+            first_output,
+            second_output,
+            error_output,
+        })
+    }
+
     fn lower_expression(&mut self, expression: &CheckedExpr) -> Result<ValueId, LowerError> {
         match &expression.kind {
             CheckedExprKind::Unit => {
@@ -610,6 +692,10 @@ impl<'a> FunctionLowerer<'a> {
                     fields,
                 })
             }
+            CheckedExprKind::TaskIntrinsic {
+                intrinsic,
+                arguments,
+            } => self.lower_task_intrinsic(*intrinsic, arguments, expression.ty, &expression.span),
             CheckedExprKind::Await(operand) => {
                 let task = self.lower_expression(operand)?;
                 let task_local = self.store_temporary(operand.ty, task)?;
@@ -1146,6 +1232,14 @@ impl<'a> FunctionLowerer<'a> {
                             condition: *condition,
                         })
                     }
+                    CallTarget::Builtin(
+                        BuiltinFunction::TaskJoin2
+                        | BuiltinFunction::TaskTryJoin2
+                        | BuiltinFunction::TaskTimeout,
+                    ) => Err(self.invalid(
+                        "task intrinsic reached MIR as an ordinary call",
+                        Some(expression.span.clone()),
+                    )),
                     CallTarget::Constructor(_) => Err(self.invalid(
                         "constructor call was not lowered as a constructor expression",
                         Some(expression.span.clone()),
@@ -1561,6 +1655,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=1 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid PathError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::TaskError => match tag {
+                0..=3 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid TaskError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1796,6 +1894,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::Call { result, .. }
             | Inst::TaskCreate { result, .. }
             | Inst::TaskAwait { result, .. }
+            | Inst::TaskCombinator { result, .. }
             | Inst::ConsolePrintInt { result, .. }
             | Inst::ConsolePrintString { result, .. }
             | Inst::TextCharCount { result, .. }
@@ -1918,6 +2017,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
         Constructor::PathError(variant) => variant.index(),
+        Constructor::TaskError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }
@@ -1941,7 +2041,9 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         }
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
-        CheckedExprKind::Try(_) | CheckedExprKind::Match { .. } => true,
+        CheckedExprKind::TaskIntrinsic { .. }
+        | CheckedExprKind::Try(_)
+        | CheckedExprKind::Match { .. } => true,
         CheckedExprKind::Await(_) => true,
         CheckedExprKind::Unary(_, operand) => may_change_block(operand),
         CheckedExprKind::Binary(HirBinaryOp::And | HirBinaryOp::Or, _, _) => true,

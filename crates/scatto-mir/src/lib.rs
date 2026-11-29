@@ -13,7 +13,7 @@ pub use model::{
     ASYNC_FRAME_HEADER_SIZE, ASYNC_FRAME_MAX_ALIGN, ASYNC_FRAME_VERSION, AsyncFrame,
     AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
     Function, FunctionId, Inst, Local, LocalId, LocalKind, NumericOp, Program, Signature,
-    Terminator, TrapCode, UnaryOp, ValueId,
+    TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
 };
 pub use scatto_hir::{NumericErrorVariant, Span, Type, TypeKind, TypeTable};
 pub use verify::{VerifyError, verify};

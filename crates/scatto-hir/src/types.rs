@@ -52,6 +52,7 @@ impl Type {
     pub const PathStringResult: Self = Self(38);
     pub const PathOptionStringResult: Self = Self(39);
     pub const PathBoolResult: Self = Self(40);
+    pub const TaskError: Self = Self(41);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -131,6 +132,7 @@ pub enum TypeKind {
     JsonValue,
     JsonError,
     PathError,
+    TaskError,
     Task(Type),
     Array(Type),
     Map(Type, Type),
@@ -314,6 +316,7 @@ impl Default for TypeTable {
                 Type::PathBoolResult,
                 TypeKind::Result(Type::Bool, Type::PathError),
             ),
+            (Type::TaskError, TypeKind::TaskError),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -404,6 +407,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -452,6 +456,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Parameter(_)
             | TypeKind::Resource(_) => false,
         }
@@ -510,6 +515,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -572,6 +578,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Resource(_) => ty,
         }
     }
@@ -636,6 +643,7 @@ impl TypeTable {
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
+            TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

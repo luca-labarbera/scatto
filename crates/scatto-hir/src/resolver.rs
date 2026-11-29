@@ -13,7 +13,7 @@ use crate::{
     FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
     HirPatternKind, HirStmt, HoleId, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId,
     LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, PathErrorVariant,
-    RandomErrorVariant, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    RandomErrorVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -893,6 +893,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = PathErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::PathError(variant));
+            }
+            if first == "TaskError"
+                && let Some(variant) = TaskErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::TaskError(variant));
             }
             if let Some(info) = current.type_map.get(first).cloned()
                 && let Some(variant) = info.variants.get(&parts.segments[1].text)

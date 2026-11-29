@@ -17,7 +17,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
 | `std.crypto` | M4 | hash/HMAC/secure random; mature native implementation, no homemade crypto |
 | `std.net`, `std.http` | M4 | sockets/basic HTTP client/server, TLS verification, bounded streams |
-| `std.task` | M4 | affine tasks, timeout, cancellation, bounded scope |
+| `std.task` | M4 | affine tasks; `await`-only `join2`, `try_join2`, monotonic `timeout`; cancellation; arbitrary bounded scope deferred |
 | `std.test` | M1+ | compiler-discovered test functions in tests directory, deterministic runner |
 | `std.sql` | M5 | driver interface and typed values, no string interpolation SQL |
 

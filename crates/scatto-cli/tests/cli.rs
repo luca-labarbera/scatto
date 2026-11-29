@@ -437,7 +437,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.19.0");
+    assert_eq!(object["abi"], "0.20.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -806,6 +806,100 @@ async fn main() -> Unit effects [Console] {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"45150\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn structured_task_combinators_build_and_run_through_the_cli() {
+    let project = TempProject::new("async-combinators");
+    project.source(
+        "\
+import std.io
+import std.task
+
+async fn twenty() -> Int {
+    return 20
+}
+
+async fn twenty_two() -> Int {
+    return 22
+}
+
+async fn bad() -> Result<Int, FsError> {
+    return Err(FsError.IO)
+}
+
+async fn good() -> Result<Int, FsError> {
+    return Ok(1)
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = twenty()
+    let second = twenty_two()
+    let joined = await task.join2(first, second)
+    let _sum = match joined {
+        Ok(pair) => io.print_int(pair.0 + pair.1),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(0),
+            TaskError.Timeout => io.print_int(1),
+            TaskError.InvalidTimeout => io.print_int(2),
+            TaskError.Limit => io.print_int(3),
+        },
+    }
+    let third = bad()
+    let fourth = good()
+    let tried = await task.try_join2(third, fourth)
+    let _application = match tried {
+        Ok(result) => match result {
+            Ok(pair) => io.print_int(pair.0 + pair.1),
+            Err(error) => match error {
+                FsError.NotFound => io.print_int(0),
+                FsError.Denied => io.print_int(1),
+                FsError.Limit => io.print_int(2),
+                FsError.InvalidPath => io.print_int(3),
+                FsError.IO => io.print_int(5),
+            },
+        },
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+    let fifth = twenty()
+    let timed = await task.timeout(fifth, 0)
+    let _timeout = match timed {
+        Ok(value) => io.print_int(value),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+}
+",
+    );
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], true);
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n5\n7\n");
     assert!(run.stderr.is_empty());
 }
 
@@ -2093,7 +2187,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.19.0");
+    assert_eq!(report["compiler"]["abi"], "0.20.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

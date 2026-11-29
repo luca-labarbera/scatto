@@ -91,6 +91,21 @@ handles. M4.1 is the sequential ready-completion slice under ADR 0035; its
 compiler-generated poll bodies drain Ready. Source-level Pending/Ready
 resumption, a waker and the reactor are the M4.2 gate, not an M4.1 claim.
 
+ADR 0060 keeps N=1 and adds the approved M4.2 structured surface:
+`await std.task.join2(a, b)`, `await std.task.try_join2(a, b)` and
+`await std.task.timeout(task, timeout_ms)`. The three names are compiler
+intrinsics with exact task/result shapes, not general task parameters or a new
+`scope` grammar. Both join children are admitted before either starts, are
+consumed once, and become terminal and disposed before the join returns.
+`try_join2` keeps application `Err(E)` distinct from `TaskError`, requests
+sibling cancellation after the first observed application failure and waits
+for cleanup. The first observed terminal cause is not overwritten by a
+sibling cancellation derived from it. Timeout uses a monotonic millisecond
+deadline; zero does not start the child, and negative or overflowing
+deadlines return `TaskError.InvalidTimeout`. `TaskError` is the closed enum
+`{ Cancelled, Timeout, InvalidTimeout, Limit }`. No detached task, implicit
+thread, Tokio dependency, composite resource ownership or N>1 mode is added.
+
 The first M4.2 slice now implements an internal monotonic timer reactor under
 ADR 0043. A Running or Waiting task may carry one wake timer; due timers use
 the existing single-wake protocol, any successful wake cancels that timer, and

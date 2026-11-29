@@ -915,6 +915,262 @@ async fn main() -> Unit effects [Console, Task] {
             true,
         ),
         (
+            "join2-success",
+            "\
+import std.io
+import std.task
+
+async fn one() -> Int {
+    return 20
+}
+
+async fn two() -> Int {
+    return 22
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = one()
+    let second = two()
+    let joined = await task.join2(first, second)
+    let _printed = match joined {
+        Ok(pair) => io.print_int(pair.0 + pair.1),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(0),
+            TaskError.Timeout => io.print_int(1),
+            TaskError.InvalidTimeout => io.print_int(2),
+            TaskError.Limit => io.print_int(3),
+        },
+    }
+}
+",
+            "42\n",
+            false,
+        ),
+        (
+            "timeout-zero-does-not-start-child",
+            "\
+import std.io
+import std.task
+
+async fn work() -> Int effects [Console] {
+    io.print_int(99)
+    return 99
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let pending = work()
+    let result = await task.timeout(pending, 0)
+    let _printed = match result {
+        Ok(value) => io.print_int(value),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(0),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(2),
+            TaskError.Limit => io.print_int(3),
+        },
+    }
+}
+",
+            "7\n",
+            false,
+        ),
+        (
+            "timeout-positive-completes",
+            "\
+import std.io
+import std.task
+
+async fn work() -> Int effects [Console] {
+    io.print_int(99)
+    return 99
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let pending = work()
+    let result = await task.timeout(pending, 1000)
+    let _printed = match result {
+        Ok(value) => io.print_int(value),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(0),
+            TaskError.Timeout => io.print_int(1),
+            TaskError.InvalidTimeout => io.print_int(2),
+            TaskError.Limit => io.print_int(3),
+        },
+    }
+}
+",
+            "99\n99\n",
+            false,
+        ),
+        (
+            "try-join2-application-error",
+            "\
+import std.io
+import std.task
+
+async fn good() -> Result<Int, FsError> {
+    return Ok(20)
+}
+
+async fn bad() -> Result<Int, FsError> {
+    return Err(FsError.IO)
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = good()
+    let second = bad()
+    let joined = await task.try_join2(first, second)
+    let _printed = match joined {
+        Ok(result) => match result {
+            Ok(pair) => io.print_int(pair.0 + pair.1),
+            Err(error) => match error {
+                FsError.NotFound => io.print_int(0),
+                FsError.Denied => io.print_int(1),
+                FsError.Limit => io.print_int(2),
+                FsError.InvalidPath => io.print_int(3),
+                FsError.IO => io.print_int(5),
+            },
+        },
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+}
+",
+            "5\n",
+            false,
+        ),
+        (
+            "try-join2-first-error-wins",
+            "\
+import std.io
+import std.task
+
+async fn bad() -> Result<Int, FsError> {
+    return Err(FsError.IO)
+}
+
+async fn slow() -> Result<Int, FsError> {
+    let mut index = 0
+    while index < 1000000000 {
+        index = index + 1
+    }
+    return Ok(index)
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = bad()
+    let second = slow()
+    let joined = await task.try_join2(first, second)
+    let _printed = match joined {
+        Ok(result) => match result {
+            Ok(pair) => io.print_int(pair.0 + pair.1),
+            Err(error) => match error {
+                FsError.NotFound => io.print_int(0),
+                FsError.Denied => io.print_int(1),
+                FsError.Limit => io.print_int(2),
+                FsError.InvalidPath => io.print_int(3),
+                FsError.IO => io.print_int(5),
+            },
+        },
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+}
+",
+            "5\n",
+            false,
+        ),
+        (
+            "try-join2-sibling-already-ready",
+            "\
+import std.io
+import std.task
+
+async fn good_inner() -> Result<Int, FsError> {
+    return Ok(20)
+}
+
+async fn delayed_bad() -> Result<Int, FsError> effects [Task] {
+    let nested = good_inner()
+    let value = await nested
+    let _seen = match value {
+        Ok(item) => item,
+        Err(_) => 0,
+    }
+    return Err(FsError.IO)
+}
+
+async fn good() -> Result<Int, FsError> {
+    return Ok(22)
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = delayed_bad()
+    let second = good()
+    let joined = await task.try_join2(first, second)
+    let _printed = match joined {
+        Ok(result) => match result {
+            Ok(pair) => io.print_int(pair.0 + pair.1),
+            Err(error) => match error {
+                FsError.NotFound => io.print_int(0),
+                FsError.Denied => io.print_int(1),
+                FsError.Limit => io.print_int(2),
+                FsError.InvalidPath => io.print_int(3),
+                FsError.IO => io.print_int(5),
+            },
+        },
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+}
+",
+            "5\n",
+            false,
+        ),
+        (
+            "timeout-positive-expires",
+            "\
+import std.io
+import std.task
+
+async fn spin() -> Int {
+    let mut index = 0
+    while index < 1000000000 {
+        index = index + 1
+    }
+    return index
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let pending = spin()
+    let result = await task.timeout(pending, 1)
+    let _printed = match result {
+        Ok(value) => io.print_int(value),
+        Err(error) => match error {
+            TaskError.Cancelled => io.print_int(6),
+            TaskError.Timeout => io.print_int(7),
+            TaskError.InvalidTimeout => io.print_int(8),
+            TaskError.Limit => io.print_int(9),
+        },
+    }
+}
+",
+            "7\n",
+            false,
+        ),
+        (
             "budget-loop",
             "\
 import std.io

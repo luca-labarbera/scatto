@@ -150,6 +150,18 @@ fn dump_expr(
                 .join(", ");
             format!("call {}({arguments})", call_name(program, *target))
         }
+        CheckedExprKind::TaskIntrinsic {
+            intrinsic,
+            arguments,
+        } => format!(
+            "task {}({})",
+            intrinsic.name(),
+            arguments
+                .iter()
+                .map(|argument| dump_expr(program, function, argument))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         CheckedExprKind::Tuple(elements) => format!(
             "tuple({})",
             elements

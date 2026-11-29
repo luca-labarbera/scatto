@@ -25,7 +25,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 For the reproducible CLI/runtime-sidecar build, current ABI, executable project
 loop and two CI-run programs, start from
 [`docs/26-getting-started.md`](docs/26-getting-started.md). The current ABI is
-`0.19.0`; `scatto --version --json` remains authoritative for a local build.
+`0.20.0`; `scatto --version --json` remains authoritative for a local build.
 
 ## Reading order
 
@@ -209,7 +209,10 @@ state. ADR 0053 adds a fail-closed native transition for the current blocking
 filesystem and entropy adapters; managed results are allocated only after the
 epoch-refreshing exit. ADR 0055 assigns the single TLS worker a stable local
 identity and explicit Starting/Managed/NativeQuiescent lifecycle state without
-claiming collector registration. Public scope/timeout admission, composite
+claiming collector registration. ADR 0060 and ABI `0.20.0` add the
+`await`-only `std.task.join2`, `try_join2` and monotonic `timeout` intrinsics,
+closed `TaskError`, fail-fast sibling cancellation with first-cause cleanup
+and a validated native join descriptor. Arbitrary scope syntax, composite
 resource cleanup, a multi-worker registry, real GC rendezvous and N>1 remain
 open.
 M4.5 now has continuous

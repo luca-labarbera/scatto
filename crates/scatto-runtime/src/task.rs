@@ -13,6 +13,53 @@ const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
 #[cfg_attr(not(test), allow(dead_code))]
 const MAX_TIMERS: usize = MAX_TASKS;
 
+const TASK_JOIN_SPEC_MAGIC: u64 = 0x5343_4154_544f_4a31;
+const TASK_JOIN_SPEC_VERSION: u64 = 1;
+const TASK_JOIN_MODE_JOIN2: u64 = 0;
+const TASK_JOIN_MODE_TRY_JOIN2: u64 = 1;
+const TASK_JOIN_MODE_TIMEOUT: u64 = 2;
+const TASK_JOIN_READY: i32 = 0;
+const TASK_JOIN_CANCELLED: i32 = 1;
+const TASK_JOIN_TIMEOUT: i32 = 2;
+const TASK_JOIN_LIMIT: i32 = 4;
+const TASK_JOIN_FAILURE: i32 = 6;
+const TASK_ERROR_CANCELLED: u32 = 0;
+const TASK_ERROR_TIMEOUT: u32 = 1;
+const TASK_ERROR_INVALID_TIMEOUT: u32 = 2;
+const TASK_ERROR_LIMIT: u32 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct TaskJoinSpec {
+    magic: u64,
+    version: u64,
+    mode: u64,
+    flags: u64,
+    timeout_ms: i64,
+    result_offset: u64,
+    result_size: u64,
+    outer_payload_offset: u64,
+    inner_payload_offset: u64,
+    first_field_offset: u64,
+    first_field_size: u64,
+    second_field_offset: u64,
+    second_field_size: u64,
+    first_ok_offset: u64,
+    first_ok_size: u64,
+    first_err_offset: u64,
+    first_err_size: u64,
+    second_ok_offset: u64,
+    second_ok_size: u64,
+    second_err_offset: u64,
+    second_err_size: u64,
+    first_output_offset: u64,
+    first_output_size: u64,
+    second_output_offset: u64,
+    second_output_size: u64,
+    error_output_offset: u64,
+    error_output_size: u64,
+}
+
 pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 /// The poll exhausted its per-poll work budget but the task stays runnable.
@@ -1365,6 +1412,14 @@ pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
 /// request's binding token fixes the result offset and size at first dispatch;
 /// every resumed poll must present the identical request.
 unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
+    unsafe { poll_running_with_parent(handle, request, true) }
+}
+
+unsafe fn poll_running_with_parent(
+    handle: i64,
+    request: &PollRequest,
+    link_parent: bool,
+) -> PollOutcome {
     let prepared = with_tasks(|tasks| {
         let Some(record) = tasks.record_mut(handle) else {
             return Err(PollOutcome::Invalid);
@@ -1397,7 +1452,8 @@ unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
     }
 
     let poll = with_tasks(|tasks| {
-        if let Some(parent) = tasks.active.last().copied()
+        if link_parent
+            && let Some(parent) = tasks.active.last().copied()
             && tasks.attach_waiter(parent, handle).is_err()
         {
             return Err(PollOutcome::Failure);
@@ -1668,6 +1724,550 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 return outcome.status();
             }
         }
+    }
+}
+
+fn join_spec_field(record: &TaskRecord, offset: u64, size: u64) -> Option<(usize, usize)> {
+    let offset = usize::try_from(offset).ok()?;
+    let size = usize::try_from(size).ok()?;
+    if offset.checked_add(size)? > record.payload_size {
+        return None;
+    }
+    if !crate::validate_frame_destination(
+        record.root_descriptor,
+        record.payload_size,
+        record.payload_align,
+        offset,
+        size,
+    ) {
+        return None;
+    }
+    Some((offset, size))
+}
+
+fn validate_join_spec(spec: &TaskJoinSpec) -> bool {
+    if spec.magic != TASK_JOIN_SPEC_MAGIC
+        || spec.version != TASK_JOIN_SPEC_VERSION
+        || spec.flags != 0
+    {
+        return false;
+    }
+    let Some(result_end) = spec.result_offset.checked_add(spec.result_size) else {
+        return false;
+    };
+    if spec.result_size == 0 {
+        return false;
+    }
+    let Some(first_out_end) = spec.first_output_offset.checked_add(spec.first_output_size) else {
+        return false;
+    };
+    if result_end == 0 || first_out_end == 0 {
+        return false;
+    }
+    match spec.mode {
+        TASK_JOIN_MODE_JOIN2 => {
+            let Some(second_out_end) = spec
+                .second_output_offset
+                .checked_add(spec.second_output_size)
+            else {
+                return false;
+            };
+            if spec.outer_payload_offset > spec.result_size
+                || spec
+                    .first_field_offset
+                    .checked_add(spec.first_field_size)
+                    .is_none()
+                || spec
+                    .second_field_offset
+                    .checked_add(spec.second_field_size)
+                    .is_none()
+                || spec
+                    .outer_payload_offset
+                    .checked_add(spec.first_field_offset)
+                    .and_then(|offset| offset.checked_add(spec.first_field_size))
+                    .is_none_or(|end| end > spec.result_size)
+                || spec
+                    .outer_payload_offset
+                    .checked_add(spec.second_field_offset)
+                    .and_then(|offset| offset.checked_add(spec.second_field_size))
+                    .is_none_or(|end| end > spec.result_size)
+            {
+                return false;
+            }
+            second_out_end > 0
+        }
+        TASK_JOIN_MODE_TRY_JOIN2 => {
+            let Some(second_out_end) = spec
+                .second_output_offset
+                .checked_add(spec.second_output_size)
+            else {
+                return false;
+            };
+            let Some(error_out_end) = spec.error_output_offset.checked_add(spec.error_output_size)
+            else {
+                return false;
+            };
+            let Some(inner_start) = spec
+                .outer_payload_offset
+                .checked_add(spec.inner_payload_offset)
+            else {
+                return false;
+            };
+            if spec.outer_payload_offset > spec.result_size
+                || spec.inner_payload_offset > spec.result_size
+                || spec
+                    .first_ok_offset
+                    .checked_add(spec.first_ok_size)
+                    .is_none_or(|end| end > spec.first_output_size)
+                || spec
+                    .first_err_offset
+                    .checked_add(spec.first_err_size)
+                    .is_none_or(|end| end > spec.first_output_size)
+                || spec
+                    .second_ok_offset
+                    .checked_add(spec.second_ok_size)
+                    .is_none_or(|end| end > spec.second_output_size)
+                || spec
+                    .second_err_offset
+                    .checked_add(spec.second_err_size)
+                    .is_none_or(|end| end > spec.second_output_size)
+                || inner_start
+                    .checked_add(spec.first_field_offset)
+                    .and_then(|offset| offset.checked_add(spec.first_field_size))
+                    .is_none_or(|end| end > spec.result_size)
+                || inner_start
+                    .checked_add(spec.second_field_offset)
+                    .and_then(|offset| offset.checked_add(spec.second_field_size))
+                    .is_none_or(|end| end > spec.result_size)
+                || inner_start
+                    .checked_add(spec.error_output_size)
+                    .is_none_or(|end| end > spec.result_size)
+            {
+                return false;
+            }
+            second_out_end > 0 && error_out_end > 0
+        }
+        TASK_JOIN_MODE_TIMEOUT => {
+            spec.second_output_size == 0
+                && spec.error_output_size == 0
+                && spec.inner_payload_offset == 0
+                && first_out_end > 0
+        }
+        _ => false,
+    }
+}
+
+fn start_join_tasks(tasks: &mut TaskTable, handles: &[i64]) -> Result<(), i32> {
+    let mut new_count = 0usize;
+    for handle in handles {
+        let Some(record) = tasks.record(*handle) else {
+            return Err(TASK_JOIN_FAILURE);
+        };
+        match record.state {
+            TaskState::New => new_count = new_count.saturating_add(1),
+            TaskState::Runnable => {}
+            TaskState::Running
+            | TaskState::Waiting
+            | TaskState::Complete
+            | TaskState::Cancelled => {
+                return Err(TASK_JOIN_FAILURE);
+            }
+        }
+    }
+    if tasks
+        .runnable
+        .len()
+        .checked_add(new_count)
+        .is_none_or(|total| total > tasks.queue_capacity)
+    {
+        return Err(TASK_JOIN_LIMIT);
+    }
+    for handle in handles {
+        if tasks
+            .record(*handle)
+            .is_some_and(|record| record.state == TaskState::New)
+            && tasks.enqueue_first(*handle) != ScheduleResult::Enqueued
+        {
+            return Err(TASK_JOIN_FAILURE);
+        }
+    }
+    Ok(())
+}
+
+fn dispose_join_tasks(tasks: &mut TaskTable, handles: &[i64]) {
+    for handle in handles {
+        tasks.remove(*handle);
+    }
+}
+
+fn request_join_cancellation(tasks: &mut TaskTable, handles: &[i64]) {
+    for handle in handles {
+        if tasks.record(*handle).is_some() {
+            let _ = tasks.cancel_task(*handle);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum JoinTerminalCause {
+    ApplicationError,
+    Cancelled,
+    Timeout,
+}
+
+fn write_u32(pointer: *mut u8, offset: usize, value: u32) {
+    // SAFETY: callers validate the destination range before writing.
+    unsafe { ptr::write(pointer.add(offset).cast::<u32>(), value) };
+}
+
+fn copy_parent_range(parent: *mut u8, destination: usize, source: usize, size: usize) {
+    if size == 0 {
+        return;
+    }
+    // SAFETY: callers validate both ranges against the same parent payload.
+    unsafe { ptr::copy(parent.add(source), parent.add(destination), size) };
+}
+
+unsafe fn write_join_error(parent: *mut u8, spec: &TaskJoinSpec, tag: u32) {
+    let result = spec.result_offset as usize;
+    let payload = result + spec.outer_payload_offset as usize;
+    write_u32(parent, result, 0);
+    write_u32(parent, payload, tag);
+}
+
+/// Runs a two-child join, try_join2 or timeout combinator on the N=1 queue.
+///
+/// The descriptor and every parent-frame destination are validated before any
+/// child is started. Both join children are admitted before either is polled.
+/// The driver polls the shared bounded queue and copies a ready result into the
+/// parent frame immediately, so no raw pointer or child handle escapes.
+///
+/// # Safety
+///
+/// `spec` must point to a readable, correctly aligned `TaskJoinSpec`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_task_join(
+    first: i64,
+    second: i64,
+    spec: *const TaskJoinSpec,
+) -> i32 {
+    crate::worker::claim_managed_thread();
+    if spec.is_null() || !spec.is_aligned() {
+        return TASK_JOIN_FAILURE;
+    }
+    let spec = unsafe { ptr::read(spec) };
+    if !validate_join_spec(&spec) || first == second && spec.mode != TASK_JOIN_MODE_TIMEOUT {
+        return TASK_JOIN_FAILURE;
+    }
+    let Some(parent) = crate::worker::current_task() else {
+        return TASK_JOIN_FAILURE;
+    };
+    let handle_values = [first, second];
+    let handles: &[i64] = if spec.mode == TASK_JOIN_MODE_TIMEOUT {
+        &handle_values[..1]
+    } else {
+        &handle_values
+    };
+    let (
+        payload_pointer,
+        _payload_size,
+        _payload_align,
+        result_range,
+        first_range,
+        second_range,
+        error_range,
+    ) = match with_tasks(|tasks| {
+        let Some(record) = tasks.record(parent) else {
+            return Err(TASK_JOIN_FAILURE);
+        };
+        if record.state != TaskState::Running {
+            return Err(TASK_JOIN_FAILURE);
+        }
+        let result = join_spec_field(record, spec.result_offset, spec.result_size)
+            .ok_or(TASK_JOIN_FAILURE)?;
+        let first_output =
+            join_spec_field(record, spec.first_output_offset, spec.first_output_size)
+                .ok_or(TASK_JOIN_FAILURE)?;
+        let second_output =
+            join_spec_field(record, spec.second_output_offset, spec.second_output_size)
+                .unwrap_or((0, 0));
+        let error_output =
+            join_spec_field(record, spec.error_output_offset, spec.error_output_size)
+                .unwrap_or((0, 0));
+        if spec.mode != TASK_JOIN_MODE_TIMEOUT
+            && (second_output.1 == 0
+                || spec.mode == TASK_JOIN_MODE_TRY_JOIN2 && error_output.1 == 0)
+        {
+            return Err(TASK_JOIN_FAILURE);
+        }
+        Ok((
+            record.payload.as_ptr(),
+            record.payload_size,
+            record.payload_align,
+            result,
+            first_output,
+            second_output,
+            error_output,
+        ))
+    }) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
+
+    if spec.mode == TASK_JOIN_MODE_TIMEOUT {
+        if spec.timeout_ms < 0 {
+            with_tasks(|tasks| dispose_join_tasks(tasks, handles));
+            unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_INVALID_TIMEOUT) };
+            return TASK_JOIN_READY;
+        }
+        if spec.timeout_ms == 0 {
+            with_tasks(|tasks| dispose_join_tasks(tasks, handles));
+            unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_TIMEOUT) };
+            return TASK_JOIN_READY;
+        }
+    }
+
+    let timeout_deadline = if spec.mode == TASK_JOIN_MODE_TIMEOUT {
+        let delay = Duration::from_millis(spec.timeout_ms as u64);
+        match Instant::now().checked_add(delay) {
+            Some(deadline) => Some(deadline),
+            None => {
+                with_tasks(|tasks| dispose_join_tasks(tasks, handles));
+                unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_INVALID_TIMEOUT) };
+                return TASK_JOIN_READY;
+            }
+        }
+    } else {
+        None
+    };
+
+    if let Err(status) = with_tasks(|tasks| {
+        start_join_tasks(tasks, handles).inspect_err(|_| {
+            dispose_join_tasks(tasks, handles);
+        })
+    }) {
+        unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_LIMIT) };
+        return if status == TASK_JOIN_LIMIT {
+            TASK_JOIN_LIMIT
+        } else {
+            TASK_JOIN_FAILURE
+        };
+    }
+
+    let first_request = PollRequest::new(
+        unsafe { payload_pointer.add(first_range.0) },
+        0,
+        first_range.1,
+    );
+    let second_request = if second_range.1 == 0 {
+        PollRequest::internal()
+    } else {
+        PollRequest::new(
+            unsafe { payload_pointer.add(second_range.0) },
+            0,
+            second_range.1,
+        )
+    };
+
+    let mut first_done = false;
+    let mut second_done = spec.mode == TASK_JOIN_MODE_TIMEOUT;
+    let mut cancelled = false;
+    let mut timed_out = false;
+    let mut terminal_cause = None;
+    let mut polls = 0usize;
+
+    while !(first_done && second_done) {
+        if polls >= MAX_POLLS_PER_AWAIT {
+            with_tasks(|tasks| request_join_cancellation(tasks, handles));
+            return TASK_JOIN_FAILURE;
+        }
+        if !cancelled && with_tasks(|tasks| tasks.cancellation_requested(parent)) == Some(true) {
+            cancelled = true;
+            terminal_cause.get_or_insert(JoinTerminalCause::Cancelled);
+            with_tasks(|tasks| request_join_cancellation(tasks, handles));
+        }
+        if !timed_out && timeout_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            timed_out = true;
+            terminal_cause.get_or_insert(JoinTerminalCause::Timeout);
+            with_tasks(|tasks| request_join_cancellation(tasks, handles));
+        }
+        if !first_done && with_tasks(|tasks| tasks.record(first).is_none()) {
+            first_done = true;
+            terminal_cause.get_or_insert(JoinTerminalCause::Cancelled);
+        }
+        if !second_done && with_tasks(|tasks| tasks.record(second).is_none()) {
+            second_done = true;
+            terminal_cause.get_or_insert(JoinTerminalCause::Cancelled);
+        }
+        if first_done && second_done {
+            break;
+        }
+
+        let next = with_tasks(|tasks| {
+            let _ = tasks.deliver_due_timers(Instant::now());
+            tasks.dequeue_next()
+        });
+        let Some(next) = next else {
+            let mut wait: Option<Duration> = None;
+            let now = Instant::now();
+            if let Some(deadline) = timeout_deadline
+                && !timed_out
+            {
+                wait = Some(deadline.saturating_duration_since(now));
+            }
+            for handle in [first, second] {
+                if let Some(deadline) = with_tasks(|tasks| tasks.wait_deadline(handle)) {
+                    let duration = deadline.saturating_duration_since(now);
+                    wait = Some(wait.map_or(duration, |current| current.min(duration)));
+                }
+            }
+            let Some(wait) = wait else {
+                with_tasks(|tasks| request_join_cancellation(tasks, handles));
+                return TASK_JOIN_FAILURE;
+            };
+            if !wait.is_zero() {
+                std::thread::sleep(wait.min(Duration::from_millis(50)));
+            }
+            continue;
+        };
+        polls = polls.saturating_add(1);
+        let is_first = next == first && !first_done;
+        let is_second = next == second && !second_done;
+        let request = if is_first {
+            &first_request
+        } else if is_second {
+            &second_request
+        } else {
+            &PollRequest::internal()
+        };
+        let outcome = unsafe { poll_running_with_parent(next, request, false) };
+        match outcome {
+            PollOutcome::Ready => {
+                if is_first {
+                    first_done = true;
+                } else if is_second {
+                    second_done = true;
+                }
+                if spec.mode == TASK_JOIN_MODE_TRY_JOIN2 {
+                    // The Result tag is at the start of the child output.
+                    // `first_err_offset` points inside the Err payload.
+                    let output_range = if is_first { first_range } else { second_range };
+                    let tag =
+                        unsafe { ptr::read(payload_pointer.add(output_range.0).cast::<u32>()) };
+                    if tag == 0 {
+                        if terminal_cause.is_none() {
+                            terminal_cause = Some(JoinTerminalCause::ApplicationError);
+                            let (source, size) = if is_first {
+                                (
+                                    first_range.0 + spec.first_err_offset as usize,
+                                    spec.first_err_size as usize,
+                                )
+                            } else {
+                                (
+                                    second_range.0 + spec.second_err_offset as usize,
+                                    spec.second_err_size as usize,
+                                )
+                            };
+                            copy_parent_range(payload_pointer, error_range.0, source, size);
+                        }
+                        with_tasks(|tasks| {
+                            let sibling = if is_first { second } else { first };
+                            if tasks.record(sibling).is_some() {
+                                let _ = tasks.cancel_task(sibling);
+                            }
+                        });
+                    }
+                }
+            }
+            PollOutcome::Cancelled => {
+                if is_first {
+                    first_done = true;
+                } else if is_second {
+                    second_done = true;
+                }
+                terminal_cause.get_or_insert(JoinTerminalCause::Cancelled);
+            }
+            PollOutcome::Pending | PollOutcome::Yielded | PollOutcome::Retained(_) => {}
+            PollOutcome::Invalid | PollOutcome::Failure | PollOutcome::Terminal => {
+                with_tasks(|tasks| request_join_cancellation(tasks, handles));
+                return TASK_JOIN_FAILURE;
+            }
+        }
+    }
+
+    if matches!(terminal_cause, Some(JoinTerminalCause::ApplicationError))
+        && spec.mode == TASK_JOIN_MODE_TRY_JOIN2
+    {
+        let inner = result_range.0 + spec.outer_payload_offset as usize;
+        write_u32(payload_pointer, result_range.0, 1);
+        write_u32(payload_pointer, inner, 0);
+        copy_parent_range(
+            payload_pointer,
+            inner + spec.inner_payload_offset as usize,
+            error_range.0,
+            error_range.1,
+        );
+        return TASK_JOIN_READY;
+    }
+    if matches!(terminal_cause, Some(JoinTerminalCause::Timeout)) {
+        unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_TIMEOUT) };
+        return TASK_JOIN_TIMEOUT;
+    }
+    if matches!(terminal_cause, Some(JoinTerminalCause::Cancelled)) {
+        unsafe { write_join_error(payload_pointer, &spec, TASK_ERROR_CANCELLED) };
+        return TASK_JOIN_CANCELLED;
+    }
+
+    match spec.mode {
+        TASK_JOIN_MODE_JOIN2 => {
+            write_u32(payload_pointer, result_range.0, 1);
+            copy_parent_range(
+                payload_pointer,
+                result_range.0
+                    + spec.outer_payload_offset as usize
+                    + spec.first_field_offset as usize,
+                first_range.0,
+                spec.first_field_size as usize,
+            );
+            copy_parent_range(
+                payload_pointer,
+                result_range.0
+                    + spec.outer_payload_offset as usize
+                    + spec.second_field_offset as usize,
+                second_range.0,
+                spec.second_field_size as usize,
+            );
+            TASK_JOIN_READY
+        }
+        TASK_JOIN_MODE_TIMEOUT => {
+            write_u32(payload_pointer, result_range.0, 1);
+            copy_parent_range(
+                payload_pointer,
+                result_range.0 + spec.outer_payload_offset as usize,
+                first_range.0,
+                spec.first_field_size as usize,
+            );
+            TASK_JOIN_READY
+        }
+        TASK_JOIN_MODE_TRY_JOIN2 => {
+            let inner = result_range.0 + spec.outer_payload_offset as usize;
+            write_u32(payload_pointer, result_range.0, 1);
+            write_u32(payload_pointer, inner, 1);
+            copy_parent_range(
+                payload_pointer,
+                inner + spec.inner_payload_offset as usize + spec.first_field_offset as usize,
+                first_range.0 + spec.first_ok_offset as usize,
+                spec.first_ok_size as usize,
+            );
+            copy_parent_range(
+                payload_pointer,
+                inner + spec.inner_payload_offset as usize + spec.second_field_offset as usize,
+                second_range.0 + spec.second_ok_offset as usize,
+                spec.second_ok_size as usize,
+            );
+            TASK_JOIN_READY
+        }
+        _ => TASK_JOIN_FAILURE,
     }
 }
 

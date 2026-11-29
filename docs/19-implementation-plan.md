@@ -632,10 +632,14 @@ status `5`. ADR 0052 adds internal monotonic cancellation deadlines for parked
 and running tasks while reusing the same terminal path and ABI. ADR 0053 adds
 a fail-closed native transition for blocking filesystem and entropy adapters:
 managed inputs are copied before entry and managed results are materialized
-after the epoch-refreshing exit. Public timeout admission, composite resource
-cleanup and a real multi-worker rendezvous remain open. ADR 0055 adds the
-stable local worker identity and Starting/Managed/NativeQuiescent state; it
-does not add the P2 multi-worker registry.
+after the epoch-refreshing exit. ADR 0055 adds the stable local worker identity
+and Starting/Managed/NativeQuiescent state; it does not add the P2 multi-worker
+registry. ADR 0060 and ABI `0.20.0` add the approved N=1 public combinators
+`await std.task.join2`, `try_join2` and `timeout`, the closed `TaskError`,
+first-observed-cause priority, sibling cancellation with terminal cleanup and
+the validated `scatto_rt_task_join` descriptor. Arbitrary scope syntax,
+composite resource cleanup, the 256-child/64-MiB scope limits and a real
+multi-worker rendezvous remain open.
 
 ### X0.1 Read-only doctor
 
@@ -807,9 +811,11 @@ direct `using` resources live at a cancellation/deadline checkpoint. ADR 0053 ad
 internal native-quiescent guard used by the current blocking filesystem and
 entropy adapters; managed allocation, GC, roots and task operations are
 rejected while it is active. ADR 0055 adds a stable local TLS identity and
-lifecycle state but no collector registration. Public timeout admission,
+lifecycle state but no collector registration. Arbitrary scope admission,
 composite resource cleanup, the multi-worker registry and a real multi-worker
-rendezvous remain open, so P1 is not verified. ADR 0036 adds
+rendezvous remain open, so P1 is not verified. ADR 0060 adds the bounded
+two-child join/try_join2/timeout surface under ABI `0.20.0` but does not
+generalise scopes. ADR 0036 adds
 the versioned MIR
 frame description; ADR 0037 adds the payload and root emission. ADR 0038
 normalizes awaits into replay-safe resume blocks. ADR 0039 adds the runtime

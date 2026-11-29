@@ -180,6 +180,13 @@ pub enum NumericOp {
     ToI32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskCombinator {
+    Join2,
+    TryJoin2,
+    Timeout,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inst {
     Const {
@@ -246,6 +253,16 @@ pub enum Inst {
         result: ValueId,
         task: ValueId,
         destination: LocalId,
+    },
+    TaskCombinator {
+        result: ValueId,
+        combinator: TaskCombinator,
+        destination: LocalId,
+        first: ValueId,
+        second: Option<ValueId>,
+        first_output: LocalId,
+        second_output: Option<LocalId>,
+        error_output: Option<LocalId>,
     },
     ConsolePrintInt {
         result: ValueId,

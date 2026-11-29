@@ -311,6 +311,9 @@ fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> b
         CheckedExprKind::Constructor { arguments, .. } => arguments
             .iter()
             .any(|argument| scan_expression(argument, callees)),
+        CheckedExprKind::TaskIntrinsic { arguments, .. } => arguments
+            .iter()
+            .any(|argument| scan_expression(argument, callees)),
         CheckedExprKind::Match { scrutinee, arms } => {
             scan_expression(scrutinee, callees)
                 || arms.iter().any(|arm| scan_expression(&arm.value, callees))

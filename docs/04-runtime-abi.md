@@ -377,6 +377,28 @@ is `Invalid`; inputs and results are capped at 1 MiB with checked arithmetic
 and `TooLong`. Lexical normalization does not replace the canonical path checks
 or grants used by `std.fs`.
 
+## M4.2 structured task combinators (ADR 0060)
+
+Runtime ABI `0.20.0` adds `scatto_rt_task_join(i64, i64, *const
+TaskJoinSpec) -> i32`. The compiler builds and validates a version-1 internal
+descriptor containing the mode (`join2`, `try_join2` or `timeout`), timeout,
+parent-frame result slots and the nested Result, tuple and error offsets. The
+runtime validates every destination against the parent root descriptor before
+starting either child.
+
+Both join children enter before either is polled and are consumed once. The
+operation drains nested task transitions, requests cancellation of a live
+sibling after the first `try_join2` application error or deadline, and waits
+for all children to become terminal. The first observed terminal cause wins;
+derived sibling cancellation cannot replace an application error. `join2`
+writes `Ok((A, B))`, `try_join2` writes `Ok(Ok((A, B)))` or `Ok(Err(E))`, and
+`timeout` writes `Ok(T)` or the corresponding closed `TaskError` tag.
+
+Timeout is monotonic and cooperative. Zero returns `Timeout` without starting
+the child; negative values and deadline overflow return `InvalidTimeout`.
+The existing task limits and N=1 scheduler remain in force. No arbitrary
+scope, composite resource ownership, Tokio dependency or N>1 claim is added.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global

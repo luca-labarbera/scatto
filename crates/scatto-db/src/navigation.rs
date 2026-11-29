@@ -607,6 +607,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::PathError(variant) => {
             format!("```scatto\nPathError.{variant:?}\n```")
         }
+        Constructor::TaskError(variant) => {
+            format!("```scatto\nTaskError.{variant:?}\n```")
+        }
     }
 }
 

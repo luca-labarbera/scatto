@@ -494,6 +494,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -622,6 +623,7 @@ impl CallInference {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -660,6 +662,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Resource(_) => true,
     }
 }
@@ -2422,6 +2425,31 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::PathError))
             }
+            Constructor::TaskError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "TaskError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::TaskError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::TaskError))
+            }
             Constructor::JsonError(_) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -2940,6 +2968,26 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
     }
 
     fn check_await(&mut self, operand: &HirExpr, reachable: bool, span: &Span) -> ExprKindDraft {
+        if let HirExprKind::Call {
+            target: Some(CallTarget::Builtin(intrinsic)),
+            type_arguments,
+            arguments,
+        } = &operand.kind
+            && matches!(
+                intrinsic,
+                BuiltinFunction::TaskJoin2
+                    | BuiltinFunction::TaskTryJoin2
+                    | BuiltinFunction::TaskTimeout
+            )
+        {
+            return self.check_task_intrinsic_await(
+                *intrinsic,
+                type_arguments,
+                arguments,
+                reachable,
+                span,
+            );
+        }
         let operand = self.check_expression(operand, reachable);
         let payload = operand
             .ty
@@ -2967,6 +3015,130 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         ExprKindDraft::Await {
             operand: Box::new(operand),
             ty: payload.map_or(Ty::Error, Ty::Known),
+        }
+    }
+
+    fn check_task_intrinsic_await(
+        &mut self,
+        intrinsic: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("{} does not accept type arguments", intrinsic.name()),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        let expected_arguments = 2;
+        if arguments.len() != expected_arguments {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "{} expects {expected_arguments} argument(s), found {}",
+                    intrinsic.name(),
+                    arguments.len()
+                ),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+
+        let first = self.check_expression(&arguments[0], reachable);
+        let second = self.check_expression(&arguments[1], reachable);
+        let Some(first_type) = first.ty.public() else {
+            return ExprKindDraft::Invalid;
+        };
+        let Some(second_type) = second.ty.public() else {
+            return ExprKindDraft::Invalid;
+        };
+        let Some(first_payload) = self.types.task_payload(first_type) else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                format!("`{}` requires Task arguments", intrinsic.name()),
+                Some(first.span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        };
+
+        let result_type = if intrinsic == BuiltinFunction::TaskTimeout {
+            if second_type != Type::Int {
+                self.type_mismatch_at(second_type, Type::Int, second.span.clone(), "timeout value");
+                return ExprKindDraft::Invalid;
+            }
+            self.types.result(first_payload, Type::TaskError)
+        } else {
+            let Some(second_payload) = self.types.task_payload(second_type) else {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2001,
+                    format!("`{}` requires Task arguments", intrinsic.name()),
+                    Some(second.span.clone()),
+                ));
+                return ExprKindDraft::Invalid;
+            };
+            if intrinsic == BuiltinFunction::TaskTryJoin2 {
+                let (first_ok, first_error) = match self.types.kind(first_payload) {
+                    TypeKind::Result(ok, error) => (*ok, *error),
+                    _ => {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            "try_join2 requires Task<Result<_, E>> arguments",
+                            Some(first.span.clone()),
+                        ));
+                        return ExprKindDraft::Invalid;
+                    }
+                };
+                let (second_ok, second_error) = match self.types.kind(second_payload) {
+                    TypeKind::Result(ok, error) => (*ok, *error),
+                    _ => {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2001,
+                            "try_join2 requires Task<Result<_, E>> arguments",
+                            Some(second.span.clone()),
+                        ));
+                        return ExprKindDraft::Invalid;
+                    }
+                };
+                if first_error != second_error {
+                    self.type_mismatch_at(
+                        second_error,
+                        first_error,
+                        second.span.clone(),
+                        "try_join2 error type",
+                    );
+                    return ExprKindDraft::Invalid;
+                }
+                let tuple = self.types.tuple(vec![first_ok, second_ok]);
+                let inner = self.types.result(tuple, first_error);
+                self.types.result(inner, Type::TaskError)
+            } else {
+                let tuple = self.types.tuple(vec![first_payload, second_payload]);
+                self.types.result(tuple, Type::TaskError)
+            }
+        };
+
+        if !self.is_async {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5003,
+                "`await` is only allowed inside an async function",
+                Some(span.clone()),
+            ));
+        }
+        if reachable {
+            self.reject_using_resources_across_await(span);
+            self.move_task_expression(&first, reachable);
+            self.move_task_expression(&second, reachable);
+            self.check_call_effects(&[Effect::Task], None, reachable, span);
+        }
+
+        ExprKindDraft::TaskIntrinsic {
+            intrinsic,
+            arguments: vec![first, second],
+            ty: Ty::Known(result_type),
         }
     }
 
@@ -3387,6 +3559,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::TaskError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::TaskError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::JsonError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::JsonError) {
                     Some(vec![Type::String])
@@ -3702,6 +3882,29 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 rest,
                 budget,
             ),
+            TypeKind::TaskError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::TaskError(scatto_hir::TaskErrorVariant::Cancelled),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::TaskError(scatto_hir::TaskErrorVariant::Timeout),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::TaskError(scatto_hir::TaskErrorVariant::InvalidTimeout),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::TaskError(scatto_hir::TaskErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
             TypeKind::Tuple(elements) => {
                 let mut expanded = Vec::new();
                 for row in rows {
@@ -3825,6 +4028,19 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             self.internal_error("checked call has no resolved target", span);
             return ExprKindDraft::Invalid;
         };
+        if let CallTarget::Builtin(
+            intrinsic @ (BuiltinFunction::TaskJoin2
+            | BuiltinFunction::TaskTryJoin2
+            | BuiltinFunction::TaskTimeout),
+        ) = target
+        {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                format!("`std.task.{}` must be awaited", intrinsic.name()),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
         match target {
             CallTarget::Constructor(constructor) => {
                 if !type_arguments.is_empty() {
@@ -4779,7 +4995,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | ExprKindDraft::Constructor { ty, .. }
             | ExprKindDraft::Await { ty, .. }
             | ExprKindDraft::Try { ty, .. }
-            | ExprKindDraft::Match { ty, .. } => *ty,
+            | ExprKindDraft::Match { ty, .. }
+            | ExprKindDraft::TaskIntrinsic { ty, .. } => *ty,
             ExprKindDraft::Call { return_type, .. } => *return_type,
             ExprKindDraft::Unary(UnaryOp::Negate, operand) => operand.ty,
             ExprKindDraft::Unary(UnaryOp::Not, _) => Ty::Bool,
@@ -4858,7 +5075,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::EnvError
             | TypeKind::RandomError
             | TypeKind::JsonError
-            | TypeKind::PathError => true,
+            | TypeKind::PathError
+            | TypeKind::TaskError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()
@@ -5659,6 +5877,11 @@ enum ExprKindDraft {
         arguments: Vec<ExprDraft>,
         return_type: Ty,
     },
+    TaskIntrinsic {
+        intrinsic: BuiltinFunction,
+        arguments: Vec<ExprDraft>,
+        ty: Ty,
+    },
     Await {
         operand: Box<ExprDraft>,
         ty: Ty,
@@ -5946,6 +6169,17 @@ impl ExprDraft {
                 target, arguments, ..
             } => CheckedExprKind::Call {
                 target,
+                arguments: arguments
+                    .into_iter()
+                    .map(ExprDraft::into_public)
+                    .collect::<Result<_, _>>()?,
+            },
+            ExprKindDraft::TaskIntrinsic {
+                intrinsic,
+                arguments,
+                ..
+            } => CheckedExprKind::TaskIntrinsic {
+                intrinsic,
                 arguments: arguments
                     .into_iter()
                     .map(ExprDraft::into_public)

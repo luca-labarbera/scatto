@@ -1,7 +1,8 @@
 use scatto_diagnostics::Diagnostic;
 use scatto_hir::{
-    BinaryOp, CallTarget, Constructor, Effect, FunctionId, HirTypeDecl, HoleId, LocalId, LocalKind,
-    ModuleId, ModulePath, NominalTypeId, Span, Type, TypeTable, UnaryOp, Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId, HirTypeDecl, HoleId,
+    LocalId, LocalKind, ModuleId, ModulePath, NominalTypeId, Span, Type, TypeTable, UnaryOp,
+    Visibility,
 };
 
 #[derive(Debug, Clone)]
@@ -198,6 +199,10 @@ pub enum CheckedExprKind {
     },
     Call {
         target: CallTarget,
+        arguments: Vec<CheckedExpr>,
+    },
+    TaskIntrinsic {
+        intrinsic: BuiltinFunction,
         arguments: Vec<CheckedExpr>,
     },
     Await(Box<CheckedExpr>),

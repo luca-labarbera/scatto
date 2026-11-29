@@ -191,6 +191,7 @@ struct RuntimeIds {
     task_new: FuncId,
     task_await: FuncId,
     task_await_into: FuncId,
+    task_join: FuncId,
     task_checkpoint: FuncId,
 }
 
@@ -242,6 +243,7 @@ struct RuntimeRefs {
     task_new: FuncRef,
     task_await: FuncRef,
     task_await_into: FuncRef,
+    task_join: FuncRef,
     task_checkpoint: FuncRef,
 }
 
@@ -526,6 +528,7 @@ fn define_async_poll(
             task_new: module.declare_func_in_func(runtime_ids.task_new, builder.func),
             task_await: module.declare_func_in_func(runtime_ids.task_await, builder.func),
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
+            task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
         };
         let string_globals = string_data
@@ -983,6 +986,7 @@ fn collect_container_types(
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
@@ -1337,6 +1341,20 @@ fn instruction_result_type(
             },
         ),
         Inst::Aggregate { result, ty, .. } => (*result, *ty),
+        Inst::TaskCombinator {
+            result,
+            destination,
+            ..
+        } => (
+            *result,
+            find_local(function, *destination)
+                .map_err(|_| {
+                    CodegenError::Internal(
+                        "task combinator destination has no MIR local".to_owned(),
+                    )
+                })?
+                .ty,
+        ),
         Inst::Extract {
             result,
             base,
@@ -1563,6 +1581,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
@@ -1683,6 +1702,7 @@ fn root_descriptor_node(
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1865,6 +1885,7 @@ fn layout_descriptor_node(
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -2102,6 +2123,7 @@ fn define_mir_function(
             task_new: module.declare_func_in_func(runtime_ids.task_new, builder.func),
             task_await: module.declare_func_in_func(runtime_ids.task_await, builder.func),
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
+            task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
         };
         let string_globals = string_data
@@ -2893,6 +2915,25 @@ impl FunctionEmitter<'_, '_> {
                 };
                 self.define(*result, value, payload)
             }
+            Inst::TaskCombinator {
+                result,
+                combinator,
+                destination,
+                first,
+                second,
+                first_output,
+                second_output,
+                error_output,
+            } => self.emit_task_combinator(
+                *result,
+                *combinator,
+                *destination,
+                *first,
+                *second,
+                *first_output,
+                *second_output,
+                *error_output,
+            ),
             Inst::Call {
                 result,
                 function,
@@ -3744,6 +3785,386 @@ impl FunctionEmitter<'_, '_> {
             ))
         };
         self.define(result, value, payload)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_task_combinator(
+        &mut self,
+        result: ValueId,
+        combinator: scatto_mir::TaskCombinator,
+        destination: LocalId,
+        first: ValueId,
+        second: Option<ValueId>,
+        first_output: LocalId,
+        second_output: Option<LocalId>,
+        error_output: Option<LocalId>,
+    ) -> Result<(), CodegenError> {
+        if self.async_context.is_none() {
+            return Err(CodegenError::Internal(
+                "task combinator emitted outside an async poll".to_owned(),
+            ));
+        }
+        let result_ty = find_local(self.function, destination)?.ty;
+        let result_layout = self.layouts.layout(result_ty).ok_or_else(|| {
+            CodegenError::Internal("task combinator result has no layout".to_owned())
+        })?;
+        let destination_offset = self.async_local_offset(destination)?;
+        let first_output_ty = find_local(self.function, first_output)?.ty;
+        let first_output_layout = self.layouts.layout(first_output_ty).ok_or_else(|| {
+            CodegenError::Internal("task combinator first output has no layout".to_owned())
+        })?;
+        let first_output_offset = self.async_local_offset(first_output)?;
+        let second_output_info = second_output
+            .map(|local| {
+                let ty = find_local(self.function, local)?.ty;
+                let layout = self.layouts.layout(ty).ok_or_else(|| {
+                    CodegenError::Internal("task combinator second output has no layout".to_owned())
+                })?;
+                Ok::<_, CodegenError>((self.async_local_offset(local)?, layout.size()))
+            })
+            .transpose()?;
+        let error_output_info = error_output
+            .map(|local| {
+                let ty = find_local(self.function, local)?.ty;
+                let layout = self.layouts.layout(ty).ok_or_else(|| {
+                    CodegenError::Internal("task combinator error output has no layout".to_owned())
+                })?;
+                Ok::<_, CodegenError>((self.async_local_offset(local)?, layout.size()))
+            })
+            .transpose()?;
+
+        let TypeKind::Result(outer_ok, _) = self.program.types.kind(result_ty) else {
+            return Err(CodegenError::Internal(
+                "task combinator result is not a Result".to_owned(),
+            ));
+        };
+        let outer_payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
+            CodegenError::Internal("task combinator result payload offset is missing".to_owned())
+        })?;
+        let mut inner_payload_offset = 0usize;
+        let mut first_field_offset = 0usize;
+        let first_field_size;
+        let mut second_field_offset = 0usize;
+        let mut second_field_size = 0usize;
+        let mut first_ok_offset = 0usize;
+        let mut first_ok_size = 0usize;
+        let mut first_err_offset = 0usize;
+        let mut first_err_size = 0usize;
+        let mut second_ok_offset = 0usize;
+        let mut second_ok_size = 0usize;
+        let mut second_err_offset = 0usize;
+        let mut second_err_size = 0usize;
+
+        match combinator {
+            scatto_mir::TaskCombinator::Join2 => {
+                let fields = self.layouts.fields(*outer_ok).ok_or_else(|| {
+                    CodegenError::Internal("task combinator join result is not a tuple".to_owned())
+                })?;
+                if fields.len() != 2 {
+                    return Err(CodegenError::Internal(
+                        "task combinator join result arity changed".to_owned(),
+                    ));
+                }
+                first_field_offset = self.layouts.field_offset(*outer_ok, 0).ok_or_else(|| {
+                    CodegenError::Internal("task combinator first field is missing".to_owned())
+                })?;
+                second_field_offset = self.layouts.field_offset(*outer_ok, 1).ok_or_else(|| {
+                    CodegenError::Internal("task combinator second field is missing".to_owned())
+                })?;
+                first_field_size = self
+                    .layouts
+                    .layout(fields[0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "task combinator first field has no layout".to_owned(),
+                        )
+                    })?
+                    .size();
+                second_field_size = self
+                    .layouts
+                    .layout(fields[1])
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "task combinator second field has no layout".to_owned(),
+                        )
+                    })?
+                    .size();
+            }
+            scatto_mir::TaskCombinator::TryJoin2 => {
+                let TypeKind::Result(inner_ok, _) = self.program.types.kind(*outer_ok) else {
+                    return Err(CodegenError::Internal(
+                        "try_join2 outer payload is not a Result".to_owned(),
+                    ));
+                };
+                inner_payload_offset = self.layouts.payload_offset(*outer_ok).ok_or_else(|| {
+                    CodegenError::Internal("try_join2 inner payload offset is missing".to_owned())
+                })?;
+                let fields = self.layouts.fields(*inner_ok).ok_or_else(|| {
+                    CodegenError::Internal("try_join2 inner payload is not a tuple".to_owned())
+                })?;
+                if fields.len() != 2 {
+                    return Err(CodegenError::Internal(
+                        "try_join2 tuple arity changed".to_owned(),
+                    ));
+                }
+                first_field_offset = self.layouts.field_offset(*inner_ok, 0).ok_or_else(|| {
+                    CodegenError::Internal("try_join2 first field is missing".to_owned())
+                })?;
+                second_field_offset = self.layouts.field_offset(*inner_ok, 1).ok_or_else(|| {
+                    CodegenError::Internal("try_join2 second field is missing".to_owned())
+                })?;
+                first_field_size = self
+                    .layouts
+                    .layout(fields[0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first field has no layout".to_owned())
+                    })?
+                    .size();
+                second_field_size = self
+                    .layouts
+                    .layout(fields[1])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 second field has no layout".to_owned())
+                    })?
+                    .size();
+                first_ok_offset = self
+                    .layouts
+                    .variant_field_offset(first_output_ty, 1, 0)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first ok offset is missing".to_owned())
+                    })?;
+                first_err_offset = self
+                    .layouts
+                    .variant_field_offset(first_output_ty, 0, 0)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first error offset is missing".to_owned())
+                    })?;
+                let first_output_fields =
+                    self.layouts.variants(first_output_ty).ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first result has no variants".to_owned())
+                    })?;
+                first_ok_size = self
+                    .layouts
+                    .layout(first_output_fields[1][0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first ok has no layout".to_owned())
+                    })?
+                    .size();
+                first_err_size = self
+                    .layouts
+                    .layout(first_output_fields[0][0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 first error has no layout".to_owned())
+                    })?
+                    .size();
+                let second_output_ty = second_output
+                    .map(|local| find_local(self.function, local).map(|local| local.ty))
+                    .transpose()?
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 has no second output type".to_owned())
+                    })?;
+                second_ok_offset = self
+                    .layouts
+                    .variant_field_offset(second_output_ty, 1, 0)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 second ok offset is missing".to_owned())
+                    })?;
+                second_err_offset = self
+                    .layouts
+                    .variant_field_offset(second_output_ty, 0, 0)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "try_join2 second error offset is missing".to_owned(),
+                        )
+                    })?;
+                let second_output_fields =
+                    self.layouts.variants(second_output_ty).ok_or_else(|| {
+                        CodegenError::Internal("try_join2 second result has no variants".to_owned())
+                    })?;
+                second_ok_size = self
+                    .layouts
+                    .layout(second_output_fields[1][0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 second ok has no layout".to_owned())
+                    })?
+                    .size();
+                second_err_size = self
+                    .layouts
+                    .layout(second_output_fields[0][0])
+                    .ok_or_else(|| {
+                        CodegenError::Internal("try_join2 second error has no layout".to_owned())
+                    })?
+                    .size();
+            }
+            scatto_mir::TaskCombinator::Timeout => {
+                first_field_size = self
+                    .layouts
+                    .layout(*outer_ok)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("timeout result payload has no layout".to_owned())
+                    })?
+                    .size();
+            }
+        }
+
+        let spec_layout = Layout::new(std::mem::size_of::<scatto_abi::TaskJoinSpec>(), 8);
+        let spec_slot = create_stack_slot(self.builder, spec_layout);
+        let spec_base = self.builder.ins().stack_addr(types::I64, spec_slot, 0);
+        let mode = match combinator {
+            scatto_mir::TaskCombinator::Join2 => scatto_abi::TASK_JOIN_MODE_JOIN2,
+            scatto_mir::TaskCombinator::TryJoin2 => scatto_abi::TASK_JOIN_MODE_TRY_JOIN2,
+            scatto_mir::TaskCombinator::Timeout => scatto_abi::TASK_JOIN_MODE_TIMEOUT,
+        };
+        let timeout_ms = if combinator == scatto_mir::TaskCombinator::Timeout {
+            self.scalar(second.ok_or_else(|| {
+                CodegenError::Internal("timeout combinator has no timeout value".to_owned())
+            })?)?
+        } else {
+            self.builder.ins().iconst(types::I64, 0)
+        };
+        let mut store = |field: usize, value: u64| -> Result<(), CodegenError> {
+            let value = i64::try_from(value).map_err(|_| {
+                CodegenError::Internal("task join spec value exceeds i64".to_owned())
+            })?;
+            let value = self.builder.ins().iconst(types::I64, value);
+            self.builder
+                .ins()
+                .store(MemFlagsData::trusted(), value, spec_base, field as i32);
+            Ok(())
+        };
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, magic),
+            scatto_abi::TASK_JOIN_SPEC_MAGIC,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, version),
+            scatto_abi::TASK_JOIN_SPEC_VERSION,
+        )?;
+        store(std::mem::offset_of!(scatto_abi::TaskJoinSpec, mode), mode)?;
+        store(std::mem::offset_of!(scatto_abi::TaskJoinSpec, flags), 0)?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, result_offset),
+            destination_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, result_size),
+            result_layout.size() as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, outer_payload_offset),
+            outer_payload_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, inner_payload_offset),
+            inner_payload_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_field_offset),
+            first_field_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_field_size),
+            first_field_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_field_offset),
+            second_field_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_field_size),
+            second_field_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_ok_offset),
+            first_ok_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_ok_size),
+            first_ok_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_err_offset),
+            first_err_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_err_size),
+            first_err_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_ok_offset),
+            second_ok_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_ok_size),
+            second_ok_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_err_offset),
+            second_err_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_err_size),
+            second_err_size as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_output_offset),
+            first_output_offset as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, first_output_size),
+            first_output_layout.size() as u64,
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_output_offset),
+            second_output_info.map_or(0, |info| info.0 as u64),
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, second_output_size),
+            second_output_info.map_or(0, |info| info.1 as u64),
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, error_output_offset),
+            error_output_info.map_or(0, |info| info.0 as u64),
+        )?;
+        store(
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, error_output_size),
+            error_output_info.map_or(0, |info| info.1 as u64),
+        )?;
+        self.builder.ins().store(
+            MemFlagsData::trusted(),
+            timeout_ms,
+            spec_base,
+            std::mem::offset_of!(scatto_abi::TaskJoinSpec, timeout_ms) as i32,
+        );
+
+        let first_value = self.scalar(first)?;
+        let second_value = if combinator == scatto_mir::TaskCombinator::Timeout {
+            self.builder.ins().iconst(types::I64, 0)
+        } else {
+            self.scalar(second.ok_or_else(|| {
+                CodegenError::Internal("join combinator has no second task".to_owned())
+            })?)?
+        };
+        let call = self.builder.ins().call(
+            self.runtime_refs.task_join,
+            &[first_value, second_value, spec_base],
+        );
+        let status = self.call_result(call)?;
+        let fail_block = self.builder.create_block();
+        let ok_block = self.builder.create_block();
+        let failure = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(scatto_abi::TASK_JOIN_FAILURE));
+        let failed = self.builder.ins().icmp(IntCC::Equal, status, failure);
+        self.builder
+            .ins()
+            .brif(failed, fail_block, &[], ok_block, &[]);
+        self.builder.switch_to_block(fail_block);
+        self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+        self.builder.switch_to_block(ok_block);
+        let result_address = self.async_address(destination_offset);
+        self.define(result, MachineValue::Aggregate(result_address), result_ty)
     }
 
     fn store_async_state(&mut self, state: u32) -> Result<(), CodegenError> {
@@ -5230,6 +5651,13 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64],
             Some(types::I32),
         )?,
+        task_join: import(
+            module,
+            scatto_abi::RUNTIME_TASK_JOIN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
         task_checkpoint: import(
             module,
             scatto_abi::RUNTIME_TASK_CHECKPOINT_SYMBOL,
@@ -5321,6 +5749,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::PathError
+        | TypeKind::TaskError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -5341,6 +5770,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::PathError
+            | TypeKind::TaskError
             | TypeKind::Nominal { .. }
     )
 }

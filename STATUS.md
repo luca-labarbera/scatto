@@ -2,9 +2,10 @@
 
 Last updated: 2026-11-29.
 
-Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
-for staged implementation and P1 is in progress; M3.5 is verified with
-`std.path` under ABI `0.19.0`. M0-M2.5, M3.5, M3.6, B0/B1 and X0.1/X0.2 are
+Current phase: M4.1 and the approved M4.2 two-task surface are verified for
+N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
+verified with `std.path` under the current ABI `0.20.0`. M0-M2.5, M3.5, M3.6,
+B0/B1 and X0.1/X0.2 are
 verified. M5.2 has
 typed-hole syntax, checking, diagnostics v2 and bounded `inspect-hole`
 inspection under ADR 0057/0058; its remaining semantic queries and MCP surface
@@ -18,8 +19,9 @@ canonical locking, verified archives, dependency module loading and cache
 limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root. The first compiler-generated Pending/resume path is implemented
-under ADR 0042; public timeout/scope APIs, sibling cancellation, reactor I/O,
-a real concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
+under ADR 0042; ADR 0060 adds `await`-only `std.task.join2`,
+`try_join2` and `timeout`; arbitrary scope syntax, reactor I/O, a real
+concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
 observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
 running cancellation at eligible loop checkpoints; ADR 0052 adds internal
 monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
@@ -31,7 +33,7 @@ data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
 for missing docs and broken local Markdown references. ADR 0014-ADR 0057 remain
-provisional pending owner review.
+provisional pending owner review; ADR 0058-ADR 0060 are owner-approved.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
 M4.2 has an internal monotonic timer reactor under provisional ADR 0043, a
@@ -41,9 +43,11 @@ checkpoints at ABI `0.17.0`. ADR 0051 and ABI `0.18.0` add cooperative running
 cancellation at eligible loop checkpoints; ADR 0052 adds internal monotonic
 cancellation deadlines for parked and running tasks; ADR 0053 adds a native
 transition for blocking filesystem and entropy adapters; ADR 0054 adds ordered
-direct-resource cleanup at cancellation/deadline checkpoints. Public
-scope/timeout admission, sibling cancellation, reactor I/O, composite resource
-cleanup, a multi-worker registry and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
+direct-resource cleanup at cancellation/deadline checkpoints. ADR 0060 and ABI
+`0.20.0` complete the two-child join/try_join2/timeout surface, including
+first-cause priority and sibling cancellation with terminal cleanup. Arbitrary
+scope admission, reactor I/O, composite resource cleanup, a multi-worker
+registry and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
 GC-epoch observation at checkpoints without an ABI change; a real multi-worker
 rendezvous remains open.
 
@@ -2291,9 +2295,10 @@ cargo test -p scatto-conformance --tests --locked
 21 passed, 1 ignored
 ```
 
-Still open for M4.2/P1: public scope/deadline signatures, sibling cancellation,
-reactor I/O events, native-boundary quiescence and N>1 scheduling; N=1
-checkpoint GC-epoch observation is added under ADR 0049.
+The two-child public join/try_join2/timeout surface and sibling cancellation
+are now specified by ADR 0060; arbitrary scope/deadline signatures, reactor I/O
+events and N>1 scheduling remain open; N=1 checkpoint GC-epoch observation is
+added under ADR 0049.
 
 ## M4.2 Per-worker execution budget
 
@@ -2747,9 +2752,9 @@ exit 0; all workspace test binaries passed
 all conformance binaries passed; native MIR 8 passed, 1 ignored
 ```
 
-Public timeout admission, composite resource cleanup, the P2 multi-worker
-registry, real multi-worker GC rendezvous, scheduler park/I/O completion,
-fairness and N>1 remain open.
+The public two-child timeout admission is now implemented by ADR 0060.
+Composite resource cleanup, the P2 multi-worker registry, real multi-worker GC
+rendezvous, scheduler park/I/O completion, fairness and N>1 remain open.
 
 ## P0 Multicore Decision Package
 
@@ -2954,6 +2959,76 @@ evidence in `benches/baselines/aarch64-apple-darwin/p1/`. Native evidence now
 covers F-01, F-02, F-03, F-04, F-05, F-07 and F-11, including a managed local
 across await under GC stress and the C ABI handoff; the remaining F cases still
 need an explicit acceptance mapping.
+
+## M4.2 Structured task combinators
+
+Status: VERIFIED for the approved N=1 two-task surface under ADR 0060.
+Runtime ABI is `0.20.0`.
+
+Implemented:
+
+- `await std.task.join2(a, b)`, `await std.task.try_join2(a, b)` and
+  `await std.task.timeout(task, timeout_ms)` are checker-recognised
+  intrinsics. General task parameters/returns, container placement and
+  arbitrary scope grammar remain rejected.
+- The closed built-in `TaskError` enum contains `Cancelled`, `Timeout`,
+  `InvalidTimeout` and `Limit`. The checker enforces exact task payloads,
+  matching `try_join2` error types, unawaited-call rejection, arity and the
+  `Task` effect.
+- Both join children are admitted before either starts and consumed once.
+  `try_join2` keeps application errors distinct from `TaskError`, requests
+  sibling cancellation after the first observed application error and waits
+  for terminal cleanup. The first observed terminal cause is preserved.
+- `timeout` uses a monotonic millisecond deadline. Zero does not start the
+  child; negative values and deadline overflow return `InvalidTimeout`; a
+  positive timeout returns `Timeout` after cooperative cancellation.
+- The MIR verifier checks the complete join shape, result/error frame locals
+  and task operand types. Cranelift builds the versioned `TaskJoinSpec`
+  descriptor and imports `scatto_rt_task_join`.
+- Runtime ABI `0.20.0`, the ABI inventory, P7 classification and current
+  version metadata agree.
+- Composite resource aggregates, arbitrary scope syntax, the future
+  256-child/64-MiB scope limits, reactor I/O, a real multi-worker rendezvous
+  and N>1 remain explicitly deferred.
+
+Verification:
+
+```text
+./scripts/cargo test -p scatto-types --test m4_2 --locked
+2 passed, 0 failed
+
+./scripts/cargo test -p scatto-mir --tests --locked
+all MIR suites passed; MIR test binary 34 passed, 0 failed
+
+./scripts/cargo test -p scatto-runtime --lib --locked
+113 passed, 0 failed, 19 ignored
+
+./scripts/cargo test -p scatto-cli --test cli --locked
+77 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --test native_mir --locked
+async_process_entry_runs_lazy_nested_and_aggregate_tasks passed, including
+join2 success, application error, first-error-wins, already-ready sibling,
+zero timeout, positive timeout completion and positive timeout expiry
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 77 CLI tests,
+34 MIR tests, 7 type-hole tests and native conformance
+```
+
+Known limits:
+
+- N=1 only; no parallel execution claim.
+- No arbitrary `scope` block, 256-child group or 64 MiB process-wide retained
+  payload admission; those remain separate future contracts.
+- No composite resource-bearing aggregate cleanup.
+- Timeout cancellation is cooperative at checkpoints, not hard preemption.
 
 ## M4.5 Linux x86_64 host preflight
 
@@ -3252,25 +3327,19 @@ workspace suite.
 ## Next ticket
 
 M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
-M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
-under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
-per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
-observation, cooperative checkpoint cancellation under ADR 0051, internal
-deadline delivery under ADR 0052, native transition quiescence under ADR 0053
-and direct-resource cleanup at cancellation checkpoints under ADR 0054, stable
-local worker identity/state under ADR 0055, plus the managed-runtime
-fast-path benchmark. No additional P1 runtime slice is currently unblocked:
-composite resource cleanup requires its own contract and the multi-worker
-registry is P2. Public
-scope/timeout signatures remain contract-blocked until their exact API is
-specified. M4.3 remains contract-blocked by undefined network APIs. M4.5 has
-verified Linux host conformance; its remaining work is G029 target-kit and
-release packaging. X1.1 is verified under ADR 0047. The X1.2 deterministic
-public documentation core is verified under ADR 0048 and its missing-doc plus
-local-reference check under ADR 0050, while doctests, external-link checks, doc
-diff and richer metadata remain deferred.
-M5.2 has its typed-hole syntax/checking slice under ADR 0057. The remaining
-work needs an explicit `inspect-hole` and semantic-query payload contract
-before implementation; X2.1 remains gated by the full M5.2 surface.
+M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential
+scope under ADR 0035. M4.2 is verified for the approved N=1 two-child
+join/try_join2/timeout surface under ADR 0060, including sibling cancellation,
+first-cause priority, monotonic deadlines and ABI `0.20.0`. Arbitrary scope
+blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
+I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
+M4.3 remains contract-blocked by undefined network APIs. The next unblocked
+package work is M4.5 G029 target-kit and release packaging. X1.1 is verified
+under ADR 0047. The X1.2 deterministic public documentation core is verified
+under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
+while doctests, external-link checks, doc diff and richer metadata remain
+deferred. M5.2 has typed-hole syntax and bounded `inspect-hole` under ADR
+0057/0058; the remaining semantic queries, safe-fix integration and MCP stdio
+still need their dedicated contracts; X2.1 remains gated by that full surface.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

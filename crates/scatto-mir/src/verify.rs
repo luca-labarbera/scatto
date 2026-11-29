@@ -7,7 +7,7 @@ use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind};
 use crate::layout::Layouts;
 use crate::model::{
     ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId,
-    NumericOp, Program, Terminator, UnaryOp, ValueId,
+    NumericOp, Program, TaskCombinator, Terminator, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -835,6 +835,182 @@ fn verify_instruction(
                 ));
             }
             define_value(function, block, *result, payload, values, seen_values)
+        }
+        Inst::TaskCombinator {
+            result,
+            combinator,
+            destination,
+            first,
+            second,
+            first_output,
+            second_output,
+            error_output,
+        } => {
+            if !function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TaskCombinator is only valid in an async function",
+                ));
+            }
+            let destination = function
+                .locals
+                .get(destination.as_u32() as usize)
+                .filter(|local| local.id == *destination)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "TaskCombinator destination does not name a frame local",
+                    )
+                })?;
+            let first_task_type = value_type(function, block, *first, values)?;
+            let first_payload = program.types.task_payload(first_task_type).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "TaskCombinator first operand is not a Task",
+                )
+            })?;
+            let second_payload = match combinator {
+                TaskCombinator::Timeout => {
+                    let value = second.ok_or_else(|| {
+                        function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator timeout has no timeout value",
+                        )
+                    })?;
+                    if value_type(function, block, value, values)? != Type::Int {
+                        return Err(function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator timeout value is not Int",
+                        ));
+                    }
+                    None
+                }
+                TaskCombinator::Join2 | TaskCombinator::TryJoin2 => {
+                    let value = second.ok_or_else(|| {
+                        function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator join has no second task",
+                        )
+                    })?;
+                    let second_task_type = value_type(function, block, value, values)?;
+                    Some(
+                        program
+                            .types
+                            .task_payload(second_task_type)
+                            .ok_or_else(|| {
+                                function_error(
+                                    function,
+                                    Some(block),
+                                    "TaskCombinator second operand is not a Task",
+                                )
+                            })?,
+                    )
+                }
+            };
+            let first_output = function
+                .locals
+                .get(first_output.as_u32() as usize)
+                .filter(|local| local.id == *first_output)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "TaskCombinator first output is not a frame local",
+                    )
+                })?;
+            if first_output.ty != first_payload {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TaskCombinator first output type does not match its payload",
+                ));
+            }
+            match (combinator, second_output, second_payload) {
+                (TaskCombinator::Timeout, None, None) => {}
+                (
+                    TaskCombinator::Join2 | TaskCombinator::TryJoin2,
+                    Some(second_output),
+                    Some(second_payload),
+                ) => {
+                    let second_output = function
+                        .locals
+                        .get(second_output.as_u32() as usize)
+                        .filter(|local| local.id == *second_output)
+                        .ok_or_else(|| {
+                            function_error(
+                                function,
+                                Some(block),
+                                "TaskCombinator second output is not a frame local",
+                            )
+                        })?;
+                    if second_output.ty != second_payload {
+                        return Err(function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator second output type does not match its payload",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "TaskCombinator output shape is inconsistent",
+                    ));
+                }
+            }
+            match (combinator, error_output) {
+                (TaskCombinator::TryJoin2, Some(error_output)) => {
+                    let scatto_hir::TypeKind::Result(_, error) = program.types.kind(first_payload)
+                    else {
+                        return Err(function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator try_join2 first payload is not a Result",
+                        ));
+                    };
+                    let error_output = function
+                        .locals
+                        .get(error_output.as_u32() as usize)
+                        .filter(|local| local.id == *error_output)
+                        .ok_or_else(|| {
+                            function_error(
+                                function,
+                                Some(block),
+                                "TaskCombinator error output is not a frame local",
+                            )
+                        })?;
+                    if error_output.ty != *error {
+                        return Err(function_error(
+                            function,
+                            Some(block),
+                            "TaskCombinator error output type does not match the Result error",
+                        ));
+                    }
+                }
+                (TaskCombinator::Join2 | TaskCombinator::Timeout, None) => {}
+                _ => {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "TaskCombinator error output shape is inconsistent",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                destination.ty,
+                values,
+                seen_values,
+            )
         }
         Inst::ConsolePrintInt { result, argument } => {
             let argument_type = value_type(function, block, *argument, values)?;
@@ -1810,6 +1986,22 @@ fn aggregate_field_types(
                 "IndexError construction requires tag 0",
             )),
         },
+        TypeKind::FsError => match variant {
+            Some(tag) if (tag as usize) < 5 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "FsError construction requires tag 0..=4",
+            )),
+        },
+        TypeKind::EnvError => match variant {
+            Some(0) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "EnvError construction requires tag 0",
+            )),
+        },
         TypeKind::RandomError => match variant {
             Some(tag) if (tag as usize) < 2 => Ok(Vec::new()),
             _ => Err(function_error(
@@ -1824,6 +2016,22 @@ fn aggregate_field_types(
                 function,
                 Some(block),
                 "JsonError construction requires tag 0..=5",
+            )),
+        },
+        TypeKind::PathError => match variant {
+            Some(tag) if (tag as usize) < 2 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "PathError construction requires tag 0..=1",
+            )),
+        },
+        TypeKind::TaskError => match variant {
+            Some(tag) if (tag as usize) < 4 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "TaskError construction requires tag 0..=3",
             )),
         },
         TypeKind::Nominal {
@@ -1871,7 +2079,10 @@ fn aggregate_field_types(
         _ => Err(function_error(
             function,
             Some(block),
-            "aggregate construction requires a tuple, struct, enum, Option or Result type",
+            format!(
+                "aggregate construction for {ty:?} ({:?}) requires a tuple, struct, enum, Option or Result type",
+                program.types.kind(ty)
+            ),
         )),
     }
 }
@@ -2001,6 +2212,14 @@ fn tag_payload_types(
                 format!("PathError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::TaskError => match tag {
+            0..=3 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("TaskError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -2095,7 +2314,8 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError
-        | TypeKind::PathError => true,
+        | TypeKind::PathError
+        | TypeKind::TaskError => true,
         TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue

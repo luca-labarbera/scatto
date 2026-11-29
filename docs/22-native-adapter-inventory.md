@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.19.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.20.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -93,6 +93,7 @@ source code.
 | `scatto_rt_task_await_into` | T | N | root/copy | Task | P3: scheduler-owned per-worker dispatch |
 | `scatto_rt_task_checkpoint` | T | N | none | internal | P3: per-worker scheduler dispatch and checkpoint policy |
 | `scatto_rt_task_cancel` | T | N | none | Task | P3: full cancellation state machine |
+| `scatto_rt_task_join` | T | R | root/copy | Task | P3: scheduler-owned bounded scope dispatch |
 
 ## Immediate blockers revealed by the inventory
 

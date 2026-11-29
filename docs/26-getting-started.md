@@ -17,7 +17,7 @@ runs in the workspace CI job on Linux x86_64.
 | Compiler | `0.1.0` |
 | Language edition | `2026` |
 | Standard library | `0.1.0` |
-| Runtime ABI | `0.19.0` |
+| Runtime ABI | `0.20.0` |
 | Reference host used for A09 | `aarch64-apple-darwin` |
 
 `scatto --version --json` is authoritative for a local build. If its ABI,
@@ -56,7 +56,7 @@ build does not create that archive.
 For the current host, the version command reports:
 
 ```json
-{"abi":"0.19.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
+{"abi":"0.20.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 The `target` value changes on Linux. The other values identify this snapshot.

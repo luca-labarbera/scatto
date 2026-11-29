@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.19.0";
+pub const ABI_VERSION: &str = "0.20.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -75,6 +75,7 @@ pub const RUNTIME_TASK_AWAIT_SYMBOL: &str = "scatto_rt_task_await";
 pub const RUNTIME_TASK_AWAIT_INTO_SYMBOL: &str = "scatto_rt_task_await_into";
 pub const RUNTIME_TASK_CHECKPOINT_SYMBOL: &str = "scatto_rt_task_checkpoint";
 pub const RUNTIME_TASK_CANCEL_SYMBOL: &str = "scatto_rt_task_cancel";
+pub const RUNTIME_TASK_JOIN_SYMBOL: &str = "scatto_rt_task_join";
 pub const TASK_STATUS_READY: i32 = 0;
 pub const TASK_STATUS_PENDING: i32 = 1;
 pub const TASK_STATUS_YIELD: i32 = 2;
@@ -87,9 +88,62 @@ pub const TASK_RESUME_DONE: u32 = u32::MAX;
 pub const TASK_RESUME_REASON_AWAIT: u32 = 1;
 pub const TASK_RESUME_REASON_BUDGET: u32 = 2;
 pub const TASK_RESUME_REASON_CANCEL: u32 = 3;
+pub const TASK_JOIN_SPEC_MAGIC: u64 = 0x5343_4154_544f_4a31;
+pub const TASK_JOIN_SPEC_VERSION: u64 = 1;
+pub const TASK_JOIN_MODE_JOIN2: u64 = 0;
+pub const TASK_JOIN_MODE_TRY_JOIN2: u64 = 1;
+pub const TASK_JOIN_MODE_TIMEOUT: u64 = 2;
+pub const TASK_JOIN_READY: i32 = 0;
+pub const TASK_JOIN_CANCELLED: i32 = 1;
+pub const TASK_JOIN_TIMEOUT: i32 = 2;
+pub const TASK_JOIN_INVALID_TIMEOUT: i32 = 3;
+pub const TASK_JOIN_LIMIT: i32 = 4;
+pub const TASK_JOIN_APP_ERROR: i32 = 5;
+pub const TASK_JOIN_FAILURE: i32 = 6;
+pub const TASK_ERROR_CANCELLED: u32 = 0;
+pub const TASK_ERROR_TIMEOUT: u32 = 1;
+pub const TASK_ERROR_INVALID_TIMEOUT: u32 = 2;
+pub const TASK_ERROR_LIMIT: u32 = 3;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
-/// Complete native runtime entry-point inventory for ABI `0.19.0`.
+/// Internal descriptor for `scatto_rt_task_join`.
+///
+/// The compiler writes this structure into native stack storage. The runtime
+/// copies and validates it before touching the parent frame. All offsets are
+/// relative to the parent task payload; result-inner offsets are relative to
+/// the outer Result payload.
+#[repr(C)]
+pub struct TaskJoinSpec {
+    pub magic: u64,
+    pub version: u64,
+    pub mode: u64,
+    pub flags: u64,
+    pub timeout_ms: i64,
+    pub result_offset: u64,
+    pub result_size: u64,
+    pub outer_payload_offset: u64,
+    pub inner_payload_offset: u64,
+    pub first_field_offset: u64,
+    pub first_field_size: u64,
+    pub second_field_offset: u64,
+    pub second_field_size: u64,
+    pub first_ok_offset: u64,
+    pub first_ok_size: u64,
+    pub first_err_offset: u64,
+    pub first_err_size: u64,
+    pub second_ok_offset: u64,
+    pub second_ok_size: u64,
+    pub second_err_offset: u64,
+    pub second_err_size: u64,
+    pub first_output_offset: u64,
+    pub first_output_size: u64,
+    pub second_output_offset: u64,
+    pub second_output_size: u64,
+    pub error_output_offset: u64,
+    pub error_output_size: u64,
+}
+
+/// Complete native runtime entry-point inventory for ABI `0.20.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -145,6 +199,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TASK_AWAIT_INTO_SYMBOL,
     RUNTIME_TASK_CHECKPOINT_SYMBOL,
     RUNTIME_TASK_CANCEL_SYMBOL,
+    RUNTIME_TASK_JOIN_SYMBOL,
     RUNTIME_TASK_NEW_SYMBOL,
     RUNTIME_TEST_ASSERT_BOOL_SYMBOL,
     RUNTIME_TEST_ASSERT_EQ_I64_SYMBOL,
@@ -310,6 +365,7 @@ pub const M4_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TASK_AWAIT_INTO_SYMBOL,
     RUNTIME_TASK_CHECKPOINT_SYMBOL,
     RUNTIME_TASK_CANCEL_SYMBOL,
+    RUNTIME_TASK_JOIN_SYMBOL,
 ];
 
 #[cfg(test)]
@@ -339,6 +395,7 @@ mod tests {
                 RUNTIME_TASK_AWAIT_INTO_SYMBOL,
                 RUNTIME_TASK_CHECKPOINT_SYMBOL,
                 RUNTIME_TASK_CANCEL_SYMBOL,
+                RUNTIME_TASK_JOIN_SYMBOL,
             ]
         );
         assert_eq!(TASK_STATUS_READY, 0);

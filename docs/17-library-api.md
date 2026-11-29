@@ -108,7 +108,24 @@ std.json.stringify(value: Value) -> Result<String, JsonError>
 std.json.field(value: Value, name: String) -> Result<Value, JsonError>
 std.json.as_string(value: Value) -> Result<String, JsonError>
 std.json.as_int(value: Value) -> Result<Int, JsonError>
+await std.task.join2(a: Task<A>, b: Task<B>) -> Result<(A, B), TaskError>
+await std.task.try_join2(
+    a: Task<Result<A, E>>,
+    b: Task<Result<B, E>>,
+) -> Result<Result<(A, B), E>, TaskError>
+await std.task.timeout(task: Task<T>, timeout_ms: Int) -> Result<T, TaskError>
 ```
+
+The three `std.task` signatures are compiler-recognised intrinsics, valid only
+as the direct operand of `await`; ordinary functions still cannot accept or
+return tasks. They consume both affine operands. `join2` preserves application
+errors as values, `try_join2` requires the same `E` on both child `Result`s and
+is fail-fast on the first observed `Err`, and `timeout` uses a monotonic
+millisecond deadline. `TaskError` is the closed enum
+`{ Cancelled, Timeout, InvalidTimeout, Limit }`. Zero timeout does not start
+the child; negative or overflowing deadlines return `InvalidTimeout`. The
+first observed terminal cause wins, sibling cancellation is followed by
+terminal cleanup, and no arbitrary scope or N>1 parallelism is implied.
 
 ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. `std.path` is pure: `/` is the only separator, backslash is ordinary data, empty/NUL input is `Invalid`, each input and result is capped at 1 MiB with `TooLong`, `..` is resolved lexically without crossing an absolute root, and no filesystem, cwd, symlink or environment state is consulted. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
 

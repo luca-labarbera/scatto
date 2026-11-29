@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, Terminator, TrapCode, ValueId, lower, verify,
+    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, ValueId, lower, verify,
 };
 use scatto_types::check;
 
@@ -25,6 +25,73 @@ fn function<'a>(program: &'a Program, name: &str) -> &'a Function {
         .expect("named MIR function")
 }
 
+#[test]
+fn task_combinators_lower_to_verified_instructions_and_require_complete_shapes() {
+    let source = "\
+import std.task
+
+async fn int_task() -> Int {
+    return 1
+}
+
+async fn result_task() -> Result<Int, FsError> {
+    return Ok(1)
+}
+
+async fn main() -> Unit effects [Task] {
+    let first = int_task()
+    let second = int_task()
+    let _joined = await task.join2(first, second)
+    let third = result_task()
+    let fourth = result_task()
+    let _tried = await task.try_join2(third, fourth)
+    let fifth = int_task()
+    let _timed = await task.timeout(fifth, 1)
+}
+";
+    let program = lower_source(source);
+    let main = function(&program, "main");
+    let mut combinators = main
+        .blocks
+        .iter()
+        .flat_map(|block| block.instructions.iter())
+        .filter_map(|instruction| match instruction {
+            Inst::TaskCombinator { combinator, .. } => Some(*combinator),
+            _ => None,
+        });
+    assert_eq!(combinators.next(), Some(TaskCombinator::Join2));
+    assert_eq!(combinators.next(), Some(TaskCombinator::TryJoin2));
+    assert_eq!(combinators.next(), Some(TaskCombinator::Timeout));
+    assert!(combinators.next().is_none());
+
+    let mut invalid = program.clone();
+    let main = invalid
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let instruction = main
+        .blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+        .find(|instruction| {
+            matches!(
+                instruction,
+                Inst::TaskCombinator {
+                    combinator: TaskCombinator::Join2,
+                    ..
+                }
+            )
+        })
+        .expect("join2 instruction");
+    let Inst::TaskCombinator { second, .. } = instruction else {
+        unreachable!("filtered task combinator");
+    };
+    *second = None;
+    let error = verify(&invalid).expect_err("incomplete join2 must fail verification");
+    assert!(error.message.contains("join has no second task"), "{error}");
+}
+
 fn function_result_ids(function: &Function) -> Vec<ValueId> {
     let mut ids = Vec::new();
     for block in &function.blocks {
@@ -42,6 +109,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::Call { result, .. }
                 | Inst::TaskCreate { result, .. }
                 | Inst::TaskAwait { result, .. }
+                | Inst::TaskCombinator { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
                 | Inst::ConsolePrintString { result, .. }
                 | Inst::TextCharCount { result, .. }
