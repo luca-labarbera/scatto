@@ -1,6 +1,6 @@
 # P7 adapter classification
 
-Status: proposed P7 classification for runtime ABI `0.17.0`. It classifies all
+Status: proposed P7 classification for runtime ABI `0.18.0`. It classifies all
 54 `scatto_rt_*` entry points currently listed in
 [`docs/22-native-adapter-inventory.md`](docs/22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
