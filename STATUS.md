@@ -3029,6 +3029,10 @@ GitHub Actions run `46241014971` at commit `1bfa76b` completed successfully in
 targets. The release build was skipped because the optimized job is reserved
 for version tags and manual dispatches.
 
+GitHub Actions run `46241397617` at commit `d8f811d` verified the Rust path
+allowlist and completed in 3m29s with the same green steps. Documentation-only
+changes no longer match the workflow path filter.
+
 A04 verification on `8ac156a`:
 
 ```text
