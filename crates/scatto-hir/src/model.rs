@@ -456,6 +456,7 @@ pub enum BuiltinModule {
     StdJson,
     StdTask,
     StdTest,
+    StdHttp,
 }
 
 impl BuiltinModule {
@@ -474,6 +475,7 @@ impl BuiltinModule {
             Self::StdJson => "std.json",
             Self::StdTask => "std.task",
             Self::StdTest => "std.test",
+            Self::StdHttp => "std.http",
         }
     }
 
@@ -492,6 +494,7 @@ impl BuiltinModule {
             "std.json" => Some(Self::StdJson),
             "std.task" => Some(Self::StdTask),
             "std.test" => Some(Self::StdTest),
+            "std.http" => Some(Self::StdHttp),
             _ => None,
         }
     }
@@ -551,6 +554,11 @@ pub enum BuiltinFunction {
     TaskTimeout,
     TestAssertEqInt,
     TestAssertBool,
+    HttpGet,
+    HttpDefaults,
+    HttpBodyBytes,
+    HttpBodyText,
+    HttpClose,
 }
 
 impl BuiltinFunction {
@@ -601,6 +609,11 @@ impl BuiltinFunction {
         Self::TaskTimeout,
         Self::TestAssertEqInt,
         Self::TestAssertBool,
+        Self::HttpGet,
+        Self::HttpDefaults,
+        Self::HttpBodyBytes,
+        Self::HttpBodyText,
+        Self::HttpClose,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -649,6 +662,11 @@ impl BuiltinFunction {
             Self::TaskTimeout => "timeout",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
+            Self::HttpGet => "get",
+            Self::HttpDefaults => "defaults",
+            Self::HttpBodyBytes => "body_bytes",
+            Self::HttpBodyText => "body_text",
+            Self::HttpClose => "close",
         }
     }
 
@@ -692,6 +710,11 @@ impl BuiltinFunction {
             | Self::PathIsAbsolute => BuiltinModule::StdPath,
             Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => BuiltinModule::StdTask,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
+            Self::HttpGet
+            | Self::HttpDefaults
+            | Self::HttpBodyBytes
+            | Self::HttpBodyText
+            | Self::HttpClose => BuiltinModule::StdHttp,
         }
     }
 
@@ -738,6 +761,10 @@ impl BuiltinFunction {
             Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => &[],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
+            Self::HttpGet => &[Type::String, Type::RequestOptions],
+            Self::HttpDefaults => &[],
+            Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
+            Self::HttpClose => &[Type::Response],
         }
     }
 
@@ -781,6 +808,9 @@ impl BuiltinFunction {
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
             | Self::TestAssertBool => Type::Unit,
+            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
+            Self::HttpDefaults => Type::RequestOptions,
+            Self::HttpClose => Type::Unit,
         }
     }
 
@@ -827,6 +857,11 @@ impl BuiltinFunction {
             Self::FsWriteAtomic => &[Effect::FileWrite],
             Self::EnvGet | Self::EnvArgs => &[Effect::Env],
             Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => &[Effect::Task],
+            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => {
+                &[Effect::Network, Effect::Task]
+            }
+            Self::HttpDefaults => &[],
+            Self::HttpClose => &[Effect::Network],
         }
     }
 
@@ -838,6 +873,10 @@ impl BuiltinFunction {
         match self {
             Self::FsReadChunk => &[ParameterMode::Borrow, ParameterMode::Value],
             Self::FsCloseRead => &[ParameterMode::Consume],
+            Self::HttpBodyBytes | Self::HttpBodyText => {
+                &[ParameterMode::Consume, ParameterMode::Value]
+            }
+            Self::HttpClose => &[ParameterMode::Consume],
             _ => &[],
         }
     }
@@ -890,6 +929,31 @@ impl BuiltinFunction {
             (BuiltinModule::StdTask, "timeout") => Some(Self::TaskTimeout),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
+            (BuiltinModule::StdHttp, "get") => Some(Self::HttpGet),
+            (BuiltinModule::StdHttp, "defaults") => Some(Self::HttpDefaults),
+            (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
+            (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
+            (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),
+            _ => None,
+        }
+    }
+
+    /// The three Task-returning `std.http` intrinsics.
+    pub const fn is_http_task(self) -> bool {
+        matches!(
+            self,
+            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText
+        )
+    }
+
+    /// The awaited payload type of a Task-returning `std.http` intrinsic.
+    ///
+    /// `None` for the synchronous `defaults` and `close` members.
+    pub const fn http_awaited_result(self) -> Option<Type> {
+        match self {
+            Self::HttpGet => Some(Type::ResponseHttpResult),
+            Self::HttpBodyBytes => Some(Type::BytesHttpResult),
+            Self::HttpBodyText => Some(Type::StringHttpResult),
             _ => None,
         }
     }

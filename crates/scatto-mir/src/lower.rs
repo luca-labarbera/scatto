@@ -1240,6 +1240,16 @@ impl<'a> FunctionLowerer<'a> {
                         "task intrinsic reached MIR as an ordinary call",
                         Some(expression.span.clone()),
                     )),
+                    CallTarget::Builtin(
+                        BuiltinFunction::HttpGet
+                        | BuiltinFunction::HttpDefaults
+                        | BuiltinFunction::HttpBodyBytes
+                        | BuiltinFunction::HttpBodyText
+                        | BuiltinFunction::HttpClose,
+                    ) => Err(self.invalid(
+                        "std.http is recognised but not yet executable (M4.3a reactor slice)",
+                        Some(expression.span.clone()),
+                    )),
                     CallTarget::Constructor(_) => Err(self.invalid(
                         "constructor call was not lowered as a constructor expression",
                         Some(expression.span.clone()),

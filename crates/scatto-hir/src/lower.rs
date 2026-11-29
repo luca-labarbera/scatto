@@ -1149,6 +1149,10 @@ fn builtin_type(name: &str) -> Option<Type> {
         "JsonError" => Some(Type::JsonError),
         "PathError" => Some(Type::PathError),
         "TaskError" => Some(Type::TaskError),
+        "RequestOptions" => Some(Type::RequestOptions),
+        "Header" => Some(Type::Header),
+        "Response" => Some(Type::Response),
+        "HttpError" => Some(Type::HttpError),
         _ => None,
     }
 }

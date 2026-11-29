@@ -2979,20 +2979,30 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             type_arguments,
             arguments,
         } = &operand.kind
-            && matches!(
+        {
+            if matches!(
                 intrinsic,
                 BuiltinFunction::TaskJoin2
                     | BuiltinFunction::TaskTryJoin2
                     | BuiltinFunction::TaskTimeout
-            )
-        {
-            return self.check_task_intrinsic_await(
-                *intrinsic,
-                type_arguments,
-                arguments,
-                reachable,
-                span,
-            );
+            ) {
+                return self.check_task_intrinsic_await(
+                    *intrinsic,
+                    type_arguments,
+                    arguments,
+                    reachable,
+                    span,
+                );
+            }
+            if intrinsic.is_http_task() {
+                return self.check_http_intrinsic_await(
+                    *intrinsic,
+                    type_arguments,
+                    arguments,
+                    reachable,
+                    span,
+                );
+            }
         }
         let operand = self.check_expression(operand, reachable);
         let payload = operand
@@ -3146,6 +3156,56 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             arguments: vec![first, second],
             ty: Ty::Known(result_type),
         }
+    }
+
+    fn check_http_intrinsic_await(
+        &mut self,
+        intrinsic: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let Some(result_type) = intrinsic.http_awaited_result() else {
+            self.internal_error(
+                "http await handling requires a Task-returning http intrinsic",
+                span,
+            );
+            return ExprKindDraft::Invalid;
+        };
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("{} does not accept type arguments", intrinsic.name()),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        if !self.is_async {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5003,
+                "`await` is only allowed inside an async function",
+                Some(span.clone()),
+            ));
+        }
+        // Argument checking runs first so a `Response` consumed by this call is
+        // moved before the live-resource-across-await rule runs.
+        let draft = self.check_concrete_call(
+            CallTarget::Builtin(intrinsic),
+            intrinsic.parameter_types(),
+            result_type,
+            false,
+            intrinsic.effects(),
+            intrinsic.parameter_modes(),
+            None,
+            arguments,
+            reachable,
+            span,
+        );
+        if reachable {
+            self.reject_resources_across_await(span);
+        }
+        draft
     }
 
     fn check_try(
@@ -4035,15 +4095,21 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             self.internal_error("checked call has no resolved target", span);
             return ExprKindDraft::Invalid;
         };
-        if let CallTarget::Builtin(
-            intrinsic @ (BuiltinFunction::TaskJoin2
-            | BuiltinFunction::TaskTryJoin2
-            | BuiltinFunction::TaskTimeout),
-        ) = target
+        if let CallTarget::Builtin(intrinsic) = target
+            && (matches!(
+                intrinsic,
+                BuiltinFunction::TaskJoin2
+                    | BuiltinFunction::TaskTryJoin2
+                    | BuiltinFunction::TaskTimeout
+            ) || intrinsic.is_http_task())
         {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2001,
-                format!("`std.task.{}` must be awaited", intrinsic.name()),
+                format!(
+                    "`{}.{}` must be awaited",
+                    intrinsic.module().name(),
+                    intrinsic.name()
+                ),
                 Some(span.clone()),
             ));
             return ExprKindDraft::Invalid;
