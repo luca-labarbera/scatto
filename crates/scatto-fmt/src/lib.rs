@@ -201,6 +201,9 @@ fn needs_space(last: LastToken, current: SyntaxKind) -> bool {
     if last.kind == SyntaxKind::R_BRACE && current == SyntaxKind::ELSE {
         return true;
     }
+    if current == SyntaxKind::QUESTION_QUESTION {
+        return true;
+    }
     if current == SyntaxKind::BANG && is_wordlike(last.kind) {
         return true;
     }
@@ -298,6 +301,7 @@ fn can_start_expression(kind: SyntaxKind) -> bool {
             | SyntaxKind::L_PAREN
             | SyntaxKind::MINUS
             | SyntaxKind::BANG
+            | SyntaxKind::QUESTION_QUESTION
     )
 }
 

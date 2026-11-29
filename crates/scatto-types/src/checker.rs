@@ -4,7 +4,7 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity
 use scatto_hir::{
     Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
     FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HirTypeDecl, LocalId, LocalKind, ModuleId, NominalTypeId,
+    HirPatternKind, HirStmt, HirTypeDecl, HoleId, LocalId, LocalKind, ModuleId, NominalTypeId,
     ParameterMode, Type, TypeKind, TypeParamId, TypeTable, UnaryOp, ValueRef, Visibility,
 };
 
@@ -12,7 +12,7 @@ use crate::model::{
     CheckResult, CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFieldInit, CheckedFunction,
     CheckedLocal, CheckedMatchArm, CheckedModule, CheckedParameter, CheckedPattern,
     CheckedPatternKind, CheckedProgram, CheckedSignature, CheckedStmt,
-    ElseBranch as CheckedElseBranch,
+    ElseBranch as CheckedElseBranch, TypedHole,
 };
 
 const MAX_DIAGNOSTICS: usize = 1_000;
@@ -30,11 +30,11 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
         for diagnostic in &analysis.diagnostics {
             diagnostics.push(diagnostic.clone());
         }
-        return finish(diagnostics, None);
+        return finish(diagnostics, None, BTreeMap::new());
     }
 
     let Some(signatures) = build_signatures(analysis, &mut diagnostics) else {
-        return finish(diagnostics, None);
+        return finish(diagnostics, None, BTreeMap::new());
     };
     let context = CheckContext {
         analysis,
@@ -75,6 +75,7 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
             .collect(),
     };
     let mut instantiations = Instantiations::new(analysis);
+    let mut holes = BTreeMap::new();
 
     for module in &analysis.modules {
         for function in &module.functions {
@@ -85,6 +86,7 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
                 function,
                 &mut diagnostics,
                 &mut instantiations,
+                &mut holes,
                 CheckSpec {
                     output_id: function.id,
                     display_name: function.name.clone(),
@@ -150,6 +152,7 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
             template,
             &mut diagnostics,
             &mut instantiations,
+            &mut holes,
             CheckSpec {
                 output_id: request.id,
                 display_name,
@@ -201,28 +204,33 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
     );
 
     if diagnostics.has_errors() {
-        return finish(diagnostics, None);
+        return finish(diagnostics, None, holes);
     }
 
     draft.types = checked_types;
     match draft.into_public() {
-        Ok(program) => finish(diagnostics, Some(program)),
+        Ok(program) => finish(diagnostics, Some(program), holes),
         Err(span) => {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E9001,
                 "checked AST contains an unresolved internal type",
                 Some(span),
             ));
-            finish(diagnostics, None)
+            finish(diagnostics, None, holes)
         }
     }
 }
 
-fn finish(mut diagnostics: DiagnosticSink, program: Option<CheckedProgram>) -> CheckResult {
+fn finish(
+    mut diagnostics: DiagnosticSink,
+    program: Option<CheckedProgram>,
+    holes: BTreeMap<HoleId, TypedHole>,
+) -> CheckResult {
     diagnostics.sort();
     CheckResult {
         program,
         diagnostics: diagnostics.items,
+        holes: holes.into_values().collect(),
     }
 }
 
@@ -857,12 +865,13 @@ struct CheckSpec {
     report_unused_effects: bool,
 }
 
-struct FunctionChecker<'a, 'd, 'i> {
+struct FunctionChecker<'a, 'd, 'i, 'h> {
     context: &'a CheckContext<'a>,
     types: &'a mut TypeTable,
     function: &'a HirFunction,
     diagnostics: &'d mut DiagnosticSink,
     instantiations: &'i mut Instantiations,
+    holes: &'h mut BTreeMap<HoleId, TypedHole>,
     output_id: FunctionId,
     display_name: String,
     instance_stack: Vec<InstantiationFrame>,
@@ -877,13 +886,14 @@ struct FunctionChecker<'a, 'd, 'i> {
     scopes: Vec<ScopeFrame>,
 }
 
-impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
+impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
     fn new(
         context: &'a CheckContext<'a>,
         types: &'a mut TypeTable,
         function: &'a HirFunction,
         diagnostics: &'d mut DiagnosticSink,
         instantiations: &'i mut Instantiations,
+        holes: &'h mut BTreeMap<HoleId, TypedHole>,
         spec: CheckSpec,
     ) -> Self {
         let mut locals = vec![None; function.locals.len()];
@@ -956,6 +966,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             function,
             diagnostics,
             instantiations,
+            holes,
             output_id: spec.output_id,
             display_name: spec.display_name,
             instance_stack: spec.stack,
@@ -1663,6 +1674,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             HirExprKind::Int(text) => self.check_integer_literal(text, expected, &span),
             HirExprKind::Float(text) => self.check_float_literal(text, expected, &span),
             HirExprKind::String(value) => ExprKindDraft::String(value.clone()),
+            HirExprKind::Hole { id, name } => self.check_hole(*id, name, expected, &span),
             HirExprKind::Path(ValueRef::Local(local)) => {
                 let ty = self.use_local(*local, &span);
                 ExprKindDraft::Local(*local, ty)
@@ -1726,6 +1738,42 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
         };
         let ty = self.expression_type(&kind);
         ExprDraft { kind, ty, span }
+    }
+
+    fn check_hole(
+        &mut self,
+        id: HoleId,
+        name: &str,
+        expected: Option<Ty>,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let expected_type = expected
+            .and_then(Ty::public)
+            .filter(|ty| *ty != Type::Error);
+        let message = match expected_type {
+            Some(ty) => format!(
+                "typed hole `{name}` requires a value of type `{}`",
+                self.types.name(ty)
+            ),
+            None => format!("typed hole `{name}` has no expected type; add a type annotation"),
+        };
+        let mut diagnostic = Diagnostic::error(DiagnosticCode::E5001, message, Some(span.clone()));
+        if let Some(ty) = expected_type {
+            diagnostic.expected = Some(self.types.name(ty));
+        }
+        if !self.holes.contains_key(&id) {
+            self.diagnostics.push(diagnostic);
+            self.holes.insert(
+                id,
+                TypedHole {
+                    id,
+                    name: name.to_owned(),
+                    expected_type,
+                    span: span.clone(),
+                },
+            );
+        }
+        ExprKindDraft::Hole(expected.unwrap_or(Ty::Error))
     }
 
     fn check_integer_literal(
@@ -4353,7 +4401,12 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
                 self.check_expression_expected(left, reachable, Some(Ty::Known(hint))),
                 self.check_expression_expected(right, reachable, Some(Ty::Known(hint))),
             )
-        } else if expression_is_literal_only(left) && !expression_is_literal_only(right) {
+        } else if (expression_is_hole(left) && !expression_is_hole(right))
+            || (expression_is_literal_only(left)
+                && !expression_is_hole(left)
+                && !expression_is_literal_only(right)
+                && !expression_is_hole(right))
+        {
             let right = self.check_expression(right, reachable);
             let left = self.check_expression_expected(left, reachable, Some(right.ty));
             (left, right)
@@ -4460,6 +4513,7 @@ impl<'a, 'd, 'i> FunctionChecker<'a, 'd, 'i> {
             ExprKindDraft::Bool(_) => Ty::Bool,
             ExprKindDraft::Int(_, ty) | ExprKindDraft::Float(_, ty) => Ty::Known(*ty),
             ExprKindDraft::String(_) => Ty::Known(Type::String),
+            ExprKindDraft::Hole(ty) => *ty,
             ExprKindDraft::Local(_, ty) | ExprKindDraft::Struct { ty, .. } => *ty,
             ExprKindDraft::Group(inner) => inner.ty,
             ExprKindDraft::Tuple(elements) => {
@@ -5171,6 +5225,14 @@ fn expression_is_literal_only(expression: &HirExpr) -> bool {
     }
 }
 
+fn expression_is_hole(expression: &HirExpr) -> bool {
+    match &expression.kind {
+        HirExprKind::Hole { .. } => true,
+        HirExprKind::Group(inner) => expression_is_hole(inner),
+        _ => false,
+    }
+}
+
 fn wildcard_pattern(span: &Span) -> PatternDraft {
     PatternDraft {
         kind: PatternKindDraft::Wildcard,
@@ -5308,6 +5370,7 @@ enum ExprKindDraft {
     Int(i128, Type),
     Float(f64, Type),
     String(String),
+    Hole(Ty),
     Local(LocalId, Ty),
     Group(Box<ExprDraft>),
     Tuple(Vec<ExprDraft>),
@@ -5582,6 +5645,7 @@ impl ExprDraft {
             ExprKindDraft::Int(value, _) => CheckedExprKind::Int(value),
             ExprKindDraft::Float(value, _) => CheckedExprKind::Float(value),
             ExprKindDraft::String(value) => CheckedExprKind::String(value),
+            ExprKindDraft::Hole(_) => return Err(self.span),
             ExprKindDraft::Local(local, _) => CheckedExprKind::Local(local),
             ExprKindDraft::Group(inner) => CheckedExprKind::Group(Box::new(inner.into_public()?)),
             ExprKindDraft::Tuple(elements) => CheckedExprKind::Tuple(

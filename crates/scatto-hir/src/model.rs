@@ -114,6 +114,26 @@ impl LocalId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HoleId {
+    module: ModuleId,
+    index: u32,
+}
+
+impl HoleId {
+    pub const fn new(module: ModuleId, index: u32) -> Self {
+        Self { module, index }
+    }
+
+    pub const fn module(self) -> ModuleId {
+        self.module
+    }
+
+    pub const fn index(self) -> u32 {
+        self.index
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
     Public,
@@ -811,6 +831,10 @@ pub enum HirExprKind {
     Int(String),
     Float(String),
     String(String),
+    Hole {
+        id: HoleId,
+        name: String,
+    },
     Path(ValueRef),
     Group(Box<HirExpr>),
     Tuple(Vec<HirExpr>),

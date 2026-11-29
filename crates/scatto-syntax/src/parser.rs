@@ -961,7 +961,7 @@ impl Parser<'_, '_> {
             }
             SyntaxKind::L_PAREN => self.parse_parenthesized_expression(),
             SyntaxKind::MATCH => self.parse_match(),
-            SyntaxKind::QUESTION_QUESTION => self.parse_hole_unsupported(),
+            SyntaxKind::QUESTION_QUESTION => self.parse_hole(),
             SyntaxKind::L_BRACKET => {
                 self.start(SyntaxKind::UNSUPPORTED);
                 let range = self.consume_balanced_group();
@@ -1278,21 +1278,10 @@ impl Parser<'_, '_> {
         !matches!(next, Some(SyntaxKind::DOT | SyntaxKind::L_PAREN))
     }
 
-    fn parse_hole_unsupported(&mut self) {
-        let start = self.index;
-        self.start(SyntaxKind::UNSUPPORTED);
+    fn parse_hole(&mut self) {
+        self.start(SyntaxKind::HOLE_EXPR);
         self.bump();
-        if self.at(SyntaxKind::IDENT) {
-            self.bump();
-        } else {
-            self.error_current(DiagnosticCode::E0002, "expected a name after `??`");
-        }
-        let range = self.significant_range_since(start);
-        self.error(
-            DiagnosticCode::E0003,
-            "typed holes are not available in M1",
-            range,
-        );
+        self.expect(SyntaxKind::IDENT, "expected a name after `??`");
         self.finish();
     }
 

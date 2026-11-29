@@ -1,6 +1,6 @@
 use scatto_diagnostics::Diagnostic;
 use scatto_hir::{
-    BinaryOp, CallTarget, Constructor, Effect, FunctionId, HirTypeDecl, LocalId, LocalKind,
+    BinaryOp, CallTarget, Constructor, Effect, FunctionId, HirTypeDecl, HoleId, LocalId, LocalKind,
     ModuleId, ModulePath, NominalTypeId, Span, Type, TypeTable, UnaryOp, Visibility,
 };
 
@@ -11,6 +11,17 @@ pub struct CheckResult {
     pub program: Option<CheckedProgram>,
     /// Frontend/checking diagnostics sorted by source location and code.
     pub diagnostics: Vec<Diagnostic>,
+    /// Typed holes encountered while continuing independent checks.
+    pub holes: Vec<TypedHole>,
+}
+
+#[derive(Debug, Clone)]
+/// A source hole and the exact type expected by its immediate context.
+pub struct TypedHole {
+    pub id: HoleId,
+    pub name: String,
+    pub expected_type: Option<Type>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]

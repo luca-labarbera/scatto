@@ -118,6 +118,13 @@ UTF-8 validity, layout, lowering and GC behavior to the later stages. All other
 future constructs in this ADR remain gated unless a later milestone explicitly
 opens them and updates the matrix and fixtures.
 
+### Amendment after M5.2 typed holes
+
+M5.2 opens the already-specified `??ident` hole form as `HOLE_EXPR`. This is an
+expression parse only: HIR and checking own hole identity, expected-type
+recording and the blocking `E5001` diagnostic under ADR 0057. It does not open
+const declarations, hole use in signatures or any reserved expression form.
+
 ## Alternatives
 
 - Parse the complete future grammar now: rejected because future node shapes and

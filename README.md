@@ -215,6 +215,10 @@ open.
 M4.5 now has continuous
 Linux x86_64 host verification for the workspace, native conformance and
 release build under ADR 0046; target-kit packaging remains G029.
+M5.2 now parses and checks typed holes under ADR 0057: `??name` receives a
+module-local identity, one `E5001` with its contextual expected type, and a
+poisoned checker result that blocks `build` and `run` before code generation.
+Semantic `inspect-hole`, query commands and MCP remain staged.
 
 ```sh
 ./scripts/cargo build --locked

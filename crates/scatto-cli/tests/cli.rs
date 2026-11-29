@@ -1377,6 +1377,49 @@ fn effect_denial_blocks_build_and_run() {
 }
 
 #[test]
+fn typed_holes_are_reported_by_check_and_block_build() {
+    let project = TempProject::new("typed-hole");
+    project.source("fn main() -> Int {\n    return ??calculate\n}\n");
+
+    let check = project.command(&["check", "--json"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(check.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(report["success"], false);
+    assert_eq!(report["diagnostics"][0]["code"], "E5001");
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("calculate"))
+    );
+
+    let build = project.command(&["build"]);
+    assert_eq!(build.status.code(), Some(1));
+    assert!(build.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&build.stderr).contains("E5001"));
+    assert!(!project.root.join("dist/program").exists());
+}
+
+#[test]
+fn typed_holes_prevent_execution_of_an_existing_artifact() {
+    let project = TempProject::new("typed-hole-stale");
+    project.source(HELLO);
+    let build = project.command(&["build"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    project.source("fn main() -> Int {\n    return ??calculate\n}\n");
+    let run = project.command(&["run"]);
+    assert_eq!(run.status.code(), Some(1));
+    assert!(run.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("E5001"));
+}
+
+#[test]
 fn restricted_run_requires_manifest_request_and_operator_grant() {
     let project = TempProject::new("permission");
     project.source(

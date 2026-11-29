@@ -267,7 +267,8 @@ fn collect_expr(
         | HirExprKind::Bool(_)
         | HirExprKind::Int(_)
         | HirExprKind::Float(_)
-        | HirExprKind::String(_) => {}
+        | HirExprKind::String(_)
+        | HirExprKind::Hole { .. } => {}
         HirExprKind::Path(value) => {
             if let Some(candidate) =
                 value_candidate(analysis, checked, module, function, *value, expression)

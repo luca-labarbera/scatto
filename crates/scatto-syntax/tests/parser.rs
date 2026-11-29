@@ -164,11 +164,6 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
         ("type T = Int", "type", "type declaration"),
         ("const C: Int = 1", "const", "const declaration"),
         (
-            "fn main() -> Unit { let x = ??calculate }",
-            "??calculate",
-            "typed hole",
-        ),
-        (
             "fn main() -> Unit { for item in items {} }",
             "for item in items {}",
             "for statement",
@@ -191,6 +186,35 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             parsed.diagnostics
         );
     }
+}
+
+#[test]
+fn typed_holes_parse_as_expressions_with_their_source_name() {
+    let source = "fn main() -> Int {\n    return ??calculate\n}\n";
+    let parsed = parse(source);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    let hole = first_descendant(&parsed, SyntaxKind::HOLE_EXPR);
+    assert_eq!(hole.text().to_string(), "??calculate");
+    assert!(
+        hole.children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .any(|token| token.kind() == SyntaxKind::IDENT && token.text() == "calculate")
+    );
+
+    let malformed = parse("fn main() -> Unit { let value = ?? }");
+    assert!(
+        malformed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0002),
+        "expected E0002, got {:?}",
+        malformed.diagnostics
+    );
 }
 
 #[test]

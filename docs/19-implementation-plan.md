@@ -12,8 +12,8 @@ implementation stops until the conflict is recorded in an ADR.
 Updated 2026-11-28 after the M4.5 Linux preflight, the first M3.5 slices, X0.1,
 X0.2, the X1.1 local audit slice and the X1.2 public documentation core.
 M0.1-M0.3, M1.1-M1.6, M2.1-M2.5, M3.1-M3.4, X0.1, X0.2, X1.1 and the X1.2
-documentation generator are verified; M3.5 and M4.2 are in progress, and M4.5
-has verified host
+documentation generator are verified; M3.5 and M4.2 are in progress, M5.2 has
+started its typed-hole/checking slice, and M4.5 has verified host
 compile/link/conformance evidence while target-kit packaging remains open. The
 workspace now has a reproducible Rust build, isolated
 native/source/diagnostic foundations, a lossless Rowan CST, a bounded M1 parser,
@@ -739,6 +739,28 @@ reference is broken. The schema-v1 report in
 complete and stale examples as `not_implemented`. Doctest execution,
 `doc diff`, deprecation/platform metadata and tested-example extraction remain
 deferred because their source contracts do not exist.
+
+### M5.2 Typed holes and agent semantic foundation (in progress)
+
+ADR 0057 opens the documented `??name` expression without claiming the full
+M5.2 ticket. `HOLE_EXPR` preserves the source name, HIR assigns a deterministic
+module-local `HoleId`, and checking records the contextual expected type.
+Exactly one `E5001` is emitted per hole; independent checking continues with a
+poisoned placeholder. Any hole prevents a checked program, so ordinary
+`build` and `run` fail before MIR or native lowering and no default value is
+emitted.
+
+The parser rejects a missing name with `E0002`. Contextual checking covers
+annotations, returns, calls, conditions and the opposite operand of a binary
+expression; an unannotated hole reports explicitly that its expected type is
+unknown. Generic template/instance visits deduplicate by `HoleId`. Formatter
+and editor handling preserve `??name` and the LSP receives the same diagnostic
+through the existing semantic snapshot.
+
+Still open for M5.2: `inspect-hole` with in-scope bindings and deterministic
+candidates, `context`/`references`/`impact`/`propose-fix`/`test-plan` JSON
+contracts, MCP stdio, and bound/pagination fixtures. Those surfaces are not
+invented from the overview tables.
 
 ### Multicore integration fence
 

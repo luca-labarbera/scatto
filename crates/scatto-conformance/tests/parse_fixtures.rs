@@ -131,7 +131,10 @@ fn design_examples_are_lossless_and_only_use_explicit_stage_gates() {
             parsed.diagnostics
         );
         let implemented_example = source_path.file_name().is_some_and(|name| {
-            name == "hello.sctt" || name == "result.sctt" || name == "http.sctt"
+            name == "hello.sctt"
+                || name == "result.sctt"
+                || name == "http.sctt"
+                || name == "hole.sctt"
         });
         if implemented_example {
             assert!(

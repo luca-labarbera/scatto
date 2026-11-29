@@ -11,3 +11,12 @@ fn formatter_golden_covers_the_m1_surface_and_is_idempotent() {
     assert_eq!(formatted, expected);
     assert_eq!(scatto_fmt::format(&formatted).unwrap(), expected);
 }
+
+#[test]
+fn formatter_preserves_typed_hole_syntax() {
+    let input = "fn main()->Int{\nreturn   ??calculate\n}\n";
+    let expected = "fn main() -> Int {\n    return ??calculate\n}\n";
+    let formatted = scatto_fmt::format(input).unwrap();
+    assert_eq!(formatted, expected);
+    assert_eq!(scatto_fmt::format(&formatted).unwrap(), expected);
+}

@@ -30,6 +30,51 @@ fn pre_parsed_inputs_do_not_reparse_and_match_text_analysis() {
     assert_eq!(supplied.modules.len(), direct.modules.len());
 }
 
+#[test]
+fn typed_holes_receive_unique_module_local_ids() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "fn first() -> Int {\n    return ??alpha\n}\n\nfn second() -> Int {\n    return ??beta\n}\n",
+    )]);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let first = function(&analysis, "src/main.sctt", "first");
+    let second = function(&analysis, "src/main.sctt", "second");
+    let first_hole = match first.body.statements.last() {
+        Some(HirStmt::Return {
+            value:
+                Some(HirExpr {
+                    kind: HirExprKind::Hole { id, name },
+                    ..
+                }),
+            ..
+        }) => (*id, name.as_str()),
+        other => panic!("expected first return hole, got {other:?}"),
+    };
+    let second_hole = match second.body.statements.last() {
+        Some(HirStmt::Return {
+            value:
+                Some(HirExpr {
+                    kind: HirExprKind::Hole { id, name },
+                    ..
+                }),
+            ..
+        }) => (*id, name.as_str()),
+        other => panic!("expected second return hole, got {other:?}"),
+    };
+
+    assert_eq!(first_hole.1, "alpha");
+    assert_eq!(second_hole.1, "beta");
+    assert_eq!(first_hole.0.module(), second_hole.0.module());
+    assert_eq!(first_hole.0.index(), 0);
+    assert_eq!(second_hole.0.index(), 1);
+    assert_ne!(first_hole.0, second_hole.0);
+}
+
 fn module<'a>(analysis: &'a Analysis, path: &str) -> &'a HirModule {
     analysis
         .module_by_source_path(path)
@@ -87,6 +132,7 @@ fn collect_expr_calls(expression: &HirExpr, calls: &mut Vec<CallTarget>) {
         | HirExprKind::Int(_)
         | HirExprKind::Float(_)
         | HirExprKind::String(_)
+        | HirExprKind::Hole { .. }
         | HirExprKind::Path(_)
         | HirExprKind::Invalid => {}
     }

@@ -362,6 +362,7 @@ define_syntax_kinds!(
     FIELD_EXPR,
     TUPLE_FIELD,
     TRY_EXPR,
+    HOLE_EXPR,
     MATCH_EXPR,
     MATCH_ARM,
     PATTERN,

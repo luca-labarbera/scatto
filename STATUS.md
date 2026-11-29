@@ -4,7 +4,9 @@ Last updated: 2026-11-29.
 
 Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
 for staged implementation and P1 is in progress; M3.5 remains
-contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. The managed
+contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. M5.2 has
+started with typed-hole syntax and checking under ADR 0057; its semantic CLI
+and MCP surfaces remain open. The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
 writes, clock intrinsics, restricted environment lookup and bounded
@@ -26,7 +28,7 @@ explicit lifecycle state without registering additional workers. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0056 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0057 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -2964,6 +2966,60 @@ claim a Linux performance baseline, macOS ARM64 CI, cross-compilation, musl,
 Linux arm64 or Windows support. The macOS suite remains locally green under the
 same changes.
 
+## M5.2 Typed holes and semantic CLI
+
+Status: IN PROGRESS. ADR 0057 implements the first typed-hole slice:
+`HOLE_EXPR` parsing, deterministic module-local `HoleId` values in HIR,
+contextual `E5001` diagnostics, a poisoned continuation record and build/run
+blocking before MIR. No runtime ABI or source code generation changed.
+
+Implemented:
+
+- `??name` is an expression; `??` without a name is `E0002`.
+- HIR preserves the source name and assigns `(module, ordinal)` identity across
+  functions in the module.
+- The checker records one `TypedHole` per ID with span and expected type when
+  available. A missing expected type is reported explicitly.
+- Holes poison their own result while checking continues, so independent type
+  errors are retained.
+- Generic template/instance visits do not duplicate the diagnostic or record.
+- The canonical formatter keeps `??name` adjacent and idempotent.
+- The checked-in `examples/hole.sctt` remains negative with `E5001`.
+
+Still open: `inspect-hole` bindings/candidates, bounded semantic query JSON,
+`references`/`impact`/`propose-fix`/`test-plan`, MCP stdio and full M5.2
+acceptance. No schema or wire behavior is claimed for those commands.
+
+Targeted evidence so far:
+
+```text
+./scripts/cargo test -p scatto-types --test m5_2 --locked
+6 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli \
+  typed_holes_are_reported_by_check_and_block_build --locked
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-fmt --test fixtures --locked
+2 passed, 0 failed
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+./scripts/cargo test -p scatto-conformance --test type_fixtures --locked
+2 passed, 0 failed
+
+./scripts/cargo test -p scatto-conformance --test parse_fixtures --locked
+3 passed, 0 failed
+
+./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace test binaries passed, including 73 CLI tests and
+6 scatto-types M5.2 tests
+```
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
@@ -3145,6 +3201,8 @@ release packaging. X1.1 is verified under ADR 0047. The X1.2 deterministic
 public documentation core is verified under ADR 0048 and its missing-doc plus
 local-reference check under ADR 0050, while doctests, external-link checks, doc
 diff and richer metadata remain deferred.
-X2.1 is still gated by M5.2.
+M5.2 has its typed-hole syntax/checking slice under ADR 0057. The remaining
+work needs an explicit `inspect-hole` and semantic-query payload contract
+before implementation; X2.1 remains gated by the full M5.2 surface.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.

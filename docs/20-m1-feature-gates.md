@@ -31,7 +31,7 @@ does not make a construct available.
 | Match | yes | E0003 | M2.1 |
 | Record literal/field access/tuple | yes | E0003 | M2.1 |
 | Postfix `?` | yes | E0003 | M2.1 |
-| Holes | yes | E0003 | M5.2 |
+| Holes | yes | HOLE_EXPR | M5.2 check slice; build blocked by E5001 |
 | Using/resources | yes | E0003 | M3.4 |
 | Async/await | yes | yes | M4.1 parser/HIR/checking/ready-task lowering |
 | For, distinct, refinement, where | yes | E0003 | M5 |

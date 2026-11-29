@@ -11,9 +11,9 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, EnvErrorVariant,
     FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind,
-    ModuleId, ModuleTarget, NumericErrorVariant, Parameter, RandomErrorVariant, TextErrorVariant,
-    Type, UnaryOp, ValueRef, Visibility,
+    HirPatternKind, HirStmt, HoleId, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId,
+    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, RandomErrorVariant,
+    TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -31,6 +31,7 @@ pub(crate) fn resolve_bodies(
             .iter()
             .map(FunctionInput::from_function)
             .collect();
+        let mut next_hole = 0u32;
 
         for (function_index, input) in inputs.into_iter().enumerate() {
             let resolver = Resolver::new(
@@ -38,6 +39,7 @@ pub(crate) fn resolve_bodies(
                 module_id,
                 lookups,
                 types,
+                &mut next_hole,
                 input.type_parameters.clone(),
                 diagnostics,
             );
@@ -80,6 +82,7 @@ struct Resolver<'a, 'd> {
     current_module: ModuleId,
     lookups: &'a [ModuleLookup],
     types: &'a mut crate::TypeTable,
+    next_hole: &'d mut u32,
     diagnostics: &'d mut Vec<Diagnostic>,
     type_parameters: BTreeMap<String, Type>,
     scopes: Vec<BTreeMap<String, LocalId>>,
@@ -100,6 +103,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
         current_module: ModuleId,
         lookups: &'a [ModuleLookup],
         types: &'a mut crate::TypeTable,
+        next_hole: &'d mut u32,
         type_parameters: BTreeMap<String, Type>,
         diagnostics: &'d mut Vec<Diagnostic>,
     ) -> Self {
@@ -108,6 +112,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
             current_module,
             lookups,
             types,
+            next_hole,
             diagnostics,
             type_parameters,
             scopes: Vec::new(),
@@ -366,6 +371,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
                     HirExprKind::Invalid
                 }
             }
+            SyntaxKind::HOLE_EXPR => self.resolve_hole(node),
             SyntaxKind::PATH_EXPR => self.resolve_path_expression(node),
             SyntaxKind::PAREN_EXPR => direct_expression_child(node)
                 .map_or(HirExprKind::Invalid, |inner| {
@@ -439,6 +445,15 @@ impl<'a, 'd> Resolver<'a, 'd> {
             _ => HirExprKind::Invalid,
         };
         HirExpr { kind, span }
+    }
+
+    fn resolve_hole(&mut self, node: &SyntaxNode) -> HirExprKind {
+        let name = direct_token(node, SyntaxKind::IDENT)
+            .map(|token| token.text().to_owned())
+            .unwrap_or_default();
+        let id = HoleId::new(self.current_module, *self.next_hole);
+        *self.next_hole = self.next_hole.saturating_add(1);
+        HirExprKind::Hole { id, name }
     }
 
     fn resolve_binary(&mut self, node: &SyntaxNode) -> HirExprKind {
@@ -1223,6 +1238,7 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::TUPLE_FIELD
             | SyntaxKind::CALL_EXPR
             | SyntaxKind::TRY_EXPR
+            | SyntaxKind::HOLE_EXPR
             | SyntaxKind::MATCH_EXPR
             | SyntaxKind::UNARY_EXPR
             | SyntaxKind::BINARY_EXPR
