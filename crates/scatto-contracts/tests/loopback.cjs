@@ -158,6 +158,23 @@ async function main() {
     assert.equal((await pending).kind, "Cancelled");
     const limited = createClient({ baseUrl, fetch, maxPayloadBytes: 100 });
     for (const n of [8n, 11n]) assert.equal((await limited.op_getProject({ path: { id: id(n) } }, token)).kind, "Limit");
+
+    const fragmentedTitle = "Scatto 🚀".repeat(1024);
+    const bytes = new TextEncoder().encode(JSON.stringify({ ...project, title: fragmentedTitle }));
+    let offset = 0;
+    const fragmented = createClient({ baseUrl, maxPayloadBytes: bytes.length, fetch: async () => {
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (offset === bytes.length) return controller.close();
+          controller.enqueue(new Uint8Array());
+          controller.enqueue(bytes.subarray(offset, ++offset));
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "application/json" } });
+    } });
+    const decoded = await fragmented.op_getProject({ path: { id: id(1n) } }, token);
+    assert.equal(decoded.kind, "Http");
+    assert.equal(decoded.body.title, fragmentedTitle);
     assert.equal(fixtureError, undefined);
   } finally {
     server.closeAllConnections();

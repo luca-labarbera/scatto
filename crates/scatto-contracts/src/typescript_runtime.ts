@@ -313,6 +313,8 @@ async function decodeBody(response: Response, ty: Wire | null, cap: number, sign
     return fail("Decode", "missing JSON response body");
   }
   const chunks: string[] = [];
+  const pending: string[] = [];
+  let pendingLength = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let received = 0;
   let complete = false;
@@ -331,7 +333,16 @@ async function decodeBody(response: Response, ty: Wire | null, cap: number, sign
       received += chunk.value.byteLength;
       if (received > cap) fail("Limit", "response exceeds byte limit");
       if (ty === null && received > 0) fail("Decode", "response must have no body");
-      chunks.push(decode(chunk.value));
+      if (chunk.value.byteLength === 0) continue;
+      const fragment = decode(chunk.value);
+      if (fragment.length === 0) continue;
+      pending.push(fragment);
+      pendingLength += fragment.length;
+      if (pendingLength >= 8192) {
+        chunks.push(pending.join(""));
+        pending.length = 0;
+        pendingLength = 0;
+      }
     }
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -339,7 +350,8 @@ async function decodeBody(response: Response, ty: Wire | null, cap: number, sign
     reader.releaseLock();
   }
   if (ty === null) return undefined;
-  chunks.push(decode());
+  pending.push(decode());
+  chunks.push(pending.join(""));
   return convert(ty, parsePayload(chunks.join("")), { nodes: 0, left: cap, encoding: false });
 }
 

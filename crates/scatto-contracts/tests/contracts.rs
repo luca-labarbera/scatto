@@ -131,7 +131,7 @@ fn validates_schema_and_canonicalizes_collections() {
     );
     assert_eq!(
         sdk_hash,
-        "abd2360fde2b291137c83a799c92977b392c7bd85ad7009b16f9780395479a94"
+        "2c398d6a54d40fb2fd1b28448ab4ca83658261bb964bef0c78d0b1f652426d58"
     );
 }
 
