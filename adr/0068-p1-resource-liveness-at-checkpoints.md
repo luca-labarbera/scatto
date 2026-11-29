@@ -229,6 +229,10 @@ Implementation commit `96f7d9a`:
   and `scatto-cli` integration suites green.
 - `cargo fmt --all -- --check` clean; `clippy -p scatto-types --all-targets`
   with `-D warnings` clean.
+- End-to-end probes with the rebuilt CLI: the two programs that showed the gap
+  (direct and composite resource across an async `while` + `await`) are now
+  rejected with `E4002` at both the loop header and the `await`; the `using`
+  control program still checks clean.
 - One full-workspace `--all-targets` attempt hit a transient `E0460` artifact
   mismatch caused by a concurrent cargo build in the shared target directory;
   the affected `native_mir` suite passed on isolated re-run.

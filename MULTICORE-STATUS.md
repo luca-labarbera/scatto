@@ -383,6 +383,8 @@ recorded in the next sections.
 - Evidence: `crates/scatto-types` green with six new `m4_1` tests;
   `scatto-mir`, `scatto-conformance` and `scatto-cli` suites green; fmt and
   `clippy -p scatto-types -D warnings` clean.
+- End-to-end re-run with the rebuilt CLI: the direct and composite probes are
+  now rejected with `E4002`; the `using` control still checks clean.
 
 ## P1 worker execution-budget evidence
 
