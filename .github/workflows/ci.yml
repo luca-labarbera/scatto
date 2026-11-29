@@ -4,13 +4,29 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - '**/*.md'
-      - 'brand/**'
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'scripts/**'
+      - 'crates/**'
+      - 'benches/**'
+      - 'fixtures/**'
+      - 'examples/**/*.sctt'
+      - 'schemas/**'
   pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'brand/**'
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'scripts/**'
+      - 'crates/**'
+      - 'benches/**'
+      - 'fixtures/**'
+      - 'examples/**/*.sctt'
+      - 'schemas/**'
   workflow_dispatch:
 
 permissions:
