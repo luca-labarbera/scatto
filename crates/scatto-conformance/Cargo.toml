@@ -19,3 +19,6 @@ scatto-mir.workspace = true
 scatto-syntax.workspace = true
 scatto-types.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+getrandom.workspace = true
