@@ -38,7 +38,7 @@ nested and aggregate native execution, and an async process-entry root.
 Resumable source suspension is explicitly M4.2 work under ADR 0035.
 M0.4 is complete: `.sctt` is the only source extension across discovery,
 packages, tooling, tests and documentation, while `.scatto/` remains metadata.
-`std.path` is explicitly blocked on G019. It remains an early compiler: HIR and
+`std.path` is implemented under ADR 0059. It remains an early compiler: HIR and
 checking are still package-wide,
 function-level partial checking is not implemented, remote package
 registries/signing are absent and the CLI/testkit subset remains blocked by
@@ -112,13 +112,13 @@ The following gaps are material and are tracked before their dependent ticket:
 | G016 | Generic syntax, inference domains, instance identity, budget placement, layout substitution and diagnostic-chain form for M2.2 are unspecified. | M2.2 | Resolved provisionally by ADR 0011 and the M2.2 type/MIR/CLI tests. |
 | G017 | Interface serialization, executable cache scope, key identity, integrity and separate-compilation boundary for M2.3 are unspecified. | M2.3 | Resolved provisionally by ADR 0012; partial-check reuse remains open after M2.4. |
 | G018 | Salsa query granularity, Rowan thread-safety, revision binding, overlay policy, LSP dependency choice and initial protocol surface are unspecified. | M2.4 | Resolved provisionally by ADR 0013; whole-package HIR/check invalidation is explicit. |
-| G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Blocked pending an owner-approved API contract; do not invent module functions or Path type semantics. |
+| G019 | `std.path` is named as staged, but no function signatures, separator policy, normalization rules or error variants are specified. | `std.path` in M3.5 | Resolved by D093/ADR 0059: seven pure `String` functions, closed `PathError.Invalid`/`TooLong`, POSIX lexical normalization, 1 MiB input/result limits and no filesystem authorization semantics. |
 | G020 | `std.env.args()` declares `Env`, but `[permissions] env` contains variable names and an empty list requests nothing. There was no documented way to authorize arguments alone without also exposing an unrelated environment variable. | `std.env.args` in M3.5 | Resolved provisionally by ADR 0029: `[permissions] args = true` is a separate boolean request under the existing `Env` effect and operator `env` grant, with bounded UTF-8 results and fail-closed direct execution. Owner review remains required. |
 | G021 | The extension requires `doctor` check IDs, JSON fields and exit mapping, but the base toolchain document defines only a broad command purpose. | X0.1 | Resolved provisionally by ADR 0025 with five read-only checks and schema version 1; owner review remains required. |
 | G022 | The general search contract names language, scope, planned and offline flags without defining their behavior for a local CLI-only registry, and no planned-command source exists. | X0.2 | Resolved provisionally by ADR 0026: X0.2 exposes only `--json` and `--limit`, indexes only available commands and leaves unified-search flags to X2.1. |
 | G023 | `std.random.secure_bytes` is normative, but `RandomError` variants and the CSPRNG failure policy are unspecified. | M3.5 random | Resolved provisionally by ADR 0027 with `Limit`/`Unavailable`, a 64 MiB pre-allocation bound and no fallback PRNG. |
 | G024 | `std.json` is described as using explicit typed codec descriptors with "no dynamic object type", while the JSON design and library signatures expose a recursive dynamic `Value`, `JsonNumber`, `field` access and `JsonError` path/kind. Exact variants, payloads, path grammar, number semantics, default limits and the canonical-sort option are unspecified. | M3.5 JSON | Resolved provisionally by ADR 0028 for the five documented functions: opaque managed `Value`, flat bounded document, six path-carrying errors, RFC 6901 paths, preserved number tokens and fixed limits. Typed codecs remain deferred. Owner review remains required. |
-| G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M3.5 CLI/testkit | Blocked pending exact public signatures and an explicit test adapter configuration contract; no hidden environment hooks. |
+| G025 | The M3.5 acceptance list requires a CLI/testkit subset, but `std.cli` has no concrete signatures for `CommandSpec`, options or parsed values, and deterministic clock/random adapters have no source API or test-manifest contract. | M6.1 CLI/testkit | Moved out of M3.5 by the owner decision of 2026-11-29. No public CLI or deterministic testkit API is implemented or claimed before its M6.1 contract. |
 | G026 | `01-language.md` says `main` may return `Result<Unit,E>`, while `02-types-and-checks.md`, the implementation plan and the M1.5 entry gate require `main() -> Unit`. The error-to-exit/stderr contract for a failing `Result` entry is not otherwise specified. | Process entry contract | Current implementation follows the narrower M1.5/02 gate. A future change requires an explicit entry-error contract and tests; M3.5 JSON does not alter process entry. |
 | G027 | The package specification names dependencies, a lock, a registry and module aliases but does not define TOML schemas, archive format, local registry layout, requirement syntax or the package-to-module mapping. | M3.6 | Resolved provisionally by ADR 0030: local unsigned registry, exact/caret requirements, gzip tar archives, canonical TOML lock, default-only aliases and virtual `src/<alias>/...` modules. Remote registry/signing remain OPEN. |
 | G028 | The M4.1 acceptance text says "sequential Task state machine", while the full async description requires a Pending poll with saved locals; no public yield/sleep/reactor exists at M4.1. | M4.1/M4.2 boundary | Resolved provisionally by ADR 0035: M4.1 is verified only for sequential ready completion and runtime Pending internals; exact resumable frames, wake and reactor are M4.2. Owner review remains required. |
@@ -544,14 +544,13 @@ normal median/p95 is 28.429/30.390 ms and GC-stress median/p95 is
 reference-cycle construction, which the language cannot express yet.
 
 The canonical check/open sequence still has a residual TOCTOU window and does
-not replace descriptor-relative enforcement or X4.1 isolation. The rest of
-M3.5 remains open: `std.path` (blocked by G019) and the CLI/testkit subset
-(blocked by G025). JSON and process arguments are implemented under
-provisional ADR 0028 and ADR 0029 respectively; their owner review remains.
-The milestone stays IN PROGRESS until the remaining contracts are resolved and
-their tests exist. The owner explicitly directed continued M-milestone work;
-ADR 0030 therefore opens M3.6 package infrastructure without changing or
-closing M3.5.
+not replace descriptor-relative enforcement or X4.1 isolation. ADR 0059 and
+D093 close the remaining `std.path` gap with seven pure builtins, ABI `0.19.0`
+and positive/negative native tests. The CLI/testkit subset is moved to M6.1 by
+owner decision and is not part of this closure. M3.5 is therefore verified for
+its implemented filesystem/path/environment/time/random/JSON surface. JSON and
+process arguments remain governed by provisional ADR 0028 and ADR 0029; the
+path contract itself is owner-approved.
 
 ### M3.6 Package resolution and cache limits
 

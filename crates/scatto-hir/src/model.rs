@@ -153,6 +153,7 @@ pub enum Constructor {
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
+    PathError(PathErrorVariant),
     OptionSome,
     OptionNone,
     ResultOk,
@@ -333,6 +334,31 @@ impl RandomErrorVariant {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PathErrorVariant {
+    Invalid,
+    TooLong,
+}
+
+impl PathErrorVariant {
+    pub const ALL: [Self; 2] = [Self::Invalid, Self::TooLong];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Invalid => 0,
+            Self::TooLong => 1,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Invalid" => Some(Self::Invalid),
+            "TooLong" => Some(Self::TooLong),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JsonErrorVariant {
     Syntax,
     MissingField,
@@ -387,6 +413,7 @@ pub enum BuiltinModule {
     StdMap,
     StdFs,
     StdEnv,
+    StdPath,
     StdTime,
     StdRandom,
     StdJson,
@@ -403,6 +430,7 @@ impl BuiltinModule {
             Self::StdMap => "std.map",
             Self::StdFs => "std.fs",
             Self::StdEnv => "std.env",
+            Self::StdPath => "std.path",
             Self::StdTime => "std.time",
             Self::StdRandom => "std.random",
             Self::StdJson => "std.json",
@@ -419,6 +447,7 @@ impl BuiltinModule {
             "std.map" => Some(Self::StdMap),
             "std.fs" => Some(Self::StdFs),
             "std.env" => Some(Self::StdEnv),
+            "std.path" => Some(Self::StdPath),
             "std.time" => Some(Self::StdTime),
             "std.random" => Some(Self::StdRandom),
             "std.json" => Some(Self::StdJson),
@@ -470,6 +499,13 @@ pub enum BuiltinFunction {
     FsWriteAtomic,
     EnvGet,
     EnvArgs,
+    PathNormalize,
+    PathJoin,
+    PathParent,
+    PathFileName,
+    PathExtension,
+    PathStem,
+    PathIsAbsolute,
     TestAssertEqInt,
     TestAssertBool,
 }
@@ -510,6 +546,13 @@ impl BuiltinFunction {
         Self::FsWriteAtomic,
         Self::EnvGet,
         Self::EnvArgs,
+        Self::PathNormalize,
+        Self::PathJoin,
+        Self::PathParent,
+        Self::PathFileName,
+        Self::PathExtension,
+        Self::PathStem,
+        Self::PathIsAbsolute,
         Self::TestAssertEqInt,
         Self::TestAssertBool,
     ];
@@ -548,6 +591,13 @@ impl BuiltinFunction {
             Self::FsWriteAtomic => "write_atomic",
             Self::EnvGet => "get",
             Self::EnvArgs => "args",
+            Self::PathNormalize => "normalize",
+            Self::PathJoin => "join",
+            Self::PathParent => "parent",
+            Self::PathFileName => "file_name",
+            Self::PathExtension => "extension",
+            Self::PathStem => "stem",
+            Self::PathIsAbsolute => "is_absolute",
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
         }
@@ -584,6 +634,13 @@ impl BuiltinFunction {
             | Self::FsCloseRead
             | Self::FsWriteAtomic => BuiltinModule::StdFs,
             Self::EnvGet | Self::EnvArgs => BuiltinModule::StdEnv,
+            Self::PathNormalize
+            | Self::PathJoin
+            | Self::PathParent
+            | Self::PathFileName
+            | Self::PathExtension
+            | Self::PathStem
+            | Self::PathIsAbsolute => BuiltinModule::StdPath,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
         }
     }
@@ -621,6 +678,13 @@ impl BuiltinFunction {
             Self::FsWriteAtomic => &[Type::String, Type::Bytes],
             Self::EnvGet => &[Type::String],
             Self::EnvArgs => &[],
+            Self::PathNormalize
+            | Self::PathParent
+            | Self::PathFileName
+            | Self::PathExtension
+            | Self::PathStem
+            | Self::PathIsAbsolute => &[Type::String],
+            Self::PathJoin => &[Type::String, Type::String],
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
         }
@@ -656,6 +720,11 @@ impl BuiltinFunction {
             Self::FsWriteAtomic => Type::UnitFsResult,
             Self::EnvGet => Type::EnvGetResult,
             Self::EnvArgs => Type::StringArray,
+            Self::PathNormalize | Self::PathJoin => Type::PathStringResult,
+            Self::PathParent | Self::PathFileName | Self::PathExtension | Self::PathStem => {
+                Type::PathOptionStringResult
+            }
+            Self::PathIsAbsolute => Type::PathBoolResult,
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -684,6 +753,13 @@ impl BuiltinFunction {
             | Self::MapEmpty
             | Self::MapGet
             | Self::MapInsert
+            | Self::PathNormalize
+            | Self::PathJoin
+            | Self::PathParent
+            | Self::PathFileName
+            | Self::PathExtension
+            | Self::PathStem
+            | Self::PathIsAbsolute
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
@@ -749,6 +825,13 @@ impl BuiltinFunction {
             (BuiltinModule::StdFs, "write_atomic") => Some(Self::FsWriteAtomic),
             (BuiltinModule::StdEnv, "get") => Some(Self::EnvGet),
             (BuiltinModule::StdEnv, "args") => Some(Self::EnvArgs),
+            (BuiltinModule::StdPath, "normalize") => Some(Self::PathNormalize),
+            (BuiltinModule::StdPath, "join") => Some(Self::PathJoin),
+            (BuiltinModule::StdPath, "parent") => Some(Self::PathParent),
+            (BuiltinModule::StdPath, "file_name") => Some(Self::PathFileName),
+            (BuiltinModule::StdPath, "extension") => Some(Self::PathExtension),
+            (BuiltinModule::StdPath, "stem") => Some(Self::PathStem),
+            (BuiltinModule::StdPath, "is_absolute") => Some(Self::PathIsAbsolute),
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             _ => None,

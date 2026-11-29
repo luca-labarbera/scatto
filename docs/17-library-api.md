@@ -91,6 +91,13 @@ std.fs.write_atomic(path: String, data: Bytes) -> Result<Unit, FsError> effects 
 std.fs.open(path: String) -> Result<ReadFile, FsError> effects [FileRead]
 std.fs.read_chunk(file: ReadFile, max_bytes: Int) -> Result<Bytes, FsError> effects [FileRead]
 std.fs.close_read(file: ReadFile) -> Unit effects [FileRead]
+std.path.normalize(path: String) -> Result<String, PathError>
+std.path.join(base: String, child: String) -> Result<String, PathError>
+std.path.parent(path: String) -> Result<Option<String>, PathError>
+std.path.file_name(path: String) -> Result<Option<String>, PathError>
+std.path.extension(path: String) -> Result<Option<String>, PathError>
+std.path.stem(path: String) -> Result<Option<String>, PathError>
+std.path.is_absolute(path: String) -> Result<Bool, PathError>
 std.env.get(name: String) -> Result<Option<String>, EnvError> effects [Env]
 std.env.args() -> Array<String> effects [Env]
 std.time.monotonic_ms() -> Int effects [Clock]
@@ -103,7 +110,7 @@ std.json.as_string(value: Value) -> Result<String, JsonError>
 std.json.as_int(value: Value) -> Result<Int, JsonError>
 ```
 
-ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
+ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. `std.path` is pure: `/` is the only separator, backslash is ordinary data, empty/NUL input is `Invalid`, each input and result is capped at 1 MiB with `TooLong`, `..` is resolved lexically without crossing an absolute root, and no filesystem, cwd, symlink or environment state is consulted. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
 
 The five `std.json` signatures above are implemented under provisional ADR
 0028. `Value` is a built-in managed type but is opaque at the source boundary:

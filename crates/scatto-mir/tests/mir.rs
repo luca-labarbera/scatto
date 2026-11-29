@@ -63,6 +63,13 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::FsWriteAtomic { result, .. }
                 | Inst::EnvGet { result, .. }
                 | Inst::EnvArgs { result }
+                | Inst::PathNormalize { result, .. }
+                | Inst::PathJoin { result, .. }
+                | Inst::PathParent { result, .. }
+                | Inst::PathFileName { result, .. }
+                | Inst::PathExtension { result, .. }
+                | Inst::PathStem { result, .. }
+                | Inst::PathIsAbsolute { result, .. }
                 | Inst::TimeMonotonicMs { result }
                 | Inst::TimeUnixMs { result }
                 | Inst::RandomSecureBytes { result, .. }
@@ -401,6 +408,48 @@ fn main() -> Array<String> effects [Env] {
             .iter()
             .any(|instruction| matches!(instruction, Inst::EnvArgs { .. }))
     }));
+}
+
+#[test]
+fn path_builtins_lower_to_verified_managed_result_operations() {
+    let program = lower_source(
+        "\
+import std.path
+
+fn normalize() -> Result<String, PathError> {
+    return path.normalize(\"a/../b\")
+}
+
+fn parent() -> Result<Option<String>, PathError> {
+    return path.parent(\"a/b\")
+}
+
+fn absolute() -> Result<Bool, PathError> {
+    return path.is_absolute(\"/a\")
+}
+",
+    );
+    let instructions = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::PathNormalize { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::PathParent { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::PathIsAbsolute { .. }))
+    );
 }
 
 #[test]

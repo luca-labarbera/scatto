@@ -173,6 +173,13 @@ struct RuntimeIds {
     fs_write_atomic: FuncId,
     env_get: FuncId,
     env_args: FuncId,
+    path_normalize: FuncId,
+    path_join: FuncId,
+    path_parent: FuncId,
+    path_file_name: FuncId,
+    path_extension: FuncId,
+    path_stem: FuncId,
+    path_is_absolute: FuncId,
     random_secure_bytes: FuncId,
     json_parse: FuncId,
     json_stringify: FuncId,
@@ -217,6 +224,13 @@ struct RuntimeRefs {
     fs_write_atomic: FuncRef,
     env_get: FuncRef,
     env_args: FuncRef,
+    path_normalize: FuncRef,
+    path_join: FuncRef,
+    path_parent: FuncRef,
+    path_file_name: FuncRef,
+    path_extension: FuncRef,
+    path_stem: FuncRef,
+    path_is_absolute: FuncRef,
     random_secure_bytes: FuncRef,
     json_parse: FuncRef,
     json_stringify: FuncRef,
@@ -491,6 +505,14 @@ fn define_async_poll(
             fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
             env_get: module.declare_func_in_func(runtime_ids.env_get, builder.func),
             env_args: module.declare_func_in_func(runtime_ids.env_args, builder.func),
+            path_normalize: module.declare_func_in_func(runtime_ids.path_normalize, builder.func),
+            path_join: module.declare_func_in_func(runtime_ids.path_join, builder.func),
+            path_parent: module.declare_func_in_func(runtime_ids.path_parent, builder.func),
+            path_file_name: module.declare_func_in_func(runtime_ids.path_file_name, builder.func),
+            path_extension: module.declare_func_in_func(runtime_ids.path_extension, builder.func),
+            path_stem: module.declare_func_in_func(runtime_ids.path_stem, builder.func),
+            path_is_absolute: module
+                .declare_func_in_func(runtime_ids.path_is_absolute, builder.func),
             random_secure_bytes: module
                 .declare_func_in_func(runtime_ids.random_secure_bytes, builder.func),
             json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
@@ -960,6 +982,7 @@ fn collect_container_types(
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::PathError
         | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
@@ -1476,6 +1499,14 @@ fn instruction_result_type(
         Inst::FsWriteAtomic { result, .. } => (*result, Type::UnitFsResult),
         Inst::EnvGet { result, .. } => (*result, Type::EnvGetResult),
         Inst::EnvArgs { result } => (*result, Type::StringArray),
+        Inst::PathNormalize { result, .. } | Inst::PathJoin { result, .. } => {
+            (*result, Type::PathStringResult)
+        }
+        Inst::PathParent { result, .. }
+        | Inst::PathFileName { result, .. }
+        | Inst::PathExtension { result, .. }
+        | Inst::PathStem { result, .. } => (*result, Type::PathOptionStringResult),
+        Inst::PathIsAbsolute { result, .. } => (*result, Type::PathBoolResult),
         Inst::RandomSecureBytes { result, .. } => (*result, Type::BytesRandomResult),
         Inst::JsonParse { result, .. } | Inst::JsonField { result, .. } => {
             (*result, Type::JsonValueResult)
@@ -1531,6 +1562,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::PathError
         | TypeKind::Task(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
@@ -1650,6 +1682,7 @@ fn root_descriptor_node(
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::PathError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1831,6 +1864,7 @@ fn layout_descriptor_node(
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::PathError
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -2047,6 +2081,14 @@ fn define_mir_function(
             fs_write_atomic: module.declare_func_in_func(runtime_ids.fs_write_atomic, builder.func),
             env_get: module.declare_func_in_func(runtime_ids.env_get, builder.func),
             env_args: module.declare_func_in_func(runtime_ids.env_args, builder.func),
+            path_normalize: module.declare_func_in_func(runtime_ids.path_normalize, builder.func),
+            path_join: module.declare_func_in_func(runtime_ids.path_join, builder.func),
+            path_parent: module.declare_func_in_func(runtime_ids.path_parent, builder.func),
+            path_file_name: module.declare_func_in_func(runtime_ids.path_file_name, builder.func),
+            path_extension: module.declare_func_in_func(runtime_ids.path_extension, builder.func),
+            path_stem: module.declare_func_in_func(runtime_ids.path_stem, builder.func),
+            path_is_absolute: module
+                .declare_func_in_func(runtime_ids.path_is_absolute, builder.func),
             random_secure_bytes: module
                 .declare_func_in_func(runtime_ids.random_secure_bytes, builder.func),
             json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
@@ -3192,6 +3234,75 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.env_args, &[descriptor]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::StringArray)
+            }
+            Inst::PathNormalize { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::PathStringResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.path_normalize, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::PathStringResult,
+                )
+            }
+            Inst::PathJoin {
+                result,
+                base,
+                child,
+            } => {
+                let base = self.scalar(*base)?;
+                let child = self.scalar(*child)?;
+                let slot = self.text_result_slot(Type::PathStringResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.path_join, &[base, child, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::PathStringResult,
+                )
+            }
+            Inst::PathParent { result, input }
+            | Inst::PathFileName { result, input }
+            | Inst::PathExtension { result, input }
+            | Inst::PathStem { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::PathOptionStringResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let runtime = match instruction {
+                    Inst::PathParent { .. } => self.runtime_refs.path_parent,
+                    Inst::PathFileName { .. } => self.runtime_refs.path_file_name,
+                    Inst::PathExtension { .. } => self.runtime_refs.path_extension,
+                    Inst::PathStem { .. } => self.runtime_refs.path_stem,
+                    _ => unreachable!("path decomposition instruction is restricted"),
+                };
+                self.builder.ins().call(runtime, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::PathOptionStringResult,
+                )
+            }
+            Inst::PathIsAbsolute { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::PathBoolResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.path_is_absolute, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::PathBoolResult,
+                )
             }
             Inst::RandomSecureBytes { result, length } => {
                 let length = self.scalar(*length)?;
@@ -4993,6 +5104,55 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I64),
         )?,
+        path_normalize: import(
+            module,
+            scatto_abi::RUNTIME_PATH_NORMALIZE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        path_join: import(
+            module,
+            scatto_abi::RUNTIME_PATH_JOIN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        path_parent: import(
+            module,
+            scatto_abi::RUNTIME_PATH_PARENT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        path_file_name: import(
+            module,
+            scatto_abi::RUNTIME_PATH_FILE_NAME_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        path_extension: import(
+            module,
+            scatto_abi::RUNTIME_PATH_EXTENSION_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        path_stem: import(
+            module,
+            scatto_abi::RUNTIME_PATH_STEM_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        path_is_absolute: import(
+            module,
+            scatto_abi::RUNTIME_PATH_IS_ABSOLUTE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
         random_secure_bytes: import(
             module,
             scatto_abi::RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
@@ -5160,6 +5320,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::PathError
         | TypeKind::Nominal { .. } => None,
         TypeKind::Error | TypeKind::Parameter(_) => None,
     }
@@ -5179,6 +5340,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Nominal { .. }
     )
 }

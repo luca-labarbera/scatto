@@ -13,3 +13,4 @@ getrandom.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
+scatto-abi.workspace = true

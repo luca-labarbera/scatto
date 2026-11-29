@@ -186,6 +186,7 @@ fn type_layout(
         TypeKind::EnvError => tagged_layout(0, 1)?,
         TypeKind::RandomError => tagged_layout(0, 1)?,
         TypeKind::JsonError => tagged_layout_payload((8, 8))?,
+        TypeKind::PathError => tagged_layout(0, 1)?,
         TypeKind::Resource(_) => (8, 8),
         TypeKind::Tuple(elements) => {
             let mut layouts = Vec::with_capacity(elements.len());

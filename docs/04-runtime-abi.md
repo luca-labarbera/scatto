@@ -357,6 +357,26 @@ validates malformed UTF-8 and `from_utf8` maps it to `InvalidUtf8`, but a Scatto
 program can currently observe that variant only when a later Bytes API supplies
 invalid input.
 
+## M3.5 pure path builtins (ADR 0059)
+
+Runtime ABI `0.19.0` adds seven pure entry points:
+`scatto_rt_path_normalize`, `scatto_rt_path_join`, `scatto_rt_path_parent`,
+`scatto_rt_path_file_name`, `scatto_rt_path_extension`,
+`scatto_rt_path_stem` and `scatto_rt_path_is_absolute`.
+
+Each input is a live managed String. The output layout is the compiler's normal
+tagged `Result` layout: string results contain the `String` pointer at offset
+8; optional-string results contain the nested `Option` tag at offset 8 and its
+pointer at offset 16; boolean results store the tag at offset 0 and the bool at
+offset 4. `PathError` is tag-only (`0 = Invalid`, `1 = TooLong`). The runtime
+does not expose a Rust enum layout.
+
+The implementation is lexical and POSIX-only. It performs no filesystem,
+environment, symlink or cwd lookup and requires no capability. Empty/NUL input
+is `Invalid`; inputs and results are capped at 1 MiB with checked arithmetic
+and `TooLong`. Lexical normalization does not replace the canonical path checks
+or grants used by `std.fs`.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global

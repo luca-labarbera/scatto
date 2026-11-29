@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.18.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.19.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -43,6 +43,13 @@ source code.
 | `scatto_rt_text_from_utf8` | H | A | create/read | pure | P2: worker-safe allocation |
 | `scatto_rt_text_to_utf8` | H | A | create/read | pure | P2: worker-safe allocation |
 | `scatto_rt_text_slice` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_normalize` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_join` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_parent` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_file_name` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_extension` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_stem` | H | A | create/read | pure | P2: worker-safe allocation |
+| `scatto_rt_path_is_absolute` | H | N | read | pure | P2: frozen-object validation |
 | `scatto_rt_console_print_i64` | P | S | none | Console | P7: bounded worker output path |
 | `scatto_rt_console_print_string` | P | S | read | Console | P7: bounded worker output path |
 | `scatto_rt_test_assert_eq_i64` | P | X | none | test | P0/P3: test harness only; no worker claim |

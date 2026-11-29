@@ -1258,6 +1258,58 @@ fn verify_instruction(
             values,
             seen_values,
         ),
+        Inst::PathNormalize { result, input } => {
+            require_path_input(function, block, *input, values)?;
+            define_value(
+                function,
+                block,
+                *result,
+                Type::PathStringResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::PathJoin {
+            result,
+            base,
+            child,
+        } => {
+            require_path_input(function, block, *base, values)?;
+            require_path_input(function, block, *child, values)?;
+            define_value(
+                function,
+                block,
+                *result,
+                Type::PathStringResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::PathParent { result, input }
+        | Inst::PathFileName { result, input }
+        | Inst::PathExtension { result, input }
+        | Inst::PathStem { result, input } => {
+            require_path_input(function, block, *input, values)?;
+            define_value(
+                function,
+                block,
+                *result,
+                Type::PathOptionStringResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::PathIsAbsolute { result, input } => {
+            require_path_input(function, block, *input, values)?;
+            define_value(
+                function,
+                block,
+                *result,
+                Type::PathBoolResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => {
             define_value(function, block, *result, Type::Int, values, seen_values)
         }
@@ -1941,6 +1993,14 @@ fn tag_payload_types(
                 format!("JsonError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::PathError => match tag {
+            0..=1 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("PathError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::Nominal {
             declaration: id, ..
         } => {
@@ -2001,6 +2061,22 @@ fn is_integer_type(program: &Program, ty: Type) -> bool {
     matches!(program.types.kind(ty), TypeKind::Integer { .. })
 }
 
+fn require_path_input(
+    function: &Function,
+    block: BlockId,
+    value: ValueId,
+    values: &BTreeMap<ValueId, Type>,
+) -> Result<(), VerifyError> {
+    if value_type(function, block, value, values)? != Type::String {
+        return Err(function_error(
+            function,
+            Some(block),
+            "path input must be String",
+        ));
+    }
+    Ok(())
+}
+
 fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: usize) -> bool {
     if depth >= 128 {
         return false;
@@ -2018,7 +2094,8 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
-        | TypeKind::JsonError => true,
+        | TypeKind::JsonError
+        | TypeKind::PathError => true,
         TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue

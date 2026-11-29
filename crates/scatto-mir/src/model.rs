@@ -343,6 +343,35 @@ pub enum Inst {
     EnvArgs {
         result: ValueId,
     },
+    PathNormalize {
+        result: ValueId,
+        input: ValueId,
+    },
+    PathJoin {
+        result: ValueId,
+        base: ValueId,
+        child: ValueId,
+    },
+    PathParent {
+        result: ValueId,
+        input: ValueId,
+    },
+    PathFileName {
+        result: ValueId,
+        input: ValueId,
+    },
+    PathExtension {
+        result: ValueId,
+        input: ValueId,
+    },
+    PathStem {
+        result: ValueId,
+        input: ValueId,
+    },
+    PathIsAbsolute {
+        result: ValueId,
+        input: ValueId,
+    },
     TimeMonotonicMs {
         result: ValueId,
     },

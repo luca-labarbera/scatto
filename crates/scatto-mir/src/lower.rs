@@ -961,6 +961,37 @@ impl<'a> FunctionLowerer<'a> {
                         let result = self.new_value();
                         self.emit_value(Inst::EnvArgs { result })
                     }
+                    CallTarget::Builtin(
+                        function @ (BuiltinFunction::PathNormalize
+                        | BuiltinFunction::PathParent
+                        | BuiltinFunction::PathFileName
+                        | BuiltinFunction::PathExtension
+                        | BuiltinFunction::PathStem
+                        | BuiltinFunction::PathIsAbsolute),
+                    ) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "path operation requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(path_instruction(*function, result, *input))
+                    }
+                    CallTarget::Builtin(BuiltinFunction::PathJoin) => {
+                        let [base, child] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "path.join requires base and child arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::PathJoin {
+                            result,
+                            base: *base,
+                            child: *child,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TimeMonotonicMs) => {
                         let result = self.new_value();
                         self.emit_value(Inst::TimeMonotonicMs { result })
@@ -1526,6 +1557,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=5 => Ok(vec![Type::String]),
                 _ => Err(self.invalid("invalid JsonError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::PathError => match tag {
+                0..=1 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid PathError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -1782,6 +1817,13 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::FsWriteAtomic { result, .. }
             | Inst::EnvGet { result, .. }
             | Inst::EnvArgs { result }
+            | Inst::PathNormalize { result, .. }
+            | Inst::PathJoin { result, .. }
+            | Inst::PathParent { result, .. }
+            | Inst::PathFileName { result, .. }
+            | Inst::PathExtension { result, .. }
+            | Inst::PathStem { result, .. }
+            | Inst::PathIsAbsolute { result, .. }
             | Inst::TimeMonotonicMs { result }
             | Inst::TimeUnixMs { result }
             | Inst::RandomSecureBytes { result, .. }
@@ -1843,6 +1885,18 @@ fn lower_binary_operator(operator: HirBinaryOp) -> Option<BinaryOp> {
     })
 }
 
+fn path_instruction(function: BuiltinFunction, result: ValueId, input: ValueId) -> Inst {
+    match function {
+        BuiltinFunction::PathNormalize => Inst::PathNormalize { result, input },
+        BuiltinFunction::PathParent => Inst::PathParent { result, input },
+        BuiltinFunction::PathFileName => Inst::PathFileName { result, input },
+        BuiltinFunction::PathExtension => Inst::PathExtension { result, input },
+        BuiltinFunction::PathStem => Inst::PathStem { result, input },
+        BuiltinFunction::PathIsAbsolute => Inst::PathIsAbsolute { result, input },
+        _ => unreachable!("path_instruction is restricted to path builtins"),
+    }
+}
+
 fn pattern_is_irrefutable(pattern: &CheckedPattern) -> bool {
     match &pattern.kind {
         CheckedPatternKind::Wildcard | CheckedPatternKind::Binding(_) => true,
@@ -1863,6 +1917,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
+        Constructor::PathError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
         Constructor::OptionSome | Constructor::ResultOk => 1,
     }

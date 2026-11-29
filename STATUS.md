@@ -3,8 +3,9 @@
 Last updated: 2026-11-29.
 
 Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
-for staged implementation and P1 is in progress; M3.5 remains
-contract-blocked. M0-M2.5, M3.6, B0/B1 and X0.1/X0.2 are verified. M5.2 has
+for staged implementation and P1 is in progress; M3.5 is verified with
+`std.path` under ABI `0.19.0`. M0-M2.5, M3.5, M3.6, B0/B1 and X0.1/X0.2 are
+verified. M5.2 has
 typed-hole syntax, checking, diagnostics v2 and bounded `inspect-hole`
 inspection under ADR 0057/0058; its remaining semantic queries and MCP surface
 remain open. The managed
@@ -2064,6 +2065,58 @@ GitHub Actions Linux x86_64 run `46176568062` completed with success for
 commit `a1cd02a`: pinned Rust toolchain, format, Clippy, serial runtime tests,
 all-target workspace tests, native conformance and release workspace build.
 
+## M3.5 Pure POSIX path subset
+
+Status: VERIFIED. ADR 0059 and D093 implement the approved `std.path` slice at
+runtime ABI `0.19.0`.
+
+Implemented:
+
+- `normalize`, `join`, `parent`, `file_name`, `extension`, `stem` and
+  `is_absolute` over managed `String`.
+- Pure POSIX lexical semantics: `/` only, ordinary backslash, duplicate and
+  dot-segment normalization, root-clamped absolute `..`, preserved leading
+  relative `..`, trailing-separator removal and absolute-child replacement in
+  `join`.
+- Closed `PathError` with `Invalid` and `TooLong`, 1 MiB checked input/result
+  limits, UTF-8 validation through the managed String boundary and fail-closed
+  NUL handling.
+- No filesystem/cwd/symlink/environment lookup and no effect/capability. The
+  existing canonical `std.fs` authorization is unchanged.
+- HIR/checker/MIR/Cranelift/runtime support and seven new native symbols.
+- Diagnostics v2 and the M5.2 inspection contract remain available; path code
+  does not alter typed-hole semantics.
+
+Targeted evidence:
+
+```text
+./scripts/cargo test -p scatto-runtime path::tests --locked
+4 passed, 0 failed
+
+./scripts/cargo test -p scatto-hir --test resolution \
+  std_path_calls_resolve_to_the_documented_pure_builtins --locked
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-types --test m3_5_path --locked
+3 passed, 0 failed
+
+./scripts/cargo test -p scatto-mir --test mir \
+  path_builtins_lower_to_verified_managed_result_operations --locked
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-cli --test cli \
+  path_program_builds_and_runs_all_posix_operations --locked
+1 passed, 0 failed
+
+./scripts/cargo test -p scatto-abi --locked
+2 passed, 0 failed
+```
+
+The CLI test builds and runs a native program covering every path entry point,
+successful string/Option/bool results, `None`, `PathError.Invalid`, managed
+result layouts and GC-root descriptors. The CLI/testkit subset is moved to
+M6.1 and is not claimed as part of M3.5.
+
 ## M4.1 Lazy tasks and sequential runtime
 
 Status: VERIFIED for sequential ready completion under provisional ADR 0031
@@ -3198,8 +3251,8 @@ workspace suite.
 
 ## Next ticket
 
-M3.5 remains contract-blocked by G019 (`std.path`) and G025 (CLI/testkit).
-M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
+M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
+M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential scope
 under ADR 0035. M4.2 now has the Pending/resume path, queue handoff,
 per-worker budget, generated async-loop checkpoints and N=1 GC-epoch
 observation, cooperative checkpoint cancellation under ADR 0051, internal

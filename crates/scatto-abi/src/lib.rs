@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.18.0";
+pub const ABI_VERSION: &str = "0.19.0";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -39,6 +39,13 @@ pub const RUNTIME_FS_CLOSE_READ_SYMBOL: &str = "scatto_rt_fs_close_read";
 pub const RUNTIME_FS_WRITE_ATOMIC_SYMBOL: &str = "scatto_rt_fs_write_atomic";
 pub const RUNTIME_ENV_GET_SYMBOL: &str = "scatto_rt_env_get";
 pub const RUNTIME_ENV_ARGS_SYMBOL: &str = "scatto_rt_env_args";
+pub const RUNTIME_PATH_NORMALIZE_SYMBOL: &str = "scatto_rt_path_normalize";
+pub const RUNTIME_PATH_JOIN_SYMBOL: &str = "scatto_rt_path_join";
+pub const RUNTIME_PATH_PARENT_SYMBOL: &str = "scatto_rt_path_parent";
+pub const RUNTIME_PATH_FILE_NAME_SYMBOL: &str = "scatto_rt_path_file_name";
+pub const RUNTIME_PATH_EXTENSION_SYMBOL: &str = "scatto_rt_path_extension";
+pub const RUNTIME_PATH_STEM_SYMBOL: &str = "scatto_rt_path_stem";
+pub const RUNTIME_PATH_IS_ABSOLUTE_SYMBOL: &str = "scatto_rt_path_is_absolute";
 pub const RUNTIME_RANDOM_SECURE_BYTES_SYMBOL: &str = "scatto_rt_random_secure_bytes";
 pub const RUNTIME_JSON_PARSE_SYMBOL: &str = "scatto_rt_json_parse";
 pub const RUNTIME_JSON_STRINGIFY_SYMBOL: &str = "scatto_rt_json_stringify";
@@ -82,7 +89,7 @@ pub const TASK_RESUME_REASON_BUDGET: u32 = 2;
 pub const TASK_RESUME_REASON_CANCEL: u32 = 3;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
-/// Complete native runtime entry-point inventory for ABI `0.18.0`.
+/// Complete native runtime entry-point inventory for ABI `0.19.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -122,6 +129,13 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
+    RUNTIME_PATH_EXTENSION_SYMBOL,
+    RUNTIME_PATH_FILE_NAME_SYMBOL,
+    RUNTIME_PATH_IS_ABSOLUTE_SYMBOL,
+    RUNTIME_PATH_JOIN_SYMBOL,
+    RUNTIME_PATH_NORMALIZE_SYMBOL,
+    RUNTIME_PATH_PARENT_SYMBOL,
+    RUNTIME_PATH_STEM_SYMBOL,
     RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
     RUNTIME_ROOTS_POP_SYMBOL,
     RUNTIME_ROOTS_PUSH_SYMBOL,
@@ -270,6 +284,13 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_FS_WRITE_ATOMIC_SYMBOL,
     RUNTIME_ENV_GET_SYMBOL,
     RUNTIME_ENV_ARGS_SYMBOL,
+    RUNTIME_PATH_NORMALIZE_SYMBOL,
+    RUNTIME_PATH_JOIN_SYMBOL,
+    RUNTIME_PATH_PARENT_SYMBOL,
+    RUNTIME_PATH_FILE_NAME_SYMBOL,
+    RUNTIME_PATH_EXTENSION_SYMBOL,
+    RUNTIME_PATH_STEM_SYMBOL,
+    RUNTIME_PATH_IS_ABSOLUTE_SYMBOL,
     RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
     RUNTIME_JSON_PARSE_SYMBOL,
     RUNTIME_JSON_STRINGIFY_SYMBOL,

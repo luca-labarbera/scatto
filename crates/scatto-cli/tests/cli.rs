@@ -437,7 +437,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.18.0");
+    assert_eq!(object["abi"], "0.19.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -2093,7 +2093,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.18.0");
+    assert_eq!(report["compiler"]["abi"], "0.19.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()
@@ -3321,4 +3321,71 @@ fn new_and_manifest_errors_are_actionable() {
     assert_eq!(check.status.code(), Some(2));
     assert!(check.stdout.is_empty());
     assert!(String::from_utf8_lossy(&check.stderr).contains("unknown field"));
+}
+
+#[test]
+fn path_program_builds_and_runs_all_posix_operations() {
+    let project = TempProject::new("path");
+    project.source(
+        "\
+import std.io
+import std.path
+
+fn text_result(result: Result<String, PathError>) -> String {
+    return match result {
+        Ok(value) => value,
+        Err(_) => \"error\",
+    }
+}
+
+fn option_result(result: Result<Option<String>, PathError>) -> String {
+    return match result {
+        Ok(Some(value)) => value,
+        Ok(None) => \"none\",
+        Err(_) => \"error\",
+    }
+}
+
+fn bool_result(result: Result<Bool, PathError>) -> String {
+    return match result {
+        Ok(true) => \"true\",
+        Ok(false) => \"false\",
+        Err(_) => \"error\",
+    }
+}
+
+fn error_result(result: Result<String, PathError>) -> String {
+    return match result {
+        Ok(_) => \"ok\",
+        Err(PathError.Invalid) => \"invalid\",
+        Err(PathError.TooLong) => \"too_long\",
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    io.print(text_result(path.normalize(\"a/../b\")))
+    io.print(text_result(path.join(\"/a/b\", \"../c\")))
+    io.print(option_result(path.parent(\"a/b\")))
+    io.print(option_result(path.file_name(\"a/b.txt\")))
+    io.print(option_result(path.extension(\"a/b.txt\")))
+    io.print(option_result(path.stem(\"a/b.txt\")))
+    io.print(bool_result(path.is_absolute(\"/a\")))
+    io.print(option_result(path.parent(\"/\")))
+    io.print(error_result(path.normalize(\"\")))
+}
+",
+    );
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        run.stdout,
+        b"b\n/a/c\na\nb.txt\ntxt\nb\ntrue\nnone\ninvalid\n"
+    );
+    assert!(run.stderr.is_empty());
 }

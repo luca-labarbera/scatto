@@ -1356,3 +1356,63 @@ fn main() -> Unit effects [Console] {
         ]
     );
 }
+
+#[test]
+fn std_path_calls_resolve_to_the_documented_pure_builtins() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "\
+import std.path as path
+
+fn main() -> Unit {
+    let _ = path.normalize(\"a/../b\")
+    let _ = path.join(\"a\", \"b\")
+    let _ = path.parent(\"a/b\")
+    let _ = path.file_name(\"a/b.txt\")
+    let _ = path.extension(\"a/b.txt\")
+    let _ = path.stem(\"a/b.txt\")
+    let _ = path.is_absolute(\"/a\")
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.sctt", "main");
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::PathNormalize),
+            CallTarget::Builtin(BuiltinFunction::PathJoin),
+            CallTarget::Builtin(BuiltinFunction::PathParent),
+            CallTarget::Builtin(BuiltinFunction::PathFileName),
+            CallTarget::Builtin(BuiltinFunction::PathExtension),
+            CallTarget::Builtin(BuiltinFunction::PathStem),
+            CallTarget::Builtin(BuiltinFunction::PathIsAbsolute),
+        ]
+    );
+    assert_eq!(
+        BuiltinFunction::PathNormalize.parameter_types(),
+        &[Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::PathJoin.parameter_types(),
+        &[Type::String, Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::PathNormalize.return_type(),
+        Type::PathStringResult
+    );
+    assert_eq!(
+        BuiltinFunction::PathParent.return_type(),
+        Type::PathOptionStringResult
+    );
+    assert_eq!(
+        BuiltinFunction::PathIsAbsolute.return_type(),
+        Type::PathBoolResult
+    );
+    assert!(BuiltinFunction::PathNormalize.effects().is_empty());
+}

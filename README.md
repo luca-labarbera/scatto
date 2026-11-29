@@ -25,7 +25,7 @@ Scatto combines a Rust-like surface language, a strict nominal type system, exha
 For the reproducible CLI/runtime-sidecar build, current ABI, executable project
 loop and two CI-run programs, start from
 [`docs/26-getting-started.md`](docs/26-getting-started.md). The current ABI is
-`0.18.0`; `scatto --version --json` remains authoritative for a local build.
+`0.19.0`; `scatto --version --json` remains authoritative for a local build.
 
 ## Reading order
 
@@ -74,8 +74,8 @@ loop and two CI-run programs, start from
 ## Start here
 
 1. Read `AGENTS.md`, `docs/00-decisions.md`, `docs/01-language.md`, `docs/16-grammar.md`.
-2. Follow the ledger in `docs/12-roadmap.md`: M3.6 is verified, M3.5 remains
-   contract-blocked by `std.path` (G019) and the CLI/testkit subset (G025), and
+2. Follow the ledger in `docs/12-roadmap.md`: M3.5 is verified with pure
+   `std.path` under ADR 0059 (CLI/testkit moves to M6.1), M3.6 is verified, and
    M4.1 is verified for sequential ready completion under ADR 0031/ADR 0035.
    The M4.1 slice provides lazy
    `Task<T>`, async/await checking, a bounded runtime state machine,

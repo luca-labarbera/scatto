@@ -493,6 +493,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::PathError
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => 1,
     }
@@ -620,6 +621,7 @@ impl CallInference {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -657,6 +659,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::PathError
         | TypeKind::Resource(_) => true,
     }
 }
@@ -2394,6 +2397,31 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::RandomError))
             }
+            Constructor::PathError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "PathError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::PathError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::PathError))
+            }
             Constructor::JsonError(_) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -3351,6 +3379,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::PathError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::PathError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::JsonError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::JsonError) {
                     Some(vec![Type::String])
@@ -3646,6 +3682,21 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     (
                         Constructor::JsonError(scatto_hir::JsonErrorVariant::DuplicateKey),
                         vec![Type::String],
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::PathError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::PathError(scatto_hir::PathErrorVariant::Invalid),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::PathError(scatto_hir::PathErrorVariant::TooLong),
+                        Vec::new(),
                     ),
                 ],
                 rest,
@@ -4806,7 +4857,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
-            | TypeKind::JsonError => true,
+            | TypeKind::JsonError
+            | TypeKind::PathError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()
                 .copied()

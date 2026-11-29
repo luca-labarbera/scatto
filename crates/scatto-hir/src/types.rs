@@ -48,6 +48,10 @@ impl Type {
     pub const StringJsonResult: Self = Self(34);
     pub const IntJsonResult: Self = Self(35);
     pub const StringArray: Self = Self(36);
+    pub const PathError: Self = Self(37);
+    pub const PathStringResult: Self = Self(38);
+    pub const PathOptionStringResult: Self = Self(39);
+    pub const PathBoolResult: Self = Self(40);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -126,6 +130,7 @@ pub enum TypeKind {
     RandomError,
     JsonValue,
     JsonError,
+    PathError,
     Task(Type),
     Array(Type),
     Map(Type, Type),
@@ -296,6 +301,19 @@ impl Default for TypeTable {
                 TypeKind::Result(Type::Int, Type::JsonError),
             ),
             (Type::StringArray, TypeKind::Array(Type::String)),
+            (Type::PathError, TypeKind::PathError),
+            (
+                Type::PathStringResult,
+                TypeKind::Result(Type::String, Type::PathError),
+            ),
+            (
+                Type::PathOptionStringResult,
+                TypeKind::Result(Type::OptionString, Type::PathError),
+            ),
+            (
+                Type::PathBoolResult,
+                TypeKind::Result(Type::Bool, Type::PathError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -385,6 +403,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -432,6 +451,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Parameter(_)
             | TypeKind::Resource(_) => false,
         }
@@ -489,6 +509,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Resource(_) => false,
         }
     }
@@ -550,6 +571,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::PathError
             | TypeKind::Resource(_) => ty,
         }
     }
@@ -613,6 +635,7 @@ impl TypeTable {
             TypeKind::RandomError => "RandomError".to_owned(),
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
+            TypeKind::PathError => "PathError".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

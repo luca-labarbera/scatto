@@ -44,8 +44,11 @@ managed-allocation limit bounds a single read. Path canonicalization now
 constrains both `open` and `read` under `scatto run` through provisional ADR
 0020; direct execution without that policy denies reads. ADR 0022 adds
 `std.fs.write_atomic` with directory roots, same-directory temp/rename and
-explicit `FileWrite` permission. `std.path` and all other filesystem signatures
-remain staged for M3.5 because their exact API is not yet specified. ADR 0023
+explicit `FileWrite` permission. ADR 0059 adds the pure `std.path` subset:
+POSIX lexical normalization, join, parent, file name, extension, stem and
+absolute-path detection over `String`, with closed `PathError` variants
+`Invalid` and `TooLong` and no filesystem or capability access. Other
+filesystem signatures remain staged. ADR 0023
 adds `std.time.monotonic_ms` and `std.time.unix_ms` with the opaque monotonic
 origin and signed Unix milliseconds described in 17. ADR 0024 adds
 `std.env.get` with exact manifest-name allowlisting and `EnvError.Denied`.
