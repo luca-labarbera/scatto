@@ -1,18 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
-use scatto_syntax::parse;
-
 use crate::ModulePath;
 use crate::NominalTypeId;
 use crate::lower::{self, ModuleBuild};
 use crate::model::AnalysisOptions;
 use crate::model::{
-    Analysis, FunctionId, HirBlock, HirField, HirFunction, HirImport, HirModule, HirTypeDecl,
-    HirVariant, ModuleSource, ModuleTarget, Visibility,
+    Analysis, AnalysisStats, FunctionId, HirBlock, HirField, HirFunction, HirImport, HirModule,
+    HirTypeDecl, HirVariant, ModuleSource, ModuleTarget, ParsedModuleSource, Visibility,
 };
 use crate::resolver;
 use crate::types::TypeTable;
+use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModuleLookup {
@@ -54,9 +52,36 @@ pub fn analyze_with_options(
     sources: impl IntoIterator<Item = ModuleSource>,
     options: AnalysisOptions,
 ) -> Analysis {
+    let mut syntax_parses = 0;
+    let inputs = sources
+        .into_iter()
+        .map(|source| {
+            syntax_parses += 1;
+            ParsedModuleSource::from_source(source)
+        })
+        .collect::<Vec<_>>();
+    analyze_parsed_impl(inputs, options, AnalysisStats { syntax_parses })
+}
+
+pub fn analyze_parsed(sources: impl IntoIterator<Item = ParsedModuleSource>) -> Analysis {
+    analyze_parsed_with_options(sources, AnalysisOptions::default())
+}
+
+pub fn analyze_parsed_with_options(
+    sources: impl IntoIterator<Item = ParsedModuleSource>,
+    options: AnalysisOptions,
+) -> Analysis {
+    analyze_parsed_impl(sources, options, AnalysisStats::default())
+}
+
+fn analyze_parsed_impl(
+    sources: impl IntoIterator<Item = ParsedModuleSource>,
+    options: AnalysisOptions,
+    stats: AnalysisStats,
+) -> Analysis {
     let mut diagnostics = Vec::new();
     let mut types = TypeTable::default();
-    let mut inputs: Vec<ModuleSource> = sources.into_iter().collect();
+    let mut inputs: Vec<ParsedModuleSource> = sources.into_iter().collect();
     inputs.sort_by(|left, right| left.path().cmp(right.path()));
 
     let mut seen_source_paths = BTreeMap::<String, String>::new();
@@ -97,8 +122,8 @@ pub fn analyze_with_options(
         }
         seen_module_paths.insert(module_path.clone(), input.path().to_owned());
 
-        let parsed = parse(input.text());
-        for diagnostic in &parsed.diagnostics {
+        let parsed = input.parse();
+        for diagnostic in parsed.diagnostics() {
             match diagnostic.to_diagnostic(input.path()) {
                 Ok(diagnostic) => diagnostics.push(diagnostic),
                 Err(_) => diagnostics.push(Diagnostic::error(
@@ -111,8 +136,8 @@ pub fn analyze_with_options(
         module_specs.push((
             input.path().to_owned(),
             module_path,
-            parsed.syntax,
-            parsed.diagnostics.is_empty(),
+            parsed.syntax(),
+            !parsed.has_errors(),
         ));
     }
 
@@ -231,6 +256,7 @@ pub fn analyze_with_options(
         modules,
         types,
         diagnostics,
+        stats,
     }
 }
 

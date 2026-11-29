@@ -1207,6 +1207,7 @@ dependencies = [
  "scatto-abi",
  "scatto-cache",
  "scatto-cranelift",
+ "scatto-db",
  "scatto-diagnostics",
  "scatto-effects",
  "scatto-fmt",

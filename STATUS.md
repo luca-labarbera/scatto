@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-11-28.
+Last updated: 2026-11-29.
 
 Current phase: M4.1 is verified for sequential ready completion; P0 is accepted
 for staged implementation and P1 is in progress; M3.5 remains
@@ -26,7 +26,7 @@ explicit lifecycle state without registering additional workers. The W4 managed
 data/text/JSON baseline and the first full 22-case B0/B1 baseline are also
 recorded. X1.1 adds offline local audit and X1.2 adds deterministic public API
 documentation with versioned API/search indexes plus the advisory/strict check
-for missing docs and broken local Markdown references. ADR 0014-ADR 0055 remain
+for missing docs and broken local Markdown references. ADR 0014-ADR 0056 remain
 provisional pending owner review.
 ADR 0040 is accepted and records the completed `.sctt` source-extension
 migration.
@@ -2983,10 +2983,17 @@ the live checkout:
 - A08 is fixed in `d4bb880`: the benchmark harness builds the runtime
   staticlib through Cargo with `--locked --offline --message-format=json`, so
   it uses the same toolchain/target directory and no longer searches for a
-  debug `getrandom` rlib. A03, A05 and A07 remain open and require
-  incremental-query integration, TOCTOU hardening and persistent-container
-  complexity work respectively. The current O(n^2) repeated-container-append
-  cost remains documented and is not silently marked complete.
+  debug `getrandom` rlib. A05 and A07 remain open and require TOCTOU hardening
+  and persistent-container complexity work respectively. The current O(n^2)
+  repeated-container-append cost remains documented and is not silently marked
+  complete.
+
+- A03 is fixed in the working tree under provisional ADR 0056: Salsa stores the
+  immutable Rowan green tree per source, `analyzed_workspace` feeds those
+  snapshots to HIR, and `AnalysisStats.syntax_parses` verifies that HIR performs
+  no second parse. The project check loader uses the same query graph for its
+  one-shot VFS snapshot. Whole-package HIR/check invalidation and lack of
+  cross-process reuse remain explicit limits, not claimed as downstream reuse.
 
 - A09 is fixed by `docs/26-getting-started.md`: it records the verified
   compiler/runtime revision and ABI, gives the two-step selective build that

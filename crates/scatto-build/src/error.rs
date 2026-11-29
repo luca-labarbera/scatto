@@ -28,6 +28,7 @@ pub enum ProjectError {
     Package(PackageError),
     Source(SourceError),
     Interface(InterfaceError),
+    Workspace(String),
     LibraryCannotBuild(PathBuf),
     Io {
         operation: &'static str,
@@ -84,6 +85,7 @@ impl fmt::Display for ProjectError {
             Self::Package(error) => error.fmt(formatter),
             Self::Source(error) => error.fmt(formatter),
             Self::Interface(error) => error.fmt(formatter),
+            Self::Workspace(message) => formatter.write_str(message),
             Self::LibraryCannotBuild(path) => write!(
                 formatter,
                 "package is a library and cannot be built as a native executable: {}",

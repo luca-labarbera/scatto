@@ -1,10 +1,13 @@
+use std::sync::Arc;
+
 use scatto_diagnostics::DiagnosticCode;
 use scatto_effects::Effect;
 use scatto_hir::{
     Analysis, AnalysisOptions, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind,
-    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, Type, ValueRef, analyze,
-    analyze_with_options,
+    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, ParsedModuleSource, Type, ValueRef,
+    analyze, analyze_parsed, analyze_with_options,
 };
+use scatto_syntax::{ParseSnapshot, parse};
 
 fn analyze_sources(sources: &[(&str, &str)]) -> Analysis {
     analyze(
@@ -12,6 +15,19 @@ fn analyze_sources(sources: &[(&str, &str)]) -> Analysis {
             .iter()
             .map(|(path, text)| ModuleSource::new(*path, *text)),
     )
+}
+
+#[test]
+fn pre_parsed_inputs_do_not_reparse_and_match_text_analysis() {
+    let source = "fn main() -> Unit {\n    let value = 42\n}\n";
+    let direct = analyze([ModuleSource::new("src/main.sctt", source)]);
+    assert_eq!(direct.stats.syntax_parses, 1);
+
+    let parsed = Arc::new(ParseSnapshot::new(parse(source)));
+    let supplied = analyze_parsed([ParsedModuleSource::from_parse("src/main.sctt", parsed)]);
+    assert_eq!(supplied.stats.syntax_parses, 0);
+    assert_eq!(supplied.diagnostics, direct.diagnostics);
+    assert_eq!(supplied.modules.len(), direct.modules.len());
 }
 
 fn module<'a>(analysis: &'a Analysis, path: &str) -> &'a HirModule {

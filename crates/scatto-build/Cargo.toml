@@ -13,6 +13,7 @@ serde.workspace = true
 scatto-abi.workspace = true
 scatto-cache.workspace = true
 scatto-cranelift.workspace = true
+scatto-db.workspace = true
 scatto-diagnostics.workspace = true
 scatto-effects.workspace = true
 scatto-fmt.workspace = true

@@ -178,7 +178,7 @@ local package registry, bounded resolver,
 canonical `scatto.lock`, verified package archives, dependency module loading,
 offline check/build consumption and LRU cache limits under provisional ADR
 0030. Remote registries and signed package metadata are not implemented. ADR
-0016-ADR 0055 remain provisional except the locked source-extension decision
+0016-ADR 0056 remain provisional except the locked source-extension decision
 in ADR 0040. X1.2 adds isolated `scatto doc` generation from checked HIR:
 deterministic Markdown, HTML and schema-v1 JSON/search outputs, public-field
 and variant filtering, adjacent `///` documentation, effect/resource facts,

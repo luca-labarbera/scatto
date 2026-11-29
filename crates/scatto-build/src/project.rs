@@ -4,12 +4,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use scatto_cache::Cache;
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
+use scatto_db::WorkspaceState;
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
-use scatto_hir::{Analysis, AnalysisOptions, ModuleSource, Type, analyze, analyze_with_options};
+use scatto_hir::{Analysis, AnalysisOptions, ModuleSource, Type};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::SystemLinker;
 use scatto_mir::lower;
@@ -129,7 +131,7 @@ pub struct Project {
 }
 
 pub(crate) struct LoadedAnalysis {
-    pub(crate) analysis: Analysis,
+    pub(crate) analysis: Arc<Analysis>,
     pub(crate) sources: Vec<ModuleSource>,
     pub(crate) local_paths: Vec<String>,
     pub(crate) revision: String,
@@ -222,13 +224,23 @@ impl Project {
             .map_err(ProjectError::Package)?;
         sources.extend(packages.sources);
         let interface_sources = sources.clone();
-        let mut analysis = if include_tests {
-            analyze_with_options(sources, AnalysisOptions { test_mode: true })
-        } else {
-            analyze(sources)
-        };
+        let workspace = WorkspaceState::from_sources_with_options(
+            sources
+                .iter()
+                .map(|source| (source.path().to_owned(), source.text().to_owned())),
+            AnalysisOptions {
+                test_mode: include_tests,
+            },
+        )
+        .map_err(ProjectError::Workspace)?;
+        let mut analysis = workspace.analysis();
         if include_tests {
-            validate_test_signatures(&mut analysis);
+            let mut owned = match Arc::try_unwrap(analysis) {
+                Ok(analysis) => analysis,
+                Err(analysis) => (*analysis).clone(),
+            };
+            validate_test_signatures(&mut owned);
+            analysis = Arc::new(owned);
         }
         let revision = if packages.fingerprint.is_empty() {
             vfs.source_revision().to_owned()
@@ -890,4 +902,57 @@ fn write_object(path: &Path, object: &[u8]) -> Result<(), BuildError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    struct TempParent(PathBuf);
+
+    impl TempParent {
+        fn new() -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/tmp")
+                .join(format!(
+                    "project-cached-syntax-{}-{unique}",
+                    std::process::id()
+                ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempParent {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn project_check_uses_the_cached_syntax_query() {
+        let parent = TempParent::new();
+        let root = crate::create_project(&parent.0, "cached_syntax").unwrap();
+        fs::write(
+            root.join("src/util.sctt"),
+            "pub fn answer() -> Int {\n    return 42\n}\n",
+        )
+        .unwrap();
+
+        let project = Project::open(&root).unwrap();
+        for include_tests in [false, true] {
+            let loaded = project.load_analysis(include_tests).unwrap();
+            assert_eq!(loaded.analysis.stats.syntax_parses, 0);
+            assert_eq!(
+                loaded.analysis.modules.len(),
+                if include_tests { 3 } else { 2 }
+            );
+        }
+    }
 }

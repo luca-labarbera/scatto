@@ -169,12 +169,17 @@ including link, not just codegen. `check` has no link/codegen. Keep fast and
 optimized cache namespaces separate.
 
 M2.4 implements the first in-process query graph under ADR 0013. `scatto-db`
-owns sorted source inputs, a BLAKE3 workspace revision, per-file parse summaries,
-whole-package HIR, checked AST and M2.3 interface hashes. Parse summaries are
-memoized per source and remain valid when an unrelated file changes. HIR
+owns sorted source inputs, a BLAKE3 workspace revision, per-file immutable
+syntax snapshots, whole-package HIR, checked AST and M2.3 interface hashes. ADR
+0056 stores Rowan's green tree rather than a thread-affine cursor node; HIR
+reconstructs the cursor tree from the memoized snapshot without reparsing the
+source. Snapshot memos remain valid when an unrelated file changes. HIR
 resolution and type checking still cover the complete package because imports,
 visibility, layouts and generic instances cross module boundaries; the compiler
 does not claim function-level invalidation or downstream-check avoidance yet.
+The one-shot project check constructs the same query graph from its sorted VFS
+snapshot, so build/check and LSP share the parse boundary; no state survives
+process exit.
 
 `WorkspaceState` binds analysis and checking to a revision. `snapshot_at`
 rejects stale requests, and the Salsa cancellation token is tested before a new

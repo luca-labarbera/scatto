@@ -1,4 +1,4 @@
-use rowan::GreenNodeBuilder;
+use rowan::{GreenNode, GreenNodeBuilder};
 use scatto_diagnostics::DiagnosticCode;
 use scatto_effects::Effect;
 
@@ -22,6 +22,44 @@ impl Parse {
     /// Returns true when lexing or parsing produced at least one diagnostic.
     pub fn has_errors(&self) -> bool {
         !self.diagnostics.is_empty()
+    }
+}
+
+/// Send-safe immutable syntax snapshot suitable for semantic-query storage.
+///
+/// Rowan cursor nodes are thread-affine and cannot be stored in Salsa outputs.
+/// The green tree is immutable and cheap to clone; a cursor-backed tree is
+/// reconstructed only when a consumer needs to traverse it.
+#[derive(Debug, Clone)]
+pub struct ParseSnapshot {
+    green: GreenNode,
+    diagnostics: Vec<SyntaxDiagnostic>,
+}
+
+impl ParseSnapshot {
+    pub fn new(parse: Parse) -> Self {
+        Self {
+            green: parse.syntax.green().into_owned(),
+            diagnostics: parse.diagnostics,
+        }
+    }
+
+    pub fn syntax(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    pub fn diagnostics(&self) -> &[SyntaxDiagnostic] {
+        &self.diagnostics
+    }
+
+    pub fn has_errors(&self) -> bool {
+        !self.diagnostics.is_empty()
+    }
+}
+
+impl From<Parse> for ParseSnapshot {
+    fn from(parse: Parse) -> Self {
+        Self::new(parse)
     }
 }
 

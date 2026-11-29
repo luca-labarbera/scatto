@@ -330,9 +330,12 @@ ticket.
 
 Implementation is governed by provisional ADR 0013 and is verified as of
 2026-11-27. Salsa `0.28.6` stores sorted source inputs, a BLAKE3 revision,
-per-file parse summaries, whole-package HIR, checked AST and M2.3 interface
-hashes. Parse memos remain valid across unrelated edits; a revision-bound
-snapshot rejects stale requests and exposes cancellation.
+per-file immutable syntax snapshots, whole-package HIR, checked AST and M2.3
+interface hashes. ADR 0056 stores the Rowan green tree in the parse query and
+feeds it to HIR without reparsing; cursor nodes remain outside Salsa. Parse
+memos remain valid across unrelated edits; a revision-bound snapshot rejects
+stale requests and exposes cancellation. The project check loader uses the same
+query graph for its one-shot VFS snapshot and retains no cross-process state.
 
 `scatto lsp` uses `lsp-server` and `lsp-types` over stdio. It accepts bounded
 incremental UTF-16 overlays under `src/`, publishes diagnostics, and serves

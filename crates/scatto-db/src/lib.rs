@@ -6,7 +6,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use salsa::{Database as _, Setter as _};
-use scatto_hir::{Analysis, ModuleSource, analyze};
+use scatto_hir::{
+    Analysis, AnalysisOptions, ModuleSource, ParsedModuleSource, analyze_parsed_with_options,
+};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_syntax::SyntaxDiagnostic;
 use scatto_types::{CheckResult, check};
@@ -30,6 +32,7 @@ pub struct SourceInput {
 pub struct WorkspaceInput {
     #[returns(ref)]
     pub sources: Vec<SourceInput>,
+    pub test_mode: bool,
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -37,27 +40,44 @@ pub fn analyzed_workspace(db: &dyn salsa::Database, workspace: WorkspaceInput) -
     let modules = workspace
         .sources(db)
         .iter()
-        .map(|source| ModuleSource::new(source.path(db), source.text(db)))
+        .map(|source| {
+            let parsed = parsed_source(db, *source);
+            ParsedModuleSource::from_parse(source.path(db), parsed.parse.clone())
+        })
         .collect::<Vec<_>>();
-    Arc::new(analyze(modules))
+    Arc::new(analyze_parsed_with_options(
+        modules,
+        AnalysisOptions {
+            test_mode: *workspace.test_mode(db),
+        },
+    ))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SourceParse {
     pub tree_hash: String,
     pub node_count: usize,
-    pub diagnostics: Vec<SyntaxDiagnostic>,
+    pub parse: Arc<scatto_syntax::ParseSnapshot>,
 }
 
-#[salsa::tracked(returns(clone))]
+impl SourceParse {
+    pub fn diagnostics(&self) -> &[SyntaxDiagnostic] {
+        self.parse.diagnostics()
+    }
+}
+
+#[salsa::tracked(returns(clone), no_eq)]
 pub fn parsed_source(db: &dyn salsa::Database, source: SourceInput) -> Arc<SourceParse> {
     let parsed = scatto_syntax::parse(source.text(db));
+    let tree_hash = blake3::hash(parsed.syntax.text().to_string().as_bytes())
+        .to_hex()
+        .to_string();
+    let node_count = parsed.syntax.descendants().count();
+    let parse = Arc::new(scatto_syntax::ParseSnapshot::new(parsed));
     Arc::new(SourceParse {
-        tree_hash: blake3::hash(parsed.syntax.text().to_string().as_bytes())
-            .to_hex()
-            .to_string(),
-        node_count: parsed.syntax.descendants().count(),
-        diagnostics: parsed.diagnostics,
+        tree_hash,
+        node_count,
+        parse,
     })
 }
 
@@ -145,8 +165,12 @@ impl Error for StaleRevision {}
 
 impl WorkspaceState {
     pub fn new() -> Self {
+        Self::with_options(AnalysisOptions::default())
+    }
+
+    pub fn with_options(options: AnalysisOptions) -> Self {
         let db = ScattoDatabase::default();
-        let workspace = WorkspaceInput::new(&db, Vec::new());
+        let workspace = WorkspaceInput::new(&db, Vec::new(), options.test_mode);
         Self {
             db,
             workspace,
@@ -157,7 +181,14 @@ impl WorkspaceState {
     pub fn from_sources(
         sources: impl IntoIterator<Item = (String, String)>,
     ) -> Result<Self, String> {
-        let mut state = Self::new();
+        Self::from_sources_with_options(sources, AnalysisOptions::default())
+    }
+
+    pub fn from_sources_with_options(
+        sources: impl IntoIterator<Item = (String, String)>,
+        options: AnalysisOptions,
+    ) -> Result<Self, String> {
+        let mut state = Self::with_options(options);
         let mut sorted = sources.into_iter().collect::<Vec<_>>();
         sorted.sort_by(|left, right| left.0.cmp(&right.0));
         for (path, text) in sorted {
@@ -364,10 +395,7 @@ mod tests {
             )
             .expect("clean edit");
         let clean_result = clean.checked();
-        assert_eq!(
-            warm_result.diagnostics.len(),
-            clean_result.diagnostics.len()
-        );
+        assert_eq!(warm_result.diagnostics, clean_result.diagnostics);
         assert_eq!(
             warm_result.program.is_some(),
             clean_result.program.is_some()
@@ -386,6 +414,31 @@ mod tests {
                 "pub fn answer() -> Int {\n    return 7\n}\n",
             )
             .expect("edit util");
+        let main_after = state.parse("src/main.sctt").expect("main parse");
+        let util_after = state.parse("src/util.sctt").expect("util parse");
+        assert!(Arc::ptr_eq(&main_before, &main_after));
+        assert!(!Arc::ptr_eq(&util_before, &util_after));
+    }
+
+    #[test]
+    fn semantic_analysis_consumes_cached_syntax_without_hir_reparsing() {
+        let mut state = state();
+        let main_before = state.parse("src/main.sctt").expect("main parse");
+        let util_before = state.parse("src/util.sctt").expect("util parse");
+
+        let first = state.analysis();
+        assert_eq!(first.stats.syntax_parses, 0);
+        assert_eq!(first.modules.len(), 2);
+
+        state
+            .upsert(
+                "src/util.sctt",
+                "pub fn answer() -> Int {\n    return 7\n}\n",
+            )
+            .expect("edit util");
+        let edited = state.analysis();
+        assert_eq!(edited.stats.syntax_parses, 0);
+
         let main_after = state.parse("src/main.sctt").expect("main parse");
         let util_after = state.parse("src/util.sctt").expect("util parse");
         assert!(Arc::ptr_eq(&main_before, &main_after));

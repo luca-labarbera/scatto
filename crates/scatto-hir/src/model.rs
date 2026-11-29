@@ -1,4 +1,6 @@
 use scatto_diagnostics::{Diagnostic, DiagnosticReport, Span};
+use scatto_syntax::{ParseSnapshot, parse};
+use std::sync::Arc;
 
 use crate::ModulePath;
 use crate::types::{NominalTypeId, Type, TypeParamId, TypeTable};
@@ -28,6 +30,41 @@ impl ModuleSource {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+}
+
+/// A source snapshot whose lossless syntax tree has already been produced.
+///
+/// HIR consumes the supplied tree directly. The source text is not retained
+/// because lowering and diagnostics operate on the syntax tree and source path.
+#[derive(Debug, Clone)]
+pub struct ParsedModuleSource {
+    path: String,
+    parse: Arc<ParseSnapshot>,
+}
+
+impl ParsedModuleSource {
+    pub fn from_parse(path: impl Into<String>, parse: Arc<ParseSnapshot>) -> Self {
+        Self {
+            path: path.into(),
+            parse,
+        }
+    }
+
+    pub fn from_source(source: ModuleSource) -> Self {
+        let parse = Arc::new(ParseSnapshot::new(parse(source.text())));
+        Self {
+            path: source.path,
+            parse,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn parse(&self) -> &ParseSnapshot {
+        &self.parse
     }
 }
 
@@ -1011,11 +1048,18 @@ impl HirModule {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AnalysisStats {
+    /// Syntax parses performed by HIR itself rather than supplied by the caller.
+    pub syntax_parses: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Analysis {
     pub modules: Vec<HirModule>,
     pub types: TypeTable,
     pub diagnostics: Vec<Diagnostic>,
+    pub stats: AnalysisStats,
 }
 
 impl Analysis {
