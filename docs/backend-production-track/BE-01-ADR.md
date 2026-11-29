@@ -22,7 +22,7 @@ Embedding service metadata in source and exporting through the semantic engine b
 
 ## Consequences and verification
 
-The SDK needs ES2022 and a Fetch-compatible platform with streaming responses, web text encoders and AbortSignal. It performs bounded tree processing within the documented 32-level depth and 1,048,576-node caps. A browser with opaque redirects can report the information loss as a typed error. The external SDK toolchain is for verification only.
+The SDK needs ES2022 and a Fetch-compatible platform with streaming responses, web text encoders and AbortSignal. It performs bounded tree processing within the documented 32-level depth and 1,048,576-node caps. A browser with opaque redirects can report the information loss as a typed error. The external SDK toolchain is for verification only. The [validation report](contracts/validation-v1.schema.json) and [TypeScript artifact manifest](contracts/typescript-manifest-v1.schema.json) both have versioned schemas.
 
 Run the Rust tests, the official OpenAPI schema check and the strict TypeScript HTTP loopback test. The CLI integration additionally needs atomic output, output ownership, stale detection, discovery and workspace and release regression checks.
 

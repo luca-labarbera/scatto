@@ -44,6 +44,24 @@ impl Diagnostic {
     }
 }
 
+/// Versioned diagnostic envelope for contract validation and local I/O errors.
+#[derive(Debug, Serialize)]
+pub struct ValidationReport<'a> {
+    schema_version: u32,
+    success: bool,
+    diagnostics: &'a [Diagnostic],
+}
+
+impl<'a> ValidationReport<'a> {
+    pub fn new(diagnostics: &'a [Diagnostic]) -> Self {
+        Self {
+            schema_version: 1,
+            success: diagnostics.is_empty(),
+            diagnostics,
+        }
+    }
+}
+
 /// A validated and normalized contract. References and collection bounds have
 /// already been checked whenever a generator receives this value.
 #[derive(Debug)]

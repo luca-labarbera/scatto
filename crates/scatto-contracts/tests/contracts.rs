@@ -4,8 +4,8 @@ use std::process::Command;
 use std::time::Instant;
 
 use scatto_contracts::{
-    BundleState, MAX_DOCUMENT_BYTES, SCHEMA, canonical_json, contract_hash, emit_openapi,
-    emit_typescript, emit_typescript_bundle, parse_and_validate,
+    BundleState, MAX_DOCUMENT_BYTES, SCHEMA, ValidationReport, canonical_json, contract_hash,
+    emit_openapi, emit_typescript, emit_typescript_bundle, parse_and_validate,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -42,11 +42,44 @@ fn manifest_distinguishes_fresh_stale_and_edited_source() {
         BundleState::UnownedOrModified
     );
     let manifest: Value = serde_json::from_str(&new.manifest).unwrap();
+    let schema = serde_json::from_str(include_str!(
+        "../../../docs/backend-production-track/contracts/typescript-manifest-v1.schema.json"
+    ))
+    .unwrap();
+    assert!(
+        jsonschema::validator_for(&schema)
+            .unwrap()
+            .is_valid(&manifest)
+    );
     assert_eq!(manifest["contract_sha256"], contract_hash(&contract));
     assert_eq!(
         manifest["files"]["sdk.ts"],
         format!("{:x}", Sha256::digest(&new.source))
     );
+}
+
+#[test]
+fn validation_reports_obey_the_versioned_envelope() {
+    let schema = serde_json::from_str(include_str!(
+        "../../../docs/backend-production-track/contracts/validation-v1.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let success = serde_json::to_value(ValidationReport::new(&[])).unwrap();
+    assert_eq!(
+        success,
+        json!({"schema_version": 1, "success": true, "diagnostics": []})
+    );
+    assert!(validator.is_valid(&success));
+    let diagnostics = parse_and_validate(br#"{"a/b~": 0, "a/b~": 1}"#).unwrap_err();
+    let failure = serde_json::to_value(ValidationReport::new(&diagnostics)).unwrap();
+    assert_eq!(
+        failure,
+        json!({"schema_version": 1, "success": false, "diagnostics": [
+            {"pointer": "/a~1b~0", "code": "BE0103", "message": "duplicate JSON member"}
+        ]})
+    );
+    assert!(validator.is_valid(&failure));
 }
 
 fn rejects(original: &Value, code: &str, pointer: &str) {

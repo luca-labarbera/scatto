@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto ServiceContract TypeScript artifact manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generator", "contract_sha256", "files"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "generator": {"const": "scatto-contract/typescript"},
+    "contract_sha256": {"$ref": "#/$defs/sha256"},
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sdk.ts"],
+      "properties": {"sdk.ts": {"$ref": "#/$defs/sha256"}}
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64}
+  }
+}
