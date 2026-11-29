@@ -3472,8 +3472,15 @@ blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
 I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
 M4.3 has a verified internal HTTPS transport foundation under ADR 0066, with
 bounded GET, TLS/hostname verification, timeout/redirect/body limits and a
-local TLS fixture. `std.http` is not exposed until the Task-return contract and
-reactor completion/wake path are defined and tested. M4.5 internal release
+local TLS fixture. ADR 0067 (provisional) defines the `std.http` contract for
+M4.3a: a compiler-recognised builtin module with trusted Task-returning
+signatures, an affine opaque `Response` consumed exactly once, an immutable
+`RequestOptions` produced only by `defaults()`, the closed ten-variant
+`HttpError`, a generation-checked completion slot driven by a dedicated reactor
+I/O thread with no blocking in the managed poll, and completion-wins
+`Timeout`/`Cancelled` mapping. `std.http` is not exposed to source yet: the
+ADR 0067 slices S1-S5 (type/checker recognition, MIR/runtime layout, reactor
+I/O thread, timeout/cancellation, end-to-end) remain open. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; public signing, SBOM, notices and
 publication remain gated. X1.1 is verified
