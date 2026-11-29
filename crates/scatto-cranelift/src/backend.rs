@@ -988,6 +988,7 @@ fn collect_container_types(
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
+        | TypeKind::Opaque(_)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => {}
     }
@@ -1545,6 +1546,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
+        | TypeKind::Opaque(_)
         | TypeKind::JsonError => Ok(true),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
@@ -1606,12 +1608,14 @@ fn root_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
-            Ok(RootDescriptorNode::Pointer {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::Array(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::Opaque(_) => Ok(RootDescriptorNode::Pointer {
+            size: layout.size(),
+            align: layout.align(),
+        }),
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -1784,12 +1788,14 @@ fn layout_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
-            Ok(RootDescriptorNode::Pointer {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::Array(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::Opaque(_) => Ok(RootDescriptorNode::Pointer {
+            size: layout.size(),
+            align: layout.align(),
+        }),
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -5736,6 +5742,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Task(_)
+        | TypeKind::Opaque(_)
         | TypeKind::Resource(_) => Some(types::I64),
         TypeKind::Tuple(_)
         | TypeKind::Option(_)

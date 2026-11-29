@@ -53,6 +53,14 @@ impl Type {
     pub const PathOptionStringResult: Self = Self(39);
     pub const PathBoolResult: Self = Self(40);
     pub const TaskError: Self = Self(41);
+    pub const RequestOptions: Self = Self(42);
+    pub const Header: Self = Self(43);
+    pub const Response: Self = Self(44);
+    pub const HttpError: Self = Self(45);
+    pub const ResponseHttpResult: Self = Self(46);
+    pub const BytesHttpResult: Self = Self(47);
+    pub const StringHttpResult: Self = Self(48);
+    pub const HeaderArray: Self = Self(49);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -133,6 +141,7 @@ pub enum TypeKind {
     JsonError,
     PathError,
     TaskError,
+    Opaque(OpaqueKind),
     Task(Type),
     Array(Type),
     Map(Type, Type),
@@ -149,6 +158,22 @@ pub enum TypeKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ResourceKind {
     ReadFile,
+    Response,
+}
+
+/// Opaque http values that have no source constructor yet.
+///
+/// `RequestOptions` is produced only by `std.http.defaults()` and `Header`
+/// appears only inside a `RequestOptions`; neither is user-constructible in the
+/// M4.3a surface. `HttpError` is the closed ten-variant http error set; it stays
+/// internally opaque until the `std.http` operation surface makes its variants
+/// observable and pattern-matchable. All three are represented as managed
+/// handles, like `String`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OpaqueKind {
+    RequestOptions,
+    Header,
+    HttpError,
 }
 
 impl TypeKind {
@@ -317,6 +342,26 @@ impl Default for TypeTable {
                 TypeKind::Result(Type::Bool, Type::PathError),
             ),
             (Type::TaskError, TypeKind::TaskError),
+            (
+                Type::RequestOptions,
+                TypeKind::Opaque(OpaqueKind::RequestOptions),
+            ),
+            (Type::Header, TypeKind::Opaque(OpaqueKind::Header)),
+            (Type::Response, TypeKind::Resource(ResourceKind::Response)),
+            (Type::HttpError, TypeKind::Opaque(OpaqueKind::HttpError)),
+            (
+                Type::ResponseHttpResult,
+                TypeKind::Result(Type::Response, Type::HttpError),
+            ),
+            (
+                Type::BytesHttpResult,
+                TypeKind::Result(Type::Bytes, Type::HttpError),
+            ),
+            (
+                Type::StringHttpResult,
+                TypeKind::Result(Type::String, Type::HttpError),
+            ),
+            (Type::HeaderArray, TypeKind::Array(Type::Header)),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -408,6 +453,7 @@ impl TypeTable {
             | TypeKind::JsonError
             | TypeKind::PathError
             | TypeKind::TaskError
+            | TypeKind::Opaque(_)
             | TypeKind::Parameter(_) => false,
         }
     }
@@ -457,6 +503,7 @@ impl TypeTable {
             | TypeKind::JsonError
             | TypeKind::PathError
             | TypeKind::TaskError
+            | TypeKind::Opaque(_)
             | TypeKind::Parameter(_)
             | TypeKind::Resource(_) => false,
         }
@@ -516,6 +563,7 @@ impl TypeTable {
             | TypeKind::JsonError
             | TypeKind::PathError
             | TypeKind::TaskError
+            | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => false,
         }
     }
@@ -579,6 +627,7 @@ impl TypeTable {
             | TypeKind::JsonError
             | TypeKind::PathError
             | TypeKind::TaskError
+            | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => ty,
         }
     }
@@ -637,6 +686,7 @@ impl TypeTable {
             TypeKind::TextError => "TextError".to_owned(),
             TypeKind::IndexError => "IndexError".to_owned(),
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
+            TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::RandomError => "RandomError".to_owned(),
@@ -644,6 +694,9 @@ impl TypeTable {
             TypeKind::JsonError => "JsonError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
+            TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),
+            TypeKind::Opaque(OpaqueKind::RequestOptions) => "RequestOptions".to_owned(),
+            TypeKind::Opaque(OpaqueKind::Header) => "Header".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {
@@ -728,5 +781,39 @@ mod tests {
         );
         assert_eq!(table.option(Type::I32), table.option(Type::I32));
         assert_eq!(table.name(Type::Int), "I64");
+    }
+
+    #[test]
+    fn std_http_types_are_opaque_or_affine_and_named() {
+        let mut table = TypeTable::default();
+        assert!(matches!(
+            table.kind(Type::RequestOptions),
+            TypeKind::Opaque(OpaqueKind::RequestOptions)
+        ));
+        assert!(matches!(
+            table.kind(Type::Header),
+            TypeKind::Opaque(OpaqueKind::Header)
+        ));
+        assert!(matches!(
+            table.kind(Type::HttpError),
+            TypeKind::Opaque(OpaqueKind::HttpError)
+        ));
+        assert!(table.is_direct_resource(Type::Response));
+        assert!(table.contains_resource(Type::ResponseHttpResult));
+        assert!(!table.contains_resource(Type::RequestOptions));
+        assert_eq!(table.name(Type::RequestOptions), "RequestOptions");
+        assert_eq!(table.name(Type::Header), "Header");
+        assert_eq!(table.name(Type::Response), "Response");
+        assert_eq!(table.name(Type::HttpError), "HttpError");
+        assert_eq!(
+            table.name(Type::ResponseHttpResult),
+            "Result<Response, HttpError>"
+        );
+        assert_eq!(
+            table.name(Type::BytesHttpResult),
+            "Result<Bytes, HttpError>"
+        );
+        let task = table.task(Type::ResponseHttpResult);
+        assert!(table.contains_task(task));
     }
 }

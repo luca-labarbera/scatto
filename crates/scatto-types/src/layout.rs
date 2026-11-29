@@ -187,6 +187,7 @@ fn type_layout(
         TypeKind::RandomError => tagged_layout(0, 1)?,
         TypeKind::JsonError => tagged_layout_payload((8, 8))?,
         TypeKind::PathError | TypeKind::TaskError => tagged_layout(0, 1)?,
+        TypeKind::Opaque(_) => (8, 8),
         TypeKind::Resource(_) => (8, 8),
         TypeKind::Tuple(elements) => {
             let mut layouts = Vec::with_capacity(elements.len());
@@ -283,4 +284,41 @@ fn aligned(value: usize, align: usize) -> Option<usize> {
     value
         .checked_add(align - 1)
         .map(|value| value & !(align - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout_of(types: &mut TypeTable, ty: Type) -> Option<(usize, usize)> {
+        let declarations = BTreeMap::new();
+        let mut state = LayoutState::default();
+        let mut diagnostics = DiagnosticSink::default();
+        let span = Span::new("test.sctt", 0, 0).expect("valid test span");
+        type_layout(
+            ty,
+            types,
+            &declarations,
+            &mut state,
+            &mut diagnostics,
+            &span,
+            0,
+        )
+    }
+
+    #[test]
+    fn std_http_types_have_handle_layouts() {
+        let mut types = TypeTable::default();
+        assert_eq!(layout_of(&mut types, Type::RequestOptions), Some((8, 8)));
+        assert_eq!(layout_of(&mut types, Type::Header), Some((8, 8)));
+        assert_eq!(layout_of(&mut types, Type::Response), Some((8, 8)));
+        assert_eq!(layout_of(&mut types, Type::HttpError), Some((8, 8)));
+        let bytes = layout_of(&mut types, Type::BytesHttpResult).expect("bytes result layout");
+        assert_eq!(bytes.1, 8);
+        assert!(bytes.0 >= 8);
+        let response =
+            layout_of(&mut types, Type::ResponseHttpResult).expect("response result layout");
+        assert_eq!(response.1, 8);
+        assert!(response.0 >= 8);
+    }
 }

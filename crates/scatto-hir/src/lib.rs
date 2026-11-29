@@ -21,5 +21,5 @@ pub use model::{
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
 pub use types::{
-    NominalTypeId, ResourceKind, Type, TypeKind, TypeParamId, TypeParamOwner, TypeTable,
+    NominalTypeId, OpaqueKind, ResourceKind, Type, TypeKind, TypeParamId, TypeParamOwner, TypeTable,
 };

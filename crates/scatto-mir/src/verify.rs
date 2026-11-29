@@ -2320,6 +2320,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
         | TypeKind::Task(_)
+        | TypeKind::Opaque(_)
         | TypeKind::Resource(_) => false,
         TypeKind::Error => false,
         TypeKind::Tuple(elements) => elements
