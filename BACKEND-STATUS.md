@@ -30,6 +30,8 @@ An additional BE-02 regression checks that narrowing an already higher-priority 
 
 The BE-01 SDK now joins decoded response fragments in batches and skips empty chunks. The isolated suite and Clippy passed again after a streaming regression split a UTF-8 response into single-byte chunks interleaved with empty chunks.
 
+BE-01 request validation also rejects undeclared top-level input fields and path or query parameter names. The isolated suite passed 13 tests including strict TypeScript compilation and HTTP loopback. Isolated Clippy passed with warnings denied.
+
 ## Downstream tickets
 
 BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.

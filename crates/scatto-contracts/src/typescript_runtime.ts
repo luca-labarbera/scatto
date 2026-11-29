@@ -362,6 +362,17 @@ function bounded(value: number, max: number): number {
 
 function prepare(config: ClientConfig, op: OperationSpec, rawInput: unknown, options: RequestOptions | undefined, cap: number) {
   const input = object(rawInput);
+  const locations = new Set(op.parameters.map(param => param.location));
+  for (const key of Object.keys(input)) {
+    if (!(key === "body" && op.body !== null) && !locations.has(key as "path" | "query")) invalid();
+  }
+  for (const location of locations) {
+    const supplied = own(input, location);
+    if (supplied === undefined) continue;
+    for (const name of Object.keys(object(supplied))) {
+      if (!op.parameters.some(param => param.location === location && param.name === name)) invalid();
+    }
+  }
   const url = new URL(config.baseUrl);
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
     fail("Input", "base URL must be HTTP(S) without credentials, query, or fragment");

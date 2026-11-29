@@ -144,6 +144,8 @@ async function main() {
 
     const before = requests;
     assert.equal((await get(1n, {})).kind, "Auth");
+    assert.equal((await client.op_listProjects({ query: { limti: 1 } }, token)).kind, "Input");
+    assert.equal((await client.op_listProjects({ unexpected: true }, token)).kind, "Input");
     assert.equal((await client.op_createProject({ body: { title: "x", description: null, extra: true } }, token)).kind, "Input");
     assert.equal((await client.op_echo({ path: { segment: "." }, body: echo })).kind, "Input");
     assert.equal((await client.op_echo({ path: { segment: "safe" }, body: { ...echo, value: NaN } })).kind, "Input");
