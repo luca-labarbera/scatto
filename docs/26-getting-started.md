@@ -157,8 +157,10 @@ The repository supports the native developer loop for the implemented subset:
 - Projects are discovered from the current directory. Ancestor manifest
   discovery is not implemented.
 - Remote package registries, signed registry metadata, cross-compilation,
-  musl, Windows, managed execution with more than one worker and target-kit
-  release packaging are not currently supported.
+  musl, Windows and managed execution with more than one worker are not
+  currently supported. Deterministic internal host-only toolchain and
+  target-kit archives exist, but public signed releases are not supported or
+  published.
 - Files under the top-level `examples/` remain design fixtures except the
   `examples/getting-started/` files exercised by this guide. `scatto new`
   remains the supported way to generate a buildable project.

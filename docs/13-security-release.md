@@ -34,7 +34,15 @@ adapters, and OS isolation remains a separate X4 capability.
 
 - Permissions: explicit operator grant, deny unspecified restricted capabilities; verify every redirect/path operation, no shell concatenation or implicit secret env. Network and filesystem path policies reviewed per OS. Do not advertise strong isolation without actual OS enforcement.
 - Logging: redact Authorization/Cookie/keys, bounded error excerpts, no full input body by default. Model prompts and migration fixtures sanitize confidential values, telemetry opt-in only. Do not store credentials in manifest/lock/cache.
-- Release: `scatto --version --json` identifies compiler/ABI/edition; publish SHA-256, signatures, source tag, SBOM, supported target list, reproducibility report and known issues. No fake platform builds. CVE/dependency update process and security contact before public packages.
+- Release: `scatto --version --json` identifies compiler/ABI/edition. Internal CI/test archives carry a full source commit, component hashes, archive SHA-256 and a `signed: false` provenance manifest; they are never presented as authenticated public releases. Public release requires SHA-256, an approved signing/rotation/revocation policy, source tag, SBOM, supported target list, reproducibility report, complete third-party notices and known issues. No fake platform builds or invented keys. CVE/dependency update process and security contact before public packages.
+
+ADR 0061 fixes the host-only internal release layout. A toolchain archive keeps
+the compiler and `libscatto_runtime.a` sidecar in `bin/`, while a separate
+target kit carries `lib/libscatto_runtime.a`, ABI/target requirements and
+component hashes. Archives are deterministic, extracted with traversal and
+entry/type/size checks, and smoke-tested in an environment with no Cargo, Rust
+or runtime override. The release workflow runs only for version tags and manual
+dispatches; it uploads private unsigned artifacts and does not publish them.
 
 ## Compatibility
 
@@ -42,4 +50,4 @@ Pre-1.0 semantics/ABI may change with explicit changelog and edition migration. 
 
 ## Governance
 
-Owner approves name/brand, license, breaking changes and release. Maintainers review ADRs; security fixes can be prioritized but not conceal semantic changes. Contributor checklist includes tests, provenance, dependency license review, generated code disclosure where required, no secrets. Recommend permissive MIT OR Apache-2.0 for original implementation (OPEN); fonts have separate license, external code retains its own. Domain, trademark and package namespace availability require actual clearance; do not register or publish without authorization. Brand files are design assets, not a trademark registration. Publish roadmap honestly with status `planned/implemented/verified` backed by commit/test evidence.
+Owner approves name/brand, license, breaking changes and release. Maintainers review ADRs; security fixes can be prioritized but not conceal semantic changes. Contributor checklist includes tests, provenance, dependency license review, generated code disclosure where required, no secrets. Original Scatto code is dual-licensed `MIT OR Apache-2.0` under ADR 0062; fonts have separate terms and external code retains its own. Domain, trademark and package namespace availability require actual clearance; do not register or publish without authorization. Brand files are design assets, not a trademark registration. Publish roadmap honestly with status `planned/implemented/verified` backed by commit/test evidence.

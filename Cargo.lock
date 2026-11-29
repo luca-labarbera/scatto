@@ -1377,6 +1377,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-release"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "scatto-abi",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+]
+
+[[package]]
 name = "scatto-runtime"
 version = "0.1.0"
 dependencies = [

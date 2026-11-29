@@ -1,0 +1,1195 @@
+use std::collections::BTreeSet;
+use std::env;
+use std::error::Error;
+use std::fmt;
+use std::fs;
+use std::io::{self, Cursor, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output};
+
+use flate2::read::GzDecoder;
+use flate2::{Compression, GzBuilder};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub const RELEASE_SCHEMA_VERSION: u32 = 1;
+const MAX_COMPONENT_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug)]
+pub struct ReleaseError {
+    message: String,
+}
+
+impl ReleaseError {
+    pub fn from_message(message: impl Into<String>) -> Self {
+        Self::new(message)
+    }
+
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    fn io(operation: &str, path: &Path, source: io::Error) -> Self {
+        Self::new(format!("{operation} {}: {source}", path.display()))
+    }
+}
+
+impl fmt::Display for ReleaseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Error for ReleaseError {}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CompilerMetadata {
+    pub schema: u32,
+    pub compiler: String,
+    pub abi: String,
+    pub edition: String,
+    #[serde(rename = "std")]
+    pub stdlib: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PackageOptions {
+    pub compiler: PathBuf,
+    pub runtime: PathBuf,
+    pub source_root: PathBuf,
+    pub output: PathBuf,
+    pub source_commit: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchiveRecord {
+    pub kind: String,
+    pub file: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub target: String,
+    pub abi: String,
+    pub root: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PackageOutcome {
+    pub schema: u32,
+    pub product: String,
+    pub version: String,
+    pub source_commit: String,
+    pub compiler: CompilerMetadata,
+    pub archives: Vec<ArchiveRecord>,
+    pub manifest: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SmokeOutcome {
+    pub schema: u32,
+    pub status: String,
+    pub archive: PathBuf,
+    pub root: PathBuf,
+    pub version: CompilerMetadata,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct ComponentRecord {
+    path: String,
+    sha256: String,
+    bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ToolchainManifest {
+    schema: u32,
+    kind: String,
+    product: String,
+    version: String,
+    target: String,
+    abi: String,
+    edition: String,
+    stdlib: String,
+    source_commit: String,
+    provenance: Provenance,
+    components: Vec<ComponentRecord>,
+    std_modules: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TargetKitManifest {
+    schema: u32,
+    kind: String,
+    target: String,
+    abi: String,
+    source_commit: String,
+    provenance: Provenance,
+    requirements: TargetRequirements,
+    components: Vec<ComponentRecord>,
+    std_modules: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Provenance {
+    source_commit: String,
+    producer: String,
+    signed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TargetRequirements {
+    linker: String,
+    platform: String,
+    system_libraries: Vec<String>,
+    notes: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ArchiveEntry {
+    name: String,
+    data: Vec<u8>,
+    mode: u32,
+    directory: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ReleaseManifest {
+    schema: u32,
+    product: String,
+    version: String,
+    source_commit: String,
+    compiler: CompilerMetadata,
+    archives: Vec<ArchiveRecord>,
+}
+
+pub fn host_target() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "aarch64-apple-darwin"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "x86_64-unknown-linux-gnu"
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )))]
+    {
+        "unsupported"
+    }
+}
+
+pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError> {
+    validate_source_commit(&options.source_commit)?;
+    if host_target() == "unsupported" {
+        return Err(ReleaseError::new(
+            "release packaging is supported only on aarch64-apple-darwin and x86_64-unknown-linux-gnu",
+        ));
+    }
+    require_regular_file(&options.compiler, "compiler")?;
+    require_regular_file(&options.runtime, "runtime archive")?;
+    if options.runtime.file_name().and_then(|name| name.to_str())
+        != Some(scatto_abi::RUNTIME_ARCHIVE_BASENAME)
+    {
+        return Err(ReleaseError::new(format!(
+            "runtime archive must be named {}",
+            scatto_abi::RUNTIME_ARCHIVE_BASENAME
+        )));
+    }
+
+    let metadata = compiler_metadata(&options.compiler)?;
+    validate_metadata(&metadata)?;
+    let version = Version::parse(&metadata.compiler)
+        .map_err(|error| ReleaseError::new(format!("compiler version is not semver: {error}")))?;
+    let version = version.to_string();
+    let target = metadata.target.clone();
+    let abi = metadata.abi.clone();
+    let compiler_bytes = read_component(&options.compiler)?;
+    let runtime_bytes = read_component(&options.runtime)?;
+
+    create_directory(&options.output)?;
+    let toolchain_name = format!("scatto-{version}-{target}");
+    let target_kit_name = format!("scatto-target-{target}-abi-{abi}-{version}");
+    let toolchain_archive = format!("{toolchain_name}.tar.gz");
+    let target_kit_archive = format!("{target_kit_name}.tar.gz");
+
+    let toolchain_entries = toolchain_entries(
+        options,
+        &metadata,
+        &toolchain_name,
+        compiler_bytes,
+        runtime_bytes.clone(),
+    )?;
+    let toolchain_path = options.output.join(&toolchain_archive);
+    write_archive(&toolchain_path, &toolchain_entries)?;
+    let toolchain_hash = sha256_file(&toolchain_path)?;
+    write_sha256_sidecar(&options.output, &toolchain_archive, &toolchain_hash)?;
+
+    let target_entries = target_kit_entries(options, &metadata, &target_kit_name, runtime_bytes)?;
+    let target_path = options.output.join(&target_kit_archive);
+    write_archive(&target_path, &target_entries)?;
+    let target_hash = sha256_file(&target_path)?;
+    write_sha256_sidecar(&options.output, &target_kit_archive, &target_hash)?;
+
+    let archives = vec![
+        ArchiveRecord {
+            kind: "toolchain".to_owned(),
+            file: toolchain_archive,
+            sha256: toolchain_hash,
+            bytes: file_length(&toolchain_path)?,
+            target: target.clone(),
+            abi: abi.clone(),
+            root: toolchain_name,
+        },
+        ArchiveRecord {
+            kind: "target-kit".to_owned(),
+            file: target_kit_archive,
+            sha256: target_hash,
+            bytes: file_length(&target_path)?,
+            target,
+            abi,
+            root: target_kit_name,
+        },
+    ];
+    let manifest = ReleaseManifest {
+        schema: RELEASE_SCHEMA_VERSION,
+        product: "scatto".to_owned(),
+        version: version.clone(),
+        source_commit: options.source_commit.clone(),
+        compiler: metadata.clone(),
+        archives: archives.clone(),
+    };
+    let manifest_path = options.output.join("release-manifest.json");
+    write_atomic(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest)
+            .map_err(|error| ReleaseError::new(format!("serialize release manifest: {error}")))?,
+    )?;
+
+    Ok(PackageOutcome {
+        schema: RELEASE_SCHEMA_VERSION,
+        product: "scatto".to_owned(),
+        version,
+        source_commit: options.source_commit.clone(),
+        compiler: metadata,
+        archives,
+        manifest: manifest_path,
+    })
+}
+
+pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseError> {
+    require_regular_file(archive, "release archive")?;
+    if work_dir == Path::new("/") {
+        return Err(ReleaseError::new("smoke work directory cannot be the root"));
+    }
+    if work_dir.exists() {
+        fs::remove_dir_all(work_dir)
+            .map_err(|error| ReleaseError::io("remove old smoke directory", work_dir, error))?;
+    }
+    create_directory(work_dir)?;
+    let root = fs::canonicalize(extract_archive(archive, work_dir)?)
+        .map_err(|error| ReleaseError::io("resolve extracted root", work_dir, error))?;
+    let compiler = root.join("bin/scatto");
+    require_regular_file(&compiler, "extracted compiler")?;
+    let metadata = compiler_metadata(&compiler)?;
+    validate_metadata(&metadata)?;
+
+    let project = work_dir.join("project");
+    create_directory(&project.join("src"))?;
+    fs::write(
+        project.join("scatto.toml"),
+        "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+    )
+    .map_err(|error| ReleaseError::io("write smoke manifest", &project, error))?;
+    fs::write(
+        project.join("src/main.sctt"),
+        "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
+    )
+    .map_err(|error| ReleaseError::io("write smoke source", &project, error))?;
+    create_directory(&work_dir.join("home"))?;
+    create_directory(&work_dir.join("tmp"))?;
+
+    let check = run_clean(&compiler, &project, work_dir, &["check", "--json"])?;
+    require_success(&check, "packaged check")?;
+    let report: serde_json::Value = serde_json::from_slice(&check.stdout).map_err(|error| {
+        ReleaseError::new(format!("packaged check returned invalid JSON: {error}"))
+    })?;
+    if report["success"] != true {
+        return Err(ReleaseError::new(
+            "packaged check did not report a successful project",
+        ));
+    }
+
+    let build = run_clean(&compiler, &project, work_dir, &["build"])?;
+    require_success(&build, "packaged build")?;
+    let run = run_clean(&compiler, &project, work_dir, &["run"])?;
+    require_success(&run, "packaged run")?;
+    if run.stdout != b"42\n" {
+        return Err(ReleaseError::new(format!(
+            "packaged run produced {:?}, expected 42 newline",
+            String::from_utf8_lossy(&run.stdout)
+        )));
+    }
+    if !run.stderr.is_empty() {
+        return Err(ReleaseError::new(format!(
+            "packaged run wrote stderr: {}",
+            String::from_utf8_lossy(&run.stderr)
+        )));
+    }
+
+    let doctor = run_clean(&compiler, &project, work_dir, &["doctor", "--json"])?;
+    require_success(&doctor, "packaged doctor")?;
+    let _: serde_json::Value = serde_json::from_slice(&doctor.stdout).map_err(|error| {
+        ReleaseError::new(format!("packaged doctor returned invalid JSON: {error}"))
+    })?;
+    let version = run_clean(&compiler, &project, work_dir, &["--version", "--json"])?;
+    require_success(&version, "packaged version")?;
+    let reported: CompilerMetadata = serde_json::from_slice(&version.stdout).map_err(|error| {
+        ReleaseError::new(format!("packaged version returned invalid JSON: {error}"))
+    })?;
+    validate_metadata(&reported)?;
+    if reported.compiler != metadata.compiler
+        || reported.abi != metadata.abi
+        || reported.target != metadata.target
+    {
+        return Err(ReleaseError::new(
+            "packaged compiler version changed between inspection and execution",
+        ));
+    }
+
+    Ok(SmokeOutcome {
+        schema: RELEASE_SCHEMA_VERSION,
+        status: "ok".to_owned(),
+        archive: archive.to_path_buf(),
+        root,
+        version: metadata,
+    })
+}
+
+fn validate_source_commit(commit: &str) -> Result<(), ReleaseError> {
+    if commit.len() != 40
+        || !commit
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(ReleaseError::new(
+            "source commit must be a full 40-character lowercase Git SHA",
+        ));
+    }
+    Ok(())
+}
+
+fn require_regular_file(path: &Path, role: &str) -> Result<(), ReleaseError> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| ReleaseError::io(&format!("inspect {role}"), path, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(ReleaseError::new(format!(
+            "{role} must be a regular file: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn compiler_metadata(compiler: &Path) -> Result<CompilerMetadata, ReleaseError> {
+    let output = Command::new(compiler)
+        .args(["--version", "--json"])
+        .output()
+        .map_err(|error| ReleaseError::io("execute compiler", compiler, error))?;
+    require_success(&output, "compiler version")?;
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| ReleaseError::new(format!("invalid compiler version JSON: {error}")))
+}
+
+fn validate_metadata(metadata: &CompilerMetadata) -> Result<(), ReleaseError> {
+    if metadata.schema != 1 {
+        return Err(ReleaseError::new(format!(
+            "unsupported compiler version schema {}",
+            metadata.schema
+        )));
+    }
+    Version::parse(&metadata.compiler)
+        .map_err(|error| ReleaseError::new(format!("invalid compiler version: {error}")))?;
+    if metadata.target != host_target() {
+        return Err(ReleaseError::new(format!(
+            "compiler target {} does not match packaging host {}",
+            metadata.target,
+            host_target()
+        )));
+    }
+    if metadata.abi != scatto_abi::ABI_VERSION {
+        return Err(ReleaseError::new(format!(
+            "compiler ABI {} does not match scatto-abi {}",
+            metadata.abi,
+            scatto_abi::ABI_VERSION
+        )));
+    }
+    if metadata.edition != "2026" || metadata.stdlib.is_empty() {
+        return Err(ReleaseError::new(
+            "compiler edition or standard-library version is unexpected",
+        ));
+    }
+    Ok(())
+}
+
+fn require_success(output: &Output, operation: &str) -> Result<(), ReleaseError> {
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(ReleaseError::new(format!(
+        "{operation} failed with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
+fn run_clean(
+    compiler: &Path,
+    project: &Path,
+    work_dir: &Path,
+    args: &[&str],
+) -> Result<Output, ReleaseError> {
+    Command::new(compiler)
+        .args(args)
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", work_dir.join("home"))
+        .env("TMPDIR", work_dir.join("tmp"))
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|error| ReleaseError::io("execute packaged compiler", compiler, error))
+}
+
+fn toolchain_entries(
+    options: &PackageOptions,
+    metadata: &CompilerMetadata,
+    root: &str,
+    compiler: Vec<u8>,
+    runtime: Vec<u8>,
+) -> Result<Vec<ArchiveEntry>, ReleaseError> {
+    let mut entries = Vec::new();
+    add_directory(&mut entries, root, "bin");
+    add_directory(&mut entries, root, "docs");
+    add_directory(&mut entries, root, "schemas");
+    add_directory(&mut entries, root, "schemas/extensions");
+    add_directory(&mut entries, root, "LICENSES");
+    add_bytes(&mut entries, root, "bin/scatto", compiler, 0o755);
+    add_bytes(
+        &mut entries,
+        root,
+        "bin/libscatto_runtime.a",
+        runtime,
+        0o644,
+    );
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "docs/GETTING-STARTED.md",
+        "docs/26-getting-started.md",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "docs/RUNTIME-ABI.md",
+        "docs/04-runtime-abi.md",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "docs/NATIVE-ADAPTER-INVENTORY.md",
+        "docs/22-native-adapter-inventory.md",
+        0o644,
+    )?;
+    add_tree(&mut entries, options, root, "schemas", Path::new("schemas"))?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "LICENSES/MIT.txt",
+        "LICENSE-MIT",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "LICENSES/Apache-2.0.txt",
+        "LICENSE-APACHE",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "THIRD_PARTY_NOTICES.md",
+        "THIRD_PARTY_NOTICES.md",
+        0o644,
+    )?;
+    let readme = release_readme(metadata, root);
+    add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
+    let components = component_records(root, &entries, "release.json")?;
+    let manifest = ToolchainManifest {
+        schema: RELEASE_SCHEMA_VERSION,
+        kind: "toolchain".to_owned(),
+        product: "scatto".to_owned(),
+        version: metadata.compiler.clone(),
+        target: metadata.target.clone(),
+        abi: metadata.abi.clone(),
+        edition: metadata.edition.clone(),
+        stdlib: metadata.stdlib.clone(),
+        source_commit: options.source_commit.clone(),
+        provenance: provenance(options),
+        components,
+        std_modules: Vec::new(),
+    };
+    add_bytes(
+        &mut entries,
+        root,
+        "release.json",
+        serde_json::to_vec_pretty(&manifest)
+            .map_err(|error| ReleaseError::new(format!("serialize release.json: {error}")))?,
+        0o644,
+    );
+    Ok(entries)
+}
+
+fn target_kit_entries(
+    options: &PackageOptions,
+    metadata: &CompilerMetadata,
+    root: &str,
+    runtime: Vec<u8>,
+) -> Result<Vec<ArchiveEntry>, ReleaseError> {
+    let mut entries = Vec::new();
+    add_directory(&mut entries, root, "lib");
+    add_directory(&mut entries, root, "docs");
+    add_directory(&mut entries, root, "LICENSES");
+    add_bytes(
+        &mut entries,
+        root,
+        "lib/libscatto_runtime.a",
+        runtime,
+        0o644,
+    );
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "docs/RUNTIME-ABI.md",
+        "docs/04-runtime-abi.md",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "LICENSES/MIT.txt",
+        "LICENSE-MIT",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "LICENSES/Apache-2.0.txt",
+        "LICENSE-APACHE",
+        0o644,
+    )?;
+    add_source_file(
+        &mut entries,
+        options,
+        root,
+        "THIRD_PARTY_NOTICES.md",
+        "THIRD_PARTY_NOTICES.md",
+        0o644,
+    )?;
+    let readme = target_readme(metadata, root);
+    add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
+    let components = component_records(root, &entries, "release-target.json")?;
+    let manifest = TargetKitManifest {
+        schema: RELEASE_SCHEMA_VERSION,
+        kind: "target-kit".to_owned(),
+        target: metadata.target.clone(),
+        abi: metadata.abi.clone(),
+        source_commit: options.source_commit.clone(),
+        provenance: provenance(options),
+        requirements: target_requirements(),
+        components,
+        std_modules: Vec::new(),
+    };
+    add_bytes(
+        &mut entries,
+        root,
+        "release-target.json",
+        serde_json::to_vec_pretty(&manifest).map_err(|error| {
+            ReleaseError::new(format!("serialize release-target.json: {error}"))
+        })?,
+        0o644,
+    );
+    Ok(entries)
+}
+
+fn provenance(options: &PackageOptions) -> Provenance {
+    Provenance {
+        source_commit: options.source_commit.clone(),
+        producer: format!("scatto-release {}", env!("CARGO_PKG_VERSION")),
+        signed: false,
+    }
+}
+
+fn target_requirements() -> TargetRequirements {
+    match host_target() {
+        "x86_64-unknown-linux-gnu" => TargetRequirements {
+            linker: "cc".to_owned(),
+            platform: "Ubuntu 24.04 x86_64 / glibc".to_owned(),
+            system_libraries: ["gcc_s", "util", "rt", "pthread", "m", "dl", "c"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            notes: vec![
+                "Rust and Cargo are not required to use this target kit.".to_owned(),
+                "A glibc development environment and the platform C linker are required."
+                    .to_owned(),
+            ],
+        },
+        "aarch64-apple-darwin" => TargetRequirements {
+            linker: "cc".to_owned(),
+            platform: "macOS arm64".to_owned(),
+            system_libraries: Vec::new(),
+            notes: vec![
+                "Rust and Cargo are not required to use this target kit.".to_owned(),
+                "The system Apple Clang toolchain and signed macOS runtime are required."
+                    .to_owned(),
+            ],
+        },
+        _ => TargetRequirements {
+            linker: "cc".to_owned(),
+            platform: "unsupported".to_owned(),
+            system_libraries: Vec::new(),
+            notes: vec!["Unsupported packaging host.".to_owned()],
+        },
+    }
+}
+
+fn release_readme(metadata: &CompilerMetadata, root: &str) -> String {
+    format!(
+        "# Scatto {version} for {target}\n\n\
+         This internal toolchain archive contains `bin/scatto` and the matching\n\
+         `bin/libscatto_runtime.a` sidecar. It does not require Rust or Cargo.\n\n\
+         ```sh\n\
+         tar -xzf {root}.tar.gz\n\
+         ./{root}/bin/scatto --version --json\n\
+         ./{root}/bin/scatto new hello\n\
+         cd hello\n\
+         ../{root}/bin/scatto run\n\
+         ```\n\n\
+         A system C linker is still used for native executables. Runtime ABI:\n\
+         `{abi}`. This archive has SHA-256 provenance and is not a signed public\n\
+         release.\n",
+        version = metadata.compiler,
+        target = metadata.target,
+        abi = metadata.abi,
+        root = root,
+    )
+}
+
+fn target_readme(metadata: &CompilerMetadata, root: &str) -> String {
+    format!(
+        "# Scatto target kit for {target}\n\n\
+         This archive contains `lib/libscatto_runtime.a`, runtime ABI `{abi}`,\n\
+         and the target requirements in `release-target.json`. It is intended\n\
+         for matching Scatto toolchains only. No cross-compilation is implied.\n\
+         No external standard-library modules are packaged: current `std`\n\
+         builtins are compiler/runtime intrinsics.\n\n\
+         Root directory: `{root}`.\n",
+        target = metadata.target,
+        abi = metadata.abi,
+        root = root,
+    )
+}
+
+fn add_source_file(
+    entries: &mut Vec<ArchiveEntry>,
+    options: &PackageOptions,
+    root: &str,
+    archive_path: &str,
+    source_path: &str,
+    mode: u32,
+) -> Result<(), ReleaseError> {
+    let source = options.source_root.join(source_path);
+    require_regular_file(&source, source_path)?;
+    add_bytes(entries, root, archive_path, read_component(&source)?, mode);
+    Ok(())
+}
+
+fn add_tree(
+    entries: &mut Vec<ArchiveEntry>,
+    options: &PackageOptions,
+    root: &str,
+    archive_prefix: &str,
+    source_prefix: &Path,
+) -> Result<(), ReleaseError> {
+    let source_root = options.source_root.join(source_prefix);
+    let mut paths = BTreeSet::new();
+    collect_tree(&source_root, &source_root, &mut paths, 0)?;
+    for relative in paths {
+        if relative.file_name().and_then(|name| name.to_str()) == Some(".DS_Store") {
+            continue;
+        }
+        let archive_path = format!(
+            "{archive_prefix}/{}",
+            relative
+                .to_str()
+                .ok_or_else(|| ReleaseError::new("schema path is not UTF-8"))?
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        );
+        add_source_file(
+            entries,
+            options,
+            root,
+            &archive_path,
+            source_prefix
+                .join(&relative)
+                .to_str()
+                .ok_or_else(|| ReleaseError::new("schema source path is not UTF-8"))?,
+            0o644,
+        )?;
+    }
+    Ok(())
+}
+
+fn collect_tree(
+    root: &Path,
+    base: &Path,
+    paths: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> Result<(), ReleaseError> {
+    if depth >= 4 {
+        return Err(ReleaseError::new(format!(
+            "packaging tree exceeds four levels: {}",
+            root.display()
+        )));
+    }
+    let mut entries = fs::read_dir(root)
+        .map_err(|error| ReleaseError::io("read directory", root, error))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ReleaseError::io("read directory entry", root, error))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| ReleaseError::io("inspect tree entry", &path, error))?;
+        if metadata.file_type().is_symlink() {
+            return Err(ReleaseError::new(format!(
+                "symlinks are not allowed in packaged trees: {}",
+                path.display()
+            )));
+        }
+        if metadata.is_dir() {
+            collect_tree(&path, base, paths, depth + 1)?;
+        } else if metadata.is_file() {
+            let relative = path.strip_prefix(base).map_err(|_| {
+                ReleaseError::new(format!("tree entry escaped its root: {}", path.display()))
+            })?;
+            paths.insert(relative.to_path_buf());
+        } else {
+            return Err(ReleaseError::new(format!(
+                "unsupported packaged tree entry: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn add_directory(entries: &mut Vec<ArchiveEntry>, root: &str, relative: &str) {
+    entries.push(ArchiveEntry {
+        name: format!("{root}/{relative}/"),
+        data: Vec::new(),
+        mode: 0o755,
+        directory: true,
+    });
+}
+
+fn add_bytes(
+    entries: &mut Vec<ArchiveEntry>,
+    root: &str,
+    relative: &str,
+    data: Vec<u8>,
+    mode: u32,
+) {
+    entries.push(ArchiveEntry {
+        name: format!("{root}/{relative}"),
+        data,
+        mode,
+        directory: false,
+    });
+}
+
+fn component_records(
+    root: &str,
+    entries: &[ArchiveEntry],
+    excluded: &str,
+) -> Result<Vec<ComponentRecord>, ReleaseError> {
+    let excluded = format!("{root}/{excluded}");
+    let mut components = entries
+        .iter()
+        .filter(|entry| !entry.directory && entry.name != excluded)
+        .map(|entry| {
+            let relative = entry
+                .name
+                .strip_prefix(root)
+                .and_then(|path| path.strip_prefix('/'))
+                .ok_or_else(|| ReleaseError::new("archive component has an invalid root"))?;
+            Ok(ComponentRecord {
+                path: relative.to_owned(),
+                sha256: sha256(&entry.data),
+                bytes: entry.data.len() as u64,
+            })
+        })
+        .collect::<Result<Vec<_>, ReleaseError>>()?;
+    components.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(components)
+}
+
+fn read_component(path: &Path) -> Result<Vec<u8>, ReleaseError> {
+    let length = file_length(path)?;
+    if length > MAX_COMPONENT_BYTES {
+        return Err(ReleaseError::new(format!(
+            "component exceeds {} bytes: {}",
+            MAX_COMPONENT_BYTES,
+            path.display()
+        )));
+    }
+    fs::read(path).map_err(|error| ReleaseError::io("read component", path, error))
+}
+
+fn file_length(path: &Path) -> Result<u64, ReleaseError> {
+    fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .map_err(|error| ReleaseError::io("inspect file", path, error))
+}
+
+fn write_archive(path: &Path, entries: &[ArchiveEntry]) -> Result<(), ReleaseError> {
+    let file =
+        fs::File::create(path).map_err(|error| ReleaseError::io("create archive", path, error))?;
+    let encoder = GzBuilder::new()
+        .mtime(0)
+        .write(file, Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    builder.mode(tar::HeaderMode::Deterministic);
+    let mut sorted = entries.to_vec();
+    sorted.sort_by(|left, right| left.name.cmp(&right.name));
+    for entry in sorted {
+        let mut header = tar::Header::new_gnu();
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mtime(0);
+        header.set_mode(entry.mode);
+        if entry.directory {
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header
+                .set_path(&entry.name)
+                .map_err(|error| ReleaseError::new(format!("set tar path: {error}")))?;
+            header.set_cksum();
+            builder
+                .append(&header, io::empty())
+                .map_err(|error| ReleaseError::io("append tar directory", path, error))?;
+        } else {
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_size(entry.data.len() as u64);
+            header
+                .set_path(&entry.name)
+                .map_err(|error| ReleaseError::new(format!("set tar path: {error}")))?;
+            header.set_cksum();
+            builder
+                .append(&header, Cursor::new(&entry.data))
+                .map_err(|error| ReleaseError::io("append tar file", path, error))?;
+        }
+    }
+    let encoder = builder
+        .into_inner()
+        .map_err(|error| ReleaseError::io("finish tar archive", path, error))?;
+    let mut file = encoder
+        .finish()
+        .map_err(|error| ReleaseError::io("finish gzip archive", path, error))?;
+    file.flush()
+        .map_err(|error| ReleaseError::io("flush release archive", path, error))
+}
+
+fn extract_archive(archive: &Path, destination: &Path) -> Result<PathBuf, ReleaseError> {
+    let file = fs::File::open(archive)
+        .map_err(|error| ReleaseError::io("open archive", archive, error))?;
+    let decoder = GzDecoder::new(file);
+    let mut tar = tar::Archive::new(decoder);
+    let mut entries = 0usize;
+    let mut bytes = 0u64;
+    let mut top_levels = BTreeSet::new();
+    for entry in tar
+        .entries()
+        .map_err(|error| ReleaseError::io("read archive entries", archive, error))?
+    {
+        let mut entry =
+            entry.map_err(|error| ReleaseError::io("read archive entry", archive, error))?;
+        entries += 1;
+        if entries > MAX_ARCHIVE_ENTRIES {
+            return Err(ReleaseError::new("release archive has too many entries"));
+        }
+        let path = entry
+            .path()
+            .map_err(|error| ReleaseError::new(format!("invalid archive path: {error}")))?
+            .into_owned();
+        validate_archive_path(&path)?;
+        if let Some(Component::Normal(first)) = path.components().next() {
+            top_levels.insert(first.to_owned());
+        }
+        let kind = entry.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(ReleaseError::new(format!(
+                "release archive contains unsupported entry type for {}",
+                path.display()
+            )));
+        }
+        let entry_size = entry
+            .header()
+            .size()
+            .map_err(|error| ReleaseError::new(format!("invalid archive entry size: {error}")))?;
+        bytes = bytes
+            .checked_add(entry_size)
+            .ok_or_else(|| ReleaseError::new("release archive size overflow"))?;
+        if bytes > MAX_EXTRACTED_BYTES {
+            return Err(ReleaseError::new("release archive expands beyond 512 MiB"));
+        }
+        entry
+            .unpack_in(destination)
+            .map_err(|error| ReleaseError::io("extract archive entry", &path, error))?;
+    }
+    if top_levels.len() != 1 {
+        return Err(ReleaseError::new(format!(
+            "release archive must contain exactly one top-level directory, found {}",
+            top_levels.len()
+        )));
+    }
+    let root = destination.join(
+        top_levels
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReleaseError::new("release archive has no root"))?,
+    );
+    if !root.is_dir() {
+        return Err(ReleaseError::new("release archive root is not a directory"));
+    }
+    Ok(root)
+}
+
+fn validate_archive_path(path: &Path) -> Result<(), ReleaseError> {
+    if path.is_absolute() || path.as_os_str().is_empty() {
+        return Err(ReleaseError::new("archive path must be relative"));
+    }
+    if path
+        .components()
+        .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(ReleaseError::new(format!(
+            "archive path contains a non-normal component: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn write_sha256_sidecar(output: &Path, archive_name: &str, hash: &str) -> Result<(), ReleaseError> {
+    write_atomic(
+        &output.join(format!("{archive_name}.sha256")),
+        format!("{hash}  {archive_name}\n").into_bytes(),
+    )
+}
+
+fn write_atomic(path: &Path, data: Vec<u8>) -> Result<(), ReleaseError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| ReleaseError::new(format!("path has no parent: {}", path.display())))?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| ReleaseError::new(format!("path has no UTF-8 name: {}", path.display())))?;
+    let temporary = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        fs::write(&temporary, data)
+            .map_err(|error| ReleaseError::io("write temporary file", &temporary, error))?;
+        fs::rename(&temporary, path).map_err(|error| ReleaseError::io("publish file", path, error))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn create_directory(path: &Path) -> Result<(), ReleaseError> {
+    fs::create_dir_all(path).map_err(|error| ReleaseError::io("create directory", path, error))
+}
+
+fn sha256_file(path: &Path) -> Result<String, ReleaseError> {
+    fs::read(path)
+        .map(|bytes| sha256(&bytes))
+        .map_err(|error| ReleaseError::io("hash file", path, error))
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut output = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
+
+    fn temporary_directory(label: &str) -> PathBuf {
+        let id = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let directory = env::temp_dir().join(format!(
+            "scatto-release-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("temporary directory");
+        directory
+    }
+
+    fn test_source_root(directory: &Path) -> PathBuf {
+        let root = directory.join("source");
+        fs::create_dir_all(root.join("docs")).expect("docs");
+        fs::create_dir_all(root.join("schemas/extensions")).expect("schemas");
+        fs::write(root.join("docs/26-getting-started.md"), "getting started\n")
+            .expect("getting started");
+        fs::write(root.join("docs/04-runtime-abi.md"), "runtime ABI\n").expect("runtime ABI");
+        fs::write(
+            root.join("docs/22-native-adapter-inventory.md"),
+            "adapter inventory\n",
+        )
+        .expect("inventory");
+        fs::write(root.join("schemas/README.md"), "schemas\n").expect("schema readme");
+        fs::write(root.join("schemas/diagnostics.schema.json"), "{}\n").expect("schema");
+        fs::write(
+            root.join("schemas/extensions/audit-report.schema.json"),
+            "{}\n",
+        )
+        .expect("extension schema");
+        fs::write(root.join("LICENSE-MIT"), "MIT\n").expect("MIT");
+        fs::write(root.join("LICENSE-APACHE"), "Apache\n").expect("Apache");
+        fs::write(root.join("THIRD_PARTY_NOTICES.md"), "notices\n").expect("notices");
+        root
+    }
+
+    #[test]
+    fn source_commit_and_archive_paths_are_strict() {
+        assert!(validate_source_commit(&"a".repeat(40)).is_ok());
+        assert!(validate_source_commit("abc").is_err());
+        assert!(validate_source_commit(&"A".repeat(40)).is_err());
+        assert!(validate_archive_path(Path::new("root/bin/scatto")).is_ok());
+        assert!(validate_archive_path(Path::new("../scatto")).is_err());
+        assert!(validate_archive_path(Path::new("/scatto")).is_err());
+    }
+
+    #[test]
+    fn archive_bytes_are_deterministic() {
+        let directory = temporary_directory("deterministic");
+        let entries = vec![
+            ArchiveEntry {
+                name: "scatto/".to_owned(),
+                data: Vec::new(),
+                mode: 0o755,
+                directory: true,
+            },
+            ArchiveEntry {
+                name: "scatto/bin/scatto".to_owned(),
+                data: b"binary\n".to_vec(),
+                mode: 0o755,
+                directory: false,
+            },
+        ];
+        let first = directory.join("first.tar.gz");
+        let second = directory.join("second.tar.gz");
+        write_archive(&first, &entries).expect("first archive");
+        write_archive(&second, &entries).expect("second archive");
+        assert_eq!(
+            fs::read(&first).expect("first bytes"),
+            fs::read(&second).expect("second bytes")
+        );
+        fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn package_builds_expected_archives_and_manifest() {
+        let directory = temporary_directory("package");
+        let source_root = test_source_root(&directory);
+        let compiler = directory.join("scatto");
+        let metadata = format!(
+            "{{\"schema\":1,\"compiler\":\"0.1.0\",\"abi\":\"{}\",\"edition\":\"2026\",\"std\":\"0.1.0\",\"target\":\"{}\"}}\n",
+            scatto_abi::ABI_VERSION,
+            host_target()
+        );
+        fs::write(
+            &compiler,
+            format!(
+                "#!/bin/sh\nprintf '%s' '{}'\n",
+                metadata.replace('\'', "'\\''")
+            ),
+        )
+        .expect("compiler script");
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755))
+            .expect("compiler executable");
+        let runtime = directory.join("libscatto_runtime.a");
+        fs::write(&runtime, b"runtime archive\n").expect("runtime");
+        let output = directory.join("dist");
+        let outcome = package(&PackageOptions {
+            compiler,
+            runtime,
+            source_root,
+            output: output.clone(),
+            source_commit: "a".repeat(40),
+        })
+        .expect("package");
+        assert_eq!(outcome.archives.len(), 2);
+        assert!(
+            outcome
+                .archives
+                .iter()
+                .all(|archive| output.join(&archive.file).is_file())
+        );
+        assert!(output.join("release-manifest.json").is_file());
+        assert!(
+            output
+                .join(format!("{}.sha256", outcome.archives[0].file))
+                .is_file()
+        );
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(output.join("release-manifest.json")).expect("manifest bytes"),
+        )
+        .expect("manifest JSON");
+        assert_eq!(manifest["schema"], RELEASE_SCHEMA_VERSION);
+        assert_eq!(manifest["source_commit"], "a".repeat(40));
+        assert_eq!(manifest["archives"].as_array().expect("archives").len(), 2);
+        fs::remove_dir_all(directory).expect("cleanup");
+    }
+}

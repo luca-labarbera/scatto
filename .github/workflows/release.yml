@@ -1,0 +1,78 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/target
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+      - name: Cache Rust build
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/cargo/registry
+            .cache/cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-release-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-release-cargo-registry-
+      - name: Host identity
+        run: |
+          uname -m
+          rustc --version --verbose
+          cargo --version
+          cc --version
+      - name: Release tests
+        run: |
+          cargo test -p scatto-release --locked
+          cargo test -p scatto-conformance --test native_mir --release --locked
+      - name: Build release toolchain
+        run: cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked
+      - name: Package archives
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          target/release/scatto-release package \
+            --compiler target/release/scatto \
+            --runtime target/release/libscatto_runtime.a \
+            --source-root . \
+            --output dist/release \
+            --source-commit "$SOURCE_COMMIT"
+      - name: Smoke extracted toolchain
+        run: |
+          archive=$(find dist/release -maxdepth 1 -name 'scatto-*.tar.gz' ! -name 'scatto-target-*' -print -quit)
+          test -n "$archive"
+          target/release/scatto-release smoke --archive "$archive" --work-dir target/release-smoke
+      - name: Upload unsigned internal artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: scatto-${{ matrix.target }}
+          path: dist/release
+          if-no-files-found: error

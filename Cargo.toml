@@ -17,6 +17,7 @@ members = [
     "crates/scatto-lsp",
     "crates/scatto-mir",
     "crates/scatto-package",
+    "crates/scatto-release",
     "crates/scatto-runtime",
     "crates/scatto-source",
     "crates/scatto-syntax",
@@ -28,6 +29,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
+license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 blake3 = "=1.8.8"
@@ -63,6 +65,7 @@ scatto-link = { path = "crates/scatto-link" }
 scatto-lsp = { path = "crates/scatto-lsp" }
 scatto-mir = { path = "crates/scatto-mir" }
 scatto-package = { path = "crates/scatto-package" }
+scatto-release = { path = "crates/scatto-release" }
 scatto-source = { path = "crates/scatto-source" }
 scatto-syntax = { path = "crates/scatto-syntax" }
 scatto-types = { path = "crates/scatto-types" }

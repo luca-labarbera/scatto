@@ -215,9 +215,9 @@ closed `TaskError`, fail-fast sibling cancellation with first-cause cleanup
 and a validated native join descriptor. Arbitrary scope syntax, composite
 resource cleanup, a multi-worker registry, real GC rendezvous and N>1 remain
 open.
-M4.5 now has continuous
-Linux x86_64 host verification for the workspace, native conformance and
-release build under ADR 0046; target-kit packaging remains G029.
+M4.5 has deterministic host-only toolchain and target-kit packaging under
+ADR 0061, verified locally on macOS arm64 and covered by a separate
+tag/manual-dispatch release workflow for Linux x86_64 and macOS arm64.
 M5.2 now parses and checks typed holes under ADR 0057: `??name` receives a
 module-local identity, one `E5001` with its contextual expected type, and a
 poisoned checker result that blocks `build` and `run` before code generation.
@@ -245,10 +245,12 @@ cd ..
 Supported hosts are `aarch64-apple-darwin` and
 `x86_64-unknown-linux-gnu` (glibc). Builds are host-only; cross-compilation,
 musl, Linux arm64 and Windows are not supported. Linux needs Rust 1.97.1, a C
-compiler selected by `CC` or `cc`, and the glibc development toolchain. Native
-objects, runtime archives, the workspace suite, conformance tests and the
-release build are continuously verified on Ubuntu 24.04. Target-kit and
-release packaging remain under G029.
+compiler selected by `CC` or `cc`, and the glibc development toolchain.
+Native objects, runtime archives, the workspace suite, conformance tests and
+the release build are continuously verified on Ubuntu 24.04. Packaged
+consumers do not need Rust or Cargo, but still need the platform C linker for
+native builds. The extraction smoke test runs without Cargo, Rust or a runtime
+archive override.
 
 The generated M1 project contains `scatto.toml`, `src/main.sctt`,
 `tests/smoke.sctt` and a README. From inside the project, the debug build

@@ -1,0 +1,122 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Arg, Command, value_parser};
+use scatto_release::{PackageOptions, package, smoke};
+
+fn main() -> ExitCode {
+    let matches = Command::new("scatto-release")
+        .about("Build and smoke-test Scatto host release archives")
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(
+            Command::new("package")
+                .about("Build the host toolchain archive, target kit and SHA-256 manifest")
+                .arg(
+                    Arg::new("compiler")
+                        .long("compiler")
+                        .value_name("PATH")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("runtime")
+                        .long("runtime")
+                        .value_name("PATH")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("source-root")
+                        .long("source-root")
+                        .value_name("DIR")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("output")
+                        .long("output")
+                        .value_name("DIR")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("source-commit")
+                        .long("source-commit")
+                        .value_name("SHA")
+                        .required(true),
+                ),
+        )
+        .subcommand(
+            Command::new("smoke")
+                .about("Extract a toolchain archive and run it without Cargo or RUSTUP_HOME")
+                .arg(
+                    Arg::new("archive")
+                        .long("archive")
+                        .value_name("PATH")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("work-dir")
+                        .long("work-dir")
+                        .value_name("DIR")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                ),
+        )
+        .get_matches();
+
+    let result = match matches.subcommand() {
+        Some(("package", values)) => package(&PackageOptions {
+            compiler: values
+                .get_one::<PathBuf>("compiler")
+                .expect("required compiler")
+                .clone(),
+            runtime: values
+                .get_one::<PathBuf>("runtime")
+                .expect("required runtime")
+                .clone(),
+            source_root: values
+                .get_one::<PathBuf>("source-root")
+                .expect("required source root")
+                .clone(),
+            output: values
+                .get_one::<PathBuf>("output")
+                .expect("required output")
+                .clone(),
+            source_commit: values
+                .get_one::<String>("source-commit")
+                .expect("required source commit")
+                .clone(),
+        })
+        .and_then(|outcome| {
+            serde_json::to_string_pretty(&outcome)
+                .map_err(|error| scatto_release::ReleaseError::from_message(error.to_string()))
+        }),
+        Some(("smoke", values)) => smoke(
+            values
+                .get_one::<PathBuf>("archive")
+                .expect("required archive"),
+            values
+                .get_one::<PathBuf>("work-dir")
+                .expect("required work directory"),
+        )
+        .and_then(|outcome| {
+            serde_json::to_string_pretty(&outcome)
+                .map_err(|error| scatto_release::ReleaseError::from_message(error.to_string()))
+        }),
+        _ => unreachable!("clap requires a subcommand"),
+    };
+
+    match result {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("scatto-release: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
