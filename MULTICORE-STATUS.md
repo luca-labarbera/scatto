@@ -124,18 +124,18 @@ the inventory.
 
 ## P-ticket model evidence
 
-On 2026-11-28 the following command was run from the `p-ticket-gates`
-worktree:
+The following P-ticket and affinity suites were run from `main`:
 
 ```sh
 cargo test -p scatto-runtime \
   --test multicore_model \
   --test parallel_contract_model \
   --test operations_contract_model \
-  --test p_ticket_docs
+  --test p_ticket_docs \
+  --test thread_affinity
 ```
 
-Result: 61 tests passed (`27 + 17 + 10 + 2 + 5 affinity`), 0 failed. The model covers P2/P3
+Result: 62 tests passed (`27 + 17 + 10 + 3 + 5 affinity`), 0 failed. The model covers P2/P3
 worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
 interleavings, the 128-unit budget contract, bounded local deque/injector
 fallback, finite-probe stealing, P4 group/capability/MPSC
