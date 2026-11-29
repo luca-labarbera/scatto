@@ -543,3 +543,70 @@ impl Limits {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Method;
+
+    fn operation(path: &str) -> Operation {
+        Operation {
+            id: "operation".to_owned(),
+            method: Method::Get,
+            path: path.to_owned(),
+            security: Security::Public,
+            parameters: Vec::new(),
+            body: None,
+            responses: Vec::new(),
+        }
+    }
+
+    fn matches_route(pattern: &str, request: &str) -> bool {
+        let pattern = parse_path(pattern).unwrap();
+        let request = parse_path(request).unwrap();
+        pattern.len() == request.len()
+            && pattern
+                .iter()
+                .zip(&request)
+                .all(|(part, actual)| match (part, actual) {
+                    (Segment::Parameter(_), _) => true,
+                    (Segment::Literal(a), Segment::Literal(b)) => a == b,
+                    _ => false,
+                })
+    }
+
+    #[test]
+    fn route_shadowing_matches_exhaustive_small_route_space() {
+        let mut paths = Vec::new();
+        for first in ["a", "b", "{x}"] {
+            for second in ["a", "b", "{y}"] {
+                paths.push(format!("/{first}/{second}"));
+            }
+        }
+        let requests = [
+            "/a/a", "/a/b", "/a/c", "/b/a", "/b/b", "/b/c", "/c/a", "/c/b", "/c/c",
+        ];
+        for previous in &paths {
+            for new in &paths {
+                for other in &paths {
+                    let moved = operation(new);
+                    let before = operation(previous);
+                    let victim = operation(other);
+                    if !shadows(&moved, &victim) {
+                        continue;
+                    }
+                    let expected = requests.iter().any(|request| {
+                        matches_route(new, request)
+                            && matches_route(other, request)
+                            && !(shadows(&before, &victim) && matches_route(previous, request))
+                    });
+                    assert_eq!(
+                        newly_shadows(&moved, &before, &victim),
+                        expected,
+                        "previous={previous}, new={new}, other={other}"
+                    );
+                }
+            }
+        }
+    }
+}

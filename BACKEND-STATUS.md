@@ -28,6 +28,8 @@ After adding the BE-02 route regression, the same isolated test command passed 1
 
 An additional BE-02 regression checks that narrowing an already higher-priority route does not introduce a spurious shadowing warning. All five compatibility tests and isolated Clippy passed.
 
+The route precedence algorithm was also checked against all triples of two-segment templates built from two literals and a parameter, using all combinations of three distinct request segments as a reference. The targeted unit test and isolated Clippy passed.
+
 The BE-01 SDK now joins decoded response fragments in batches and skips empty chunks. The isolated suite and Clippy passed again after a streaming regression split a UTF-8 response into single-byte chunks interleaved with empty chunks.
 
 BE-01 request validation also rejects undeclared top-level input fields and path or query parameter names. The isolated suite passed 13 tests including strict TypeScript compilation and HTTP loopback. Isolated Clippy passed with warnings denied.
