@@ -3507,7 +3507,12 @@ The owner chose packaging option 2 (decision D102/ADR 0067): an opt-in
 (handshake plus a verified transport entry point that rejects non-HTTPS URLs
 before network access) and the thread-safe bounded reactor ingress
 `scatto_runtime::reactor::ReactorInbox` (post from any thread, managed-side
-drain, generation-checked) are landed and tested; the scheduler drain, the MIR
+drain, generation-checked) are landed and tested, and ABI `0.21.0` adds
+`scatto_rt_reactor_post`/`scatto_rt_reactor_drain`: post is callable from any
+thread without touching the task table, drain runs on the managed thread and
+settles a completion under a generation check (stale generation, unknown handle
+and terminal task are discarded without touching managed state); applying
+records the status and wakes the task through the existing queue. The MIR
 `std.http.get` lowering and the runtime `Response` layout remain open. The link
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
 adapter archive after the base runtime and `resolve_net_adapter_archive` finds

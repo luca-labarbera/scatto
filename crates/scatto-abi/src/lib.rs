@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.20.0";
+pub const ABI_VERSION: &str = "0.21.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -57,6 +57,8 @@ pub const RUNTIME_PATH_EXTENSION_SYMBOL: &str = "scatto_rt_path_extension";
 pub const RUNTIME_PATH_STEM_SYMBOL: &str = "scatto_rt_path_stem";
 pub const RUNTIME_PATH_IS_ABSOLUTE_SYMBOL: &str = "scatto_rt_path_is_absolute";
 pub const RUNTIME_RANDOM_SECURE_BYTES_SYMBOL: &str = "scatto_rt_random_secure_bytes";
+pub const RUNTIME_REACTOR_POST_SYMBOL: &str = "scatto_rt_reactor_post";
+pub const RUNTIME_REACTOR_DRAIN_SYMBOL: &str = "scatto_rt_reactor_drain";
 pub const RUNTIME_JSON_PARSE_SYMBOL: &str = "scatto_rt_json_parse";
 pub const RUNTIME_JSON_STRINGIFY_SYMBOL: &str = "scatto_rt_json_stringify";
 pub const RUNTIME_JSON_FIELD_SYMBOL: &str = "scatto_rt_json_field";
@@ -153,7 +155,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.20.0`.
+/// Complete native runtime entry-point inventory for ABI `0.21.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -201,6 +203,8 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_PATH_PARENT_SYMBOL,
     RUNTIME_PATH_STEM_SYMBOL,
     RUNTIME_RANDOM_SECURE_BYTES_SYMBOL,
+    RUNTIME_REACTOR_DRAIN_SYMBOL,
+    RUNTIME_REACTOR_POST_SYMBOL,
     RUNTIME_ROOTS_POP_SYMBOL,
     RUNTIME_ROOTS_PUSH_SYMBOL,
     RUNTIME_STRING_LEN_SYMBOL,

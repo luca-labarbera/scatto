@@ -399,6 +399,27 @@ the child; negative values and deadline overflow return `InvalidTimeout`.
 The existing task limits and N=1 scheduler remain in force. No arbitrary
 scope, composite resource ownership, Tokio dependency or N>1 claim is added.
 
+## M4.3a reactor completion ingress (ADR 0067)
+
+Runtime ABI `0.21.0` adds `scatto_rt_reactor_post(i64, u32, u32) -> i32` and
+`scatto_rt_reactor_drain() -> i32`. `reactor_post` is callable from any thread
+(the network adapter's reactor thread) and pushes one bounded completion into
+the process-global `ReactorInbox`; it never touches the task table. It returns
+`0` on success, `1` when the inbox is full and `2` for an invalid target (zero
+handle or zero generation).
+
+`reactor_drain` runs on the managed thread under the task table lock. It drains
+the inbox and settles each completion against the matching task under a
+generation check: a completion whose decoded generation does not match the
+record, an unknown handle and a terminal task are discarded without touching
+managed state, so a stale or cancelled completion cannot write a freed frame.
+An applied completion records the status for the waiting poll and wakes the
+task through the existing queue. It returns the number of completions applied.
+
+The default runtime stays TLS-free; `reactor_post` is the integration point for
+the opt-in `libscatto_net_adapter.a` (packaging option 2). No source syntax,
+scheduler N>1 mode or public API is added.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global

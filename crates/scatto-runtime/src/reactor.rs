@@ -19,7 +19,7 @@ pub struct Completion {
     /// Task handle the completion targets. Zero is rejected.
     pub handle: i64,
     /// Task generation observed when the request was submitted. Zero rejected.
-    pub generation: u64,
+    pub generation: u32,
     /// Adapter-defined outcome code; the adapter maps it to `HttpError`.
     pub status: u32,
 }
@@ -40,6 +40,12 @@ pub struct ReactorInbox {
     queue: Mutex<VecDeque<Completion>>,
     pending: AtomicBool,
 }
+
+/// Process-global inbox shared by the managed runtime and the network adapter.
+///
+/// Posting is thread-safe and never touches the task table; the managed thread
+/// drains it under `with_tasks`.
+pub(crate) static GLOBAL_INBOX: ReactorInbox = ReactorInbox::new();
 
 impl Default for ReactorInbox {
     fn default() -> Self {
@@ -115,7 +121,7 @@ impl ReactorInbox {
 mod tests {
     use super::*;
 
-    fn completion(handle: i64, generation: u64) -> Completion {
+    fn completion(handle: i64, generation: u32) -> Completion {
         Completion {
             handle,
             generation,

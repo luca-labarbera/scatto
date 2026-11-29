@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.20.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.21.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -68,6 +68,8 @@ source code.
 | `scatto_rt_fs_close_read` | F | N | none | FileRead | P7: handle affinity and close rendezvous |
 | `scatto_rt_fs_write_atomic` | F/H | O+A | read | FileWrite | P1 copied input and native transition; P7 blocking pool and worker path policy |
 | `scatto_rt_random_secure_bytes` | P/H | O+A | create | Random | P1 native transition; P7 bounded entropy path and worker-safe allocation |
+| `scatto_rt_reactor_post` | T | A | publish | Task | M4.3a: cross-thread bounded completion ingress; never touches the task table |
+| `scatto_rt_reactor_drain` | T | M | settle | Task | M4.3a: managed-thread drain; generation-checked settle, stale completions discarded |
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |

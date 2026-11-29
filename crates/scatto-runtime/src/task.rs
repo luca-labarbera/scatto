@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::reactor::{Completion, GLOBAL_INBOX, MAX_COMPLETIONS, PostError};
 use crate::{RootEntry, runtime_failure};
 
 const MAX_TASKS: usize = 65_536;
@@ -160,6 +161,9 @@ struct TaskRecord {
     timer: Option<(Instant, u64)>,
     deadline: Option<(Instant, u64)>,
     poll_count: u64,
+    // Status posted by the reactor for a waiting task (M4.3a). The poll reads it
+    // after the wake; generation checks keep stale completions out.
+    reactor_status: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,6 +287,15 @@ struct TimerEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimerWakeError {
     QueueFull,
+}
+
+/// Outcome of applying one reactor completion to a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompletionOutcome {
+    Applied,
+    Stale,
+    AlreadyTerminal,
+    InvalidHandle,
 }
 
 struct TaskTable {
@@ -426,6 +439,42 @@ impl TaskTable {
                 self.runnable.push_back(handle);
                 self.queue_high_water = self.queue_high_water.max(self.runnable.len());
                 ScheduleResult::Enqueued
+            }
+        }
+    }
+
+    /// Applies one reactor completion with a generation check.
+    ///
+    /// A completion for a different generation, an unknown handle or a terminal
+    /// task is discarded without touching managed state, so a stale completion
+    /// can never write a freed frame.
+    fn apply_reactor_completion(
+        &mut self,
+        handle: i64,
+        generation: u32,
+        status: u32,
+    ) -> CompletionOutcome {
+        let Some((index, slot_generation)) = Self::slot(handle) else {
+            return CompletionOutcome::InvalidHandle;
+        };
+        let Some(record) = self.slots.get(index).and_then(Option::as_deref) else {
+            return CompletionOutcome::InvalidHandle;
+        };
+        if record.generation != slot_generation {
+            return CompletionOutcome::InvalidHandle;
+        }
+        if slot_generation != generation {
+            return CompletionOutcome::Stale;
+        }
+        match record.state {
+            TaskState::Complete | TaskState::Cancelled => CompletionOutcome::AlreadyTerminal,
+            TaskState::New => CompletionOutcome::Stale,
+            TaskState::Runnable | TaskState::Running | TaskState::Waiting => {
+                if let Some(record) = self.slots[index].as_deref_mut() {
+                    record.reactor_status = Some(status);
+                }
+                let _ = self.publish_wake(handle);
+                CompletionOutcome::Applied
             }
         }
     }
@@ -1142,6 +1191,50 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     operation(&mut guard)
 }
 
+#[unsafe(no_mangle)]
+/// Posts one reactor completion from any thread without touching the task table.
+///
+/// Returns `0` on success, `1` when the bounded inbox is full and `2` for an
+/// invalid target. The managed thread later drains it with
+/// `scatto_rt_reactor_drain` under `with_tasks`.
+pub extern "C" fn scatto_rt_reactor_post(handle: i64, generation: u32, status: u32) -> i32 {
+    match GLOBAL_INBOX.post(Completion {
+        handle,
+        generation,
+        status,
+    }) {
+        Ok(()) => 0,
+        Err(PostError::Full) => 1,
+        Err(PostError::InvalidTarget) => 2,
+    }
+}
+
+#[unsafe(no_mangle)]
+/// Drains reactor completions and settles the matching tasks under a
+/// generation check; stale, terminal and unknown-target completions are
+/// discarded. Returns the number of completions applied.
+pub extern "C" fn scatto_rt_reactor_drain() -> i32 {
+    let mut completions = Vec::new();
+    GLOBAL_INBOX.drain(MAX_COMPLETIONS, &mut completions);
+    if completions.is_empty() {
+        return 0;
+    }
+    with_tasks(|tasks| {
+        let mut applied = 0i32;
+        for completion in &completions {
+            if tasks.apply_reactor_completion(
+                completion.handle,
+                completion.generation,
+                completion.status,
+            ) == CompletionOutcome::Applied
+            {
+                applied += 1;
+            }
+        }
+        applied
+    })
+}
+
 pub(crate) fn root_snapshot() -> Vec<RootEntry> {
     with_tasks(|tasks| {
         let mut roots = Vec::with_capacity(tasks.live);
@@ -1228,6 +1321,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 timer: None,
                 deadline: None,
                 poll_count: 0,
+                reactor_status: None,
             })
             .unwrap_or(0)
     })
@@ -2426,6 +2520,7 @@ mod tests {
                 timer: None,
                 deadline: None,
                 poll_count: 0,
+                reactor_status: None,
             })
             .expect("test task slot")
     }
@@ -2453,6 +2548,7 @@ mod tests {
                 timer: None,
                 deadline: None,
                 poll_count: 0,
+                reactor_status: None,
             })
             .expect("test value task slot")
     }
@@ -2482,8 +2578,48 @@ mod tests {
                 timer: None,
                 deadline: None,
                 poll_count: 0,
+                reactor_status: None,
             })
             .expect("test frame task slot")
+    }
+
+    #[test]
+    fn reactor_completion_is_generation_checked() {
+        let mut table = TaskTable::with_queue_capacity(8);
+        let handle = insert_queue_task(&mut table);
+        let generation = (handle as u64 >> 32) as u32;
+        assert_eq!(generation, 1);
+
+        // A stale generation is discarded without recording the status.
+        assert_eq!(
+            table.apply_reactor_completion(handle, generation.wrapping_add(1), 7),
+            CompletionOutcome::Stale
+        );
+        assert_eq!(table.record_mut(handle).unwrap().reactor_status, None);
+
+        // A matching generation records the status and wakes the task.
+        table.record_mut(handle).unwrap().state = TaskState::Running;
+        assert_eq!(
+            table.apply_reactor_completion(handle, generation, 7),
+            CompletionOutcome::Applied
+        );
+        let record = table.record_mut(handle).unwrap();
+        assert_eq!(record.reactor_status, Some(7));
+        assert!(record.notified);
+
+        // A terminal task is never settled twice.
+        table.record_mut(handle).unwrap().state = TaskState::Complete;
+        assert_eq!(
+            table.apply_reactor_completion(handle, generation, 8),
+            CompletionOutcome::AlreadyTerminal
+        );
+        assert_eq!(table.record_mut(handle).unwrap().reactor_status, Some(7));
+
+        // An unknown handle is rejected.
+        assert_eq!(
+            table.apply_reactor_completion(0, generation, 8),
+            CompletionOutcome::InvalidHandle
+        );
     }
 
     fn insert_await_chain(depth: usize) -> (TaskTable, Vec<i64>) {
