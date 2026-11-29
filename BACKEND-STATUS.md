@@ -34,6 +34,8 @@ The BE-01 SDK now joins decoded response fragments in batches and skips empty ch
 
 BE-01 request validation also rejects undeclared top-level input fields and path or query parameter names. The isolated suite passed 13 tests including strict TypeScript compilation and HTTP loopback. Isolated Clippy passed with warnings denied.
 
+An additional targeted BE-01 test rejects mutually recursive named records and expanded type graphs deeper than 32, asserting diagnostic BE0109. The targeted test and isolated Clippy passed.
+
 ## Downstream tickets
 
 BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.

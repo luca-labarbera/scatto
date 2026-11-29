@@ -203,6 +203,46 @@ fn rejects_invalid_references_constraints_and_inputs() {
 }
 
 #[test]
+fn rejects_recursive_and_overdeep_named_graphs() {
+    let base = json!({
+        "schema_version": 1, "service": "Graph", "version": "1.0.0",
+        "types": [],
+        "operations": [{
+            "id": "get", "method": "GET", "path": "/", "security": "public",
+            "parameters": [], "body": null,
+            "responses": [{"status": 200, "body": {"kind": "ref", "name": "Node0"}}]
+        }]
+    });
+    let node = |index: usize, target: &str| {
+        json!({
+            "name": format!("Node{index}"), "kind": "record",
+            "fields": [{"name": "next", "type": {"kind": "ref", "name": target}}]
+        })
+    };
+    let mut cycle = base.clone();
+    cycle["types"] = json!([node(0, "Node1"), node(1, "Node0")]);
+    let diagnostics = parse_and_validate(&serde_json::to_vec(&cycle).unwrap()).unwrap_err();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|item| { item.code == "BE0109" && item.message == "cyclic type reference" })
+    );
+
+    let mut chain = base;
+    let mut nodes: Vec<_> = (0..35)
+        .map(|index| node(index, &format!("Node{}", index + 1)))
+        .collect();
+    nodes.push(json!({"name": "Node35", "kind": "scalar", "base": "string", "constraints": {}}));
+    chain["types"] = json!(nodes);
+    let diagnostics = parse_and_validate(&serde_json::to_vec(&chain).unwrap()).unwrap_err();
+    assert!(
+        diagnostics.iter().any(|item| {
+            item.code == "BE0109" && item.message == "expanded type exceeds depth 32"
+        })
+    );
+}
+
+#[test]
 fn detects_ambiguous_routes_and_groups_cross_method_templates() {
     let mut data = example();
     let mut op = data["operations"][2].clone();
