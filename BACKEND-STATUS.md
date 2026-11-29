@@ -18,9 +18,9 @@ The directional wire compatibility comparison and versioned report schema are im
 
 ## Baseline regression
 
-Before adding workspace membership, the existing workspace passed `cargo test --offline --workspace --all-targets --locked` (699 passed, 25 ignored), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`. The separate `cargo test -p scatto-conformance --locked --offline` run passed 24 tests with one ignored benchmark. [GitHub CI for the baseline](https://github.com/luca-labarbera/scatto/actions/runs/46265546245) completed successfully.
+Before adding workspace membership, the existing workspace passed `cargo test --offline --workspace --all-targets --locked` (699 passed, 25 ignored), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`. Separate runs passed 24 conformance tests with one ignored benchmark and 113 runtime library tests with 19 ignored when using `cargo test -p scatto-runtime --lib --locked --offline -- --test-threads=1 --nocapture`. [GitHub CI for the baseline](https://github.com/luca-labarbera/scatto/actions/runs/46265546245) completed successfully.
 
-The new crate was checked separately with `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` and `cargo clippy --all-targets --offline --locked -- -D warnings`. Both commands also passed in a clean archive replay at `65232d6`. `SCATTO_TSC` points to `tsc` from `npm ci --ignore-scripts --prefix crates/scatto-contracts/tests/toolchain`. `SCATTO_OAS_SCHEMA` points to the pinned OpenAPI schema file. The workspace and isolated crate counts are separate.
+The new crate was checked separately with `cargo test --offline --locked -- --include-ignored --skip portable_contract_benchmark` and `cargo clippy --all-targets --offline --locked -- -D warnings`. Both commands passed in a clean archive replay at `0d1f026`. `SCATTO_TSC` points to `tsc` from `npm ci --ignore-scripts --prefix crates/scatto-contracts/tests/toolchain`. `SCATTO_OAS_SCHEMA` points to the pinned OpenAPI schema file. The workspace and isolated crate counts are separate.
 
 ## Downstream tickets
 

@@ -1,8 +1,8 @@
 # SCATTO — Backend & Web Production Track
 ## Piano di espansione per un secondo agente di sviluppo
 
-**Revisione:** 1.0 — 29 novembre 2026  
-**Repository:** https://github.com/luca-labarbera/scatto  
+**Revisione:** 1.0 — 29 novembre 2026\
+**Repository:** https://github.com/luca-labarbera/scatto\
 **Baseline consultata:** `main`, commit `e558d044fafeb82d60067c680fc01fe4b9c74b71` (test(multicore): model frozen external roots)
 
 ### Mandato
