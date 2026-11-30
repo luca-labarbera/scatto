@@ -723,12 +723,12 @@ pub(crate) fn resolve_module_types(
                         )
                     })
                     .and_then(|ty| {
-                        if ty == Type::Int {
+                        if ty.is_distinct_scalar_underlying() {
                             Some(ty)
                         } else {
                             diagnostics.push(Diagnostic::error(
                                 DiagnosticCode::E0003,
-                                "this M5.1 slice supports distinct Int only",
+                                "distinct types support Bool and fixed-width integer underlyings",
                                 declaration
                                     .underlying_type_node
                                     .as_ref()

@@ -125,23 +125,49 @@ fn main() -> Unit {
 }
 
 #[test]
-fn m5_1_rejects_non_int_underlying_type_duplicate_and_bad_constructor_arity() {
-    let invalid_underlying = "type Flag = distinct Bool\nfn main() -> Unit {}\n";
+fn m5_1_distinct_scalar_underlyings_construct_unwrap_and_use_hash_representations() {
+    let source = "\
+import std.map as map
+type Enabled = distinct Bool
+type Port = distinct I32
+type Offset = distinct U64
+fn main() -> Unit {
+    let enabled = Enabled(true)
+    let port = Port(443)
+    let offset = Offset(9)
+    let _enabled = enabled.value
+    let _port = port.value
+    let _offset = offset.value
+    let ports = map.empty<Port, Int>()
+    let _filled = map.insert(ports, port, 1)
+    let flags = map.empty<Enabled, Int>()
+    let _flag = map.insert(flags, enabled, 2)
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity() {
+    let invalid_underlying = "type Ratio = distinct F64\nfn main() -> Unit {}\n";
     let invalid_result = check_one(invalid_underlying);
     assert_error_at(
         invalid_underlying,
         &invalid_result,
         DiagnosticCode::E0003,
-        "Bool",
+        "F64",
     );
     let invalid_with_use =
-        "type Flag = distinct Bool\nfn main() -> Unit { let flag = Flag(true) }\n";
+        "type Ratio = distinct F64\nfn main() -> Unit { let ratio = Ratio(1.0) }\n";
     let invalid_with_use_result = check_one(invalid_with_use);
     assert_error_at(
         invalid_with_use,
         &invalid_with_use_result,
         DiagnosticCode::E0003,
-        "Bool",
+        "F64",
     );
     assert!(
         errors(&invalid_with_use_result)

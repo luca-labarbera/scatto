@@ -4877,15 +4877,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
     }
 
     fn check_hash_key(&mut self, key: Type, span: &Span) {
-        let distinct_int = self
+        let distinct_scalar = self
             .types
             .declaration(key)
             .and_then(|declaration| self.context.analysis.type_decl(declaration))
             .is_some_and(|declaration| {
                 declaration.kind == scatto_hir::TypeDeclKind::Distinct
-                    && declaration.underlying_type == Some(Type::Int)
+                    && declaration
+                        .underlying_type
+                        .is_some_and(Type::is_distinct_scalar_underlying)
             });
-        if !self.types.is_hash_capable(key) && !distinct_int {
+        if !self.types.is_hash_capable(key) && !distinct_scalar {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2021,
                 format!(

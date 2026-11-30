@@ -4786,6 +4786,56 @@ fn m5_1_distinct_int_example_checks_and_runs_natively() {
 }
 
 #[test]
+fn m5_1_distinct_scalar_underlyings_check_and_run_natively() {
+    let project = TempProject::new("m5-1-distinct-scalars");
+    project.source(
+        "\
+import std.io
+import std.map as map
+
+type Enabled = distinct Bool
+type Port = distinct I32
+
+fn main() -> Unit effects [Console] {
+    let enabled = Enabled(true)
+    let port = Port(443)
+    let ports = map.empty<Port, Int>()
+    let filled = map.insert(ports, port, 42)
+    let found = map.get(filled, Port(443))
+    if enabled == Enabled(true) {
+        let _status = match found {
+            Some(value) => io.print_int(value),
+            None => io.print_int(0),
+        }
+    } else {
+        io.print_int(0)
+    }
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(check.stdout.is_empty());
+    assert!(check.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

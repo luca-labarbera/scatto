@@ -14,11 +14,12 @@ slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
 total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
-hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
-implemented on `main` as `7ce4d81` under provisional ADR 0071; the equivalent
+hosted release-workflow run. The first executable M5.1 distinct slice is
+implemented on `main` as `7ce4d81` under provisional ADR 0071, and ADR 0084
+extends it to Bool and the fixed-width integer family. The equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
-so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
-owner review, and M5.1 is still in progress. Safe-fix proposals and test
+so its absence from `main` is not missing M5.1 code. D108/D121 remain OPEN
+pending owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; source API, static
@@ -3655,30 +3656,32 @@ component hash. The final documentation/status commit records this verification;
 the disconnect-during-handler and idle poll/wake gates have deterministic tests
 on both supported hosts.
 
-## M5.1 Distinct types: initial Int-only slice
+## M5.1 Distinct types: scalar underlyings
 
-Status: IN PROGRESS under provisional ADR 0071; D108 remains OPEN pending owner
-review. This is a narrow executable slice, not completion of M5.1.
+Status: IN PROGRESS under provisional ADR 0071/0084; D108/D121 remain OPEN
+pending owner review. This is a bounded executable slice, not completion of
+M5.1.
 
 The parser, HIR, checker, layout, MIR verifier and Cranelift support nominal
-distinct types over `Int`. `pub` is optional on the declaration; construction
-uses the exact underlying `Int` (`UserId(value)`), `.value` explicitly unwraps
-to `Int`, and no implicit conversion exists between `Int` and a distinct type
-or between distinct types. Distinct `Int` retains its nominal identity while
-using the I64 scalar layout and existing Map-key hash/equality representation.
-MIR wrap/unwrap operations are verifier-checked; code generation forwards the
-scalar without a runtime wrapper. That slice did not change the runtime ABI
-(`0.22.0` at the time); M4.4 subsequently bumped it to `0.23.0`, and M4.3b
-then bumped it to `0.24.0`.
+distinct types over Bool and the fixed-width integer family. `pub` is optional
+on the declaration; construction uses the exact underlying type, `.value`
+explicitly unwraps to it, and no implicit conversion exists between the
+underlying type and a distinct type or between distinct types. Every distinct
+scalar retains its nominal identity while using the underlying scalar layout
+and Map-key hash/equality representation. MIR wrap/unwrap operations are
+verifier-checked; code generation forwards the underlying machine type without
+a runtime wrapper. The initial slice did not change the runtime ABI (`0.22.0`
+at the time); M4.4 subsequently bumped it to `0.23.0`, and M4.3b then bumped it
+to `0.24.0`.
 
 Negative coverage checks staged aliases, generic/refinement forms and
-non-`Int` underlyings with E0003 spans; constructor mismatches use E2001,
+float/managed underlyings with E0003 spans; constructor mismatches use E2001,
 constructor arity uses E2006, invalid `.value` access uses E2005, and duplicate
 or conflicting declarations use E1002. Forged MIR with a wrong nominal or
 underlying type is rejected. Refinement predicates, checked casts, methods,
-generic distinct declarations, transparent aliases, other underlying types
+generic distinct declarations, transparent aliases, float/managed underlyings
 and unchecked conversions are not implemented. The feature decision is not
-locked until D108 and ADR 0071 receive owner review.
+locked until D108/D121 and ADR 0071/0084 receive owner review.
 
 The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints
