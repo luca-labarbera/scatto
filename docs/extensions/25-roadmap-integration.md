@@ -10,8 +10,8 @@ These X/B ticket IDs supplement existing M tickets, not replacement numbering. L
 | X0.2 | M2.5–M3 | CLI command registry schema and local command search; exact flags from running executable, no model |
 | X1.1 | M3.6 | Local audit lock/hash/permission checks, offline coverage report; malicious archive fixtures and no network |
 | X1.2 | M3.6+ | Documentation generator from semantic DB, deterministic public API index; doctests only when explicitly invoked |
-| X2.1 | M5.2 | Unified search, docs/API/recipe/symbol scope, exact revision and availability filter; 60 held-out/development queries and no fake API |
-| X2.2 | M5.2 | `scatto schema` is implemented from the live registry (schema v1); `scatto explain CODE [--json]` is implemented from the shared diagnostic registry (schema v1); skills export and ask template answers remain open; citation integrity, no-match decline, no source changes |
+| X2.1 | M5.2 | IN PROGRESS: ADR 0070 adds live CLI, checked local public API/docs and shared diagnostic registry search; verified task recipes, broader docs/dependency/symbol coverage, and the 60-query relevance gate remain open |
+| X2.2 | M5.2 | `scatto schema` and `scatto explain CODE [--json]` are implemented from live registries (schema v1); skills export and ask template answers remain open; citation integrity, no-match decline, no source changes |
 | X2.3 | M5.2 | Extend MCP read-only tools, JSON schemas, CLI parity, stale revisions, request limits |
 | X2.4 | M5.4 | Optional model-assisted ask and A2 evaluation only after opt-in model policy; no mandatory embeddings/provider |
 | X3.1 | M3.4+M4.5 | Native ABI adapter probe and approved C/Rust descriptors, safe copied buffers and opaque resources; negative ABI tests |
@@ -35,6 +35,14 @@ strict documentation checking for public functions, types, fields and
 variants, including local Markdown link/image target validation with canonical
 project-root containment. External links, pure fragments and stale examples
 remain outside coverage.
+
+X2.1 has an initial schema-v1 CLI/API slice under provisional ADR 0070. It
+searches the live command registry and checked local public APIs with attached
+documentation, preserving the exact public API revision. Diagnostic prose and
+task recipes are omitted because there is no machine-readable diagnostic
+metadata or verified recipe catalog; each report warns about both omissions.
+This is not the 60-query relevance evaluation and does not close the X2.1
+acceptance gate.
 
 Parallelize only independent work; do not modify same ABI/semantic DB from multiple agents without review. B0/B1 and small X0 additions can be done now, then resume M3. X3.3 depends on actual process adapter, JSON/Bytes and deadlines; X4.2 only after Linux CI and policy. Do not create placeholder commands which claim success; unavailable CLI may be omitted or explicitly report unsupported. Package names remain proposals, not registry claims. Defer remote broker/gRPC, native callbacks, direct Go cgo bridge, public registry and embeddings until necessary and reviewed. No dedicated Shrink feature; binary size budgets remain. No self-hosting/LLVM/VM backend expansion just for extension.
 

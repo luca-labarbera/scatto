@@ -1,0 +1,374 @@
+use std::env;
+use std::io::{self, Write};
+
+use scatto_build::{MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, PublicType};
+use serde_json::{Value, json};
+
+use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery};
+
+const SCHEMA_VERSION: u32 = 1;
+
+const DIAGNOSTICS_WARNING: &str = "diagnostics are omitted: diagnostic IDs and the authored table are available, but no machine-readable description and repair registry exists";
+const RECIPES_WARNING: &str = "recipes are omitted: local recipe notes are illustrative or migration guidance, not verified task recipes";
+const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
+const PUBLIC_SCOPE_WARNING: &str = "workspace search covers local public API declarations and their attached docs; private symbols and standalone Markdown are omitted";
+
+struct SearchItem {
+    id: String,
+    kind: &'static str,
+    title: String,
+    summary: String,
+    source_ref: String,
+    version: String,
+    availability: String,
+    signature: Option<String>,
+    effects: Vec<String>,
+    verified_fixture: Option<String>,
+    score: u32,
+}
+
+enum WorkspaceApi {
+    NoProject,
+    Failed {
+        revision: Option<String>,
+        warning: String,
+    },
+    Ready(PublicApi),
+}
+
+pub(crate) fn run(
+    query: Option<&str>,
+    json_output: bool,
+    limit: u8,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(query) = query else {
+        writeln!(stderr, "scatto: search requires a query")?;
+        return Ok(EXIT_USAGE);
+    };
+    let query = match discovery::parse_query(query) {
+        Ok(query) => query,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+
+    let command_hits = match discovery::unified_command_hits(&query) {
+        Ok(hits) => hits,
+        Err(error) => {
+            writeln!(stderr, "scatto: command registry error: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let mut results = command_hits
+        .into_iter()
+        .map(|hit| SearchItem {
+            source_ref: format!("cli:{}", hit.id),
+            id: hit.id,
+            kind: "command",
+            title: hit.command,
+            summary: hit.summary,
+            version: VersionInfo::current().compiler.to_owned(),
+            availability: hit.availability,
+            signature: Some(hit.usage),
+            effects: hit.side_effects,
+            verified_fixture: None,
+            score: hit.score,
+        })
+        .collect::<Vec<_>>();
+
+    let workspace = current_workspace_api();
+    let mut revision = None;
+    let mut warnings = vec![DIAGNOSTICS_WARNING.to_owned(), RECIPES_WARNING.to_owned()];
+    let mut incomplete = false;
+    match workspace {
+        WorkspaceApi::NoProject => warnings.push(NO_PROJECT_WARNING.to_owned()),
+        WorkspaceApi::Failed {
+            revision: checked_revision,
+            warning,
+        } => {
+            revision = checked_revision;
+            warnings.push(warning);
+            incomplete = true;
+        }
+        WorkspaceApi::Ready(api) => {
+            revision = Some(api.revision.clone());
+            warnings.push(PUBLIC_SCOPE_WARNING.to_owned());
+            results.extend(api_results(&api, &query));
+        }
+    }
+
+    results.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let limit = usize::from(limit);
+    let truncated = results.len() > limit;
+    results.truncate(limit);
+    let status = if incomplete {
+        "incomplete"
+    } else if results.is_empty() {
+        "no_match"
+    } else {
+        "ok"
+    };
+
+    if json_output {
+        let value = json!({
+            "schema_version": SCHEMA_VERSION,
+            "query": query,
+            "revision": revision,
+            "status": status,
+            "results": results.iter().map(SearchItem::to_json).collect::<Vec<_>>(),
+            "truncated": truncated,
+            "next_cursor": Value::Null,
+            "warnings": warnings,
+        });
+        writeln!(stdout, "{value}")?;
+    } else {
+        write_human(&results, truncated, &warnings, stdout)?;
+    }
+    Ok(0)
+}
+
+impl SearchItem {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "summary": self.summary,
+            "source_ref": self.source_ref,
+            "version": self.version,
+            "availability": self.availability,
+            "signature": self.signature,
+            "effects": self.effects,
+            "verified_fixture": self.verified_fixture,
+            "score": self.score,
+        })
+    }
+}
+
+fn current_workspace_api() -> WorkspaceApi {
+    let root = match env::current_dir() {
+        Ok(root) => root,
+        Err(error) => {
+            return WorkspaceApi::Failed {
+                revision: None,
+                warning: format!(
+                    "workspace public API search is incomplete: cannot read current directory: {error}"
+                ),
+            };
+        }
+    };
+    if !root.join(MANIFEST_FILE_NAME).is_file() {
+        return WorkspaceApi::NoProject;
+    }
+    let project = match Project::open(&root) {
+        Ok(project) => project,
+        Err(error) => {
+            return WorkspaceApi::Failed {
+                revision: None,
+                warning: format!("workspace public API search is incomplete: {error}"),
+            };
+        }
+    };
+    let documentation = match project.documentation() {
+        Ok(documentation) => documentation,
+        Err(error) => {
+            return WorkspaceApi::Failed {
+                revision: None,
+                warning: format!("workspace public API search is incomplete: {error}"),
+            };
+        }
+    };
+    if !documentation.report().success() {
+        return WorkspaceApi::Failed {
+            revision: Some(documentation.report().revision().to_owned()),
+            warning: format!(
+                "workspace public APIs and symbols are omitted because the checked snapshot has {} error diagnostic(s)",
+                documentation
+                    .report()
+                    .diagnostics()
+                    .iter()
+                    .filter(|diagnostic| diagnostic.severity == scatto_diagnostics::Severity::Error)
+                    .count()
+            ),
+        };
+    }
+    match documentation.api() {
+        Some(api) if api.revision == documentation.report().revision() => {
+            WorkspaceApi::Ready(api.clone())
+        }
+        Some(_) => WorkspaceApi::Failed {
+            revision: Some(documentation.report().revision().to_owned()),
+            warning: "workspace public APIs are omitted because their revision does not match the checked diagnostic snapshot".to_owned(),
+        },
+        None => WorkspaceApi::Failed {
+            revision: Some(documentation.report().revision().to_owned()),
+            warning: "workspace public APIs are omitted because documentation produced no API index".to_owned(),
+        },
+    }
+}
+
+fn api_results(api: &PublicApi, query: &str) -> Vec<SearchItem> {
+    let mut results = Vec::new();
+    for module in &api.modules {
+        for function in &module.functions {
+            if let Some(result) = function_result(api, module, function, query) {
+                results.push(result);
+            }
+        }
+        for declaration in &module.types {
+            if let Some(result) = type_result(api, module, declaration, query) {
+                results.push(result);
+            }
+        }
+    }
+    results
+}
+
+fn function_result(
+    api: &PublicApi,
+    module: &scatto_build::PublicModule,
+    function: &PublicFunction,
+    query: &str,
+) -> Option<SearchItem> {
+    let title = format!("{}::{}", module.path, function.name);
+    let fallback = format!(
+        "Public function `{}` in module `{}`.",
+        function.name, module.path
+    );
+    let summary = summary_text(function.docs.as_deref(), &fallback);
+    let effects = function.effects.join(" ");
+    let keywords = [api.package.as_str(), module.path.as_str()];
+    let details = [
+        function.signature.as_str(),
+        function.docs.as_deref().unwrap_or_default(),
+        effects.as_str(),
+    ];
+    let score = discovery::score_unified_fields(query, &title, &summary, &keywords, &details);
+    (score > 0).then(|| SearchItem {
+        id: function.id.clone(),
+        kind: "api",
+        title,
+        summary,
+        source_ref: source_ref(&function.source_path, function.line),
+        version: api.version.clone(),
+        availability: "available".to_owned(),
+        signature: Some(function.signature.clone()),
+        effects: function.effects.clone(),
+        verified_fixture: None,
+        score,
+    })
+}
+
+fn type_result(
+    api: &PublicApi,
+    module: &scatto_build::PublicModule,
+    declaration: &PublicType,
+    query: &str,
+) -> Option<SearchItem> {
+    let title = format!("{}::{}", module.path, declaration.name);
+    let fallback = format!(
+        "Public {} `{}` in module `{}`.",
+        declaration.kind, declaration.name, module.path
+    );
+    let summary = summary_text(declaration.docs.as_deref(), &fallback);
+    let keywords = [
+        api.package.as_str(),
+        module.path.as_str(),
+        declaration.kind.as_str(),
+    ];
+    let details = [
+        declaration.signature.as_str(),
+        declaration.docs.as_deref().unwrap_or_default(),
+    ];
+    let score = discovery::score_unified_fields(query, &title, &summary, &keywords, &details);
+    (score > 0).then(|| SearchItem {
+        id: declaration.id.clone(),
+        kind: "api",
+        title,
+        summary,
+        source_ref: source_ref(&declaration.source_path, declaration.line),
+        version: api.version.clone(),
+        availability: "available".to_owned(),
+        signature: Some(declaration.signature.clone()),
+        effects: Vec::new(),
+        verified_fixture: None,
+        score,
+    })
+}
+
+fn summary_text(docs: Option<&str>, fallback: &str) -> String {
+    let Some(docs) = docs else {
+        return fallback.to_owned();
+    };
+    let text = docs.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return fallback.to_owned();
+    }
+    let mut summary = text.chars().take(240).collect::<String>();
+    if text.chars().count() > 240 {
+        summary.push('…');
+    }
+    summary
+}
+
+fn source_ref(path: &str, line: usize) -> String {
+    format!("{path}:{line}")
+}
+
+fn write_human(
+    results: &[SearchItem],
+    truncated: bool,
+    warnings: &[String],
+    output: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "search: {} result(s){}",
+        results.len(),
+        if truncated { " (truncated)" } else { "" }
+    )?;
+    for result in results {
+        writeln!(output, "{} [{}]", terminal_safe(&result.title), result.kind)?;
+        writeln!(output, "  {}", terminal_safe(&result.summary))?;
+        writeln!(output, "  {}", terminal_safe(&result.source_ref))?;
+    }
+    for warning in warnings {
+        writeln!(output, "warning: {}", terminal_safe(warning))?;
+    }
+    Ok(())
+}
+
+fn terminal_safe(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::escape_default)
+        .collect::<String>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_is_one_line_and_bounded() {
+        assert_eq!(
+            summary_text(Some("first\n  second"), "fallback"),
+            "first second"
+        );
+        let long = "é".repeat(241);
+        assert_eq!(summary_text(Some(&long), "fallback").chars().count(), 241);
+    }
+
+    #[test]
+    fn terminal_output_escapes_control_characters() {
+        assert_eq!(terminal_safe("line\n\u{1b}[31m"), "line\\n\\u{1b}[31m");
+    }
+}

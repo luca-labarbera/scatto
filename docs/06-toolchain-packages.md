@@ -11,6 +11,7 @@
 | `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
 | `scatto fmt [--check]` | canonical formatter, no semantics changes |
 | `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
+| `scatto search QUERY [--json] [--limit N]` | unified search over live CLI commands and checked local public APIs |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -199,6 +200,17 @@ Advisory mode exits 0; `--strict` exits 1 when an item is undocumented or has
 a broken local reference. The report marks stale examples as
 `not_implemented`. Doctest execution, API diffing and richer metadata still
 need explicit source contracts.
+
+X2.1's initial slice is `scatto search QUERY [--json] [--limit N]` under
+provisional ADR 0070. It combines live Clap command results with the checked
+local public API index and attached `///` documentation. API results carry
+the exact `PublicApi.revision`; without a project, `revision` is `null`. Results
+currently use only `availability: "available"`. Diagnostic descriptions and
+verified task recipes are omitted with explicit warnings because no
+machine-readable diagnostic metadata or verified recipe catalog exists.
+Private symbols, standalone Markdown, dependency API indexes, scope flags,
+planned results and pagination are not part of this slice. The 60-query
+development/held-out evaluation remains an open X2.1 gate.
 
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below

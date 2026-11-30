@@ -2130,6 +2130,58 @@ GitHub Actions Linux x86_64 run `46176568062` completed with success for
 commit `a1cd02a`: pinned Rust toolchain, format, Clippy, serial runtime tests,
 all-target workspace tests, native conformance and release workspace build.
 
+## X2.1 Unified search initial slice
+
+Status: PARTIAL under provisional ADR 0070. This slice does not close the
+60-query X2.1 relevance gate.
+
+- CLI: `scatto search QUERY [--json] [--limit N]`; query is capped at 4096
+  UTF-8 bytes, limit defaults to 10 and is bounded to 1-50.
+- Sources: live Clap command records and local public functions/types plus
+  attached `///` docs from `Project::documentation()`. The API revision is
+  copied exactly from the checked `PublicApi`. Without a current project,
+  revision is null; a present but uncheckable project yields status
+  `incomplete` and no API results.
+- Availability: emitted records are only `available`, from the running CLI
+  or the checked current package. No planned, not-installed or unsupported
+  records are synthesized.
+- Ranking: deterministic lexical scorer shared with X0.2; result order is
+  descending score and then stable ID. Scores are relative ranking values.
+- Output: schema v1 in `schemas/extensions/search-result.schema.json`.
+  Truncation is explicit; pagination is not implemented, so
+  `next_cursor` is null.
+- Omitted sources: diagnostic codes exist, but no machine-readable
+  description/repair registry exists; local recipe notes are illustrative or
+  migration guidance, not verified task recipes. Both omissions are warnings
+  in every report. Private symbols, standalone Markdown and dependency API
+  indexes are also outside the current source set.
+
+Targeted evidence:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli unified_search --locked --offline
+4 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --lib discovery --locked --offline
+3 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli cli_search --locked --offline
+3 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo clippy -p scatto-cli --all-targets --locked --offline -- -D warnings
+exit 0
+```
+
+The isolated worktree reused the installed 1.97.1 toolchain from the main
+checkout's cache; no toolchain was installed into this worktree.
+
+The 60-query held-out/development relevance evaluation, installed dependency
+indexes, verified task recipes and diagnostic metadata remain open; no
+benchmark or full X2.1 completion is claimed.
+
 ## M3.5 Pure POSIX path subset
 
 Status: VERIFIED. ADR 0059 and D093 implement the approved `std.path` slice at

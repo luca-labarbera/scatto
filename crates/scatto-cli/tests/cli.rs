@@ -3500,6 +3500,181 @@ fn cli_search_limit_and_query_validation_are_bounded() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("maximum is 4096"));
 }
 
+#[test]
+fn unified_search_combines_live_commands_and_checked_public_api() {
+    let project = TempProject::new("unified-search");
+    project.source(
+        "/// Builds a greeting for the supplied name.\npub fn build_greeting(name: String) -> String {\n    return name\n}\n\nfn main() -> Unit {}\n",
+    );
+
+    let output = project.command(&["search", "build a greeting", "--json", "--limit", "50"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["status"], "ok");
+    assert!(!report["revision"].is_null());
+    let results = report["results"].as_array().unwrap();
+    let api = results
+        .iter()
+        .find(|result| result["id"] == "temp_project::main::fn::build_greeting")
+        .unwrap();
+    assert_eq!(api["kind"], "api");
+    assert_eq!(api["availability"], "available");
+    assert_eq!(api["version"], "0.1.0");
+    assert_eq!(
+        api["signature"],
+        "pub fn build_greeting(name: String) -> String"
+    );
+    assert_eq!(api["summary"], "Builds a greeting for the supplied name.");
+    assert_eq!(api["verified_fixture"], Value::Null);
+    assert!(
+        api["source_ref"]
+            .as_str()
+            .unwrap()
+            .starts_with("src/main.sctt:")
+    );
+    assert!(
+        results
+            .iter()
+            .any(|result| result["kind"] == "command" && result["id"] == "cli.build")
+    );
+    assert!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning
+                .as_str()
+                .unwrap()
+                .contains("diagnostics are omitted"))
+    );
+    assert!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("recipes are omitted"))
+    );
+
+    let docs = project.command(&["doc", "--json"]);
+    assert_eq!(docs.status.code(), Some(0));
+    let docs: Value = serde_json::from_slice(&docs.stdout).unwrap();
+    assert_eq!(report["revision"], docs["revision"]);
+
+    let repeated = project.command(&["search", "build a greeting", "--json", "--limit", "50"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(output.stdout, repeated.stdout);
+}
+
+#[test]
+fn unified_search_is_cli_only_without_a_project_and_returns_no_match() {
+    let project = TempProject::new("unified-search-no-project");
+    let no_project_directory = project.root.join("outside-project");
+    fs::create_dir(&no_project_directory).unwrap();
+    let output = project.command_at(
+        &no_project_directory,
+        &["search", "run a program", "--json"],
+        runtime_archive(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["revision"], Value::Null);
+    assert_eq!(report["status"], "ok");
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|result| result["kind"] == "command" && result["id"] == "cli.run")
+    );
+    assert!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning
+                .as_str()
+                .unwrap()
+                .contains("not a Scatto project root"))
+    );
+
+    let no_match = project.command_at(
+        &no_project_directory,
+        &["search", "quasar winch", "--json"],
+        runtime_archive(),
+    );
+    assert_eq!(no_match.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&no_match.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["status"], "no_match");
+    assert!(report["results"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn unified_search_marks_an_uncheckable_project_incomplete() {
+    let project = TempProject::new("unified-search-invalid-project");
+    project.source("pub fn broken( -> Int { }\n");
+    let output = project.command(&["search", "run a program", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["status"], "incomplete");
+    assert!(!report["revision"].is_null());
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|result| result["kind"] == "command")
+    );
+}
+
+#[test]
+fn unified_search_limit_and_query_bytes_are_bounded() {
+    let project = TempProject::new("unified-search-bounds");
+    project.source(
+        "/// Builds a greeting for the supplied name.\npub fn build_greeting(name: String) -> String {\n    return name\n}\n\nfn main() -> Unit {}\n",
+    );
+    let limited = project.command(&["search", "build a greeting", "--json", "--limit", "1"]);
+    assert_eq!(limited.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["results"].as_array().unwrap().len(), 1);
+    assert_eq!(report["truncated"], true);
+    assert_eq!(report["next_cursor"], Value::Null);
+
+    for limit in ["0", "51", "invalid"] {
+        let invalid = project.command(&["search", "build", "--limit", limit]);
+        assert_eq!(invalid.status.code(), Some(2), "limit {limit}");
+        assert!(invalid.stdout.is_empty());
+    }
+
+    let oversized = "é".repeat(2_049);
+    let invalid = project.command(&["search", &oversized]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("maximum is 4096"));
+}
+
+fn validate_unified_search_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/search-result.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "unified search report does not match schema: {value:#}"
+    );
+}
+
 fn validate_cli_search_schema(value: &Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../schemas/extensions/cli-search.schema.json");

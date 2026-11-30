@@ -1,8 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "search-result draft v1",
+  "$id": "https://scatto.dev/schemas/extensions/search-result-v1.json",
+  "$comment": "Unified search v1. CLI enforces a 4096 UTF-8 byte query bound. revision is the exact checked workspace snapshot used for api results, or null when no such snapshot is available. warnings identify source classes omitted from this initial slice.",
+  "title": "Scatto unified search result v1",
   "type": "object",
   "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "query",
+    "revision",
+    "status",
+    "results",
+    "truncated",
+    "next_cursor",
+    "warnings"
+  ],
   "properties": {
     "schema_version": {
       "const": 1
@@ -14,7 +26,8 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "minLength": 1
     },
     "status": {
       "enum": [
@@ -27,77 +40,7 @@
       "type": "array",
       "maxItems": 50,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "command",
-              "doc",
-              "api",
-              "recipe",
-              "symbol",
-              "diagnostic"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "source_ref": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          },
-          "availability": {
-            "enum": [
-              "available",
-              "not_installed",
-              "planned",
-              "unsupported"
-            ]
-          },
-          "signature": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "effects": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "verified_fixture": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "score": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "title",
-          "summary",
-          "source_ref",
-          "version",
-          "availability",
-          "signature",
-          "effects",
-          "verified_fixture",
-          "score"
-        ]
+        "$ref": "#/$defs/result"
       }
     },
     "truncated": {
@@ -116,14 +59,85 @@
       }
     }
   },
-  "required": [
-    "schema_version",
-    "query",
-    "revision",
-    "status",
-    "results",
-    "truncated",
-    "next_cursor",
-    "warnings"
-  ]
+  "$defs": {
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "summary",
+        "source_ref",
+        "version",
+        "availability",
+        "signature",
+        "effects",
+        "verified_fixture",
+        "score"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "command",
+            "doc",
+            "api",
+            "recipe",
+            "symbol",
+            "diagnostic"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "not_installed",
+            "planned",
+            "unsupported"
+          ]
+        },
+        "signature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verified_fixture": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "score": {
+          "type": "number",
+          "minimum": 1
+        }
+      }
+    }
+  }
 }

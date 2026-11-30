@@ -2,13 +2,13 @@
 
 ## Goal and constraints
 
-An unfamiliar agent should learn Scatto without reading its whole repository, guessing functions or needing a hosted LLM. Inspiration: Cloudflare `cf cli search` and `cf docs search`. The local installed toolchain and resolved dependency graph are authoritative for availability. Search must not execute a task. Build/check must never depend on retrieval or model availability. Canonical documentation remains English (D028); optional localized query aliases and translated rendering are presentation only. All commands below are proposed until their gates pass.
+An unfamiliar agent should learn Scatto without reading its whole repository, guessing functions or needing a hosted LLM. Inspiration: Cloudflare `cf cli search` and `cf docs search`. The local installed toolchain and resolved dependency graph are authoritative for availability. Search must not execute a task. Build/check must never depend on retrieval or model availability. Canonical documentation remains English (D028); optional localized query aliases and translated rendering are presentation only. Commands remain proposed unless an implementation status below is recorded.
 
 ## CLI surface
 
 | Command | Contract |
 |---|---|
-| `scatto search "make an HTTP request with timeout"` | Unified search across CLI, docs, installed APIs and recipes |
+| `scatto search "make an HTTP request with timeout"` | Unified search over implemented local sources; the initial X2.1 slice covers live CLI commands and checked local public APIs/docs |
 | `scatto cli search "run only affected tests"` | Actual commands and flags from the running executable |
 | `scatto docs search "close a file on error"` | Version-matched sections and examples |
 | `scatto api search "parse a JSON response"` | Actual public symbols, signatures, effects and package/version |
@@ -32,7 +32,7 @@ One source of truth: compiler semantic DB for signatures, effects, references; C
 
 Store records with stable `id`, `kind`, `title`, `summary`, `keywords`, `aliases`, `signature`, `effects`, `source_ref`, `package`, `version`, `target`, `edition`, `feature_state`, `verified_fixture`, `content_hash`. Source refs are local paths + heading IDs or semantic symbol IDs; external URLs are optional references, not fetched at query time. No secret values or private bodies in default index. All content from third parties untrusted; normalize text and escape terminal control sequences. Reject stale schema versions, rebuild index or report missing data. Installed index cache key includes compiler build, edition, target, resolved lock digest and doc content hashes; workspace adds revision. Limit index size and search time; no arbitrary downloads.
 
-First implementation: inverted index with BM25/token matching, phrase/title/alias boosts, deterministic ranking and tie-break ID. Tokenize camelCase, snake_case and hyphens; keep exact diagnostic/symbol/flag tokens. Filter availability before rank. Curated synonyms (request/fetch/http; database/db/sqlite; close/cleanup/using). Query expansion capped, no arbitrary code generation. Select library based on required capability (simple std.http vs optional net) and current lock. Scores are relative retrieval scores, not calibrated confidence. Optional hybrid embeddings later (ADR, benchmark; never mandatory). Consider an embedded index library only if it improves measured startup/size over simple in-memory postings. Never start a daemon just for one search.
+Target architecture after the source registries exist: inverted index with BM25/token matching, phrase/title/alias boosts, deterministic ranking and tie-break ID. Tokenize camelCase, snake_case and hyphens; keep exact diagnostic/symbol/flag tokens. Filter availability before rank. Curated synonyms (request/fetch/http; database/db/sqlite; close/cleanup/using). Query expansion capped, no arbitrary code generation. Select library based on required capability (simple std.http vs optional net) and current lock. Scores are relative retrieval scores, not calibrated confidence. Optional hybrid embeddings later (ADR, benchmark, never mandatory). Consider an embedded index library only if it improves measured startup/size over simple in-memory postings. Never start a daemon just for one search.
 
 ## Answer generation
 
@@ -57,3 +57,19 @@ Extend existing MCP stdio adapter with `scatto_search`, `scatto_explain`, `scatt
 ## Acceptance
 
 Golden queries in English and curated Italian aliases; at least 60 task queries split between development and held-out relevance set. Include exact command, error ID, synonym, unavailable feature, conflicting installed version, hostile prompt text, no match. Evaluate Recall@5, MRR, unsupported API rate (must be zero in available-only responses), valid source refs (100%), output byte cap, p50/p95 latency (stretch <100 ms local on W2; report startup separately), deterministic output. Tested recipe fixture must compile and run on declared version before availability. Incremental index must match clean regeneration. Offline network-denied integration test. Measure search-only vs ask template vs optional model in benchmark A2. A corpus with no relevant evidence must decline rather than fabricate. No automatic edits or execution in any search mode.
+
+## X2.1 initial implementation status
+
+ADR 0070 implements `scatto search QUERY [--json] [--limit N]` over the
+running Clap command tree and the checked local public API index. API results
+include attached `///` docs, signatures, effects, source locations and the
+exact checked revision. Search uses only `available` results.
+
+The diagnostic enum currently provides code IDs, while the explanatory table
+is authored Markdown; there is no machine-readable description/repair registry
+for search to reuse. The local recipe documents are migration/design notes,
+not a verified task-recipe catalog. Both source classes are explicitly omitted
+with warnings. Installed dependency indexes, private workspace symbols,
+standalone Markdown, scope/availability flags, planned entries and pagination
+remain deferred. The 60-query held-out/development relevance gate has not been
+run, so this is an initial slice rather than full X2.1 completion.

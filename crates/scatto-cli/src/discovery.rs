@@ -532,6 +532,30 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["search"],
+        keywords: &[
+            "search",
+            "find",
+            "commands",
+            "public api",
+            "symbols",
+            "documentation",
+            "cerca",
+            "comandi",
+            "api pubbliche",
+            "simboli",
+            "documentazione",
+        ],
+        aliases: &[
+            "search commands and public APIs",
+            "find a public symbol",
+            "search local API documentation",
+            "cerca comandi e API pubbliche",
+            "trova un simbolo pubblico",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["schema"],
         keywords: &[
             "schema",
@@ -767,6 +791,16 @@ struct SearchReport {
     truncated: bool,
 }
 
+pub(crate) struct UnifiedCommandHit {
+    pub id: String,
+    pub command: String,
+    pub summary: String,
+    pub usage: String,
+    pub side_effects: Vec<String>,
+    pub availability: String,
+    pub score: u32,
+}
+
 impl SearchReport {
     fn to_json(&self, entries: &[SearchEntry]) -> Value {
         let status = if self.results.is_empty() {
@@ -884,6 +918,31 @@ pub(crate) fn run(
         report.write_human(&entries, stdout)?;
     }
     Ok(0)
+}
+
+pub(crate) fn unified_command_hits(query: &str) -> Result<Vec<UnifiedCommandHit>, String> {
+    let entries = build_entries()?;
+    let report = search(&entries, query, entries.len());
+    Ok(report
+        .results
+        .into_iter()
+        .map(|(entry_index, score)| {
+            let info = &entries[entry_index].info;
+            UnifiedCommandHit {
+                id: info.id.clone(),
+                command: info.command.clone(),
+                summary: info.summary.clone(),
+                usage: info.usage.clone(),
+                side_effects: info
+                    .side_effects
+                    .iter()
+                    .map(|effect| (*effect).to_owned())
+                    .collect(),
+                availability: info.availability.to_owned(),
+                score,
+            }
+        })
+        .collect())
 }
 
 pub(crate) fn schema(
@@ -1107,33 +1166,8 @@ fn search(entries: &[SearchEntry], query: &str, limit: usize) -> SearchReport {
 }
 
 fn score(entry: &SearchEntry, query: &str, terms: &BTreeSet<String>) -> u32 {
-    if query.is_empty() {
-        return 0;
-    }
     let info = &entry.info;
-    let normalized_command = normalize(&info.command);
-    let command_terms = terms_for(&normalized_command);
-    let mut score = 0_u32;
-    if query == normalized_command {
-        score += 160;
-    } else if query == info.command.split_whitespace().last().unwrap_or_default() {
-        score += 70;
-    }
-    for alias in entry.aliases {
-        score = score.saturating_add(phrase_score(query, alias));
-    }
-    let alias_terms = entry
-        .aliases
-        .iter()
-        .flat_map(|alias| terms_for(alias))
-        .collect::<BTreeSet<_>>();
-    let keyword_terms = entry
-        .keywords
-        .iter()
-        .flat_map(|keyword| terms_for(keyword))
-        .collect::<BTreeSet<_>>();
-    let summary_terms = terms_for(&info.summary);
-    let argument_terms = info
+    let argument_details = info
         .arguments
         .iter()
         .flat_map(|argument| {
@@ -1144,10 +1178,81 @@ fn score(entry: &SearchEntry, query: &str, terms: &BTreeSet<String>) -> u32 {
                 argument.help.as_str(),
             ]
         })
-        .flat_map(terms_for)
+        .collect::<Vec<_>>();
+    score_fields(
+        query,
+        &info.command,
+        entry.aliases,
+        entry.keywords,
+        &info.summary,
+        &argument_details,
+        terms,
+    )
+}
+
+pub(crate) fn score_unified_fields(
+    query: &str,
+    title: &str,
+    summary: &str,
+    keywords: &[&str],
+    details: &[&str],
+) -> u32 {
+    let normalized = normalize(query);
+    let query_terms = terms(&normalized);
+    score_fields(
+        &normalized,
+        title,
+        &[],
+        keywords,
+        summary,
+        details,
+        &query_terms,
+    )
+}
+
+fn score_fields(
+    query: &str,
+    title: &str,
+    aliases: &[&str],
+    keywords: &[&str],
+    summary: &str,
+    details: &[&str],
+    terms: &BTreeSet<String>,
+) -> u32 {
+    if query.is_empty() {
+        return 0;
+    }
+    let normalized_title = normalize(title);
+    let title_terms = terms_for(&normalized_title);
+    let mut score = 0_u32;
+    if query == normalized_title {
+        score += 160;
+    } else if query
+        == normalized_title
+            .split_whitespace()
+            .last()
+            .unwrap_or_default()
+    {
+        score += 70;
+    }
+    for alias in aliases {
+        score = score.saturating_add(phrase_score(query, alias));
+    }
+    let alias_terms = aliases
+        .iter()
+        .flat_map(|alias| terms_for(alias))
+        .collect::<BTreeSet<_>>();
+    let keyword_terms = keywords
+        .iter()
+        .flat_map(|keyword| terms_for(keyword))
+        .collect::<BTreeSet<_>>();
+    let summary_terms = terms_for(summary);
+    let detail_terms = details
+        .iter()
+        .flat_map(|detail| terms_for(detail))
         .collect::<BTreeSet<_>>();
     for term in terms {
-        if command_terms.contains(term) {
+        if title_terms.contains(term) {
             score = score.saturating_add(14);
         }
         if alias_terms.contains(term) {
@@ -1159,7 +1264,7 @@ fn score(entry: &SearchEntry, query: &str, terms: &BTreeSet<String>) -> u32 {
         if summary_terms.contains(term) {
             score = score.saturating_add(3);
         }
-        if argument_terms.contains(term) {
+        if detail_terms.contains(term) {
             score = score.saturating_add(2);
         }
     }

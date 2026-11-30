@@ -15,8 +15,18 @@ The compiler is the sole source of truth. No separate LLM parser, no regex symbo
 | `inspect-hole ID --json` | expected type, local bindings, effects allowed, resource/task obligations, candidate symbols |
 | `test --affected` | tests transitively depending on changed symbols; falls back full suite for unknown dependencies, manifest/runtime changes |
 | `doc --json` | public API index suitable for retrieval; not all source bodies |
+| `search QUERY --json` | live CLI commands and checked local public APIs, with the exact API snapshot revision |
 
 Default maximum result 200 symbols, 64 KiB JSON, page token opaque revision-bound; report truncation and continuation instead of cutting JSON. Stable ordering module/path/offset. No hidden source files beyond workspace. `--include-source` explicit, honors redaction and allowlist. Agent can request subset. Structured diagnostic spans are zero-based UTF-8 byte half-open intervals relative to normalized logical file, plus optional 1-based line and scalar column; preserve CRLF mapping. LSP converts to negotiated editor encoding. Fix edits sorted by path and offset, atomic apply only if hashes match, dry-run by default; no fix that introduces unsafe, broadens permissions or changes application behavior without explicit confirmation. Validate proposed edit by reparse/recheck, but passing type check does not prove equivalence. Machine-applicable repairs limited to unambiguous syntactic/import fixes; rename and behavior change review only.
+
+The initial X2.1 `search` slice combines the running Clap registry with
+local public functions and types from `Project::documentation()`. Attached
+`///` comments and signatures are searchable, and the report revision is the
+exact `PublicApi.revision`. Without a project the revision is null. Only
+available results are emitted; warnings identify omitted diagnostic and recipe
+sources. Private symbols, standalone Markdown, installed dependency APIs,
+planned entries and pagination remain outside this slice. Full X2.1 evaluation
+is still open.
 
 ADR 0003 fixes the bootstrap interpretation: stored source is LF-normalized,
 diagnostic and parser spans use normalized UTF-8 bytes, and original ranges

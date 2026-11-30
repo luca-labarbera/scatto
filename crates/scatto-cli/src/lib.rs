@@ -5,6 +5,7 @@ mod doctor;
 mod explain;
 mod mcp;
 mod metadata;
+mod search;
 mod semantic;
 
 use std::env;
@@ -545,6 +546,32 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new(COMMAND_SEARCH)
+                .about("Search live CLI commands and local public APIs without executing a task")
+                .arg(
+                    Arg::new(ARG_QUERY)
+                        .value_name("QUERY")
+                        .required(true)
+                        .allow_hyphen_values(true)
+                        .value_parser(discovery::parse_query)
+                        .help("Task, command or API terms (at most 4096 UTF-8 bytes)"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write the schema-v1 unified search report to stdout"),
+                )
+                .arg(
+                    Arg::new(ARG_LIMIT)
+                        .long("limit")
+                        .value_name("N")
+                        .default_value("10")
+                        .value_parser(discovery::parse_limit)
+                        .help("Return between 1 and 50 ranked results"),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_CLI)
                 .about("Discover commands provided by the running executable")
                 .subcommand_required(true)
@@ -785,6 +812,13 @@ where
             let output = matches.get_one::<String>(ARG_OUTPUT).map(PathBuf::from);
             doc::run(&project, format, output.as_deref(), stdout, stderr)
         }
+        Some((COMMAND_SEARCH, matches)) => search::run(
+            matches.get_one::<String>(ARG_QUERY).map(String::as_str),
+            matches.get_flag(ARG_JSON),
+            matches.get_one::<u8>(ARG_LIMIT).copied().unwrap_or(10),
+            stdout,
+            stderr,
+        ),
         Some((COMMAND_CLI, matches)) => match matches.subcommand() {
             Some((COMMAND_SEARCH, matches)) => discovery::run(
                 matches.get_one::<String>(ARG_QUERY).map(String::as_str),
