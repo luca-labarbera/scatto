@@ -1,4 +1,8 @@
-use scatto_net::{HttpError, MAX_BODY_BYTES, MAX_TIMEOUT_MS, MAX_URL_BYTES, RequestOptions, get};
+use scatto_net::{
+    Client, HttpError, MAX_BODY_BYTES, MAX_IDLE_CONNECTIONS_CAP, MAX_IDLE_CONNECTIONS_PER_HOST_CAP,
+    MAX_MAX_IDLE_AGE_MS, MAX_TIMEOUT_MS, MAX_URL_BYTES, MIN_MAX_IDLE_AGE_MS, PoolOptions,
+    RequestOptions, get,
+};
 
 #[test]
 fn urls_and_options_fail_closed_before_network_access() {
@@ -104,5 +108,44 @@ fn error_names_match_the_documented_variants() {
         (HttpError::Cancelled, "Cancelled"),
     ] {
         assert_eq!(error.name(), name);
+    }
+}
+
+#[test]
+fn pool_options_are_bounded_and_explicitly_configurable() {
+    assert!(PoolOptions::default().validate().is_ok());
+    assert!(Client::system_with_pool(PoolOptions::default()).is_ok());
+    assert!(
+        Client::system_with_pool(PoolOptions {
+            max_idle_connections: 0,
+            max_idle_connections_per_host: 0,
+            ..PoolOptions::default()
+        })
+        .is_ok()
+    );
+
+    for invalid in [
+        PoolOptions {
+            max_idle_connections: MAX_IDLE_CONNECTIONS_CAP + 1,
+            ..PoolOptions::default()
+        },
+        PoolOptions {
+            max_idle_connections_per_host: MAX_IDLE_CONNECTIONS_PER_HOST_CAP + 1,
+            ..PoolOptions::default()
+        },
+        PoolOptions {
+            max_idle_age_ms: MIN_MAX_IDLE_AGE_MS - 1,
+            ..PoolOptions::default()
+        },
+        PoolOptions {
+            max_idle_age_ms: MAX_MAX_IDLE_AGE_MS + 1,
+            ..PoolOptions::default()
+        },
+    ] {
+        assert_eq!(invalid.validate(), Err(scatto_net::PoolOptionsError));
+        assert_eq!(
+            Client::system_with_pool(invalid).unwrap_err(),
+            scatto_net::PoolOptionsError
+        );
     }
 }

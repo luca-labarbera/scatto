@@ -8,7 +8,7 @@ use std::time::Duration;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use crate::{Client, HttpError, RequestOptions, body_text};
+use crate::{Client, HttpError, PoolOptions, RequestOptions, body_text};
 
 /// One self-signed certificate shared by every test server in a run.
 ///
@@ -52,6 +52,7 @@ enum Reply {
     BytesWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
     Redirect(String),
     Delay,
+    Hold(Arc<AtomicBool>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,12 +76,20 @@ impl CapturedRequest {
     }
 }
 
+struct ServerState {
+    stop: Arc<AtomicBool>,
+    closed: Arc<AtomicUsize>,
+    requests: Arc<AtomicUsize>,
+    captured: Arc<Mutex<Vec<CapturedRequest>>>,
+}
+
 struct TlsServer {
     url: String,
     wrong_host_url: String,
     ca_pem: Vec<u8>,
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
+    closed: Arc<AtomicUsize>,
     requests: Arc<AtomicUsize>,
     captured: Arc<Mutex<Vec<CapturedRequest>>>,
     handle: Option<thread::JoinHandle<()>>,
@@ -103,12 +112,17 @@ impl TlsServer {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let connections = Arc::new(AtomicUsize::new(0));
+        let closed = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(AtomicUsize::new(0));
         let captured = Arc::new(Mutex::new(Vec::new()));
         let thread_stop = Arc::clone(&stop);
         let thread_connections = Arc::clone(&connections);
-        let thread_requests = Arc::clone(&requests);
-        let thread_captured = Arc::clone(&captured);
+        let state = ServerState {
+            stop: Arc::clone(&stop),
+            closed: Arc::clone(&closed),
+            requests: Arc::clone(&requests),
+            captured: Arc::clone(&captured),
+        };
         let handle = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -120,8 +134,7 @@ impl TlsServer {
                             &replies,
                             port,
                             mode,
-                            &thread_requests,
-                            &thread_captured,
+                            &state,
                         );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -137,6 +150,7 @@ impl TlsServer {
             ca_pem: pki.ca_pem.clone(),
             stop,
             connections,
+            closed,
             requests,
             captured,
             handle: Some(handle),
@@ -158,6 +172,13 @@ impl TlsServer {
             thread::sleep(Duration::from_millis(2));
         }
     }
+
+    fn wait_for_closed(&self, count: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while self.closed.load(Ordering::Relaxed) < count && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 impl Drop for TlsServer {
@@ -175,8 +196,7 @@ fn serve_connection(
     replies: &[Reply],
     port: u16,
     mode: ConnectionMode,
-    requests: &AtomicUsize,
-    captured: &Mutex<Vec<CapturedRequest>>,
+    state: &ServerState,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
@@ -184,11 +204,21 @@ fn serve_connection(
     let connection = ServerConnection::new(config).map_err(std::io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
     loop {
-        let Some(head) = read_request_head(&mut tls)? else {
-            return Ok(());
+        let head = match read_request_head(&mut tls)? {
+            HeadRead::Head(head) => head,
+            HeadRead::Closed => {
+                state.closed.fetch_add(1, Ordering::Relaxed);
+                return Ok(());
+            }
+            HeadRead::TimedOut => {
+                if state.stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                continue;
+            }
         };
-        captured.lock().unwrap().push(parse_request(&head));
-        let index = requests.fetch_add(1, Ordering::Relaxed);
+        state.captured.lock().unwrap().push(parse_request(&head));
+        let index = state.requests.fetch_add(1, Ordering::Relaxed);
         let reply = replies[index.min(replies.len() - 1)].clone();
         match reply {
             Reply::Bytes(body) => {
@@ -206,6 +236,16 @@ fn serve_connection(
                 write_response(&mut tls, 200, &[], b"late", ConnectionMode::CloseAfterReply)?;
                 return Ok(());
             }
+            Reply::Hold(release) => {
+                while !release.load(Ordering::Relaxed) && !state.stop.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                if state.stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                write_response(&mut tls, 200, &[], b"held", ConnectionMode::CloseAfterReply)?;
+                return Ok(());
+            }
         }
         if mode == ConnectionMode::CloseAfterReply {
             return Ok(());
@@ -213,28 +253,47 @@ fn serve_connection(
     }
 }
 
+enum HeadRead {
+    Head(String),
+    Closed,
+    TimedOut,
+}
+
 fn read_request_head(
     tls: &mut StreamOwned<ServerConnection, TcpStream>,
-) -> std::io::Result<Option<String>> {
+) -> std::io::Result<HeadRead> {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
         if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Ok(Some(String::from_utf8_lossy(&buffer).into_owned()));
+            return Ok(HeadRead::Head(
+                String::from_utf8_lossy(&buffer).into_owned(),
+            ));
         }
         if buffer.len() > 8 * 1024 {
-            return Ok(None);
+            return Ok(HeadRead::Closed);
         }
         match tls.read(&mut chunk) {
-            Ok(0) => return Ok(None),
+            Ok(0) => return Ok(HeadRead::Closed),
             Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                return Ok(HeadRead::Closed);
+            }
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                return Ok(None);
+                return Ok(HeadRead::TimedOut);
             }
             Err(error) => return Err(error),
         }
@@ -494,13 +553,10 @@ fn redirect_policy_bounds_the_chain_at_max_redirects() {
     );
 }
 
-/// Connection-reuse spike: the server advertises `Connection: keep-alive` and
-/// serves multiple requests per TLS connection, so accept count distinguishes
-/// reuse from a fresh connection. The current `Client::get` builds a new
-/// `Agent` per call, so two sequential calls open two connections. A future
-/// session/pooling API should keep one `Agent` and turn this into one accept.
+/// The client owns one persistent `Agent`, so two sequential requests against a
+/// keep-alive server reuse a single pooled TLS connection.
 #[test]
-fn connection_reuse_spike_opens_one_connection_per_request() {
+fn client_reuses_one_pooled_connection() {
     let server = TlsServer::start_with_mode(
         &TestPki::generate(),
         vec![Reply::Bytes(b"one"), Reply::Bytes(b"two")],
@@ -515,7 +571,161 @@ fn connection_reuse_spike_opens_one_connection_per_request() {
     assert_eq!(server.requests.load(Ordering::Relaxed), 2);
     assert_eq!(
         server.connections.load(Ordering::Relaxed),
+        1,
+        "the persistent agent must reuse the pooled connection"
+    );
+}
+
+/// An explicit per-host idle limit of zero disables reuse without weakening any
+/// other limit: both requests still succeed over fresh connections.
+#[test]
+fn per_host_idle_limit_zero_disables_reuse() {
+    let pki = TestPki::generate();
+    let server = TlsServer::start_with_mode(
+        &pki,
+        vec![Reply::Bytes(b"one"), Reply::Bytes(b"two")],
+        ConnectionMode::KeepAlive,
+    );
+    let client = Client::test_ca_with_pool(
+        &pki.ca_pem,
+        PoolOptions {
+            max_idle_connections_per_host: 0,
+            ..PoolOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        body_text(&client.get(&server.url, options()).unwrap()).unwrap(),
+        "one"
+    );
+    assert_eq!(
+        body_text(&client.get(&server.url, options()).unwrap()).unwrap(),
+        "two"
+    );
+    server.wait_for_requests(2);
+    assert_eq!(
+        server.connections.load(Ordering::Relaxed),
         2,
-        "no pooled connection survives a call today; the keep-alive server would reuse one"
+        "zero per-host idle capacity must force a fresh connection"
+    );
+}
+
+/// `shutdown` interrupts a request blocked on a server that has not replied.
+/// The server holds the response until released, and the per-request timeout is
+/// five seconds, so only the shutdown can unblock the worker inside the test's
+/// two-second receive window.
+#[test]
+fn shutdown_cancels_an_in_flight_request() {
+    let release = Arc::new(AtomicBool::new(false));
+    let server = TlsServer::start(vec![Reply::Hold(Arc::clone(&release))]);
+    let client = server.client();
+    let worker_client = client.clone();
+    let url = server.url.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let result = worker_client.get(
+            &url,
+            RequestOptions {
+                timeout_ms: 5_000,
+                ..options()
+            },
+        );
+        let _ = sender.send(result);
+    });
+
+    server.wait_for_requests(1);
+    client.shutdown();
+    let result = receiver
+        .recv_timeout(Duration::from_secs(2))
+        .expect("shutdown must unblock an in-flight request before its timeout");
+    assert!(
+        result.is_err(),
+        "a request interrupted by shutdown must fail, got {result:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    let _ = worker.join();
+}
+
+/// `shutdown` also closes an idle pooled connection, and a request issued
+/// afterwards fails closed instead of silently opening a new connection.
+#[test]
+fn shutdown_closes_idle_pool_and_refuses_new_requests() {
+    let server = TlsServer::start_with_mode(
+        &TestPki::generate(),
+        vec![Reply::Bytes(b"one"), Reply::Bytes(b"two")],
+        ConnectionMode::KeepAlive,
+    );
+    let client = server.client();
+    assert_eq!(
+        body_text(&client.get(&server.url, options()).unwrap()).unwrap(),
+        "one"
+    );
+    assert_eq!(server.connections.load(Ordering::Relaxed), 1);
+
+    client.shutdown();
+    server.wait_for_closed(1);
+    assert_eq!(
+        server.closed.load(Ordering::Relaxed),
+        1,
+        "shutdown must close the idle pooled connection"
+    );
+    assert_eq!(
+        client.get(&server.url, options()),
+        Err(HttpError::Connect),
+        "a shut-down client must fail closed"
+    );
+}
+
+/// Per-request redirect and body limits are applied at request scope, so one
+/// call cannot permanently change the client's behavior for the next call.
+#[test]
+fn per_request_limits_do_not_stick_across_calls() {
+    let pki = TestPki::generate();
+    let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
+    let origin = TlsServer::start_with_pki(&pki, vec![Reply::Redirect(landing.url.clone())]);
+    let client = pki.client();
+
+    let unfollowed = client
+        .get(
+            &origin.url,
+            RequestOptions {
+                max_redirects: 0,
+                ..options()
+            },
+        )
+        .unwrap();
+    assert_eq!(unfollowed.status, 302);
+    let followed = client.get(&origin.url, options()).unwrap();
+    assert_eq!(followed.status, 200);
+    assert_eq!(body_text(&followed).unwrap(), "landing");
+
+    let body_server = TlsServer::start(vec![
+        Reply::Bytes(&[b'x'; 2048]),
+        Reply::Bytes(&[b'x'; 2048]),
+    ]);
+    let body_client = body_server.client();
+    assert_eq!(
+        body_client.get(
+            &body_server.url,
+            RequestOptions {
+                max_body_bytes: 1024,
+                ..options()
+            }
+        ),
+        Err(HttpError::BodyLimit)
+    );
+    assert_eq!(
+        body_client
+            .get(
+                &body_server.url,
+                RequestOptions {
+                    max_body_bytes: 4096,
+                    ..options()
+                }
+            )
+            .unwrap()
+            .body
+            .len(),
+        2048
     );
 }
