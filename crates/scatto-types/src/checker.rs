@@ -3202,11 +3202,11 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
         // Argument checking runs first so a `Response` consumed by this call is
         // moved before the live-resource-across-await rule runs.
-        let draft = self.check_concrete_call(
+        let call = self.check_concrete_call(
             CallTarget::Builtin(intrinsic),
             intrinsic.parameter_types(),
             result_type,
-            false,
+            true,
             intrinsic.effects(),
             intrinsic.parameter_modes(),
             None,
@@ -3217,7 +3217,15 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         if reachable {
             self.reject_resources_across_await(span);
         }
-        draft
+        let task_type = self.types.task(result_type);
+        ExprKindDraft::Await {
+            operand: Box::new(ExprDraft {
+                kind: call,
+                ty: Ty::Known(task_type),
+                span: span.clone(),
+            }),
+            ty: Ty::Known(result_type),
+        }
     }
 
     fn check_try(

@@ -95,6 +95,7 @@ fn verified_mir_executes_with_checked_native_semantics() {
 fn is_true() -> Bool {
     return true
 }
+
 fn choose(flag: Bool) -> Int {
     if flag {
         return 42
@@ -1571,4 +1572,14 @@ fn p1_yield_dispatch_microbenchmark() {
     assert!(run.stderr.is_empty());
     print!("{}", String::from_utf8_lossy(&run.stdout));
     fs::remove_dir_all(directory).expect("remove yield benchmark probe directory");
+}
+
+#[test]
+fn http_example_lowers_and_emits_an_object() {
+    let source =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/http.sctt"))
+            .expect("read http example");
+    let program = lower_source(&source);
+    let object = emit_program_object(&program, None).expect("emit http object");
+    assert!(!object.is_empty());
 }

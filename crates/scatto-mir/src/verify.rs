@@ -6,8 +6,8 @@ use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind};
 
 use crate::layout::Layouts;
 use crate::model::{
-    ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId,
-    NumericOp, Program, TaskCombinator, Terminator, UnaryOp, ValueId,
+    ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, HttpBodyMode, Inst,
+    LocalId, NumericOp, Program, TaskCombinator, Terminator, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1011,6 +1011,114 @@ fn verify_instruction(
                 values,
                 seen_values,
             )
+        }
+        Inst::HttpDefaults { result } => define_value(
+            function,
+            block,
+            *result,
+            Type::RequestOptions,
+            values,
+            seen_values,
+        ),
+        Inst::HttpGet {
+            result,
+            url,
+            options,
+            payload,
+        } => {
+            if value_type(function, block, *url, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.get URL must be String",
+                ));
+            }
+            if value_type(function, block, *options, values)? != Type::RequestOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.get options must be RequestOptions",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http.get payload has no aggregate layout",
+                )
+            })?;
+            if fields != [Type::ResponseHttpResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.get payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ResponseHttpResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http.get awaited Result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpBody {
+            result,
+            mode,
+            response,
+            max_bytes,
+            payload,
+        } => {
+            if value_type(function, block, *response, values)? != Type::Response {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http body operation response must be Response",
+                ));
+            }
+            if value_type(function, block, *max_bytes, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http body limit must be Int",
+                ));
+            }
+            let awaited = match mode {
+                HttpBodyMode::Bytes => Type::BytesHttpResult,
+                HttpBodyMode::Text => Type::StringHttpResult,
+            };
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http body payload has no aggregate layout",
+                )
+            })?;
+            if fields != [awaited, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http body payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program.types.task_type(awaited).ok_or_else(|| {
+                function_error(function, Some(block), "http body Result has no Task type")
+            })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpClose { result, response } => {
+            if value_type(function, block, *response, values)? != Type::Response {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.close argument must be Response",
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
         }
         Inst::ConsolePrintInt { result, argument } => {
             let argument_type = value_type(function, block, *argument, values)?;

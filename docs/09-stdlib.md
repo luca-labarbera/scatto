@@ -16,7 +16,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.log` | M3 | structured logs, redact secrets, Console effect |
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
 | `std.crypto` | M4 | hash/HMAC/secure random; mature native implementation, no homemade crypto |
-| `std.net`, `std.http` | M4 | sockets/basic HTTP client/server, TLS verification, bounded streams; ADR 0066 verifies only the internal transport foundation and ADR 0067 (provisional) defines the compiler-recognised `std.http` contract |
+| `std.net`, `std.http` | M4 | sockets/basic HTTP client/server, TLS verification, bounded streams; ADR 0066 verifies the internal transport and ADR 0067 executes the compiler-recognised bounded GET/body/close surface, with advanced net settings still staged |
 | `std.task` | M4 | affine tasks; `await`-only `join2`, `try_join2`, monotonic `timeout`; cancellation; arbitrary bounded scope deferred |
 | `std.test` | M1+ | compiler-discovered test functions in tests directory, deterministic runner |
 | `std.sql` | M5 | driver interface and typed values, no string interpolation SQL |

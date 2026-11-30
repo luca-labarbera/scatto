@@ -420,6 +420,46 @@ The default runtime stays TLS-free; `reactor_post` is the integration point for
 the opt-in `libscatto_net_adapter.a` (packaging option 2). No source syntax,
 scheduler N>1 mode or public API is added.
 
+## M4.3a HTTP values and lazy tasks (ADR 0067, S3f/S4)
+
+Runtime ABI `0.22.0` adds the compiler-recognised `std.http` execution surface:
+
+```text
+scatto_rt_http_defaults() -> i64
+scatto_rt_http_get_task(url: i64, options: i64, submit: usize,
+                        root_descriptor: usize) -> i64
+scatto_rt_http_body_task(response: i64, max_bytes: i64, mode: u32,
+                         root_descriptor: usize) -> i64
+scatto_rt_http_close(response: i64) -> i32
+scatto_rt_http_complete(request_id: u64, error: u32, http_status: u32,
+                        body: *const u8, body_len: usize) -> i32
+```
+
+`http_defaults` creates the immutable managed-Bytes `RequestOptions` payload
+(`timeout_ms: u64`, `max_redirects: u32`, `max_body_bytes: u32`). A `Response`
+is a generation-checked scalar table handle. `http_close` consumes it and
+returns `0`; a stale handle returns `1`.
+
+The HTTP task payload is exactly 24 bytes: the 16-byte source `Result` (tag at
+offset 0, payload at offset 8) followed by the runtime request id at offset 16.
+`http_get_task` copies the URL and options, creates a lazy task with the
+runtime poll and invokes the adapter submit function pointer. The adapter
+copies its inputs, returns without blocking, and later calls
+`http_complete`, which copies the response body and posts a generation-checked
+reactor completion. `body_*` tasks consume the response immediately and produce
+their body or the documented `BodyLimit`/`InvalidUtf8` error on the managed
+thread.
+
+`HttpError` is a scalar tag in the Result payload (`InvalidUrl = 0` through
+`Cancelled = 9`), never a managed pointer. The top-level await loop drains
+reactor completions before checking task state and waits on the reactor inbox
+condition variable when no timer is armed, so the managed task poll performs no
+network I/O and does not block.
+
+Adapter ABI `2` adds `scatto_net_adapter_submit`; adapter-owned symbols remain
+outside `ALL_RUNTIME_SYMBOLS`. The runtime has no link-time reference to the
+adapter or TLS.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global

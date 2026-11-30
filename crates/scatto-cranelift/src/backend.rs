@@ -18,8 +18,8 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
     BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layout, Layouts, LocalId,
-    NumericErrorVariant, NumericOp, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp,
-    ValueId,
+    NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type, TypeKind,
+    UnaryOp, ValueId,
 };
 
 use super::{CodegenError, is_supported_target};
@@ -193,6 +193,11 @@ struct RuntimeIds {
     task_await_into: FuncId,
     task_join: FuncId,
     task_checkpoint: FuncId,
+    http_defaults: FuncId,
+    http_get_task: FuncId,
+    http_body_task: FuncId,
+    http_close: FuncId,
+    http_adapter_submit: FuncId,
 }
 
 struct RuntimeRefs {
@@ -245,6 +250,11 @@ struct RuntimeRefs {
     task_await_into: FuncRef,
     task_join: FuncRef,
     task_checkpoint: FuncRef,
+    http_defaults: FuncRef,
+    http_get_task: FuncRef,
+    http_body_task: FuncRef,
+    http_close: FuncRef,
+    http_adapter_submit: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -530,6 +540,12 @@ fn define_async_poll(
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
             task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
+            http_defaults: module.declare_func_in_func(runtime_ids.http_defaults, builder.func),
+            http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
+            http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
+            http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
+            http_adapter_submit: module
+                .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -1107,6 +1123,26 @@ fn prepare_function_roots(
                 .or_insert_with(|| module.declare_data_in_func(*data, builder.func));
         }
     }
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let payload = match instruction {
+                Inst::HttpGet { payload, .. } | Inst::HttpBody { payload, .. } => Some(*payload),
+                _ => None,
+            };
+            let Some(payload) = payload else {
+                continue;
+            };
+            if !contains_managed(program, layouts, payload)? {
+                continue;
+            }
+            let data = root_descriptors.ids.get(&payload).ok_or_else(|| {
+                CodegenError::Internal("http task payload has no root descriptor".to_owned())
+            })?;
+            descriptors
+                .entry(payload)
+                .or_insert_with(|| module.declare_data_in_func(*data, builder.func));
+        }
+    }
     Ok(FunctionRoots {
         count,
         frame,
@@ -1240,7 +1276,9 @@ fn collect_function_root_types(
     }
     for block in &function.blocks {
         for instruction in &block.instructions {
-            if let Inst::TaskCreate { payload, .. } = instruction
+            if let Inst::TaskCreate { payload, .. }
+            | Inst::HttpGet { payload, .. }
+            | Inst::HttpBody { payload, .. } = instruction
                 && contains_managed(program, layouts, *payload)?
             {
                 types.insert(*payload, ());
@@ -1535,6 +1573,27 @@ fn instruction_result_type(
         }
         Inst::JsonAsInt { result, .. } => (*result, Type::IntJsonResult),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
+        Inst::HttpDefaults { result } => (*result, Type::RequestOptions),
+        Inst::HttpGet { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ResponseHttpResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http.get Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpBody { result, mode, .. } => {
+            let awaited = match mode {
+                scatto_mir::HttpBodyMode::Bytes => Type::BytesHttpResult,
+                scatto_mir::HttpBodyMode::Text => Type::StringHttpResult,
+            };
+            let ty = program.types.task_type(awaited).ok_or_else(|| {
+                CodegenError::Internal("http body Task type is missing".to_owned())
+            })?;
+            (*result, ty)
+        }
+        Inst::HttpClose { result, .. } => (*result, Type::Unit),
     };
     Ok(Some(result))
 }
@@ -1546,7 +1605,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
-        | TypeKind::Opaque(_)
+        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header)
         | TypeKind::JsonError => Ok(true),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
@@ -1585,6 +1644,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
+        | TypeKind::Opaque(OpaqueKind::HttpError)
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
     }
@@ -1612,10 +1672,12 @@ fn root_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
-        | TypeKind::Opaque(_) => Ok(RootDescriptorNode::Pointer {
-            size: layout.size(),
-            align: layout.align(),
-        }),
+        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header) => {
+            Ok(RootDescriptorNode::Pointer {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -1707,6 +1769,7 @@ fn root_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::PathError
         | TypeKind::TaskError
+        | TypeKind::Opaque(OpaqueKind::HttpError)
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1792,10 +1855,12 @@ fn layout_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
-        | TypeKind::Opaque(_) => Ok(RootDescriptorNode::Pointer {
-            size: layout.size(),
-            align: layout.align(),
-        }),
+        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header) => {
+            Ok(RootDescriptorNode::Pointer {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -1892,6 +1957,7 @@ fn layout_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::PathError
         | TypeKind::TaskError
+        | TypeKind::Opaque(OpaqueKind::HttpError)
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -2131,6 +2197,12 @@ fn define_mir_function(
             task_await_into: module.declare_func_in_func(runtime_ids.task_await_into, builder.func),
             task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
+            http_defaults: module.declare_func_in_func(runtime_ids.http_defaults, builder.func),
+            http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
+            http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
+            http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
+            http_adapter_submit: module
+                .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2940,6 +3012,89 @@ impl FunctionEmitter<'_, '_> {
                 *second_output,
                 *error_output,
             ),
+            Inst::HttpDefaults { result } => {
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_defaults, &[]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::RequestOptions)
+            }
+            Inst::HttpGet {
+                result,
+                url,
+                options,
+                payload,
+            } => {
+                let url = self.scalar(*url)?;
+                let options = self.scalar(*options)?;
+                let submit = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_submit);
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_get_task,
+                    &[url, options, submit, descriptor],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ResponseHttpResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http.get Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpBody {
+                result,
+                mode,
+                response,
+                max_bytes,
+                payload,
+            } => {
+                let response = self.scalar(*response)?;
+                let max_bytes = self.scalar(*max_bytes)?;
+                let mode_value = self.builder.ins().iconst(
+                    types::I32,
+                    i64::from(match mode {
+                        scatto_mir::HttpBodyMode::Bytes => scatto_abi::HTTP_BODY_MODE_BYTES,
+                        scatto_mir::HttpBodyMode::Text => scatto_abi::HTTP_BODY_MODE_TEXT,
+                    }),
+                );
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_body_task,
+                    &[response, max_bytes, mode_value, descriptor],
+                );
+                let value = self.call_result(call)?;
+                let awaited = match mode {
+                    scatto_mir::HttpBodyMode::Bytes => Type::BytesHttpResult,
+                    scatto_mir::HttpBodyMode::Text => Type::StringHttpResult,
+                };
+                let task_type = self.program.types.task_type(awaited).ok_or_else(|| {
+                    CodegenError::Internal("http body Task type is missing".to_owned())
+                })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpClose { result, response } => {
+                let response = self.scalar(*response)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_close, &[response]);
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+                self.define(*result, MachineValue::Unit, Type::Unit)
+            }
             Inst::Call {
                 result,
                 function,
@@ -5028,6 +5183,22 @@ impl FunctionEmitter<'_, '_> {
         Ok(self.builder.ins().symbol_value(types::I64, global))
     }
 
+    fn http_payload_descriptor(
+        &mut self,
+        ty: Type,
+    ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
+        if let Some(global) = self.roots.descriptors.get(&ty).copied() {
+            return Ok(self.builder.ins().symbol_value(types::I64, global));
+        }
+        if !contains_managed(self.program, self.layouts, ty)? {
+            return Ok(self.builder.ins().iconst(types::I64, 0));
+        }
+        Err(CodegenError::Internal(format!(
+            "http task payload `{}` has no root descriptor",
+            self.program.types.name(ty)
+        )))
+    }
+
     fn value_address(
         &mut self,
         value: ValueId,
@@ -5669,6 +5840,49 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_TASK_CHECKPOINT_SYMBOL,
             call_conv,
             &[],
+            Some(types::I32),
+        )?,
+        http_defaults: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_DEFAULTS_SYMBOL,
+            call_conv,
+            &[],
+            Some(types::I64),
+        )?,
+        http_get_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_GET_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_body_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_BODY_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I32, types::I64],
+            Some(types::I64),
+        )?,
+        http_close: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_CLOSE_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I32),
+        )?,
+        http_adapter_submit: import(
+            module,
+            scatto_abi::NET_ADAPTER_SUBMIT_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I32,
+                types::I64,
+                types::I64,
+            ],
             Some(types::I32),
         )?,
     })

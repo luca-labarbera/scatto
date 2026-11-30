@@ -3472,15 +3472,11 @@ blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
 I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
 M4.3 has a verified internal HTTPS transport foundation under ADR 0066, with
 bounded GET, TLS/hostname verification, timeout/redirect/body limits and a
-local TLS fixture. ADR 0067 (provisional) defines the `std.http` contract for
-M4.3a: a compiler-recognised builtin module with trusted Task-returning
-signatures, an affine opaque `Response` consumed exactly once, an immutable
-`RequestOptions` produced only by `defaults()`, the closed ten-variant
-`HttpError`, a generation-checked completion slot driven by a dedicated reactor
-I/O thread with no blocking in the managed poll, and completion-wins
-`Timeout`/`Cancelled` mapping. `std.http` is not exposed to source yet: ADR
-0067 slices S1b-S5 (builtin recognition, MIR/runtime layout, reactor I/O thread,
-timeout/cancellation, end-to-end) remain open. Slice S1a landed at commit
+local TLS fixture. ADR 0067 now executes the compiler-recognised `std.http`
+surface: a builtin module with trusted Task-returning signatures, an affine
+opaque `Response`, an immutable `RequestOptions`, the closed `HttpError` tag
+set, lazy HTTP tasks and a generation-checked reactor completion path. Slice S1a
+landed at commit
 `88e4d6c`: the opaque `RequestOptions`/`Header`/`HttpError` types, the
 affine `Response` resource and the http result types are interned with managed
 handle layouts `(8, 8)`; `cargo fmt --all -- --check`, Clippy `-D warnings` for
@@ -3490,30 +3486,45 @@ with the five trusted signatures from `17-library-api.md`; `await
 std.http.get/body_bytes/body_text` type-check to the awaited Result, require the
 `Network`/`Task` effects, consume the affine `Response` (`E4001` on reuse,
 `E4002` on a live dropped response) and reject an un-awaited call with `E2001`;
-`std.http.defaults()`/`close()` use the synchronous path. Execution stays gated:
-MIR rejects every `std.http` call with "std.http is recognised but not yet
-executable (M4.3a reactor slice)", so `check` accepts and `build`/`run` fail
-with an actionable message. `HttpError` variants are not yet pattern-matchable
-and the runtime ABI is unchanged; S1c/S2 (MIR, runtime layout and the reactor
-completion path) remain open. The `Response` close-path hazard flagged by the
+`std.http.defaults()`/`close()` use the synchronous path. MIR now lowers all
+five members to dedicated instructions, and the checker wraps Task-returning
+HTTP calls before `await` so the awaited value has the documented Result type.
+`HttpError` variants are not yet pattern-matchable. The `Response` close-path
+hazard flagged by the
 multicore track is closed: only `ReadFile` is closable (`is_closable_resource`),
 the checker rejects `using` on a non-closable resource with `E4003` and the MIR
 verifier rejects `ResourceClose` on a non-closable resource (unit test plus a
 hand-built verifier fixture). `std.http` execution needs an opt-in network
 adapter because the default `libscatto_runtime.a` stays TLS-free (ADR 0066).
 The owner chose packaging option 2 (decision D102/ADR 0067): an opt-in
-`libscatto_net_adapter.a` with `scatto_net_`-prefixed symbols and
-`NET_ADAPTER_ABI_VERSION = 1`. The `scatto-net-adapter` static-library crate
+`libscatto_net_adapter.a` with `scatto_net_`-prefixed symbols and adapter ABI
+`2`. The `scatto-net-adapter` static-library crate
 (handshake plus a verified transport entry point that rejects non-HTTPS URLs
 before network access) and the thread-safe bounded reactor ingress
 `scatto_runtime::reactor::ReactorInbox` (post from any thread, managed-side
-drain, generation-checked) are landed and tested, and ABI `0.21.0` adds
+drain, generation-checked) are landed and tested. ABI `0.22.0` adds
 `scatto_rt_reactor_post`/`scatto_rt_reactor_drain`: post is callable from any
 thread without touching the task table, drain runs on the managed thread and
 settles a completion under a generation check (stale generation, unknown handle
 and terminal task are discarded without touching managed state); applying
-records the status and wakes the task through the existing queue. The MIR
-`std.http.get` lowering and the runtime `Response` layout remain open. The link
+records the status and wakes the task through the existing queue.
+The execution slice landed at commit `9020961` and adds
+`scatto_rt_http_defaults`, `scatto_rt_http_get_task`,
+`scatto_rt_http_body_task`, `scatto_rt_http_close` and
+`scatto_rt_http_complete`; `RequestOptions` is a managed 16-byte payload,
+`Response` is a generation-checked scalar table handle, and the 24-byte HTTP task
+payload holds the 16-byte Result plus a request id. HTTP task creation copies
+the URL/options before submitting a function pointer to the adapter reactor;
+the adapter copies its input, returns without blocking and calls the runtime
+completion callback with an owned body. The top-level await loop drains reactor
+completions and waits on the inbox condition variable when no timer is armed,
+so the managed poll never performs network I/O. Runtime tests cover success,
+timeout, cancellation release, `body_bytes`, `body_text`, UTF-8/body limits and
+close consumption; the compiler emits a native object for `examples/http.sctt`
+and a manual `scatto run --allow network` against `https://example.com` returned
+the live verified body. The remaining M4.3a acceptance evidence is the
+committed local-TLS native matrix for success, timeout, cancellation and both
+body modes. The link
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
 adapter archive after the base runtime and `resolve_net_adapter_archive` finds
 `libscatto_net_adapter.a` beside the compiler (returning `None` when absent);

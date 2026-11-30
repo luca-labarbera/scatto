@@ -110,6 +110,10 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TaskCreate { result, .. }
                 | Inst::TaskAwait { result, .. }
                 | Inst::TaskCombinator { result, .. }
+                | Inst::HttpDefaults { result }
+                | Inst::HttpGet { result, .. }
+                | Inst::HttpBody { result, .. }
+                | Inst::HttpClose { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
                 | Inst::ConsolePrintString { result, .. }
                 | Inst::TextCharCount { result, .. }

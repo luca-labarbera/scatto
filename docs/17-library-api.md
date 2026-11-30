@@ -159,6 +159,14 @@ std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, Ht
 std.http.close(response: Response) -> Unit effects [Network]
 ```
 
+M4.3a implementation note: these calls execute through the opt-in network
+adapter and a TLS-free runtime. `RequestOptions` is currently produced only by
+`defaults()` with a 16-byte managed payload (30 s timeout, 5 redirects, 8 MiB
+body limit); custom headers/version setters are not exposed yet. `Response` is
+a generation-checked handle consumed by `body_bytes`, `body_text` or `close`.
+`HttpError` is represented by its documented closed tags, but variant matching
+remains staged; checked source can propagate it with `?`.
+
 Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. RequestOptions fields timeout_ms, max_redirects, max_body_bytes, headers (immutable array of Header), HTTP version preference; use defaults with constructor helper until record update exists. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces deferred until native adapter spike; do not invent `net.emulate` or profile catalog before audit. Local fixture must verify TLS, timeout, response size, cookie isolation, redirect allowlist and connection reuse.
 
 ## Initial package contracts

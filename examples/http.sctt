@@ -1,9 +1,19 @@
 import std.http
 import std.io
 
-async fn main() -> Result<Unit, http.HttpError> effects [Console, Network, Task] {
+async fn fetch() -> Result<Unit, HttpError> effects [Console, Network, Task] {
     let response = (await http.get("https://example.com", http.defaults()))?
     let text = (await http.body_text(response, 65536))?
     io.print(text)
     return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let task = fetch()
+    let outcome = await task
+    let _status = match outcome {
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }
+    return
 }

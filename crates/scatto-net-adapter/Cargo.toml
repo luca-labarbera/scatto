@@ -12,3 +12,6 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 scatto-abi.workspace = true
 scatto-net.workspace = true
+
+[features]
+test-support = ["scatto-net/test-support"]

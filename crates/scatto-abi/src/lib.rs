@@ -1,4 +1,4 @@
-pub const ABI_VERSION: &str = "0.21.0";
+pub const ABI_VERSION: &str = "0.22.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -8,7 +8,8 @@ pub const NET_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_net_adapter.a";
 ///
 /// Adapter-owned symbols use the `scatto_net_` prefix and are deliberately
 /// excluded from [`ALL_RUNTIME_SYMBOLS`], which inventories the base runtime.
-pub const NET_ADAPTER_ABI_VERSION: u64 = 1;
+pub const NET_ADAPTER_ABI_VERSION: u64 = 2;
+pub const NET_ADAPTER_SUBMIT_SYMBOL: &str = "scatto_net_adapter_submit";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -59,6 +60,11 @@ pub const RUNTIME_PATH_IS_ABSOLUTE_SYMBOL: &str = "scatto_rt_path_is_absolute";
 pub const RUNTIME_RANDOM_SECURE_BYTES_SYMBOL: &str = "scatto_rt_random_secure_bytes";
 pub const RUNTIME_REACTOR_POST_SYMBOL: &str = "scatto_rt_reactor_post";
 pub const RUNTIME_REACTOR_DRAIN_SYMBOL: &str = "scatto_rt_reactor_drain";
+pub const RUNTIME_HTTP_DEFAULTS_SYMBOL: &str = "scatto_rt_http_defaults";
+pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
+pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
+pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
+pub const RUNTIME_HTTP_COMPLETE_SYMBOL: &str = "scatto_rt_http_complete";
 pub const RUNTIME_JSON_PARSE_SYMBOL: &str = "scatto_rt_json_parse";
 pub const RUNTIME_JSON_STRINGIFY_SYMBOL: &str = "scatto_rt_json_stringify";
 pub const RUNTIME_JSON_FIELD_SYMBOL: &str = "scatto_rt_json_field";
@@ -118,6 +124,58 @@ pub const TASK_ERROR_INVALID_TIMEOUT: u32 = 2;
 pub const TASK_ERROR_LIMIT: u32 = 3;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
+/// `RequestOptions` managed-bytes payload.
+pub const HTTP_OPTIONS_SIZE: usize = 16;
+pub const HTTP_OPTIONS_TIMEOUT_OFFSET: usize = 0;
+pub const HTTP_OPTIONS_REDIRECTS_OFFSET: usize = 8;
+pub const HTTP_OPTIONS_BODY_LIMIT_OFFSET: usize = 12;
+pub const HTTP_DEFAULT_TIMEOUT_MS: u64 = 30_000;
+pub const HTTP_DEFAULT_MAX_REDIRECTS: u32 = 5;
+pub const HTTP_DEFAULT_MAX_BODY_BYTES: u32 = 8 * 1024 * 1024;
+pub const HTTP_MAX_URL_BYTES: usize = 8 * 1024;
+pub const HTTP_MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Result and task payload layout for `std.http`.
+pub const HTTP_RESULT_SIZE: usize = 16;
+pub const HTTP_RESULT_TAG_OFFSET: usize = 0;
+pub const HTTP_RESULT_PAYLOAD_OFFSET: usize = 8;
+pub const HTTP_TASK_PAYLOAD_SIZE: usize = 24;
+pub const HTTP_TASK_REQUEST_ID_OFFSET: usize = 16;
+pub const HTTP_RESULT_ERR: u32 = 0;
+pub const HTTP_RESULT_OK: u32 = 1;
+
+/// Closed `HttpError` tags. These values are the runtime completion contract.
+pub const HTTP_ERROR_INVALID_URL: u32 = 0;
+pub const HTTP_ERROR_DENIED: u32 = 1;
+pub const HTTP_ERROR_DNS: u32 = 2;
+pub const HTTP_ERROR_CONNECT: u32 = 3;
+pub const HTTP_ERROR_TLS: u32 = 4;
+pub const HTTP_ERROR_TIMEOUT: u32 = 5;
+pub const HTTP_ERROR_PROTOCOL: u32 = 6;
+pub const HTTP_ERROR_BODY_LIMIT: u32 = 7;
+pub const HTTP_ERROR_INVALID_UTF8: u32 = 8;
+pub const HTTP_ERROR_CANCELLED: u32 = 9;
+pub const HTTP_COMPLETION_OK: u32 = u32::MAX;
+
+/// Adapter submit outcomes. `HTTP_SUBMIT_OK` means the reactor thread owns the
+/// request; every other value completes the task immediately with the mapped
+/// `HttpError`.
+pub const HTTP_SUBMIT_OK: i32 = 0;
+pub const HTTP_SUBMIT_INVALID_URL: i32 = 1;
+pub const HTTP_SUBMIT_DENIED: i32 = 2;
+pub const HTTP_SUBMIT_DNS: i32 = 3;
+pub const HTTP_SUBMIT_CONNECT: i32 = 4;
+pub const HTTP_SUBMIT_TLS: i32 = 5;
+pub const HTTP_SUBMIT_TIMEOUT: i32 = 6;
+pub const HTTP_SUBMIT_PROTOCOL: i32 = 7;
+pub const HTTP_SUBMIT_BODY_LIMIT: i32 = 8;
+pub const HTTP_SUBMIT_INVALID_UTF8: i32 = 9;
+pub const HTTP_SUBMIT_CANCELLED: i32 = 10;
+pub const HTTP_SUBMIT_LIMIT: i32 = 11;
+
+pub const HTTP_BODY_MODE_BYTES: u32 = 0;
+pub const HTTP_BODY_MODE_TEXT: u32 = 1;
+
 /// Internal descriptor for `scatto_rt_task_join`.
 ///
 /// The compiler writes this structure into native stack storage. The runtime
@@ -155,7 +213,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.21.0`.
+/// Complete native runtime entry-point inventory for ABI `0.22.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -181,6 +239,11 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_GC_COLLECT_SYMBOL,
     RUNTIME_GC_LIVE_BYTES_SYMBOL,
     RUNTIME_GC_STRESS_SYMBOL,
+    RUNTIME_HTTP_BODY_TASK_SYMBOL,
+    RUNTIME_HTTP_CLOSE_SYMBOL,
+    RUNTIME_HTTP_COMPLETE_SYMBOL,
+    RUNTIME_HTTP_DEFAULTS_SYMBOL,
+    RUNTIME_HTTP_GET_TASK_SYMBOL,
     RUNTIME_INT_ADD_SYMBOL,
     RUNTIME_INT_DIV_SYMBOL,
     RUNTIME_INT_MUL_SYMBOL,

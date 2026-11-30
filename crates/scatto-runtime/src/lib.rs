@@ -14,6 +14,7 @@ use std::str;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+mod http;
 mod task;
 mod worker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};

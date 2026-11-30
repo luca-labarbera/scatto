@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.21.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.22.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -70,6 +70,11 @@ source code.
 | `scatto_rt_random_secure_bytes` | P/H | O+A | create | Random | P1 native transition; P7 bounded entropy path and worker-safe allocation |
 | `scatto_rt_reactor_post` | T | A | publish | Task | M4.3a: cross-thread bounded completion ingress; never touches the task table |
 | `scatto_rt_reactor_drain` | T | M | settle | Task | M4.3a: managed-thread drain; generation-checked settle, stale completions discarded |
+| `scatto_rt_http_defaults` | H | A | create | pure | M4.3a: managed 16-byte options object; worker-safe allocation later |
+| `scatto_rt_http_get_task` | T/H | A | create | Network, Task | M4.3a: copies inputs, creates a lazy task and submits through the supplied adapter callback |
+| `scatto_rt_http_body_task` | T/H | A | create/read | Network, Task | M4.3a: consumes one response and creates a lazy body task |
+| `scatto_rt_http_close` | F | N | none | Network | M4.3a: consumes a Response table handle; no managed heap access |
+| `scatto_rt_http_complete` | T | A | publish | internal | M4.3a: adapter reactor callback; copies the body and posts a generation-checked completion |
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |

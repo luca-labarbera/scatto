@@ -12,8 +12,9 @@ use scatto_types::{
 };
 
 use crate::model::{
-    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
+    BinaryOp, Block, BlockId, Constant, Function, FunctionId, HttpBodyMode, Inst, Local, LocalId,
+    LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, UnaryOp,
+    ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -697,8 +698,14 @@ impl<'a> FunctionLowerer<'a> {
                 arguments,
             } => self.lower_task_intrinsic(*intrinsic, arguments, expression.ty, &expression.span),
             CheckedExprKind::Await(operand) => {
+                let task_ty = self.await_task_type(operand).ok_or_else(|| {
+                    self.invalid(
+                        "await operand has no Task type",
+                        Some(expression.span.clone()),
+                    )
+                })?;
                 let task = self.lower_expression(operand)?;
-                let task_local = self.store_temporary(operand.ty, task)?;
+                let task_local = self.store_temporary(task_ty, task)?;
                 let resume_block = self.new_block();
                 let current = self.current_or_error(&expression.span)?;
                 self.terminate_in(current, Terminator::Goto(resume_block))?;
@@ -1240,16 +1247,83 @@ impl<'a> FunctionLowerer<'a> {
                         "task intrinsic reached MIR as an ordinary call",
                         Some(expression.span.clone()),
                     )),
+                    CallTarget::Builtin(BuiltinFunction::HttpDefaults) => {
+                        if !values.is_empty() {
+                            return Err(self.invalid(
+                                "http.defaults requires no arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        }
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpDefaults { result })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpGet) => {
+                        let [url, options] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.get requires a URL and options",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let awaited =
+                            BuiltinFunction::HttpGet
+                                .http_awaited_result()
+                                .ok_or_else(|| {
+                                    self.invalid(
+                                        "http.get has no awaited result type",
+                                        Some(expression.span.clone()),
+                                    )
+                                })?;
+                        let payload = self.http_task_payload(awaited);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpGet {
+                            result,
+                            url: *url,
+                            options: *options,
+                            payload,
+                        })
+                    }
                     CallTarget::Builtin(
-                        BuiltinFunction::HttpGet
-                        | BuiltinFunction::HttpDefaults
-                        | BuiltinFunction::HttpBodyBytes
-                        | BuiltinFunction::HttpBodyText
-                        | BuiltinFunction::HttpClose,
-                    ) => Err(self.invalid(
-                        "std.http is recognised but not yet executable (M4.3a reactor slice)",
-                        Some(expression.span.clone()),
-                    )),
+                        builtin @ (BuiltinFunction::HttpBodyBytes | BuiltinFunction::HttpBodyText),
+                    ) => {
+                        let [response, max_bytes] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http body operation requires a response and byte limit",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let awaited = builtin.http_awaited_result().ok_or_else(|| {
+                            self.invalid(
+                                "http body operation has no awaited result type",
+                                Some(expression.span.clone()),
+                            )
+                        })?;
+                        let payload = self.http_task_payload(awaited);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpBody {
+                            result,
+                            mode: match builtin {
+                                BuiltinFunction::HttpBodyBytes => HttpBodyMode::Bytes,
+                                BuiltinFunction::HttpBodyText => HttpBodyMode::Text,
+                                _ => unreachable!("matched http body builtin"),
+                            },
+                            response: *response,
+                            max_bytes: *max_bytes,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpClose) => {
+                        let [response] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.close requires one response",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpClose {
+                            result,
+                            response: *response,
+                        })
+                    }
                     CallTarget::Constructor(_) => Err(self.invalid(
                         "constructor call was not lowered as a constructor expression",
                         Some(expression.span.clone()),
@@ -1905,6 +1979,10 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TaskCreate { result, .. }
             | Inst::TaskAwait { result, .. }
             | Inst::TaskCombinator { result, .. }
+            | Inst::HttpDefaults { result }
+            | Inst::HttpGet { result, .. }
+            | Inst::HttpBody { result, .. }
+            | Inst::HttpClose { result, .. }
             | Inst::ConsolePrintInt { result, .. }
             | Inst::ConsolePrintString { result, .. }
             | Inst::TextCharCount { result, .. }
@@ -1961,6 +2039,24 @@ impl<'a> FunctionLowerer<'a> {
             self.current = None;
         }
         Ok(())
+    }
+
+    fn http_task_payload(&mut self, result: Type) -> Type {
+        self.types.tuple(vec![result, Type::U64])
+    }
+
+    fn await_task_type(&mut self, operand: &CheckedExpr) -> Option<Type> {
+        if let CheckedExprKind::Call {
+            target: CallTarget::Builtin(intrinsic),
+            ..
+        } = &operand.kind
+            && intrinsic.is_http_task()
+        {
+            return intrinsic
+                .http_awaited_result()
+                .map(|payload| self.types.task(payload));
+        }
+        self.types.task_payload(operand.ty).map(|_| operand.ty)
     }
 
     fn new_value(&mut self) -> ValueId {

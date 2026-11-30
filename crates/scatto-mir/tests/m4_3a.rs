@@ -6,7 +6,7 @@ use scatto_mir::{
 use scatto_types::check;
 
 #[test]
-fn std_http_calls_are_recognised_but_not_lowered() {
+fn std_http_calls_lower_to_http_intrinsics_and_verify() {
     let source = "import std.http\n\n\
         async fn fetch() -> Result<String, HttpError> effects [Network, Task] {\n\
             let options = http.defaults()\n\
@@ -18,8 +18,36 @@ fn std_http_calls_are_recognised_but_not_lowered() {
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = checked.program.expect("checked program");
-    let error = lower(&program).expect_err("std.http must not lower yet");
-    assert!(format!("{error:?}").contains("std.http"), "{error:?}");
+    let mir = lower(&program).expect("std.http MIR lowering");
+    verify(&mir).expect("std.http MIR verification");
+    let instructions = mir
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::HttpDefaults { .. })),
+        "missing HttpDefaults"
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::HttpGet { .. })),
+        "missing HttpGet"
+    );
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Inst::HttpBody {
+                mode: scatto_mir::HttpBodyMode::Text,
+                ..
+            }
+        )),
+        "missing HttpBody"
+    );
 }
 
 #[test]

@@ -164,6 +164,9 @@ struct TaskRecord {
     // Status posted by the reactor for a waiting task (M4.3a). The poll reads it
     // after the wake; generation checks keep stale completions out.
     reactor_status: Option<u32>,
+    // Native adapter state released when the task record is removed, even if a
+    // cancellation or timeout means the generated poll never runs again.
+    native_context: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1099,6 +1102,20 @@ impl TaskTable {
         deadline
     }
 
+    fn expects_reactor_completion(&self, root: i64) -> bool {
+        let mut current = Some(root);
+        while let Some(handle) = current {
+            let Some(record) = self.record(handle) else {
+                return false;
+            };
+            if record.native_context.is_some() {
+                return true;
+            }
+            current = record.waiting_on;
+        }
+        false
+    }
+
     fn remove(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
         let root = self.remove_one(handle)?;
         let mut next = self.owned_destination(&root, handle);
@@ -1127,6 +1144,9 @@ impl TaskTable {
         if record.generation != generation {
             self.slots[index] = Some(record);
             return None;
+        }
+        if let Some(context) = record.native_context {
+            crate::http::release_request(context);
         }
         if record.queued {
             self.remove_queued(handle);
@@ -1289,6 +1309,31 @@ pub unsafe extern "C" fn scatto_rt_task_new(
     payload_align: usize,
     root_descriptor: usize,
 ) -> i64 {
+    unsafe {
+        task_new_with_context(
+            poll,
+            payload,
+            payload_size,
+            payload_align,
+            root_descriptor,
+            None,
+        )
+    }
+}
+
+/// Creates a task with runtime-private native adapter state.
+///
+/// # Safety
+///
+/// The same requirements as [`scatto_rt_task_new`] apply.
+pub(crate) unsafe fn task_new_with_context(
+    poll: usize,
+    payload: *const u8,
+    payload_size: usize,
+    payload_align: usize,
+    root_descriptor: usize,
+    native_context: Option<u64>,
+) -> i64 {
     crate::worker::claim_managed_thread();
     if poll == 0 || payload_size > MAX_TASK_PAYLOAD {
         return 0;
@@ -1322,6 +1367,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
                 deadline: None,
                 poll_count: 0,
                 reactor_status: None,
+                native_context,
             })
             .unwrap_or(0)
     })
@@ -1702,6 +1748,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
     enum AwaitStep {
         Dispatch(i64),
         Wait(Duration),
+        WaitReactor,
     }
 
     let mut polls = 0usize;
@@ -1714,6 +1761,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             });
             return 3;
         }
+        let _ = scatto_rt_reactor_drain();
         let step = with_tasks(|tasks| {
             let now = Instant::now();
             if tasks.deliver_due_timers(now).is_err() {
@@ -1729,13 +1777,18 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 }
                 (TaskState::Waiting, _) => {
                     if tasks.runnable.is_empty() {
-                        let Some(deadline) = tasks.wait_deadline(handle) else {
-                            return Err((PollOutcome::Failure, true));
-                        };
-                        if deadline <= now {
-                            return Err((PollOutcome::Failure, true));
+                        match tasks.wait_deadline(handle) {
+                            Some(deadline) if deadline <= now => {
+                                return Err((PollOutcome::Failure, true));
+                            }
+                            Some(deadline) => {
+                                return Ok(AwaitStep::Wait(deadline - now));
+                            }
+                            None if tasks.expects_reactor_completion(handle) => {
+                                return Ok(AwaitStep::WaitReactor);
+                            }
+                            None => return Err((PollOutcome::Failure, true)),
                         }
-                        return Ok(AwaitStep::Wait(deadline - now));
                     }
                 }
                 (TaskState::New, false) => match tasks.enqueue_first(handle) {
@@ -1769,6 +1822,10 @@ pub unsafe extern "C" fn scatto_rt_task_await(
         let next = match step {
             Ok(AwaitStep::Wait(duration)) => {
                 std::thread::sleep(duration);
+                continue;
+            }
+            Ok(AwaitStep::WaitReactor) => {
+                GLOBAL_INBOX.wait_for_post(Duration::from_millis(100));
                 continue;
             }
             Ok(AwaitStep::Dispatch(next)) => next,
@@ -2521,6 +2578,7 @@ mod tests {
                 deadline: None,
                 poll_count: 0,
                 reactor_status: None,
+                native_context: None,
             })
             .expect("test task slot")
     }
@@ -2549,6 +2607,7 @@ mod tests {
                 deadline: None,
                 poll_count: 0,
                 reactor_status: None,
+                native_context: None,
             })
             .expect("test value task slot")
     }
@@ -2579,6 +2638,7 @@ mod tests {
                 deadline: None,
                 poll_count: 0,
                 reactor_status: None,
+                native_context: None,
             })
             .expect("test frame task slot")
     }

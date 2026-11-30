@@ -16,6 +16,7 @@ pub fn build_runtime_archive(directory: &Path) -> PathBuf {
         .expect("test dependency directory")
         .to_path_buf();
     let getrandom = find_getrandom_rlib(&dependencies);
+    let scatto_abi = find_newest_rlib(&dependencies, "scatto_abi");
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
     let output = Command::new(rustc)
         .arg("--crate-type=staticlib")
@@ -28,6 +29,8 @@ pub fn build_runtime_archive(directory: &Path) -> PathBuf {
         .arg(format!("dependency={}", dependencies.display()))
         .arg("--extern")
         .arg(format!("getrandom={}", getrandom.display()))
+        .arg("--extern")
+        .arg(format!("scatto_abi={}", scatto_abi.display()))
         .arg(source)
         .arg("-o")
         .arg(&archive)
@@ -41,6 +44,25 @@ pub fn build_runtime_archive(directory: &Path) -> PathBuf {
     );
     assert!(archive.is_file());
     archive
+}
+
+fn find_newest_rlib(dependencies: &Path, crate_name: &str) -> PathBuf {
+    let prefix = format!("lib{crate_name}-");
+    fs::read_dir(dependencies)
+        .expect("dependency directory must be readable")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(&prefix) && name.ends_with(".rlib")
+        })
+        .max_by_key(|entry| {
+            fs::metadata(entry.path())
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        })
+        .map(|entry| entry.path())
+        .unwrap_or_else(|| panic!("expected a {crate_name} rlib in {}", dependencies.display()))
 }
 
 fn find_getrandom_rlib(dependencies: &Path) -> PathBuf {

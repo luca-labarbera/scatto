@@ -149,8 +149,16 @@ impl Layouts {
             }
             for block in &function.blocks {
                 for instruction in &block.instructions {
-                    if let crate::Inst::TaskCreate { payload, .. } = instruction {
-                        roots.insert(*payload);
+                    match instruction {
+                        crate::Inst::TaskCreate { payload, .. }
+                        | crate::Inst::HttpGet { payload, .. }
+                        | crate::Inst::HttpBody { payload, .. } => {
+                            roots.insert(*payload);
+                        }
+                        crate::Inst::HttpDefaults { .. } => {
+                            roots.insert(crate::Type::RequestOptions);
+                        }
+                        _ => {}
                     }
                 }
             }

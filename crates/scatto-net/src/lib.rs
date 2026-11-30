@@ -88,13 +88,13 @@ pub struct Client {
 #[derive(Debug, Clone)]
 enum Trust {
     System,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     TestCa(Vec<u8>),
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Client {
-    pub(crate) fn test_ca(pem: &[u8]) -> Self {
+    pub fn test_ca(pem: &[u8]) -> Self {
         Self {
             trust: Trust::TestCa(pem.to_vec()),
         }
@@ -122,23 +122,23 @@ fn get_with_trust(
     options: RequestOptions,
     trust: &Trust,
 ) -> Result<Response, HttpError> {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let _ = trust;
     validate_url(url)?;
     validate_options(options)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let mut builder = Agent::config_builder()
         .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
         .max_redirects(options.max_redirects)
         .https_only(true)
         .http_status_as_error(false);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let builder = Agent::config_builder()
         .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
         .max_redirects(options.max_redirects)
         .https_only(true)
         .http_status_as_error(false);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Trust::TestCa(pem) = trust {
         let certificates = vec![ureq::tls::Certificate::from_pem(pem).map_err(|_| HttpError::Tls)?];
         let roots = ureq::tls::RootCerts::new_with_certs(&certificates);

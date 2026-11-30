@@ -187,6 +187,12 @@ pub enum TaskCombinator {
     Timeout,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpBodyMode {
+    Bytes,
+    Text,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inst {
     Const {
@@ -263,6 +269,26 @@ pub enum Inst {
         first_output: LocalId,
         second_output: Option<LocalId>,
         error_output: Option<LocalId>,
+    },
+    HttpDefaults {
+        result: ValueId,
+    },
+    HttpGet {
+        result: ValueId,
+        url: ValueId,
+        options: ValueId,
+        payload: Type,
+    },
+    HttpBody {
+        result: ValueId,
+        mode: HttpBodyMode,
+        response: ValueId,
+        max_bytes: ValueId,
+        payload: Type,
+    },
+    HttpClose {
+        result: ValueId,
+        response: ValueId,
     },
     ConsolePrintInt {
         result: ValueId,

@@ -22,3 +22,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 getrandom.workspace = true
+rcgen = "=0.14.10"
+rustls.workspace = true

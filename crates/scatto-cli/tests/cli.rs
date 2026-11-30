@@ -60,6 +60,7 @@ fn runtime_archive() -> &'static Path {
             .expect("test dependency directory")
             .to_path_buf();
         let getrandom = find_getrandom_rlib(&dependencies);
+        let scatto_abi = find_newest_rlib(&dependencies, "scatto_abi");
         let output = Command::new(rustc)
             .arg("--crate-type=staticlib")
             .arg("--crate-name=scatto_runtime")
@@ -71,6 +72,8 @@ fn runtime_archive() -> &'static Path {
             .arg(format!("dependency={}", dependencies.display()))
             .arg("--extern")
             .arg(format!("getrandom={}", getrandom.display()))
+            .arg("--extern")
+            .arg(format!("scatto_abi={}", scatto_abi.display()))
             .arg(runtime_lib)
             .arg("-o")
             .arg(&temporary)
@@ -94,6 +97,25 @@ fn target_root() -> PathBuf {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+}
+
+fn find_newest_rlib(dependencies: &Path, crate_name: &str) -> PathBuf {
+    let prefix = format!("lib{crate_name}-");
+    fs::read_dir(dependencies)
+        .expect("dependency directory must be readable")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(&prefix) && name.ends_with(".rlib")
+        })
+        .max_by_key(|entry| {
+            fs::metadata(entry.path())
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        })
+        .map(|entry| entry.path())
+        .unwrap_or_else(|| panic!("expected a {crate_name} rlib in {}", dependencies.display()))
 }
 
 fn find_getrandom_rlib(dependencies: &Path) -> PathBuf {
@@ -437,7 +459,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.21.0");
+    assert_eq!(object["abi"], "0.22.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -2482,7 +2504,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.21.0");
+    assert_eq!(report["compiler"]["abi"], "0.22.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()
