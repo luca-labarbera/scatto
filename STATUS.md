@@ -19,9 +19,10 @@ implemented on `main` as `7ce4d81` under provisional ADR 0071; the equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
 so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
 owner review, and M5.1 is still in progress. Safe-fix proposals and test
-planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is in
-progress with the separate `network_listen` permission, the server adapter ABI
-v1 contract and a real optional bind/stop loopback adapter.
+ planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
+complete with the separate `network_listen` permission, the server adapter ABI
+v1 contract and a real optional bind/stop loopback adapter; M4.4 overall remains
+in progress.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -3526,10 +3527,10 @@ toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
 
-## M4.4 Local HTTP server: slice 1
+## M4.4 Local HTTP server: slice 1 complete
 
-Status: IN PROGRESS. ADR 0082/D119 is owner-accepted. Slice 1 has two committed
-layers:
+Status: slice 1 COMPLETE; M4.4 remains IN PROGRESS. ADR 0082/D119 is
+owner-accepted. Slice 1 has two committed layers:
 
 1. The separate `network_listen` manifest/CLI permission and runner handoff
    accept only canonical `127.0.0.1:PORT` endpoints with a fixed port in
