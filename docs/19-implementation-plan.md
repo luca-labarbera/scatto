@@ -78,8 +78,9 @@ The implementation order is:
     transition. M4.3 has a verified internal transport foundation under ADR
     0066 and executes the compiler-recognised bounded `std.http` GET/body/close
     surface through the opt-in adapter under ADR 0067. The committed local-TLS
-    matrix and observable `HttpError` matching are in place; the remaining HTTP
-    work is custom request options and the advanced `net` surface. M4.5 has passed the
+    matrix, observable `HttpError` matching, immutable custom request options
+    and custom headers are in place under ADR 0083; the remaining HTTP work is
+    the advanced `net` surface. M4.5 has passed the
     complete Linux x86_64 workspace, native conformance and release build in
     CI under ADR 0046 and has deterministic internal release/target-kit
     packaging under ADR 0061; public signing and publication remain open.

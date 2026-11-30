@@ -14,21 +14,24 @@ fn urls_and_options_fail_closed_before_network_access() {
         "https://example.com/a b",
     ] {
         assert_eq!(
-            get(url, valid),
+            get(url, valid.clone()),
             Err(HttpError::InvalidUrl),
             "unexpected result for {url:?}"
         );
     }
 
     let oversized_url = format!("https://example.com/{}", "x".repeat(MAX_URL_BYTES));
-    assert_eq!(get(&oversized_url, valid), Err(HttpError::InvalidUrl));
+    assert_eq!(
+        get(&oversized_url, valid.clone()),
+        Err(HttpError::InvalidUrl)
+    );
 
     assert_eq!(
         get(
             "https://example.com",
             RequestOptions {
                 timeout_ms: 0,
-                ..valid
+                ..valid.clone()
             }
         ),
         Err(HttpError::InvalidUrl)
@@ -38,7 +41,7 @@ fn urls_and_options_fail_closed_before_network_access() {
             "https://example.com",
             RequestOptions {
                 timeout_ms: MAX_TIMEOUT_MS + 1,
-                ..valid
+                ..valid.clone()
             }
         ),
         Err(HttpError::InvalidUrl)
@@ -52,6 +55,37 @@ fn urls_and_options_fail_closed_before_network_access() {
             }
         ),
         Err(HttpError::BodyLimit)
+    );
+}
+
+#[test]
+fn custom_headers_reject_invalid_and_hop_by_hop_fields() {
+    for name in [
+        "bad name",
+        "Content-Length",
+        "Transfer-Encoding",
+        "Connection",
+        "Host",
+        "Upgrade",
+    ] {
+        let options = RequestOptions {
+            headers: vec![(name.to_owned(), "value".to_owned())],
+            ..RequestOptions::default()
+        };
+        assert_eq!(
+            get("https://example.com/", options),
+            Err(HttpError::Protocol),
+            "unexpected result for {name:?}"
+        );
+    }
+
+    let options = RequestOptions {
+        headers: vec![("X-Agent".to_owned(), "line\r\nInjected: yes".to_owned())],
+        ..RequestOptions::default()
+    };
+    assert_eq!(
+        get("https://example.com/", options),
+        Err(HttpError::Protocol)
     );
 }
 

@@ -1353,6 +1353,49 @@ impl<'a> FunctionLowerer<'a> {
                         let result = self.new_value();
                         self.emit_value(Inst::HttpDefaults { result })
                     }
+                    CallTarget::Builtin(BuiltinFunction::HttpOptions) => {
+                        let [timeout, redirects, body_limit] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.options requires timeout, redirects and body limit",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpOptions {
+                            result,
+                            timeout: *timeout,
+                            redirects: *redirects,
+                            body_limit: *body_limit,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpHeader) => {
+                        let [name, value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.header requires a name and value",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpHeader {
+                            result,
+                            name: *name,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpWithHeader) => {
+                        let [options, header] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.with_header requires options and a header",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpWithHeader {
+                            result,
+                            options: *options,
+                            header: *header,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::HttpGet) => {
                         let [url, options] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2159,6 +2202,9 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TaskAwait { result, .. }
             | Inst::TaskCombinator { result, .. }
             | Inst::HttpDefaults { result }
+            | Inst::HttpOptions { result, .. }
+            | Inst::HttpHeader { result, .. }
+            | Inst::HttpWithHeader { result, .. }
             | Inst::HttpGet { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }

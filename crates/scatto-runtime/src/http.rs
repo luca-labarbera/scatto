@@ -312,35 +312,163 @@ const HTTP_OPTIONS: [u8; abi::HTTP_OPTIONS_SIZE] = {
         options[abi::HTTP_OPTIONS_BODY_LIMIT_OFFSET + index] = body[index];
         index += 1;
     }
+    let format = abi::HTTP_OPTIONS_FORMAT_VERSION.to_le_bytes();
+    index = 0;
+    while index < format.len() {
+        options[abi::HTTP_OPTIONS_FORMAT_OFFSET + index] = format[index];
+        index += 1;
+    }
     options
 };
 
-fn options_from_managed(value: i64) -> Option<(u64, u32, u32)> {
+struct ParsedOptions {
+    timeout_ms: u64,
+    max_redirects: u32,
+    max_body_bytes: u32,
+    header_records: &'static [u8],
+}
+
+#[derive(Clone, Copy, Debug)]
+enum OptionsError {
+    Invalid,
+    Protocol,
+}
+
+fn options_from_managed(value: i64) -> Result<ParsedOptions, OptionsError> {
     if value <= 0 {
-        return None;
+        return Err(OptionsError::Invalid);
     }
-    // SAFETY: checked programs can produce this value only through
-    // `http.defaults`, which creates a managed Bytes object.
+    // SAFETY: checked programs produce this value only through the HTTP
+    // constructors, which allocate a managed Bytes object.
     let bytes = crate::validate_text_object(value as usize, crate::OBJECT_KIND_BYTES);
-    if bytes.len() != abi::HTTP_OPTIONS_SIZE {
-        return None;
+    if bytes.len() < abi::HTTP_OPTIONS_SIZE {
+        return Err(OptionsError::Invalid);
+    }
+    let format = u32::from_le_bytes(
+        bytes[abi::HTTP_OPTIONS_FORMAT_OFFSET..abi::HTTP_OPTIONS_FORMAT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| OptionsError::Invalid)?,
+    );
+    let flags = u32::from_le_bytes(
+        bytes[abi::HTTP_OPTIONS_FLAGS_OFFSET..abi::HTTP_OPTIONS_FLAGS_OFFSET + 4]
+            .try_into()
+            .map_err(|_| OptionsError::Invalid)?,
+    );
+    if format != abi::HTTP_OPTIONS_FORMAT_VERSION {
+        return Err(OptionsError::Invalid);
+    }
+    if flags == abi::HTTP_OPTIONS_INVALID {
+        return Err(OptionsError::Protocol);
+    }
+    if flags != abi::HTTP_OPTIONS_VALID {
+        return Err(OptionsError::Invalid);
     }
     let timeout = u64::from_le_bytes(
         bytes[abi::HTTP_OPTIONS_TIMEOUT_OFFSET..abi::HTTP_OPTIONS_TIMEOUT_OFFSET + 8]
             .try_into()
-            .ok()?,
+            .map_err(|_| OptionsError::Invalid)?,
     );
     let redirects = u32::from_le_bytes(
         bytes[abi::HTTP_OPTIONS_REDIRECTS_OFFSET..abi::HTTP_OPTIONS_REDIRECTS_OFFSET + 4]
             .try_into()
-            .ok()?,
+            .map_err(|_| OptionsError::Invalid)?,
     );
     let body = u32::from_le_bytes(
         bytes[abi::HTTP_OPTIONS_BODY_LIMIT_OFFSET..abi::HTTP_OPTIONS_BODY_LIMIT_OFFSET + 4]
             .try_into()
-            .ok()?,
+            .map_err(|_| OptionsError::Invalid)?,
     );
-    Some((timeout, redirects, body))
+    let header_count = u32::from_le_bytes(
+        bytes[abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET..abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| OptionsError::Invalid)?,
+    ) as usize;
+    if header_count > abi::HTTP_MAX_REQUEST_HEADERS {
+        return Err(OptionsError::Protocol);
+    }
+    let header_records = &bytes[abi::HTTP_OPTIONS_SIZE..];
+    let mut cursor = 0usize;
+    for _ in 0..header_count {
+        let (name, value, next) =
+            parse_header_record(header_records, cursor).ok_or(OptionsError::Protocol)?;
+        if !valid_header_name(name) || !valid_header_value(value) {
+            return Err(OptionsError::Protocol);
+        }
+        cursor = next;
+    }
+    if cursor != header_records.len() {
+        return Err(OptionsError::Protocol);
+    }
+    Ok(ParsedOptions {
+        timeout_ms: timeout,
+        max_redirects: redirects,
+        max_body_bytes: body,
+        header_records,
+    })
+}
+
+fn parse_header_record(bytes: &[u8], cursor: usize) -> Option<(&[u8], &[u8], usize)> {
+    let name_len = u32::from_le_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+    let value_len =
+        u32::from_le_bytes(bytes.get(cursor + 4..cursor + 8)?.try_into().ok()?) as usize;
+    let name_start = cursor.checked_add(8)?;
+    let value_start = name_start.checked_add(name_len)?;
+    let next = value_start.checked_add(value_len)?;
+    Some((
+        bytes.get(name_start..value_start)?,
+        bytes.get(value_start..next)?,
+        next,
+    ))
+}
+
+fn valid_header_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= abi::HTTP_MAX_HEADER_NAME_BYTES
+        && !is_forbidden_header_name(name)
+        && name.iter().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+fn is_forbidden_header_name(name: &[u8]) -> bool {
+    [
+        b"connection".as_slice(),
+        b"content-length",
+        b"host",
+        b"keep-alive",
+        b"proxy-authenticate",
+        b"proxy-authorization",
+        b"te",
+        b"trailer",
+        b"transfer-encoding",
+        b"upgrade",
+    ]
+    .iter()
+    .any(|forbidden| name.eq_ignore_ascii_case(forbidden))
+}
+
+fn valid_header_value(value: &[u8]) -> bool {
+    value.len() <= abi::HTTP_MAX_HEADER_VALUE_BYTES
+        && value
+            .iter()
+            .all(|byte| *byte == b'\t' || (0x20..=0x7e).contains(byte))
 }
 
 fn managed_string(value: i64) -> Option<Vec<u8>> {
@@ -396,6 +524,123 @@ pub extern "C" fn scatto_rt_http_defaults() -> i64 {
 }
 
 #[unsafe(no_mangle)]
+/// Creates one immutable `RequestOptions` value from explicit transport fields.
+pub extern "C" fn scatto_rt_http_options(
+    timeout_ms: i64,
+    max_redirects: i64,
+    max_body_bytes: i64,
+) -> i64 {
+    crate::worker::claim_managed_thread();
+    let valid = timeout_ms > 0
+        && (0..=i64::from(u32::MAX)).contains(&max_redirects)
+        && (0..=i64::from(u32::MAX)).contains(&max_body_bytes);
+    let mut options = [0u8; abi::HTTP_OPTIONS_SIZE];
+    options[abi::HTTP_OPTIONS_TIMEOUT_OFFSET..abi::HTTP_OPTIONS_TIMEOUT_OFFSET + 8]
+        .copy_from_slice(&(if valid { timeout_ms as u64 } else { 0 }).to_le_bytes());
+    if valid {
+        options[abi::HTTP_OPTIONS_REDIRECTS_OFFSET..abi::HTTP_OPTIONS_REDIRECTS_OFFSET + 4]
+            .copy_from_slice(&(max_redirects as u32).to_le_bytes());
+        options[abi::HTTP_OPTIONS_BODY_LIMIT_OFFSET..abi::HTTP_OPTIONS_BODY_LIMIT_OFFSET + 4]
+            .copy_from_slice(&(max_body_bytes as u32).to_le_bytes());
+    }
+    options[abi::HTTP_OPTIONS_FORMAT_OFFSET..abi::HTTP_OPTIONS_FORMAT_OFFSET + 4]
+        .copy_from_slice(&abi::HTTP_OPTIONS_FORMAT_VERSION.to_le_bytes());
+    crate::alloc_text(crate::OBJECT_KIND_BYTES, &options) as i64
+}
+
+#[unsafe(no_mangle)]
+/// Creates one immutable request header blob.
+pub extern "C" fn scatto_rt_http_header(name: i64, value: i64) -> i64 {
+    crate::worker::claim_managed_thread();
+    let Some(name) = managed_string(name) else {
+        return crate::alloc_text(crate::OBJECT_KIND_BYTES, &[]) as i64;
+    };
+    let Some(value) = managed_string(value) else {
+        return crate::alloc_text(crate::OBJECT_KIND_BYTES, &[]) as i64;
+    };
+    if !valid_header_name(&name)
+        || !valid_header_value(&value)
+        || name.len() > u32::MAX as usize
+        || value.len() > u32::MAX as usize
+    {
+        return crate::alloc_text(crate::OBJECT_KIND_BYTES, &[]) as i64;
+    }
+    let mut header = Vec::with_capacity(8 + name.len() + value.len());
+    header.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    header.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    header.extend_from_slice(&name);
+    header.extend_from_slice(&value);
+    crate::alloc_text(crate::OBJECT_KIND_BYTES, &header) as i64
+}
+
+#[unsafe(no_mangle)]
+/// Returns a new immutable options value with one header appended.
+pub extern "C" fn scatto_rt_http_with_header(options: i64, header: i64) -> i64 {
+    crate::worker::claim_managed_thread();
+    let options_bytes = if options > 0 {
+        crate::validate_text_object(options as usize, crate::OBJECT_KIND_BYTES)
+    } else {
+        &[]
+    };
+    let header_bytes = if header > 0 {
+        crate::validate_text_object(header as usize, crate::OBJECT_KIND_BYTES)
+    } else {
+        &[]
+    };
+    let mut result = if options_bytes.len() >= abi::HTTP_OPTIONS_SIZE {
+        options_bytes[..abi::HTTP_OPTIONS_SIZE].to_vec()
+    } else {
+        HTTP_OPTIONS.to_vec()
+    };
+    let mut invalid = options <= 0
+        || options_bytes.len() < abi::HTTP_OPTIONS_SIZE
+        || result[abi::HTTP_OPTIONS_FLAGS_OFFSET..abi::HTTP_OPTIONS_FLAGS_OFFSET + 4]
+            == abi::HTTP_OPTIONS_INVALID.to_le_bytes();
+    let format = u32::from_le_bytes(
+        result[abi::HTTP_OPTIONS_FORMAT_OFFSET..abi::HTTP_OPTIONS_FORMAT_OFFSET + 4]
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let header_count = u32::from_le_bytes(
+        result[abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET..abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET + 4]
+            .try_into()
+            .unwrap_or([0; 4]),
+    ) as usize;
+    invalid |= format != abi::HTTP_OPTIONS_FORMAT_VERSION;
+    invalid |= header_count > abi::HTTP_MAX_REQUEST_HEADERS;
+    let existing_records = if options_bytes.len() >= abi::HTTP_OPTIONS_SIZE
+        && format == abi::HTTP_OPTIONS_FORMAT_VERSION
+        && !invalid
+    {
+        &options_bytes[abi::HTTP_OPTIONS_SIZE..]
+    } else {
+        &[]
+    };
+    let valid_header = !header_bytes.is_empty()
+        && parse_header_record(header_bytes, 0).is_some_and(|(name, value, next)| {
+            next == header_bytes.len() && valid_header_name(name) && valid_header_value(value)
+        });
+    if invalid
+        || !valid_header
+        || header_count >= abi::HTTP_MAX_REQUEST_HEADERS
+        || existing_records.len().saturating_add(header_bytes.len())
+            > abi::HTTP_MAX_HEADER_TOTAL_BYTES
+    {
+        result[abi::HTTP_OPTIONS_FLAGS_OFFSET..abi::HTTP_OPTIONS_FLAGS_OFFSET + 4]
+            .copy_from_slice(&abi::HTTP_OPTIONS_INVALID.to_le_bytes());
+        result[abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET..abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET + 4]
+            .copy_from_slice(&0u32.to_le_bytes());
+        result.truncate(abi::HTTP_OPTIONS_SIZE);
+        return crate::alloc_text(crate::OBJECT_KIND_BYTES, &result) as i64;
+    }
+    result.extend_from_slice(existing_records);
+    result.extend_from_slice(header_bytes);
+    result[abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET..abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET + 4]
+        .copy_from_slice(&((header_count + 1) as u32).to_le_bytes());
+    crate::alloc_text(crate::OBJECT_KIND_BYTES, &result) as i64
+}
+
+#[unsafe(no_mangle)]
 /// Creates the lazy `std.http.get` task.
 ///
 /// # Safety
@@ -437,9 +682,16 @@ pub unsafe extern "C" fn scatto_rt_http_get_task(
         immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
         return task;
     };
-    let Some((timeout_ms, max_redirects, max_body_bytes)) = options_from_managed(options) else {
-        immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
-        return task;
+    let options = match options_from_managed(options) {
+        Ok(options) => options,
+        Err(OptionsError::Invalid) => {
+            immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
+            return task;
+        }
+        Err(OptionsError::Protocol) => {
+            immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+            return task;
+        }
     };
     if submit == 0 {
         immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
@@ -447,17 +699,28 @@ pub unsafe extern "C" fn scatto_rt_http_get_task(
     }
     // SAFETY: the function pointer is supplied by generated code and uses the
     // adapter ABI. The adapter copies the URL before returning.
-    let submit: unsafe extern "C" fn(u64, *const u8, usize, u64, u32, usize, usize) -> i32 =
-        unsafe { std::mem::transmute(submit) };
+    let submit: unsafe extern "C" fn(
+        u64,
+        *const u8,
+        usize,
+        u64,
+        u32,
+        usize,
+        *const u8,
+        usize,
+        usize,
+    ) -> i32 = unsafe { std::mem::transmute(submit) };
     let complete = scatto_rt_http_complete as AdapterComplete as usize;
     let result = unsafe {
         submit(
             id,
             url_bytes.as_ptr(),
             url_bytes.len(),
-            timeout_ms,
-            max_redirects,
-            usize::try_from(max_body_bytes).unwrap_or(usize::MAX),
+            options.timeout_ms,
+            options.max_redirects,
+            usize::try_from(options.max_body_bytes).unwrap_or(usize::MAX),
+            options.header_records.as_ptr(),
+            options.header_records.len(),
             complete,
         )
     };
@@ -609,6 +872,8 @@ mod tests {
         _timeout: u64,
         _redirects: u32,
         _body_limit: usize,
+        _headers: *const u8,
+        _headers_len: usize,
         complete: usize,
     ) -> i32 {
         let complete: AdapterComplete = unsafe { std::mem::transmute(complete) };
@@ -630,6 +895,8 @@ mod tests {
         _timeout: u64,
         _redirects: u32,
         _body_limit: usize,
+        _headers: *const u8,
+        _headers_len: usize,
         complete: usize,
     ) -> i32 {
         let complete: AdapterComplete = unsafe { std::mem::transmute(complete) };
@@ -643,6 +910,104 @@ mod tests {
 
     fn options() -> i64 {
         scatto_rt_http_defaults()
+    }
+
+    #[test]
+    fn options_and_headers_carry_bounded_immutable_records() {
+        let _guard = test_lock();
+        let options = scatto_rt_http_options(2_500, 2, 4096);
+        let header = scatto_rt_http_header(managed(b"X-Trace"), managed(b"agent-test"));
+        let options = scatto_rt_http_with_header(options, header);
+        let parsed = options_from_managed(options).expect("valid options");
+        assert_eq!(parsed.timeout_ms, 2_500);
+        assert_eq!(parsed.max_redirects, 2);
+        assert_eq!(parsed.max_body_bytes, 4096);
+        assert_eq!(parsed.header_records.len(), 25);
+        assert!(
+            parsed
+                .header_records
+                .windows(4)
+                .any(|window| window == b"X-Tr")
+        );
+
+        let first = scatto_rt_http_header(managed(b"X-First"), managed(b"one"));
+        let second = scatto_rt_http_header(managed(b"X-Second"), managed(b"two"));
+        let ordered =
+            scatto_rt_http_with_header(scatto_rt_http_with_header(options, first), second);
+        let parsed = options_from_managed(ordered).expect("ordered options");
+        let mut cursor = 0;
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let (name, _, next) =
+                parse_header_record(parsed.header_records, cursor).expect("header record");
+            names.push(name.to_vec());
+            cursor = next;
+        }
+        assert_eq!(names, vec![b"X-Trace".to_vec(), b"X-First".to_vec()]);
+
+        let duplicate_one = scatto_rt_http_header(managed(b"X-Dup"), managed(b"one"));
+        let duplicate_two = scatto_rt_http_header(managed(b"X-Dup"), managed(b"two"));
+        let duplicates = scatto_rt_http_with_header(
+            scatto_rt_http_with_header(options, duplicate_one),
+            duplicate_two,
+        );
+        let parsed = options_from_managed(duplicates).expect("duplicate headers");
+        assert_eq!(parsed.header_records.len(), 57);
+
+        let invalid_header = scatto_rt_http_header(managed(b"bad name"), managed(b"x"));
+        let invalid = scatto_rt_http_with_header(options, invalid_header);
+        assert!(matches!(
+            options_from_managed(invalid),
+            Err(OptionsError::Protocol)
+        ));
+
+        let invalid_base = scatto_rt_http_with_header(0, header);
+        assert!(matches!(
+            options_from_managed(invalid_base),
+            Err(OptionsError::Protocol)
+        ));
+
+        let forbidden_header = scatto_rt_http_header(managed(b"Content-Length"), managed(b"10"));
+        let invalid = scatto_rt_http_with_header(options, forbidden_header);
+        assert!(matches!(
+            options_from_managed(invalid),
+            Err(OptionsError::Protocol)
+        ));
+
+        let mut full = scatto_rt_http_options(2_500, 2, 4096);
+        for revision in 0..abi::HTTP_MAX_REQUEST_HEADERS {
+            let name = managed(format!("X-{revision}").as_bytes());
+            let value = managed(b"ok");
+            full = scatto_rt_http_with_header(full, scatto_rt_http_header(name, value));
+        }
+        let overflow_header = scatto_rt_http_header(managed(b"X-Overflow"), managed(b"no"));
+        let overflow = scatto_rt_http_with_header(full, overflow_header);
+        assert!(matches!(
+            options_from_managed(overflow),
+            Err(OptionsError::Protocol)
+        ));
+
+        let task = unsafe {
+            scatto_rt_http_get_task(
+                managed(b"https://example.com/"),
+                invalid,
+                complete_ok as *const () as usize,
+                0,
+            )
+        };
+        let mut result = [0u64; 2];
+        let status = unsafe {
+            scatto_rt_task_await(task, result.as_mut_ptr().cast(), 0, abi::HTTP_RESULT_SIZE)
+        };
+        assert_eq!(status, TASK_STATUS_READY);
+        assert_eq!(
+            unsafe { ptr::read_unaligned(result.as_ptr() as *const u32) },
+            abi::HTTP_RESULT_ERR
+        );
+        assert_eq!(
+            unsafe { ptr::read_unaligned(result.as_ptr().add(1) as *const u32) },
+            abi::HTTP_ERROR_PROTOCOL
+        );
     }
 
     #[test]
@@ -706,6 +1071,8 @@ mod tests {
             _: usize,
             _: u64,
             _: u32,
+            _: usize,
+            _: *const u8,
             _: usize,
             _: usize,
         ) -> i32 {

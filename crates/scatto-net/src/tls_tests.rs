@@ -140,6 +140,7 @@ fn options() -> RequestOptions {
         timeout_ms: 2_000,
         max_redirects: 3,
         max_body_bytes: 1024,
+        headers: Vec::new(),
     }
 }
 

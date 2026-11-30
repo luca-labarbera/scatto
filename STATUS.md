@@ -4,7 +4,7 @@ Last updated: 2026-11-30.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
-verified with `std.path` under the current ABI `0.23.0`. M0-M2.5, M3.5, M3.6,
+verified with `std.path` under the current ABI `0.24.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
 verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
@@ -3546,12 +3546,38 @@ toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
 
+## M4.3b Request options and custom headers
+
+Status: VERIFIED on macOS arm64 for the approved ADR 0083/D120 slice. Runtime
+ABI is `0.24.0` and the opt-in client adapter is ABI `3`.
+
+The compiler recognises three pure helpers:
+`std.http.options(timeout_ms, max_redirects, max_body_bytes)`,
+`std.http.header(name, value)` and
+`std.http.with_header(options, header)`. `RequestOptions` version 2 is a
+bounded immutable managed byte payload with a 32-byte header followed by
+length-prefixed header records. Names and values are ASCII-validated; framing
+and hop-by-hop fields are rejected. `with_header` preserves insertion order,
+allows duplicate ordinary headers, and fail-closes with
+`HttpError.Protocol` on overflow. `scatto_net_adapter_submit` copies the
+borrowed header records before returning and retains no managed pointer.
+
+Evidence: HIR/type/MIR/runtime tests cover exact signatures, root publication,
+record order, duplicates, invalid fields, the 64-header bound and the public
+`Protocol` error path. Native local-TLS conformance performs a real request
+with `http.options` + `http.header` + `http.with_header` and observes the
+custom header on the server. `cargo fmt --all -- --check`, workspace Clippy
+with `-D warnings` and `cargo test --workspace --all-targets --locked` pass.
+Linux x86_64 rerun remains pending for this slice; the code path is portable
+and the existing Linux CI remains the next remote gate.
+
 ## M4.4 Local HTTP server: bounded serving and packaging
 
 Status: M4.4 is VERIFIED on macOS arm64 and Linux x86_64. Slice 1 is complete;
 commits `30645af` and the M4.4 hardening commit contain the source API, static
 server dispatch and bounded native hardening. ADR 0082/D119 is owner-accepted.
-Runtime ABI is `0.23.0`; the optional server adapter remains ABI `1`.
+M4.4 landed on runtime ABI `0.23.0`; the current workspace ABI is `0.24.0`
+after M4.3b. The optional server adapter remains ABI `1`.
 
 Implemented across `30645af` and the M4.4 hardening commit:
 
@@ -3639,7 +3665,8 @@ or between distinct types. Distinct `Int` retains its nominal identity while
 using the I64 scalar layout and existing Map-key hash/equality representation.
 MIR wrap/unwrap operations are verifier-checked; code generation forwards the
 scalar without a runtime wrapper. That slice did not change the runtime ABI
-(`0.22.0` at the time); M4.4 subsequently bumps it to `0.23.0`.
+(`0.22.0` at the time); M4.4 subsequently bumped it to `0.23.0`, and M4.3b
+then bumped it to `0.24.0`.
 
 Negative coverage checks staged aliases, generic/refinement forms and
 non-`Int` underlyings with E0003 spans; constructor mismatches use E2001,
@@ -4031,7 +4058,8 @@ records the status and wakes the task through the existing queue.
 The execution slice landed at commit `447da60` and adds
 `scatto_rt_http_defaults`, `scatto_rt_http_get_task`,
 `scatto_rt_http_body_task`, `scatto_rt_http_close` and
-`scatto_rt_http_complete`; `RequestOptions` is a managed 16-byte payload,
+`scatto_rt_http_complete`; at that landing `RequestOptions` was a managed
+16-byte payload,
 `Response` is a generation-checked scalar table handle, and the 24-byte HTTP task
 payload holds the 16-byte Result plus a request id. HTTP task creation copies
 the URL/options before submitting a function pointer to the adapter reactor;
@@ -4047,7 +4075,8 @@ the live verified body. The committed native local-TLS matrix now covers
 `std.task.timeout` cancellation of a stalled request and the adapter timeout
 path; this matrix landed at commit `114dadd`. The timeout fixture uses the test-support-only
 `SCATTO_NET_TEST_TIMEOUT_MS` clamp; ordinary builds keep the documented
-30-second default, and no public `RequestOptions` setter exists yet. The link
+30-second default. At that slice no public `RequestOptions` setter existed;
+M4.3b now adds the bounded `options`/`header`/`with_header` helpers. The link
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
 adapter archive after the base runtime and `resolve_net_adapter_archive` finds
 `libscatto_net_adapter.a` beside the compiler (returning `None` when absent);
@@ -4092,22 +4121,22 @@ tests, release checks and the B0/B1 harness must remain green.
 
 ## R2 proof-gated Map updates
 
-Integrated on the current `main` base (`dd4f404`) in local branch
+Integrated on the M4.3b `main` base (`f75eb86`) in local branch
 `opt/r2-main-integration`. The Release MIR pass selects in-place updates only
 for a locally constructed scalar Map whose loaded values and insert results
 remain within the same local update chain; all unproven cases keep the
 immutable path. Unique insertion uses spare capacity and geometric growth.
 The runtime reuses the vacancy from its first probe and performs one table
 rebuild after growth. The MIR use analysis also accounts for the M4.4 HTTP
-server instructions.
+server and request-options instructions.
 
-Validation on the integration branch: `cargo fmt --all -- --check`,
+Validation on the merged head: `cargo fmt --all -- --check`,
 `cargo test --workspace --all-targets --locked`, and
 `cargo clippy --workspace --all-targets --locked -- -D warnings` passed with
 Homebrew Rust/Cargo 1.97.1; the repo wrapper could not find its isolated rustup
-toolchain. The HTTP server conformance tests require the local
-`scatto-http-server-adapter` archive, which was built before the passing full
-test run. The performance fixtures and raw samples are in
+toolchain. The full test run used the local HTTP server and network adapter
+archives, with `test-support` enabled for local TLS. The performance fixtures
+and raw samples are in
 `benches/opt/map_growth/` and `benches/raw/opt-map-growth-sweep-*.json`.
 On the recorded M4 Pro workload, probe reuse improved paired medians 5.35%
 at 4,000 keys and 8.17% at 16,000 keys (8/10 pairs each); Scatto remained
@@ -4133,5 +4162,5 @@ are `crates/scatto-runtime/src/lib.rs`,
 candidate is about 9% slower at 4,000 keys, 22% at 16,000 and 37% in the
 repeated workload; no general speed claim is made. `cargo fmt --all -- --check`,
 `cargo test --workspace --all-targets --locked`, and workspace Clippy with
-`-D warnings` passed using Homebrew Rust/Cargo 1.97.1 and the local HTTP server
-adapter archive on SSD.
+`-D warnings` passed on the M4.3b merge head using Homebrew Rust/Cargo 1.97.1
+and local HTTP server/network adapter archives on SSD.

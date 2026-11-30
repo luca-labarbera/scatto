@@ -18,11 +18,12 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 #[cfg(test)]
 mod tls_tests;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestOptions {
     pub timeout_ms: u64,
     pub max_redirects: u32,
     pub max_body_bytes: usize,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Default for RequestOptions {
@@ -31,6 +32,7 @@ impl Default for RequestOptions {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             max_redirects: DEFAULT_MAX_REDIRECTS,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            headers: Vec::new(),
         }
     }
 }
@@ -125,7 +127,7 @@ fn get_with_trust(
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = trust;
     validate_url(url)?;
-    validate_options(options)?;
+    validate_options(&options)?;
     #[cfg(any(test, feature = "test-support"))]
     let mut builder = Agent::config_builder()
         .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
@@ -146,11 +148,11 @@ fn get_with_trust(
     }
     let config = builder.build();
     let agent: Agent = config.into();
-    let mut response = agent
-        .get(url)
-        .header("Accept", "*/*")
-        .call()
-        .map_err(map_ureq_error)?;
+    let mut request = agent.get(url).header("Accept", "*/*");
+    for (name, value) in &options.headers {
+        request = request.header(name, value);
+    }
+    let mut response = request.call().map_err(map_ureq_error)?;
     let status = response.status().as_u16();
     let body = response
         .body_mut()
@@ -168,14 +170,85 @@ pub fn body_text(response: &Response) -> Result<String, HttpError> {
     String::from_utf8(response.body.clone()).map_err(|_| HttpError::InvalidUtf8)
 }
 
-fn validate_options(options: RequestOptions) -> Result<(), HttpError> {
+fn validate_options(options: &RequestOptions) -> Result<(), HttpError> {
     if options.timeout_ms == 0 || options.timeout_ms > MAX_TIMEOUT_MS {
         return Err(HttpError::InvalidUrl);
     }
     if options.max_body_bytes > MAX_BODY_BYTES {
         return Err(HttpError::BodyLimit);
     }
+    if options.headers.len() > 64 {
+        return Err(HttpError::Protocol);
+    }
+    let mut total = 0usize;
+    for (name, value) in &options.headers {
+        if !valid_header_name(name.as_bytes()) || !valid_header_value(value.as_bytes()) {
+            return Err(HttpError::Protocol);
+        }
+        total = total
+            .checked_add(name.len())
+            .and_then(|total| total.checked_add(value.len()))
+            .ok_or(HttpError::Protocol)?;
+        if total > 16 * 1024 {
+            return Err(HttpError::Protocol);
+        }
+    }
     Ok(())
+}
+
+fn valid_header_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !is_forbidden_header_name(name)
+        && name.iter().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+#[doc(hidden)]
+pub fn request_header_is_valid(name: &str, value: &str) -> bool {
+    valid_header_name(name.as_bytes()) && valid_header_value(value.as_bytes())
+}
+
+fn is_forbidden_header_name(name: &[u8]) -> bool {
+    [
+        b"connection".as_slice(),
+        b"content-length",
+        b"host",
+        b"keep-alive",
+        b"proxy-authenticate",
+        b"proxy-authorization",
+        b"te",
+        b"trailer",
+        b"transfer-encoding",
+        b"upgrade",
+    ]
+    .iter()
+    .any(|forbidden| name.eq_ignore_ascii_case(forbidden))
+}
+
+fn valid_header_value(value: &[u8]) -> bool {
+    value.len() <= 4096
+        && value
+            .iter()
+            .all(|byte| *byte == b'\t' || (0x20..=0x7e).contains(byte))
 }
 
 fn validate_url(url: &str) -> Result<(), HttpError> {

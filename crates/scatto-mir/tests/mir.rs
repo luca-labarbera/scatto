@@ -193,6 +193,9 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TaskAwait { result, .. }
                 | Inst::TaskCombinator { result, .. }
                 | Inst::HttpDefaults { result }
+                | Inst::HttpOptions { result, .. }
+                | Inst::HttpHeader { result, .. }
+                | Inst::HttpWithHeader { result, .. }
                 | Inst::HttpGet { result, .. }
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }

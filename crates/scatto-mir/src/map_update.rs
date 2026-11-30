@@ -265,6 +265,9 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TaskAwait { result, .. }
         | Inst::TaskCombinator { result, .. }
         | Inst::HttpDefaults { result }
+        | Inst::HttpOptions { result, .. }
+        | Inst::HttpHeader { result, .. }
+        | Inst::HttpWithHeader { result, .. }
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
@@ -333,6 +336,16 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             values
         }
         Inst::HttpDefaults { .. } => Vec::new(),
+        Inst::HttpOptions {
+            timeout,
+            redirects,
+            body_limit,
+            ..
+        } => vec![*timeout, *redirects, *body_limit],
+        Inst::HttpHeader { name, value, .. } => vec![*name, *value],
+        Inst::HttpWithHeader {
+            options, header, ..
+        } => vec![*options, *header],
         Inst::HttpGet { url, options, .. } => vec![*url, *options],
         Inst::HttpBody {
             response,

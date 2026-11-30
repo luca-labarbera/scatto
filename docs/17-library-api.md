@@ -154,15 +154,21 @@ No fallback PRNG, truncated buffer or partially filled success is exposed.
 ```text
 std.http.get(url: String, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
 std.http.defaults() -> RequestOptions
+std.http.options(timeout_ms: Int, max_redirects: Int, max_body_bytes: Int) -> RequestOptions effects []
+std.http.header(name: String, value: String) -> Header effects []
+std.http.with_header(options: RequestOptions, header: Header) -> RequestOptions effects []
 std.http.body_bytes(response: Response, max_bytes: Int) -> Task<Result<Bytes, HttpError>> effects [Network, Task]
 std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, HttpError>> effects [Network, Task]
 std.http.close(response: Response) -> Unit effects [Network]
 ```
 
-M4.3a implementation note: these calls execute through the opt-in network
-adapter and a TLS-free runtime. `RequestOptions` is currently produced only by
-`defaults()` with a 16-byte managed payload (30 s timeout, 5 redirects, 8 MiB
-body limit); custom headers/version setters are not exposed yet. `Response` is
+M4.3b implementation note: these calls execute through the opt-in network
+adapter and a TLS-free runtime. `RequestOptions` is an immutable versioned
+managed byte payload produced by `defaults()` (30 s timeout, 5 redirects, 8 MiB
+body limit) or by the pure `options`/`header`/`with_header` helpers. Header
+records preserve insertion order and reject invalid, framing or hop-by-hop
+fields; version preference remains fixed at the HTTP/1.1 transport profile.
+`Response` is
 a generation-checked handle consumed by `body_bytes`, `body_text` or `close`.
 `HttpError` is a closed ten-variant error set; `HttpError.<Variant>` is
 available in expressions and patterns, and `match` exhaustiveness requires all
@@ -172,7 +178,7 @@ feature also accepts the test-only `SCATTO_NET_TEST_TIMEOUT_MS` clamp so the
 committed local-TLS timeout matrix finishes quickly. Neither facility is part
 of the public language or adapter contract.
 
-Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. RequestOptions fields timeout_ms, max_redirects, max_body_bytes, headers (immutable array of Header), HTTP version preference; use defaults with constructor helper until record update exists. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces deferred until native adapter spike; do not invent `net.emulate` or profile catalog before audit. Local fixture must verify TLS, timeout, response size, cookie isolation, redirect allowlist and connection reuse.
+Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. `RequestOptions` stores timeout_ms, max_redirects, max_body_bytes and immutable header records; the pure `options`/`header`/`with_header` helpers build it without record-update syntax. HTTP version preference is fixed to the transport profile. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces deferred until native adapter spike; do not invent `net.emulate` or profile catalog before audit. Local fixture must verify TLS, timeout, response size, cookie isolation, redirect allowlist and connection reuse.
 
 ## Initial package contracts
 

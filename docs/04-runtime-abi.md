@@ -465,6 +465,35 @@ Adapter ABI `2` adds `scatto_net_adapter_submit`; adapter-owned symbols remain
 outside `ALL_RUNTIME_SYMBOLS`. The runtime has no link-time reference to the
 adapter or TLS.
 
+## M4.3b request options and custom headers (ADR 0083)
+
+Runtime ABI `0.24.0` adds three pure managed-value builders:
+
+```text
+scatto_rt_http_options(timeout_ms: i64, max_redirects: i64,
+                       max_body_bytes: i64) -> i64
+scatto_rt_http_header(name: i64, value: i64) -> i64
+scatto_rt_http_with_header(options: i64, header: i64) -> i64
+```
+
+`RequestOptions` version 2 is a managed `Bytes` payload. The first 32 bytes
+contain `timeout_ms: u64`, `max_redirects: u32`, `max_body_bytes: u32`, format
+version `2`, flags (`0` valid, `1` invalid), header count and a zero reserved
+word. Header records follow as `u32 name_len`, `u32 value_len`, name bytes and
+value bytes. `Header` uses the same single-record encoding.
+
+Limits are 64 headers, 128 name bytes, 4096 value bytes and 16 KiB of total
+record bytes. Names must be non-empty ASCII tokens and values printable ASCII
+or tab. `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Proxy-Authenticate` and
+`Proxy-Authorization` are rejected before submission. `with_header` preserves
+insertion order and marks the result invalid when a bound is exceeded; the
+runtime then fails closed as `HttpError.Protocol`.
+
+Adapter ABI `3` changes `scatto_net_adapter_submit` to carry borrowed header
+records. The adapter validates and copies them before returning. No managed
+pointer is retained beyond the call and the base runtime remains TLS-free.
+
 ## M4.4 HTTP server adapter ABI 1
 
 ADR 0082 reserves a separate opt-in TLS-free

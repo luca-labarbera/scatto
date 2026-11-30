@@ -1096,6 +1096,78 @@ fn verify_instruction(
             values,
             seen_values,
         ),
+        Inst::HttpOptions {
+            result,
+            timeout,
+            redirects,
+            body_limit,
+        } => {
+            for (value, label) in [
+                (timeout, "timeout"),
+                (redirects, "redirects"),
+                (body_limit, "body limit"),
+            ] {
+                if value_type(function, block, *value, values)? != Type::Int {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("http.options {label} must be Int"),
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RequestOptions,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpHeader {
+            result,
+            name,
+            value,
+        } => {
+            if value_type(function, block, *name, values)? != Type::String
+                || value_type(function, block, *value, values)? != Type::String
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.header name and value must be String",
+                ));
+            }
+            define_value(function, block, *result, Type::Header, values, seen_values)
+        }
+        Inst::HttpWithHeader {
+            result,
+            options,
+            header,
+        } => {
+            if value_type(function, block, *options, values)? != Type::RequestOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.with_header options must be RequestOptions",
+                ));
+            }
+            if value_type(function, block, *header, values)? != Type::Header {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.with_header header must be Header",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RequestOptions,
+                values,
+                seen_values,
+            )
+        }
         Inst::HttpGet {
             result,
             url,
