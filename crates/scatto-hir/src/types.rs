@@ -161,14 +161,13 @@ pub enum ResourceKind {
     Response,
 }
 
-/// Opaque http values that have no source constructor yet.
+/// Opaque http values without a general source constructor.
 ///
 /// `RequestOptions` is produced only by `std.http.defaults()` and `Header`
 /// appears only inside a `RequestOptions`; neither is user-constructible in the
-/// M4.3a surface. `HttpError` is the closed ten-variant http error set; it stays
-/// internally opaque until the `std.http` operation surface makes its variants
-/// observable and pattern-matchable. All three are represented as managed
-/// handles, like `String`.
+/// current surface. `HttpError` is the closed ten-variant http error set whose
+/// variants are observable in expressions and exhaustive patterns. All three
+/// use managed handle layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OpaqueKind {
     RequestOptions,
