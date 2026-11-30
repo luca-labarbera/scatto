@@ -37,6 +37,7 @@ pub(crate) enum RegistryError {
 pub(crate) enum StwError {
     NotManaged,
     Coalesced,
+    CoalescedWithoutProgress,
     Watchdog { epoch: u64, waiting: Vec<WorkerId> },
 }
 
