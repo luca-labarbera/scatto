@@ -136,19 +136,19 @@ second worker cannot reuse its cached view after another worker collects.
 
 | Workload | Original Scatto | R2 without cache | R2 with cache | Rust | Go |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4,000 keys | 77.678 ms | 3.306 ms | 2.852 ms | 2.623 ms | 3.083 ms |
-| 16,000 keys | 1,213.813 ms | 4.274 ms | 3.662 ms | 3.128 ms | 3.732 ms |
-| 4,000 keys × 8 | 594.378 ms | 5.321 ms | 4.409 ms | 3.378 ms | 4.290 ms |
+| 4,000 keys | 77.057 ms | 3.444 ms | 2.887 ms | 2.630 ms | 3.086 ms |
+| 16,000 keys | 1,186.469 ms | 4.140 ms | 3.680 ms | 3.100 ms | 3.521 ms |
+| 4,000 keys × 8 | 591.791 ms | 5.532 ms | 4.690 ms | 3.548 ms | 4.395 ms |
 
 This is a cache-isolated A/B between adjacent commits `4bcf97f` and `6956cc1`:
 both builds use the same Scatto compiler binary (matching SHA-256), while the
-runtime archive hash differs. Across 30 alternating samples, the cache
-improved paired median wall time 12.75% at 4,000 keys, 13.69% at 16,000, and
-15.83% at 4,000 × 8. The cache candidate was faster in 25/30, 26/30 and 30/30
-paired samples respectively. It remained about 9% slower than Rust at 4,000
-keys, 17% slower at 16,000 and 31% slower in the repeated workload. It was
-faster than Go at 4,000 and 16,000 keys, and about 3% slower in the repeated
-workload. These results are specific to this host and these integer-map loops.
+runtime archive hash differs. Across 10 alternating samples per workload, the
+cache improved paired median wall time 15.12% at 4,000 keys, 9.56% at 16,000,
+and 15.22% at 4,000 × 8. The cache candidate was faster in 9/10, 9/10 and
+10/10 paired samples respectively. It remained about 10% slower than Rust at
+4,000 keys, 19% slower at 16,000 and 32% slower in the repeated workload. It
+was about 6% faster than Go at 4,000 keys and slower at 16,000 and 4,000 × 8.
+These results are specific to this host and these integer-map loops.
 
 The reproducible runner is [`object_view_cache_ab.py`](object_view_cache_ab.py).
 It ran 3 warmups and 10 alternating samples for each size, checked exact
@@ -156,42 +156,24 @@ stdout on every execution and recorded binary/source hashes, host, toolchains
 and raw order in
 [`benches/raw/map-object-view-cache-ab.json`](../../raw/map-object-view-cache-ab.json).
 
-## Reuse validated Map layout
+## Map layout reuse
 
 The runtime used to call `map_layout` from `map_geometry` and then call it
 again in the same `map.get`, `map.insert`, `map.insert_unique` and GC scan to
 obtain offsets and key kind. These paths now compute the validated layout once
 and pass it into geometry validation and the rest of the operation. Descriptor
-checks and header geometry checks remain in place.
+checks and header geometry checks remain in place; there is no ABI or
+observable-behavior change. The A/B uses the same Scatto compiler binary and
+different runtime archive hashes, with 30 alternating samples.
 
-An A/B between the unmodified `cefde74` runtime and this change used the same
-Scatto compiler binary and different runtime archive hashes, with 30 alternating
-samples. Paired median gains were **9.26%** at 4,000 keys, **6.37%** at 16,000,
-and **8.66%** at 4,000 × 8; the candidate won 25/30, 23/30 and 25/30 pairs.
-The raw samples and artifact hashes are in
-[`benches/raw/map-layout-cache-ab.json`](../../raw/map-layout-cache-ab.json).
-
-## Map layout reuse
-
-The map geometry and insert/get helpers previously recomputed
-`map_layout(descriptor)` at several points in one operation. The candidate
-computes the layout once and passes it to `map_geometry_with_layout`. There is
-no ABI, descriptor or observable-behavior change. The A/B uses the same Scatto
-compiler binary (matching SHA-256) and differs only in the runtime archive:
-`abcd9c36...` for prior `cefde74` and `75da6175...` for the candidate working
-tree that became commit `a80e135`. It ran 3 warmups and 20 alternating samples
-per workload.
-
-| Workload | Prior `cefde74` | Layout reuse | Rust | Go |
+| Workload | Prior layout | Reused layout | Rust | Go |
 | --- | ---: | ---: | ---: | ---: |
-| 4,000 keys | 3.196 ms | 2.750 ms | 2.506 ms | 2.953 ms |
-| 16,000 keys | 3.863 ms | 3.336 ms | 2.939 ms | 3.597 ms |
-| 4,000 keys × 8 | 4.704 ms | 4.367 ms | 3.176 ms | 4.073 ms |
+| 4,000 keys | 3.207 ms | 2.835 ms | 2.511 ms | 3.098 ms |
+| 16,000 keys | 4.161 ms | 3.484 ms | 2.855 ms | 3.546 ms |
+| 4,000 keys × 8 | 5.344 ms | 4.595 ms | 3.311 ms | 4.231 ms |
 
-Paired median improvement over the prior runtime was 9.91% at 4,000 keys,
-9.94% at 16,000, and 4.35% at 4,000 × 8, with the candidate faster in 17/20,
-18/20 and 14/20 pairs. Against Rust the candidate remained about 9.7% slower
-at 4,000 keys, 13.5% slower at 16,000 and 37.5% slower in the repeated
-workload. It was about 6.9% faster than Go at 4,000 keys, 7.3% faster at
-16,000 and 7.2% slower at 4,000 × 8. Raw samples and hashes are in
+Paired median improvement was 10.67% at 4,000 keys, 16.17% at 16,000, and
+13.38% at 4,000 × 8, with the candidate faster in 27/30, 28/30 and 30/30
+pairs. Rust remained faster by about 13% at 4,000 keys, 22% at 16,000 and
+39% in the repeated workload. Raw samples and hashes are in
 [`benches/raw/map-layout-cache-ab.json`](../../raw/map-layout-cache-ab.json).

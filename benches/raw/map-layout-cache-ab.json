@@ -1,10 +1,11 @@
 {
-  "schema": "scatto.map-growth.object-view-cache.v1",
+  "schema": "scatto.map-growth.runtime-ab.v1",
   "comparison": {
+    "optimization": "map-layout-once",
     "baseline_commit": "0604a2acadc2873d88c087b816bd078c98be3c31",
     "prior_commit": "cefde74",
-    "candidate_commit": "cefde74-working-tree-layout",
-    "samples_per_workload": 20,
+    "candidate_commit": "cefde74-working-tree-map-layout",
+    "samples_per_workload": 30,
     "warmup_rounds_per_workload": 3,
     "timing": "process wall time via perf_counter_ns; includes process startup",
     "scatto_build": "cargo build --release -p scatto-cli -p scatto-runtime",
@@ -33,19 +34,19 @@
       "n4000-r8": "675c55d54ba31d8e2b245e0d2457153ca7330925cdb0685aae31f497ff45d442"
     },
     "prior": {
-      "n4000-r1": "ff04466a9c19ae3e8e3992545de2c572a46c3938b943da3d3054dcc8a20174c1",
-      "n16000-r1": "abbad2fcd20c58f2a980de75de2c58e6fcae67e7b68af179da6af392ea9636e4",
-      "n4000-r8": "6fb85382a3a6504dd0e0cca7a5c4594bee5bfff8563386b5de30347c65b91253"
+      "n4000-r1": "2f97c9cbe180413d31948a030f917118a49fc8414cefcd093506c38acdb048a9",
+      "n16000-r1": "8756b6a49b6d123a4fdf348ea1211efc51cfa46a5a230dac5dcaff9dd4899882",
+      "n4000-r8": "b8970505437920cf443665a8b0db495f7c9235c1f0eca477b0737ee3baf78800"
     },
     "candidate": {
-      "n4000-r1": "24ae2902ad956a1aa98fbfaf5d83de81bedc719015fb694ee6d79059b91a8c16",
-      "n16000-r1": "ebf9370d006276a01e3d204e14182563954161b0897e001de588a13fea51515d",
-      "n4000-r8": "d3da068a9e35e2378cee0467278d98aaa155c57e36a98354933eed444f7854f3"
+      "n4000-r1": "5c76de382e9b04cbded44aa432e6dda9a51e02104b82ac8c839d537c09e2e436",
+      "n16000-r1": "ed0cc4b1628cc158b9a578b5ac85d303b96d7d3be84eba5a7296e8312a432600",
+      "n4000-r8": "9e08b8e71adade4484082e3d5b15c02d17c9500efb299edf2cbf6deedce5219e"
     }
   },
   "source_sha256": {
     "baseline_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
-    "prior_n4000-r1": "212d763d678a950ba0133cabe6140aad4034930028becf07bd6c1e3b19a59c8a",
+    "prior_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
     "candidate_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
     "baseline_n16000-r1": "9f8df4dd66fa0fd1cc4825c48b180b49c3924fc41ebd5a1b39274f6c4da96d48",
     "prior_n16000-r1": "9f8df4dd66fa0fd1cc4825c48b180b49c3924fc41ebd5a1b39274f6c4da96d48",
@@ -187,11 +188,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 74778000,
-        "prior": 3146208,
-        "candidate": 2513584,
-        "rust": 2267542,
-        "go": 3123875
+        "baseline": 76288292,
+        "prior": 3059750,
+        "candidate": 2435667,
+        "rust": 2730875,
+        "go": 3342875
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -212,11 +213,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 2623042,
-        "candidate": 2413000,
-        "rust": 2249083,
-        "go": 2774959,
-        "baseline": 74858500
+        "prior": 2816333,
+        "candidate": 3204083,
+        "rust": 2379333,
+        "go": 3181834,
+        "baseline": 77905375
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -237,11 +238,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3157875,
-        "rust": 2541417,
-        "go": 2930208,
-        "baseline": 75261917,
-        "prior": 3191375
+        "candidate": 2840542,
+        "rust": 2450042,
+        "go": 3354083,
+        "baseline": 76432417,
+        "prior": 3222333
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -262,11 +263,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2398417,
-        "go": 2741208,
-        "baseline": 76515375,
-        "prior": 3732000,
-        "candidate": 3010500
+        "rust": 2794958,
+        "go": 2872041,
+        "baseline": 76751041,
+        "prior": 3236333,
+        "candidate": 2716708
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -287,11 +288,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3445708,
-        "baseline": 75628750,
-        "prior": 3024042,
-        "candidate": 2242500,
-        "rust": 2518542
+        "go": 3087583,
+        "baseline": 77226750,
+        "prior": 3141875,
+        "candidate": 2861958,
+        "rust": 2800625
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -312,11 +313,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 74583583,
-        "prior": 3159333,
-        "candidate": 2469083,
-        "rust": 2023625,
-        "go": 2891583
+        "baseline": 76831291,
+        "prior": 3081042,
+        "candidate": 3065792,
+        "rust": 2676292,
+        "go": 2738334
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -337,11 +338,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3205125,
-        "candidate": 2619250,
-        "rust": 2267208,
-        "go": 2766042,
-        "baseline": 76418375
+        "prior": 2726833,
+        "candidate": 2614167,
+        "rust": 2472875,
+        "go": 3024708,
+        "baseline": 76808917
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -362,11 +363,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3555625,
-        "rust": 2571292,
-        "go": 2730125,
-        "baseline": 77844333,
-        "prior": 3200042
+        "candidate": 3012625,
+        "rust": 2757416,
+        "go": 3874000,
+        "baseline": 75806625,
+        "prior": 3377458
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -387,11 +388,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2545834,
-        "go": 3471042,
-        "baseline": 76643042,
-        "prior": 3323709,
-        "candidate": 3284833
+        "rust": 2712958,
+        "go": 3423583,
+        "baseline": 76613542,
+        "prior": 3470125,
+        "candidate": 3200459
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -412,11 +413,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3377125,
-        "baseline": 76157917,
-        "prior": 3288875,
-        "candidate": 2935917,
-        "rust": 2560500
+        "go": 3225708,
+        "baseline": 76063958,
+        "prior": 3396917,
+        "candidate": 2855958,
+        "rust": 3205291
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -437,11 +438,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 76288250,
-        "prior": 3246667,
-        "candidate": 2804250,
-        "rust": 2420291,
-        "go": 2715750
+        "baseline": 76870208,
+        "prior": 2987209,
+        "candidate": 2489125,
+        "rust": 2436209,
+        "go": 2823750
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -462,11 +463,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 2283917,
-        "candidate": 2561917,
-        "rust": 2279000,
-        "go": 2657667,
-        "baseline": 74673166
+        "prior": 2772125,
+        "candidate": 2582250,
+        "rust": 2318083,
+        "go": 2994875,
+        "baseline": 74952000
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -487,11 +488,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 2976625,
-        "rust": 2649792,
-        "go": 3004000,
-        "baseline": 73316250,
-        "prior": 2920250
+        "candidate": 2914583,
+        "rust": 2132417,
+        "go": 3046750,
+        "baseline": 75507042,
+        "prior": 3244917
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -512,11 +513,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2271166,
-        "go": 2957208,
-        "baseline": 74171208,
-        "prior": 2910250,
-        "candidate": 2627916
+        "rust": 2742917,
+        "go": 2997417,
+        "baseline": 75775959,
+        "prior": 3475542,
+        "candidate": 2942417
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -537,11 +538,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 2626375,
-        "baseline": 73869917,
-        "prior": 3174041,
-        "candidate": 2916208,
-        "rust": 2546042
+        "go": 4075958,
+        "baseline": 77438209,
+        "prior": 2954167,
+        "candidate": 2640458,
+        "rust": 2587916
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -562,11 +563,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 77398667,
-        "prior": 3450167,
-        "candidate": 3129166,
-        "rust": 2778750,
-        "go": 3556750
+        "baseline": 76942709,
+        "prior": 3150500,
+        "candidate": 2508625,
+        "rust": 2754583,
+        "go": 3416833
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -587,11 +588,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 2998916,
-        "candidate": 2695750,
-        "rust": 2991958,
-        "go": 3199250,
-        "baseline": 75420458
+        "prior": 2933875,
+        "candidate": 2842708,
+        "rust": 2483792,
+        "go": 3099208,
+        "baseline": 75755125
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -612,11 +613,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 2985083,
-        "rust": 2604333,
-        "go": 3280292,
-        "baseline": 76856125,
-        "prior": 3247208
+        "candidate": 3026584,
+        "rust": 2509333,
+        "go": 3142958,
+        "baseline": 75564000,
+        "prior": 3389792
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -637,11 +638,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2493959,
-        "go": 3290750,
-        "baseline": 75234250,
-        "prior": 3222000,
-        "candidate": 2622500
+        "rust": 2609750,
+        "go": 3126041,
+        "baseline": 76552541,
+        "prior": 3218875,
+        "candidate": 2695500
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -662,11 +663,261 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 2949166,
-        "baseline": 75453167,
-        "prior": 3327209,
-        "candidate": 2432959,
-        "rust": 2338708
+        "go": 3356750,
+        "baseline": 75168208,
+        "prior": 3364666,
+        "candidate": 2728458,
+        "rust": 2742667
+      },
+      "output_sha256": {
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 21,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 76462500,
+        "prior": 3209375,
+        "candidate": 2871000,
+        "rust": 2417041,
+        "go": 3378708
+      },
+      "output_sha256": {
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 22,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 2654125,
+        "candidate": 2622209,
+        "rust": 2487417,
+        "go": 2880209,
+        "baseline": 77016875
+      },
+      "output_sha256": {
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 23,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 3154083,
+        "rust": 2749834,
+        "go": 2976000,
+        "baseline": 78049375,
+        "prior": 3324250
+      },
+      "output_sha256": {
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 24,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 2505709,
+        "go": 3097208,
+        "baseline": 76235208,
+        "prior": 3209750,
+        "candidate": 2893958
+      },
+      "output_sha256": {
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 25,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 3142417,
+        "baseline": 76454958,
+        "prior": 3232583,
+        "candidate": 2600292,
+        "rust": 2512875
+      },
+      "output_sha256": {
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 26,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 76169959,
+        "prior": 3137666,
+        "candidate": 2763292,
+        "rust": 2387333,
+        "go": 3421583
+      },
+      "output_sha256": {
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 27,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 2713834,
+        "candidate": 2830000,
+        "rust": 2470041,
+        "go": 3009958,
+        "baseline": 76952708
+      },
+      "output_sha256": {
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 28,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 3280625,
+        "rust": 2296625,
+        "go": 2986875,
+        "baseline": 77500500,
+        "prior": 3204584
+      },
+      "output_sha256": {
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 29,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 2482584,
+        "go": 2837708,
+        "baseline": 75817875,
+        "prior": 3177042,
+        "candidate": 2516125
+      },
+      "output_sha256": {
+        "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+        "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+      }
+    },
+    {
+      "workload": "n4000-r1",
+      "round": 30,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 2936042,
+        "baseline": 74878584,
+        "prior": 3408292,
+        "candidate": 2518666,
+        "rust": 2527666
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -687,11 +938,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1179503750,
-        "prior": 3712500,
-        "candidate": 3338958,
-        "rust": 2961291,
-        "go": 3463917
+        "baseline": 1180692375,
+        "prior": 4395125,
+        "candidate": 3646708,
+        "rust": 3154875,
+        "go": 3298875
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -712,11 +963,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3319375,
-        "candidate": 3250750,
-        "rust": 2820791,
-        "go": 3603333,
-        "baseline": 1168273542
+        "prior": 3245084,
+        "candidate": 3789791,
+        "rust": 2698458,
+        "go": 3018667,
+        "baseline": 1156327625
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -737,11 +988,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3814084,
-        "rust": 2726000,
-        "go": 3143375,
-        "baseline": 1136632541,
-        "prior": 3836833
+        "candidate": 3987500,
+        "rust": 2864583,
+        "go": 3208000,
+        "baseline": 1181559125,
+        "prior": 3946000
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -762,11 +1013,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2665583,
-        "go": 3618250,
-        "baseline": 1169734083,
-        "prior": 6013334,
-        "candidate": 6772458
+        "rust": 3287625,
+        "go": 3687500,
+        "baseline": 1181127000,
+        "prior": 4626167,
+        "candidate": 3457834
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -787,11 +1038,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 6949791,
-        "baseline": 1221137375,
-        "prior": 4511834,
-        "candidate": 4235417,
-        "rust": 3132458
+        "go": 3328375,
+        "baseline": 1165140959,
+        "prior": 4577708,
+        "candidate": 3790167,
+        "rust": 2954209
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -812,11 +1063,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1176624084,
-        "prior": 4256666,
-        "candidate": 3640792,
-        "rust": 3048791,
-        "go": 4078208
+        "baseline": 1155646625,
+        "prior": 3900166,
+        "candidate": 3154750,
+        "rust": 2930834,
+        "go": 3368750
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -837,11 +1088,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3438875,
-        "candidate": 3264709,
-        "rust": 3308458,
-        "go": 3783042,
-        "baseline": 1169754083
+        "prior": 3102625,
+        "candidate": 3075750,
+        "rust": 2419708,
+        "go": 3422750,
+        "baseline": 1188424000
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -862,11 +1113,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4054542,
-        "rust": 3661792,
-        "go": 5396458,
-        "baseline": 1169315250,
-        "prior": 3889917
+        "candidate": 3773375,
+        "rust": 2711375,
+        "go": 3536750,
+        "baseline": 1157808166,
+        "prior": 4515250
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -887,11 +1138,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 3074833,
-        "go": 3980416,
-        "baseline": 1176662709,
-        "prior": 4118291,
-        "candidate": 3703542
+        "rust": 3235375,
+        "go": 3795667,
+        "baseline": 1181097250,
+        "prior": 4286875,
+        "candidate": 3697542
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -912,11 +1163,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 4076167,
-        "baseline": 1178770083,
-        "prior": 5491333,
-        "candidate": 3631708,
-        "rust": 2953958
+        "go": 3733875,
+        "baseline": 1171606666,
+        "prior": 4187625,
+        "candidate": 3176917,
+        "rust": 2668792
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -937,11 +1188,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1173752792,
-        "prior": 3756334,
-        "candidate": 3163709,
-        "rust": 2923292,
-        "go": 3200166
+        "baseline": 1178084000,
+        "prior": 4115250,
+        "candidate": 3417042,
+        "rust": 2744791,
+        "go": 3417167
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -962,11 +1213,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3193792,
-        "candidate": 3019792,
-        "rust": 2517375,
-        "go": 2955458,
-        "baseline": 1180741041
+        "prior": 3846541,
+        "candidate": 3319792,
+        "rust": 2611583,
+        "go": 3231875,
+        "baseline": 1186568541
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -987,11 +1238,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3954166,
-        "rust": 2866291,
-        "go": 3542000,
-        "baseline": 1212730542,
-        "prior": 4019833
+        "candidate": 3790333,
+        "rust": 2871833,
+        "go": 3554583,
+        "baseline": 1165609291,
+        "prior": 4256750
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1012,11 +1263,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2896541,
-        "go": 3669542,
-        "baseline": 1175988208,
-        "prior": 3752458,
-        "candidate": 3289334
+        "rust": 3407042,
+        "go": 3852666,
+        "baseline": 1179747083,
+        "prior": 4153417,
+        "candidate": 3411375
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1037,11 +1288,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3251125,
-        "baseline": 1169262958,
-        "prior": 3776708,
-        "candidate": 3328208,
-        "rust": 2754375
+        "go": 3488208,
+        "baseline": 1164441834,
+        "prior": 3817250,
+        "candidate": 3210250,
+        "rust": 2941167
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1062,11 +1313,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1214833000,
-        "prior": 4003708,
-        "candidate": 3333667,
-        "rust": 2767916,
-        "go": 3591125
+        "baseline": 1168837417,
+        "prior": 4058334,
+        "candidate": 3460000,
+        "rust": 2583792,
+        "go": 3640916
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1087,11 +1338,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3171208,
-        "candidate": 2930833,
-        "rust": 2961292,
-        "go": 3241917,
-        "baseline": 1181492792
+        "prior": 3442542,
+        "candidate": 3020625,
+        "rust": 2884875,
+        "go": 3300291,
+        "baseline": 1163877917
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1112,11 +1363,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3832959,
-        "rust": 3633833,
-        "go": 3963667,
-        "baseline": 1172959125,
-        "prior": 4250625
+        "candidate": 3966209,
+        "rust": 2844958,
+        "go": 3279209,
+        "baseline": 1184923583,
+        "prior": 4236667
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1137,11 +1388,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2959917,
-        "go": 3466833,
-        "baseline": 1175900834,
-        "prior": 3806875,
-        "candidate": 3191875
+        "rust": 2670959,
+        "go": 3674958,
+        "baseline": 1180448250,
+        "prior": 4348333,
+        "candidate": 3386334
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1162,11 +1413,261 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3193959,
-        "baseline": 1154251208,
-        "prior": 3900125,
-        "candidate": 3253417,
-        "rust": 2438375
+        "go": 3563958,
+        "baseline": 1166147167,
+        "prior": 3860375,
+        "candidate": 3182667,
+        "rust": 2816250
+      },
+      "output_sha256": {
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 21,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 1181887042,
+        "prior": 4215125,
+        "candidate": 3506208,
+        "rust": 2740542,
+        "go": 3348708
+      },
+      "output_sha256": {
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 22,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 3734166,
+        "candidate": 3120417,
+        "rust": 2812500,
+        "go": 3713625,
+        "baseline": 1183767250
+      },
+      "output_sha256": {
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 23,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 3787208,
+        "rust": 3561375,
+        "go": 3940958,
+        "baseline": 1188376167,
+        "prior": 4333041
+      },
+      "output_sha256": {
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 24,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 2875875,
+        "go": 3424166,
+        "baseline": 1186255209,
+        "prior": 4132708,
+        "candidate": 3622458
+      },
+      "output_sha256": {
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 25,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 4042458,
+        "baseline": 1159716583,
+        "prior": 4376375,
+        "candidate": 3583708,
+        "rust": 2749833
+      },
+      "output_sha256": {
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 26,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 1171408125,
+        "prior": 4486875,
+        "candidate": 3736250,
+        "rust": 2680041,
+        "go": 3726292
+      },
+      "output_sha256": {
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 27,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 3487625,
+        "candidate": 3461958,
+        "rust": 2793833,
+        "go": 3328083,
+        "baseline": 1167038917
+      },
+      "output_sha256": {
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 28,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 4091125,
+        "rust": 3224041,
+        "go": 3668167,
+        "baseline": 1182184292,
+        "prior": 4117125
+      },
+      "output_sha256": {
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 29,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 2950625,
+        "go": 3855458,
+        "baseline": 1188040625,
+        "prior": 4180333,
+        "candidate": 3221834
+      },
+      "output_sha256": {
+        "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
+        "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c"
+      }
+    },
+    {
+      "workload": "n16000-r1",
+      "round": 30,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 4062292,
+        "baseline": 1162917709,
+        "prior": 4168667,
+        "candidate": 4056500,
+        "rust": 2999333
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -1187,11 +1688,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 589686750,
-        "prior": 4708417,
-        "candidate": 4198875,
-        "rust": 2875208,
-        "go": 3961750
+        "baseline": 588570458,
+        "prior": 5417334,
+        "candidate": 4680875,
+        "rust": 3153708,
+        "go": 3952500
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1212,11 +1713,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3884541,
-        "candidate": 4314375,
-        "rust": 2949542,
-        "go": 3823792,
-        "baseline": 576917917
+        "prior": 4760875,
+        "candidate": 4078958,
+        "rust": 2883959,
+        "go": 3747042,
+        "baseline": 584093292
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1237,11 +1738,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4411125,
-        "rust": 3517042,
-        "go": 3873209,
-        "baseline": 576835334,
-        "prior": 4540125
+        "candidate": 4724417,
+        "rust": 3273375,
+        "go": 4733959,
+        "baseline": 574738916,
+        "prior": 5296083
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1262,11 +1763,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2976709,
-        "go": 4043667,
-        "baseline": 581678125,
-        "prior": 4512708,
-        "candidate": 4342417
+        "rust": 3283708,
+        "go": 4057916,
+        "baseline": 575749500,
+        "prior": 5263459,
+        "candidate": 4437834
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1287,11 +1788,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3969875,
-        "baseline": 629651500,
-        "prior": 4928750,
-        "candidate": 4142333,
-        "rust": 2996584
+        "go": 4178667,
+        "baseline": 584705833,
+        "prior": 5462625,
+        "candidate": 4896500,
+        "rust": 3063042
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1312,11 +1813,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 593776708,
-        "prior": 4954666,
-        "candidate": 4288750,
-        "rust": 3676333,
-        "go": 4375666
+        "baseline": 581458917,
+        "prior": 5442125,
+        "candidate": 4472500,
+        "rust": 3378083,
+        "go": 4198625
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1337,11 +1838,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 4715375,
-        "candidate": 4620125,
-        "rust": 3613625,
-        "go": 4515125,
-        "baseline": 584964333
+        "prior": 4737584,
+        "candidate": 4151375,
+        "rust": 3129709,
+        "go": 4127167,
+        "baseline": 588780625
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1362,11 +1863,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 5102250,
-        "rust": 3471541,
-        "go": 3897375,
-        "baseline": 579958541,
-        "prior": 4692083
+        "candidate": 4935500,
+        "rust": 3768792,
+        "go": 4395834,
+        "baseline": 591644542,
+        "prior": 5601959
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1387,11 +1888,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 3439375,
-        "go": 3976834,
-        "baseline": 579654083,
-        "prior": 5062875,
-        "candidate": 4254666
+        "rust": 3521042,
+        "go": 4697500,
+        "baseline": 592621833,
+        "prior": 5140083,
+        "candidate": 4760917
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1412,11 +1913,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 4143416,
-        "baseline": 586136792,
-        "prior": 4648667,
-        "candidate": 4054667,
-        "rust": 2915625
+        "go": 4403291,
+        "baseline": 583023166,
+        "prior": 5157000,
+        "candidate": 4489708,
+        "rust": 3141292
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1437,11 +1938,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 586711625,
-        "prior": 4699916,
-        "candidate": 4551750,
-        "rust": 3473792,
-        "go": 4407959
+        "baseline": 585432042,
+        "prior": 5336750,
+        "candidate": 4280875,
+        "rust": 2880000,
+        "go": 3778875
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1462,11 +1963,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 4349584,
-        "candidate": 4610833,
-        "rust": 3204709,
-        "go": 4681125,
-        "baseline": 596360917
+        "prior": 4768750,
+        "candidate": 4180709,
+        "rust": 3280208,
+        "go": 4044667,
+        "baseline": 587332833
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1487,11 +1988,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4788458,
-        "rust": 3760708,
-        "go": 4500334,
-        "baseline": 585015667,
-        "prior": 4573959
+        "candidate": 4979625,
+        "rust": 3548875,
+        "go": 4223709,
+        "baseline": 573638625,
+        "prior": 5519167
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1512,11 +2013,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2991958,
-        "go": 3729625,
-        "baseline": 578155125,
-        "prior": 4598084,
-        "candidate": 4025458
+        "rust": 3199125,
+        "go": 4308000,
+        "baseline": 588457166,
+        "prior": 5400250,
+        "candidate": 4789875
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1537,11 +2038,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3978209,
-        "baseline": 589271416,
-        "prior": 5204875,
-        "candidate": 4936291,
-        "rust": 4708167
+        "go": 4308709,
+        "baseline": 583561500,
+        "prior": 5411083,
+        "candidate": 4644833,
+        "rust": 3727375
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1562,11 +2063,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 610169625,
-        "prior": 4824792,
-        "candidate": 3851958,
-        "rust": 3095583,
-        "go": 4102292
+        "baseline": 583291250,
+        "prior": 5279833,
+        "candidate": 4405333,
+        "rust": 3300542,
+        "go": 4214416
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1587,11 +2088,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3985291,
-        "candidate": 3992250,
-        "rust": 2886292,
-        "go": 3754875,
-        "baseline": 575253541
+        "prior": 5045042,
+        "candidate": 4224625,
+        "rust": 3184833,
+        "go": 4317084,
+        "baseline": 594095250
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1612,11 +2113,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 6378917,
-        "rust": 3708875,
-        "go": 4366417,
-        "baseline": 591334625,
-        "prior": 4754750
+        "candidate": 5089916,
+        "rust": 3390000,
+        "go": 4245625,
+        "baseline": 586491375,
+        "prior": 5164416
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1637,11 +2138,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 3148000,
-        "go": 4234042,
-        "baseline": 591192500,
-        "prior": 5000084,
-        "candidate": 4753708
+        "rust": 3172125,
+        "go": 4297625,
+        "baseline": 584091833,
+        "prior": 5390958,
+        "candidate": 4457667
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -1662,11 +2163,261 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 4564250,
-        "baseline": 594090750,
-        "prior": 4905333,
-        "candidate": 4390792,
-        "rust": 3105250
+        "go": 3874625,
+        "baseline": 582588083,
+        "prior": 5447375,
+        "candidate": 4204875,
+        "rust": 3068084
+      },
+      "output_sha256": {
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 21,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 583582000,
+        "prior": 5361541,
+        "candidate": 4655208,
+        "rust": 3329333,
+        "go": 4387167
+      },
+      "output_sha256": {
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 22,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 4851750,
+        "candidate": 4647833,
+        "rust": 3626208,
+        "go": 4061292,
+        "baseline": 580478250
+      },
+      "output_sha256": {
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 23,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 4891917,
+        "rust": 3389000,
+        "go": 4027333,
+        "baseline": 587273792,
+        "prior": 5175333
+      },
+      "output_sha256": {
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 24,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 3525708,
+        "go": 4310000,
+        "baseline": 579709334,
+        "prior": 5210958,
+        "candidate": 4337750
+      },
+      "output_sha256": {
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 25,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 4187125,
+        "baseline": 581159750,
+        "prior": 5497792,
+        "candidate": 4226708,
+        "rust": 3321292
+      },
+      "output_sha256": {
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 26,
+      "order": [
+        "baseline",
+        "prior",
+        "candidate",
+        "rust",
+        "go"
+      ],
+      "wall_ns": {
+        "baseline": 587932625,
+        "prior": 5427084,
+        "candidate": 4441250,
+        "rust": 3485375,
+        "go": 4566625
+      },
+      "output_sha256": {
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 27,
+      "order": [
+        "prior",
+        "candidate",
+        "rust",
+        "go",
+        "baseline"
+      ],
+      "wall_ns": {
+        "prior": 5211583,
+        "candidate": 4711875,
+        "rust": 3470958,
+        "go": 4440583,
+        "baseline": 577724084
+      },
+      "output_sha256": {
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 28,
+      "order": [
+        "candidate",
+        "rust",
+        "go",
+        "baseline",
+        "prior"
+      ],
+      "wall_ns": {
+        "candidate": 4835625,
+        "rust": 3708750,
+        "go": 4238250,
+        "baseline": 584758375,
+        "prior": 5354917
+      },
+      "output_sha256": {
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 29,
+      "order": [
+        "rust",
+        "go",
+        "baseline",
+        "prior",
+        "candidate"
+      ],
+      "wall_ns": {
+        "rust": 3898833,
+        "go": 4196708,
+        "baseline": 580780291,
+        "prior": 5637542,
+        "candidate": 4673417
+      },
+      "output_sha256": {
+        "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
+        "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a"
+      }
+    },
+    {
+      "workload": "n4000-r8",
+      "round": 30,
+      "order": [
+        "go",
+        "baseline",
+        "prior",
+        "candidate",
+        "rust"
+      ],
+      "wall_ns": {
+        "go": 4438916,
+        "baseline": 587862666,
+        "prior": 5351292,
+        "candidate": 4544667,
+        "rust": 3281750
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",

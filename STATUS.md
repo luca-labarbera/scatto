@@ -4204,10 +4204,11 @@ and local HTTP server/network adapter archives on SSD.
 
 The follow-up `a80e135` reuses the descriptor layout across map geometry
 checks. A cache-isolated A/B on `cefde74` used the same compiler binary and
-different runtime archives, with 20 alternating samples per workload. Paired
-median wall time improved 9.91% at 4,000 keys, 9.94% at 16,000 and 4.35% at
-4,000 × 8 (17/20, 18/20 and 14/20 pairs). The candidate remained about 9.7%
-slower than Rust at 4,000 keys and 13.5% at 16,000. Raw samples are in
+different runtime archives, with 30 alternating samples per workload. Paired
+median wall time improved 10.67% at 4,000 keys, 16.17% at 16,000 and 13.38% at
+4,000 × 8 (27/30, 28/30 and 30/30 pairs). The candidate remained about 13%
+slower than Rust at 4,000 keys, 22% at 16,000 and 39% in the repeated
+workload. Raw samples are in
 `benches/raw/map-layout-cache-ab.json`; this is one host and one integer-map
 workload.
 

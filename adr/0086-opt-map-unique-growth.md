@@ -77,10 +77,11 @@ Rust at 4,000 keys, 19% slower at 16,000 and 32% slower in the repeated
 workload; no general speed claim is made.
 
 The layout-reuse follow-up at `a80e135` used the same compiler binary as
-`cefde74` and different runtime archives, with 20 alternating samples per
-workload. It improved paired median wall time 9.91% at 4,000 keys, 9.94% at
-16,000 and 4.35% at 4,000 × 8, with 17/20, 18/20 and 14/20 pairs favoring the
-candidate. Raw samples are in `benches/raw/map-layout-cache-ab.json`.
+`cefde74` and different runtime archives, with 30 alternating samples per
+workload. It improved paired median wall time 10.67% at 4,000 keys, 16.17% at
+16,000 and 13.38% at 4,000 × 8, with 27/30, 28/30 and 30/30 pairs favoring the
+candidate. Rust remained faster by about 13%, 22% and 39% for those workloads.
+Raw samples are in `benches/raw/map-layout-cache-ab.json`.
 
 The merged performance and M5.1 head `485ffac` passed formatter, workspace
 Clippy with `-D warnings` and `cargo test --workspace --all-targets --locked`
