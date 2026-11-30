@@ -82,6 +82,12 @@ workload. It improved paired median wall time 9.91% at 4,000 keys, 9.94% at
 16,000 and 4.35% at 4,000 × 8, with 17/20, 18/20 and 14/20 pairs favoring the
 candidate. Raw samples are in `benches/raw/map-layout-cache-ab.json`.
 
+The merged performance and M5.1 head `485ffac` passed formatter, workspace
+Clippy with `-D warnings` and `cargo test --workspace --all-targets --locked`
+on macOS arm64 and Linux x86_64. Linux used the archive SHA-256
+`bc820fc73552bc1699f4156d7d4417440da7ae0dbf0d1bdbc739fea7d0b16221`
+and included `release_map_update_keeps_unique_and_aliased_values_correct`.
+
 ## Migration and impacted contracts
 
 No source migration, descriptor change or ABI version bump is intended. The

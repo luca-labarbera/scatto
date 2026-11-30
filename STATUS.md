@@ -4210,3 +4210,10 @@ median wall time improved 9.91% at 4,000 keys, 9.94% at 16,000 and 4.35% at
 slower than Rust at 4,000 keys and 13.5% at 16,000. Raw samples are in
 `benches/raw/map-layout-cache-ab.json`; this is one host and one integer-map
 workload.
+
+The merged performance and M5.1 head `485ffac` passed formatter, workspace
+Clippy and workspace all-target tests on macOS arm64 and Linux x86_64. Linux
+used archive SHA-256
+`bc820fc73552bc1699f4156d7d4417440da7ae0dbf0d1bdbc739fea7d0b16221`
+and ran `release_map_update_keeps_unique_and_aliased_values_correct` against
+the native runtime.
