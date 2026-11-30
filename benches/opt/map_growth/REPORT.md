@@ -124,3 +124,32 @@ and compiler/runtime archive hashes:
 
 The cardinality runner is [`sweep.py`](sweep.py). Its output timings include
 process startup for every sample.
+
+## GC-epoch object-view cache
+
+The runtime now keeps the most recently resolved managed payload in a
+thread-local one-entry cache. Every lookup still claims the managed worker and
+passes the safepoint. The entry is accepted only when both the payload address
+and global GC epoch match; the collector increments that epoch after its
+stop-the-world rendezvous and before sweeping. A runtime test verifies that a
+second worker cannot reuse its cached view after another worker collects.
+
+| Workload | Original Scatto | R2 without cache | R2 with cache | Rust | Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4,000 keys | 76.227 ms | 3.346 ms | 2.827 ms | 2.592 ms | 3.345 ms |
+| 16,000 keys | 1,169.199 ms | 4.118 ms | 3.382 ms | 2.771 ms | 3.463 ms |
+| 4,000 keys × 8 | 583.529 ms | 5.330 ms | 4.661 ms | 3.393 ms | 4.210 ms |
+
+Compared with the prior R2 binary, the cache improved paired median wall time
+16.05% at 4,000 keys, 18.04% at 16,000, and 13.61% at 4,000 × 8. The cache
+candidate was faster in 9/10, 10/10 and 10/10 paired samples respectively.
+It remained about 9% slower than Rust at 4,000 keys, 22% slower at 16,000
+keys, and 37% slower in the repeated workload. It was faster than Go at 4,000
+and 16,000 keys, and about 11% slower in the repeated workload. These results
+are specific to this host and these integer-map loops.
+
+The reproducible runner is [`object_view_cache_ab.py`](object_view_cache_ab.py).
+It ran 3 warmups and 10 alternating samples for each size, checked exact
+stdout on every execution and recorded binary/source hashes, host, toolchains
+and raw order in
+[`benches/raw/map-object-view-cache-ab.json`](../../raw/map-object-view-cache-ab.json).

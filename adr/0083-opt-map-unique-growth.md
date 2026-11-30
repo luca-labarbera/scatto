@@ -1,7 +1,7 @@
 # ADR 0083: proof-gated Map updates and amortized growth
 
-Status: PROVISIONAL. Implementation candidate; runtime owner review and
-integration-head reruns remain required.
+Status: PROVISIONAL. Integrated and verified on current main; runtime-owner
+review and the broader performance goal remain open.
 
 ## Context
 
@@ -29,6 +29,11 @@ immutable observable behavior and runtime synchronization contract.
 - Map runtime helpers pass one validated payload size through their internal
   lookup and table rebuild work. Text-key validation remains checked; paired
   text equality resolves both objects together.
+- The runtime caches one resolved object view per worker thread, keyed by the
+  payload address and the process-wide GC epoch. Every lookup still performs
+  managed-worker and safepoint checks. The stop-the-world collector advances
+  the epoch before sweeping, invalidating caches on all workers before a freed
+  address can be reused.
 - The candidate remains provisional until owner review confirms the new
   in-place write and allocation behavior against the current worker and GC
   protocol. The optimization is disabled in Debug builds and can be disabled
@@ -55,12 +60,17 @@ roots or compiler binaries.
 
 ## Tests and evidence
 
-`cargo fmt --all -- --check` and `cargo test --workspace --locked` passed on
-the implementation branch. The tests cover MIR proof and alias rejection,
-runtime geometric growth, immutable differential behavior, and Release native
-execution with unique and aliased values. No performance claim is made by this
-ADR; existing benchmark reports are historical inputs pending rerun against
-the integration head.
+`cargo fmt --all -- --check`, `cargo test --workspace --all-targets --locked`
+and workspace Clippy with `-D warnings` passed on the integration head. The
+tests cover MIR proof and alias rejection, runtime geometric growth, immutable
+differential behavior, cross-worker GC-epoch cache invalidation, and Release
+native execution with unique and aliased values. The M4 Pro Map measurements
+are recorded in `benches/opt/map_growth/REPORT.md` with raw samples. The
+object-view cache reduced paired median process time 16.05% at 4,000 keys,
+18.04% at 16,000 keys and 13.61% at 4,000 keys repeated eight times versus the
+prior R2 candidate, with 9/10, 10/10 and 10/10 pairs favoring the cache.
+Scatto remained about 9% slower than Rust at 4,000 keys, 22% slower at 16,000
+and 37% slower in the repeated workload; no general speed claim is made.
 
 ## Migration and impacted contracts
 

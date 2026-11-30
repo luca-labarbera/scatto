@@ -1,4 +1,5 @@
 use std::alloc::{Layout, alloc, dealloc};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -882,6 +883,10 @@ static GC_STRESS_ENABLED: AtomicBool = AtomicBool::new(false);
 fn with_heap<T>(operation: impl FnOnce(&mut HeapState) -> T) -> T {
     worker::claim_managed_thread();
     worker::safepoint();
+    with_heap_locked(operation)
+}
+
+fn with_heap_locked<T>(operation: impl FnOnce(&mut HeapState) -> T) -> T {
     let mut guard: MutexGuard<'static, Option<HeapState>> =
         HEAP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     operation(guard.get_or_insert_with(HeapState::new))
@@ -1394,9 +1399,21 @@ fn object_payload_size(payload: usize) -> usize {
 /// `object_payload_size`, but pays the global heap lock once. Hot runtime
 /// entrypoints that need both the descriptor and the payload size should use
 /// this to avoid repeated locking and reverse-map lookups.
+#[derive(Clone, Copy)]
 struct ObjectView {
     payload_size: usize,
     descriptor: &'static ObjectDescriptor,
+}
+
+#[derive(Clone, Copy)]
+struct CachedObjectView {
+    payload: usize,
+    gc_epoch: u64,
+    view: ObjectView,
+}
+
+thread_local! {
+    static OBJECT_VIEW_CACHE: Cell<Option<CachedObjectView>> = const { Cell::new(None) };
 }
 
 /// Validates a managed payload from an already-resolved header address.
@@ -1426,12 +1443,35 @@ fn resolve_object_view(header_address: usize, payload: usize) -> ObjectView {
     }
 }
 
+fn cached_object_view(payload: usize, gc_epoch: u64) -> Option<ObjectView> {
+    OBJECT_VIEW_CACHE.with(|cache| {
+        cache
+            .get()
+            .filter(|entry| entry.payload == payload && entry.gc_epoch == gc_epoch)
+            .map(|entry| entry.view)
+    })
+}
+
 fn object_view(payload: usize) -> ObjectView {
-    let header_address =
-        with_heap(|heap| heap.objects.get(&payload).copied()).unwrap_or_else(|| {
+    worker::claim_managed_thread();
+    worker::safepoint();
+    let gc_epoch = GC_EPOCH.load(Ordering::Acquire);
+    if let Some(view) = cached_object_view(payload, gc_epoch) {
+        return view;
+    }
+    let header_address = with_heap_locked(|heap| heap.objects.get(&payload).copied())
+        .unwrap_or_else(|| {
             runtime_failure("scatto runtime: managed pointer is not a live object\n")
         });
-    resolve_object_view(header_address, payload)
+    let view = resolve_object_view(header_address, payload);
+    OBJECT_VIEW_CACHE.with(|cache| {
+        cache.set(Some(CachedObjectView {
+            payload,
+            gc_epoch,
+            view,
+        }));
+    });
+    view
 }
 
 /// Resolves two live payloads under a single heap lock.
@@ -3614,6 +3654,63 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         worker::begin_test_managed_scope();
         TestGuard { _guard: guard }
+    }
+
+    #[test]
+    fn object_view_cache_invalidates_after_collection_on_another_worker() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let mut payload = managed_string(b"cached map object") as usize;
+        let mut root = RootEntry {
+            address: &mut payload as *mut usize as usize,
+            descriptor: &POINTER_ROOT_DESCRIPTOR as *const PointerRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut root, 1) };
+
+        let (cached_tx, cached_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let cached_payload = payload;
+        let worker = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let mut worker_payload = cached_payload;
+            let mut worker_root = RootEntry {
+                address: &mut worker_payload as *mut usize as usize,
+                descriptor: &POINTER_ROOT_DESCRIPTOR as *const PointerRootDescriptor as usize,
+            };
+            unsafe { scatto_rt_roots_push(&mut worker_root, 1) };
+            assert_eq!(
+                object_view(worker_payload).descriptor.kind,
+                OBJECT_KIND_STRING
+            );
+            let cached_epoch = current_gc_epoch();
+            worker::enter_test_idle_quiescent();
+            cached_tx.send(cached_epoch).unwrap();
+            resume_rx.recv().unwrap();
+            worker::exit_test_idle_quiescent();
+
+            let current_epoch = current_gc_epoch();
+            assert!(current_epoch > cached_epoch);
+            assert!(cached_object_view(worker_payload, current_epoch).is_none());
+            assert_eq!(
+                object_view(worker_payload).descriptor.kind,
+                OBJECT_KIND_STRING
+            );
+            scatto_rt_roots_pop();
+        });
+
+        let cached_epoch = cached_rx.recv().unwrap();
+        let result = collect_garbage_with_timeout(std::time::Duration::from_millis(500));
+        assert!(result.is_ok(), "collection failed: {result:?}");
+        assert!(current_gc_epoch() > cached_epoch);
+        resume_tx.send(()).unwrap();
+        worker.join().unwrap();
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 
     #[test]

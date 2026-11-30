@@ -4114,3 +4114,24 @@ at 4,000 keys and 8.17% at 16,000 keys (8/10 pairs each); Scatto remained
 about 12% slower than Rust at 4,000 keys and 38% slower at 16,000. These
 results do not support a general speed claim. Runtime-owner review remains
 open under ADR 0083.
+
+## R2 object-view cache follow-up
+
+The runtime caches one resolved object view per worker thread, keyed by payload
+and the global GC epoch. Worker ownership and safepoint checks still run on
+every lookup. The epoch advances at the stop-the-world boundary, invalidating
+views on every worker before reclaimed object addresses can be reused. A
+cross-worker regression test passes: the second worker's cached view is
+rejected after the main worker collects.
+
+On the M4 Pro paired workload, the cache improves median process time over the
+R2 binary without the cache by 16.05% at 4,000 keys, 18.04% at 16,000 keys and
+13.61% at 4,000 keys × 8. The runtime test, raw data and reproduction runner
+are `crates/scatto-runtime/src/lib.rs`,
+`benches/raw/map-object-view-cache-ab.json` and
+`benches/opt/map_growth/object_view_cache_ab.py`. Relative to Rust, the
+candidate is about 9% slower at 4,000 keys, 22% at 16,000 and 37% in the
+repeated workload; no general speed claim is made. `cargo fmt --all -- --check`,
+`cargo test --workspace --all-targets --locked`, and workspace Clippy with
+`-D warnings` passed using Homebrew Rust/Cargo 1.97.1 and the local HTTP server
+adapter archive on SSD.
