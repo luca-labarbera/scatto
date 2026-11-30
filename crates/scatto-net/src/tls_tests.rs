@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -10,11 +10,69 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 use crate::{Client, HttpError, RequestOptions, body_text};
 
-#[derive(Debug, Clone, Copy)]
+/// One self-signed certificate shared by every test server in a run.
+///
+/// The certificate is valid for `localhost` only, so the existing
+/// wrong-hostname test still exercises real hostname verification against the
+/// same trust root.
+struct TestPki {
+    cert_der: rustls::pki_types::CertificateDer<'static>,
+    key_der: rustls::pki_types::PrivateKeyDer<'static>,
+    ca_pem: Vec<u8>,
+}
+
+impl TestPki {
+    fn generate() -> Self {
+        let CertifiedKey { cert, signing_key } =
+            generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        Self {
+            cert_der: cert.der().clone(),
+            key_der: rustls::pki_types::PrivateKeyDer::Pkcs8(signing_key.serialize_der().into()),
+            ca_pem: cert.pem().into_bytes(),
+        }
+    }
+
+    fn server_config(&self) -> Arc<ServerConfig> {
+        Arc::new(
+            ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(vec![self.cert_der.clone()], self.key_der.clone_key())
+                .unwrap(),
+        )
+    }
+
+    fn client(&self) -> Client {
+        Client::test_ca(&self.ca_pem)
+    }
+}
+
+#[derive(Debug, Clone)]
 enum Reply {
     Bytes(&'static [u8]),
-    Redirect(&'static str),
+    BytesWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
+    Redirect(String),
     Delay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectionMode {
+    CloseAfterReply,
+    KeepAlive,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CapturedRequest {
+    request_line: String,
+    headers: Vec<(String, String)>,
+}
+
+impl CapturedRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 struct TlsServer {
@@ -22,37 +80,49 @@ struct TlsServer {
     wrong_host_url: String,
     ca_pem: Vec<u8>,
     stop: Arc<AtomicBool>,
-    served: Arc<AtomicUsize>,
+    connections: Arc<AtomicUsize>,
+    requests: Arc<AtomicUsize>,
+    captured: Arc<Mutex<Vec<CapturedRequest>>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
 impl TlsServer {
     fn start(replies: Vec<Reply>) -> Self {
-        let CertifiedKey { cert, signing_key } =
-            generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-        let ca_pem = cert.pem().into_bytes();
-        let config = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::Pkcs8(signing_key.serialize_der().into()),
-            )
-            .unwrap();
-        let config = Arc::new(config);
+        let pki = TestPki::generate();
+        Self::start_with_pki(&pki, replies)
+    }
+
+    fn start_with_pki(pki: &TestPki, replies: Vec<Reply>) -> Self {
+        Self::start_with_mode(pki, replies, ConnectionMode::CloseAfterReply)
+    }
+
+    fn start_with_mode(pki: &TestPki, replies: Vec<Reply>, mode: ConnectionMode) -> Self {
+        let config = pki.server_config();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
-        let served = Arc::new(AtomicUsize::new(0));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
         let thread_stop = Arc::clone(&stop);
-        let thread_served = Arc::clone(&served);
+        let thread_connections = Arc::clone(&connections);
+        let thread_requests = Arc::clone(&requests);
+        let thread_captured = Arc::clone(&captured);
         let handle = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let index = thread_served.fetch_add(1, Ordering::Relaxed);
-                        let reply = replies[index.min(replies.len() - 1)];
-                        let _ = serve(stream, Arc::clone(&config), reply);
+                        thread_connections.fetch_add(1, Ordering::Relaxed);
+                        let _ = serve_connection(
+                            stream,
+                            Arc::clone(&config),
+                            &replies,
+                            port,
+                            mode,
+                            &thread_requests,
+                            &thread_captured,
+                        );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -64,9 +134,11 @@ impl TlsServer {
         Self {
             url: format!("https://localhost:{port}/ok"),
             wrong_host_url: format!("https://127.0.0.1:{port}/wrong"),
-            ca_pem,
+            ca_pem: pki.ca_pem.clone(),
             stop,
-            served,
+            connections,
+            requests,
+            captured,
             handle: Some(handle),
         }
     }
@@ -75,9 +147,14 @@ impl TlsServer {
         Client::test_ca(&self.ca_pem)
     }
 
+    fn captured(&self) -> Vec<CapturedRequest> {
+        self.captured.lock().unwrap().clone()
+    }
+
     fn wait_for_requests(&self, count: usize) {
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while self.served.load(Ordering::Relaxed) < count && std::time::Instant::now() < deadline {
+        while self.requests.load(Ordering::Relaxed) < count && std::time::Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -92,28 +169,90 @@ impl Drop for TlsServer {
     }
 }
 
-fn serve(stream: TcpStream, config: Arc<ServerConfig>, reply: Reply) -> std::io::Result<()> {
+fn serve_connection(
+    stream: TcpStream,
+    config: Arc<ServerConfig>,
+    replies: &[Reply],
+    port: u16,
+    mode: ConnectionMode,
+    requests: &AtomicUsize,
+    captured: &Mutex<Vec<CapturedRequest>>,
+) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let connection = ServerConnection::new(config).map_err(std::io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
-    let mut request = [0_u8; 2048];
-    let _ = tls.read(&mut request);
-    match reply {
-        Reply::Bytes(body) => {
-            write_response(&mut tls, 200, &[], body)?;
+    loop {
+        let Some(head) = read_request_head(&mut tls)? else {
+            return Ok(());
+        };
+        captured.lock().unwrap().push(parse_request(&head));
+        let index = requests.fetch_add(1, Ordering::Relaxed);
+        let reply = replies[index.min(replies.len() - 1)].clone();
+        match reply {
+            Reply::Bytes(body) => {
+                write_response(&mut tls, 200, &[], body, mode)?;
+            }
+            Reply::BytesWithHeaders(body, headers) => {
+                write_response(&mut tls, 200, headers, body, mode)?;
+            }
+            Reply::Redirect(location) => {
+                let location = location.replace("{PORT}", &port.to_string());
+                write_response(&mut tls, 302, &[("Location", &location)], b"", mode)?;
+            }
+            Reply::Delay => {
+                thread::sleep(Duration::from_millis(400));
+                write_response(&mut tls, 200, &[], b"late", ConnectionMode::CloseAfterReply)?;
+                return Ok(());
+            }
         }
-        Reply::Redirect(location) => {
-            write_response(&mut tls, 302, &[("Location", location)], b"")?;
-        }
-        Reply::Delay => {
-            thread::sleep(Duration::from_millis(400));
-            write_response(&mut tls, 200, &[], b"late")?;
+        if mode == ConnectionMode::CloseAfterReply {
+            return Ok(());
         }
     }
-    let _ = tls.flush();
-    Ok(())
+}
+
+fn read_request_head(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+) -> std::io::Result<Option<String>> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    loop {
+        if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+            return Ok(Some(String::from_utf8_lossy(&buffer).into_owned()));
+        }
+        if buffer.len() > 8 * 1024 {
+            return Ok(None);
+        }
+        match tls.read(&mut chunk) {
+            Ok(0) => return Ok(None),
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn parse_request(head: &str) -> CapturedRequest {
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or_default().to_owned();
+    let headers = lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    CapturedRequest {
+        request_line,
+        headers,
+    }
 }
 
 fn write_response(
@@ -121,9 +260,14 @@ fn write_response(
     status: u16,
     headers: &[(&str, &str)],
     body: &[u8],
+    mode: ConnectionMode,
 ) -> std::io::Result<()> {
+    let connection = match mode {
+        ConnectionMode::CloseAfterReply => "close",
+        ConnectionMode::KeepAlive => "keep-alive",
+    };
     let mut head = format!(
-        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: {connection}\r\n",
         body.len()
     );
     for (name, value) in headers {
@@ -177,18 +321,6 @@ fn body_limit_is_enforced() {
 }
 
 #[test]
-fn redirect_and_plain_http_downgrade_are_rejected() {
-    let loop_url = "https://localhost/loop";
-    let server = TlsServer::start(vec![Reply::Redirect(loop_url)]);
-    let error = server.client().get(&server.url, options()).unwrap_err();
-    assert!(matches!(error, HttpError::Protocol | HttpError::Connect));
-
-    let plain = TlsServer::start(vec![Reply::Redirect("http://localhost:1/plain")]);
-    let error = plain.client().get(&plain.url, options()).unwrap_err();
-    assert!(matches!(error, HttpError::Protocol | HttpError::Connect));
-}
-
-#[test]
 fn timeout_is_reported_without_waiting_for_the_full_server_turn() {
     let server = TlsServer::start(vec![Reply::Delay]);
     let error = server
@@ -203,4 +335,187 @@ fn timeout_is_reported_without_waiting_for_the_full_server_turn() {
         .unwrap_err();
     assert_eq!(error, HttpError::Timeout);
     server.wait_for_requests(1);
+}
+
+/// Characterization: a redirect crossing to another origin drops credentials.
+///
+/// `docs/17-library-api.md` requires "no implicit credential forwarding across
+/// origins". The transport relies on ureq's default
+/// `RedirectAuthHeaders::Never` and on ureq always stripping `Cookie` on a
+/// redirect hop. This test locks that in against a second TLS origin (a
+/// different port on the same host, so the certificate still matches) and uses
+/// an ordinary header as a positive control, proving the capture itself works.
+#[test]
+fn cross_origin_redirect_does_not_forward_authorization_or_cookie() {
+    let pki = TestPki::generate();
+    let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
+    let origin = TlsServer::start_with_pki(&pki, vec![Reply::Redirect(landing.url.clone())]);
+    let client = pki.client();
+
+    let response = client
+        .get(
+            &origin.url,
+            RequestOptions {
+                headers: vec![
+                    ("Authorization".to_owned(), "Bearer spike-secret".to_owned()),
+                    ("Cookie".to_owned(), "session=spike".to_owned()),
+                    ("X-Probe".to_owned(), "present".to_owned()),
+                ],
+                ..options()
+            },
+        )
+        .unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(body_text(&response).unwrap(), "landing");
+
+    let origin_requests = origin.captured();
+    assert_eq!(origin_requests.len(), 1);
+    assert_eq!(
+        origin_requests[0].header("authorization"),
+        Some("Bearer spike-secret")
+    );
+    assert_eq!(origin_requests[0].header("cookie"), Some("session=spike"));
+
+    let landing_requests = landing.captured();
+    assert_eq!(landing_requests.len(), 1);
+    assert!(
+        landing_requests[0].request_line.starts_with("GET "),
+        "the redirect hop must stay a GET: {:?}",
+        landing_requests[0].request_line
+    );
+    assert_eq!(
+        landing_requests[0].header("authorization"),
+        None,
+        "Authorization must not be forwarded across origins: {:?}",
+        landing_requests[0]
+    );
+    assert_eq!(
+        landing_requests[0].header("cookie"),
+        None,
+        "Cookie must not be forwarded across a redirect: {:?}",
+        landing_requests[0]
+    );
+    assert_eq!(
+        landing_requests[0].header("x-probe"),
+        Some("present"),
+        "ordinary headers are still forwarded, so the capture is meaningful"
+    );
+}
+
+/// Characterization: credentials and response cookies are not retained
+/// between independent requests issued through the same `Client`.
+///
+/// The server returns `Set-Cookie` on both replies and records every request
+/// head. The second request deliberately sends no `headers`, so seeing no
+/// `Cookie`/`Authorization` there proves the client keeps no cookie jar and no
+/// implicit credential store. The crate builds `ureq` without the `cookies`
+/// feature and constructs one `Agent` per `get` call.
+#[test]
+fn independent_requests_do_not_retain_authorization_or_cookies() {
+    let server = TlsServer::start(vec![
+        Reply::BytesWithHeaders(b"first", &[("Set-Cookie", "session=server-set; Path=/")]),
+        Reply::BytesWithHeaders(b"second", &[("Set-Cookie", "session=server-set; Path=/")]),
+    ]);
+    let client = server.client();
+
+    client
+        .get(
+            &server.url,
+            RequestOptions {
+                headers: vec![
+                    ("Authorization".to_owned(), "Bearer once".to_owned()),
+                    ("Cookie".to_owned(), "session=client-sent".to_owned()),
+                ],
+                ..options()
+            },
+        )
+        .unwrap();
+    let second = client.get(&server.url, options()).unwrap();
+    assert_eq!(body_text(&second).unwrap(), "second");
+
+    let captured = server.captured();
+    assert_eq!(captured.len(), 2);
+    assert_eq!(captured[0].header("authorization"), Some("Bearer once"));
+    assert_eq!(captured[0].header("cookie"), Some("session=client-sent"));
+    assert_eq!(
+        captured[1].header("authorization"),
+        None,
+        "credentials must be per-request, not stored: {:?}",
+        captured[1]
+    );
+    assert_eq!(
+        captured[1].header("cookie"),
+        None,
+        "a response Set-Cookie must not be replayed on a later request: {:?}",
+        captured[1]
+    );
+}
+
+/// Characterization: the documented hop policy is HTTPS-only plus a bounded
+/// redirect count. This slice has no per-origin redirect allowlist; the
+/// `https_only` flag refuses a plaintext downgrade and `max_redirects` bounds
+/// the chain.
+#[test]
+fn redirect_policy_rejects_https_downgrade() {
+    let server = TlsServer::start(vec![Reply::Redirect(
+        "http://localhost:{PORT}/plain".to_owned(),
+    )]);
+    let error = server.client().get(&server.url, options()).unwrap_err();
+    assert_eq!(error, HttpError::Protocol);
+    server.wait_for_requests(1);
+    assert_eq!(
+        server.requests.load(Ordering::Relaxed),
+        1,
+        "the plaintext target must never receive a request"
+    );
+}
+
+#[test]
+fn redirect_policy_bounds_the_chain_at_max_redirects() {
+    let server = TlsServer::start(vec![Reply::Redirect(
+        "https://localhost:{PORT}/loop".to_owned(),
+    )]);
+    let error = server
+        .client()
+        .get(
+            &server.url,
+            RequestOptions {
+                max_redirects: 1,
+                ..options()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error, HttpError::Protocol);
+    server.wait_for_requests(2);
+    assert_eq!(
+        server.requests.load(Ordering::Relaxed),
+        2,
+        "one followed redirect exactly; the next hop must be refused"
+    );
+}
+
+/// Connection-reuse spike: the server advertises `Connection: keep-alive` and
+/// serves multiple requests per TLS connection, so accept count distinguishes
+/// reuse from a fresh connection. The current `Client::get` builds a new
+/// `Agent` per call, so two sequential calls open two connections. A future
+/// session/pooling API should keep one `Agent` and turn this into one accept.
+#[test]
+fn connection_reuse_spike_opens_one_connection_per_request() {
+    let server = TlsServer::start_with_mode(
+        &TestPki::generate(),
+        vec![Reply::Bytes(b"one"), Reply::Bytes(b"two")],
+        ConnectionMode::KeepAlive,
+    );
+    let client = server.client();
+    let first = client.get(&server.url, options()).unwrap();
+    let second = client.get(&server.url, options()).unwrap();
+    assert_eq!(body_text(&first).unwrap(), "one");
+    assert_eq!(body_text(&second).unwrap(), "two");
+    server.wait_for_requests(2);
+    assert_eq!(server.requests.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        server.connections.load(Ordering::Relaxed),
+        2,
+        "no pooled connection survives a call today; the keep-alive server would reuse one"
+    );
 }
