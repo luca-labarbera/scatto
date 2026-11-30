@@ -1,0 +1,165 @@
+{
+  "schema": "scatto.map-growth.paired.v1",
+  "workload": {
+    "name": "insert_distinct_4000",
+    "description": "4000 distinct Map inserts, then 4000 lookups summed to stdout",
+    "source_sha256": "212d763d678a950ba0133cabe6140aad4034930028becf07bd6c1e3b19a59c8a",
+    "expected_stdout": "19986\n",
+    "expected_stdout_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+    "iterations": 4000,
+    "profile": "release"
+  },
+  "comparison": {
+    "baseline_commit": "0604a2acadc2873d88c087b816bd078c98be3c31",
+    "candidate_commit": "1e4d95cb2c79858be68251c81127d3f5ae184ec3",
+    "baseline_executable_sha256": "ef81f4e3acf3c60e33e83993a86765f23397c35bad3413810c9488e308e79d7e",
+    "candidate_executable_sha256": "e1e0d89d67772365eef77083082d387122d03e43848147c3c5d542e9e4967041",
+    "baseline_scato_home": "/Volumes/SSD/Codex/scatto/cache-mapgrowth-base",
+    "candidate_scato_home": "/Volumes/SSD/Codex/scatto/cache-mapgrowth-candidate",
+    "baseline_map_unique": "disabled or unavailable",
+    "candidate_map_unique": "enabled (SCATTO_OPT_MAP_UNIQUE=1)",
+    "samples": 10,
+    "warmup_pairs": 3,
+    "timing": "process wall time via perf_counter_ns; includes process startup"
+  },
+  "host": {
+    "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu": "Apple M4 Pro"
+  },
+  "warmups": [
+    {
+      "pair": 1,
+      "order": [
+        "baseline",
+        "candidate"
+      ]
+    },
+    {
+      "pair": 2,
+      "order": [
+        "candidate",
+        "baseline"
+      ]
+    },
+    {
+      "pair": 3,
+      "order": [
+        "baseline",
+        "candidate"
+      ]
+    }
+  ],
+  "samples_raw": [
+    {
+      "pair": 1,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline_wall_ns": 76030875,
+      "candidate_wall_ns": 3457833,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 2,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline_wall_ns": 75822166,
+      "candidate_wall_ns": 2752959,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 3,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline_wall_ns": 76274167,
+      "candidate_wall_ns": 3174000,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 4,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline_wall_ns": 76410167,
+      "candidate_wall_ns": 2881792,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 5,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline_wall_ns": 76329333,
+      "candidate_wall_ns": 3231333,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 6,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline_wall_ns": 75701875,
+      "candidate_wall_ns": 2468875,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 7,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline_wall_ns": 78013042,
+      "candidate_wall_ns": 3257958,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 8,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline_wall_ns": 78888166,
+      "candidate_wall_ns": 2850083,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 9,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline_wall_ns": 76772792,
+      "candidate_wall_ns": 3265583,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    },
+    {
+      "pair": 10,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline_wall_ns": 75242917,
+      "candidate_wall_ns": 2887583,
+      "baseline_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
+      "candidate_output_sha256": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603"
+    }
+  ]
+}

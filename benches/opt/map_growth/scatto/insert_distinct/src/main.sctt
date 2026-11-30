@@ -1,0 +1,23 @@
+import std.io as io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let mut values = map.empty<Int, Int>()
+    let mut index = 0
+    while index < 4000 {
+        values = map.insert(values, index, index % 11)
+        index = index + 1
+    }
+
+    let mut checksum = 0
+    let mut probe = 0
+    while probe < 4000 {
+        let value = match map.get(values, probe) {
+            Some(found) => found,
+            None => 0 - 1,
+        }
+        checksum = checksum + value
+        probe = probe + 1
+    }
+    io.print_int(checksum)
+}

@@ -1,0 +1,5 @@
+[package]
+name = "map_growth_insert_distinct"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
