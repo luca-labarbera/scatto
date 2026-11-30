@@ -8,8 +8,8 @@ use crate::ReleaseError;
 use crate::sbom::{CargoMetadata, CargoPackage, is_spdx_expression};
 
 pub(crate) const NOTICES_FILE_NAME: &str = "THIRD_PARTY_NOTICES.md";
-pub(crate) const LICENSE_DIR: &str = "THIRD_PARTY_LICENSES";
-pub(crate) const NOTICE_DIR: &str = "THIRD_PARTY_NOTICES";
+pub(crate) const LICENSE_DIR: &str = "L";
+pub(crate) const NOTICE_DIR: &str = "N";
 
 const NOASSERTION: &str = "NOASSERTION";
 const MAX_PREAMBLE_BYTES: u64 = 1024 * 1024;
@@ -40,12 +40,19 @@ pub(crate) struct BundledFile {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone)]
+struct BundledRef {
+    path: String,
+    original: String,
+    sha256: String,
+}
+
 struct PackageNotice {
     package: String,
     declared: String,
     source: String,
-    license_files: Vec<String>,
-    notice_files: Vec<String>,
+    license_files: Vec<BundledRef>,
+    notice_files: Vec<BundledRef>,
     note: Option<&'static str>,
     failures: Vec<&'static str>,
 }
@@ -143,8 +150,9 @@ pub(crate) fn generate(
             ))
     });
 
-    let mut license_store = BTreeMap::<String, (String, Vec<u8>)>::new();
-    let mut notice_store = BTreeMap::<String, (String, Vec<u8>)>::new();
+    let mut license_store = AssetStore::new();
+    let mut notice_store = AssetStore::new();
+    let mut short_paths = BTreeMap::<String, String>::new();
     let mut bundled_bytes = 0u64;
     let mut packages = Vec::with_capacity(third_party.len());
     let mut unresolved = Vec::new();
@@ -180,13 +188,17 @@ pub(crate) fn generate(
                         resolved.files,
                         AssetKind::License,
                         &mut license_store,
+                        &mut short_paths,
                         existing,
                         &mut bundled_bytes,
                     ) {
                         Ok(paths) => paths,
-                        Err(reason) => {
-                            failures.push(reason);
+                        Err(BundleFailure::Budget) => {
+                            failures.push(AssetKind::License.reason(Failure::Budget));
                             Vec::new()
+                        }
+                        Err(BundleFailure::Collision(message)) => {
+                            return Err(ReleaseError::new(message));
                         }
                     }
                 }
@@ -202,13 +214,17 @@ pub(crate) fn generate(
                     resolved.files,
                     AssetKind::Notice,
                     &mut notice_store,
+                    &mut short_paths,
                     existing,
                     &mut bundled_bytes,
                 ) {
                     Ok(paths) => paths,
-                    Err(reason) => {
-                        failures.push(reason);
+                    Err(BundleFailure::Budget) => {
+                        failures.push(AssetKind::Notice.reason(Failure::Budget));
                         Vec::new()
+                    }
+                    Err(BundleFailure::Collision(message)) => {
+                        return Err(ReleaseError::new(message));
                     }
                 }
             }
@@ -449,40 +465,93 @@ fn read_bundled_file(path: &Path) -> Result<Vec<u8>, LookupError> {
     Ok(bytes)
 }
 
+type AssetStore = BTreeMap<String, StoredAsset>;
+
+struct StoredAsset {
+    path: String,
+    original: String,
+    bytes: Vec<u8>,
+}
+
+enum BundleFailure {
+    Budget,
+    Collision(String),
+}
+
+/// Content-addressed archive path. The 128-bit prefix keeps every archive
+/// entry well inside the tar name field for both `scatto-*` root prefixes;
+/// the full SHA-256 and original file name stay in the notices document.
+fn short_asset_path(kind: AssetKind, digest: &str) -> String {
+    format!("{}/{}", kind.directory(), &digest[..32])
+}
+
+fn register_short_path(
+    short_paths: &mut BTreeMap<String, String>,
+    path: &str,
+    digest: &str,
+) -> Result<(), String> {
+    match short_paths.get(path) {
+        Some(existing) if existing == digest => Ok(()),
+        Some(existing) => Err(format!(
+            "notice asset path collision at {path}: sha256 {existing} and {digest}"
+        )),
+        None => {
+            short_paths.insert(path.to_owned(), digest.to_owned());
+            Ok(())
+        }
+    }
+}
+
 fn bundle_files(
     files: Vec<(String, Vec<u8>)>,
     kind: AssetKind,
-    store: &mut BTreeMap<String, (String, Vec<u8>)>,
+    store: &mut AssetStore,
+    short_paths: &mut BTreeMap<String, String>,
     existing_files: usize,
     total_bytes: &mut u64,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Vec<BundledRef>, BundleFailure> {
     let hashed = files
         .into_iter()
         .map(|(name, bytes)| (crate::sha256(&bytes), name, bytes))
         .collect::<Vec<_>>();
     let new_files = hashed
         .iter()
-        .filter(|(hash, _, _)| !store.contains_key(hash))
+        .filter(|(digest, _, _)| !store.contains_key(digest))
         .collect::<Vec<_>>();
     let new_bytes = new_files
         .iter()
         .map(|(_, _, bytes)| bytes.len() as u64)
         .sum::<u64>();
     if exceeds_budget(existing_files, new_files.len(), *total_bytes, new_bytes) {
-        return Err(kind.reason(Failure::Budget));
+        return Err(BundleFailure::Budget);
     }
-    for (hash, name, bytes) in new_files {
-        let path = format!("{}/{hash}-{}", kind.directory(), sanitize_file_name(name));
+    for (digest, name, bytes) in new_files {
+        let path = short_asset_path(kind, digest);
+        register_short_path(short_paths, &path, digest).map_err(BundleFailure::Collision)?;
         *total_bytes += bytes.len() as u64;
-        store.insert(hash.clone(), (path, bytes.clone()));
+        store.insert(
+            digest.clone(),
+            StoredAsset {
+                path,
+                original: name.clone(),
+                bytes: bytes.clone(),
+            },
+        );
     }
-    let mut paths = hashed
+    let mut refs = hashed
         .iter()
-        .map(|(hash, _, _)| store[hash].0.clone())
+        .map(|(digest, _, _)| {
+            let asset = &store[digest];
+            BundledRef {
+                path: asset.path.clone(),
+                original: asset.original.clone(),
+                sha256: digest.clone(),
+            }
+        })
         .collect::<Vec<_>>();
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
+    refs.sort_by(|left, right| left.path.cmp(&right.path));
+    refs.dedup_by(|left, right| left.path == right.path);
+    Ok(refs)
 }
 
 fn exceeds_budget(
@@ -494,28 +563,16 @@ fn exceeds_budget(
     existing_files + new_files > MAX_BUNDLED_FILES || existing_bytes + new_bytes > MAX_BUNDLED_BYTES
 }
 
-fn bundled_entries(store: BTreeMap<String, (String, Vec<u8>)>) -> Vec<BundledFile> {
+fn bundled_entries(store: AssetStore) -> Vec<BundledFile> {
     let mut files = store
         .into_values()
-        .map(|(path, bytes)| BundledFile { path, bytes })
+        .map(|asset| BundledFile {
+            path: asset.path,
+            bytes: asset.bytes,
+        })
         .collect::<Vec<_>>();
     files.sort_by(|left, right| left.path.cmp(&right.path));
     files
-}
-
-fn sanitize_file_name(name: &str) -> String {
-    let mut output = String::with_capacity(name.len());
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
-            output.push(character);
-        } else {
-            output.push('-');
-        }
-    }
-    if output.is_empty() {
-        output.push_str("file");
-    }
-    output
 }
 
 fn declared_license(package: &CargoPackage) -> String {
@@ -590,7 +647,9 @@ fn render_markdown(preamble: &str, report: &NoticeReport<'_>) -> String {
          without modification. A package without any bundled license text or without any \
          NOTICE/COPYRIGHT file is unresolved: absence is recorded explicitly and is not treated \
          as legal irrelevance. This inventory does not conclude licenses and does not by itself \
-         verify legal notice completeness.\n\n",
+         verify legal notice completeness. Bundled files are content-addressed as `L/<hash>` \
+         (license) and `N/<hash>` (notice/copyright); the original file name and full SHA-256 \
+         are listed for every package below.\n\n",
     );
     document.push_str(&format!("- Status: {status}\n"));
     document.push_str(&format!(
@@ -638,7 +697,12 @@ fn render_markdown(preamble: &str, report: &NoticeReport<'_>) -> String {
             ));
         } else {
             for text in &package.license_files {
-                document.push_str(&format!("  - `{text}`\n"));
+                document.push_str(&format!(
+                    "  - `{}` (original: {}, sha256: {})\n",
+                    text.path,
+                    sanitize_inline(&text.original),
+                    text.sha256
+                ));
             }
         }
         document.push_str("- NOTICE/COPYRIGHT files:\n");
@@ -649,7 +713,12 @@ fn render_markdown(preamble: &str, report: &NoticeReport<'_>) -> String {
             ));
         } else {
             for text in &package.notice_files {
-                document.push_str(&format!("  - `{text}`\n"));
+                document.push_str(&format!(
+                    "  - `{}` (original: {}, sha256: {})\n",
+                    text.path,
+                    sanitize_inline(&text.original),
+                    text.sha256
+                ));
             }
         }
         document.push('\n');
@@ -760,7 +829,8 @@ mod tests {
         let text = String::from_utf8(generated.bytes.clone()).expect("markdown");
         assert!(text.contains("Status: COMPLETE"));
         assert!(text.contains("NOTICE/COPYRIGHT files:"));
-        assert!(text.contains("`THIRD_PARTY_NOTICES/"));
+        assert!(text.contains("`N/"));
+        assert!(text.contains("original: NOTICE"));
         let repeated = run(
             &directory,
             registry_package(&directory, "alpha", Some("MIT"), Some("texts/MIT.txt")),
@@ -931,6 +1001,18 @@ mod tests {
         assert!(exceeds_budget(MAX_BUNDLED_FILES, 1, 0, 0));
         assert!(!exceeds_budget(0, 1, MAX_BUNDLED_BYTES - 1, 1));
         assert!(exceeds_budget(0, 1, MAX_BUNDLED_BYTES, 1));
+    }
+
+    #[test]
+    fn short_asset_paths_are_fixed_and_collisions_fail_closed() {
+        let digest = "f".repeat(64);
+        let path = short_asset_path(AssetKind::License, &digest);
+        assert_eq!(path, format!("L/{}", &digest[..32]));
+        assert_eq!(path.len(), 34);
+        let mut short_paths = BTreeMap::new();
+        assert!(register_short_path(&mut short_paths, &path, &digest).is_ok());
+        assert!(register_short_path(&mut short_paths, &path, &digest).is_ok());
+        assert!(register_short_path(&mut short_paths, &path, &"e".repeat(64)).is_err());
     }
 
     #[test]

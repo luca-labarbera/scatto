@@ -1729,11 +1729,11 @@ mod tests {
             resolved: 1,
             unresolved: Vec::new(),
             license_texts: vec![notices::BundledFile {
-                path: "THIRD_PARTY_LICENSES/abc-LICENSE".to_owned(),
+                path: "L/0123456789abcdef0123456789abcdef".to_owned(),
                 bytes: b"MIT\n".to_vec(),
             }],
             notice_files: vec![notices::BundledFile {
-                path: "THIRD_PARTY_NOTICES/def-NOTICE".to_owned(),
+                path: "N/0123456789abcdef0123456789abcdef".to_owned(),
                 bytes: b"Notice\n".to_vec(),
             }],
             bundled_bytes: 11,
@@ -1745,9 +1745,48 @@ mod tests {
             .map(|entry| entry.name.as_str())
             .collect::<Vec<_>>();
         assert!(names.contains(&"root/THIRD_PARTY_NOTICES.md"));
-        assert!(names.contains(&"root/THIRD_PARTY_LICENSES/"));
-        assert!(names.contains(&"root/THIRD_PARTY_LICENSES/abc-LICENSE"));
-        assert!(names.contains(&"root/THIRD_PARTY_NOTICES/"));
-        assert!(names.contains(&"root/THIRD_PARTY_NOTICES/def-NOTICE"));
+        assert!(names.contains(&"root/L/"));
+        assert!(names.contains(&"root/L/0123456789abcdef0123456789abcdef"));
+        assert!(names.contains(&"root/N/"));
+        assert!(names.contains(&"root/N/0123456789abcdef0123456789abcdef"));
+    }
+
+    #[test]
+    fn notice_assets_fit_tar_paths_for_both_archive_roots() {
+        let directory = temporary_directory("tar-paths");
+        let digest = "a".repeat(64);
+        let generated = notices::GeneratedNotices {
+            bytes: b"# notices\n".to_vec(),
+            packages: 1,
+            resolved: 1,
+            unresolved: Vec::new(),
+            license_texts: vec![notices::BundledFile {
+                path: format!("L/{}", &digest[..32]),
+                bytes: b"MIT\n".to_vec(),
+            }],
+            notice_files: vec![notices::BundledFile {
+                path: format!("N/{}", &digest[..32]),
+                bytes: b"Notice\n".to_vec(),
+            }],
+            bundled_bytes: 10,
+        };
+        for root in [
+            "scatto-0.1.0-aarch64-apple-darwin",
+            "scatto-target-aarch64-apple-darwin-abi-0.20.0-0.1.0",
+            "scatto-0.1.0-x86_64-unknown-linux-gnu",
+            "scatto-target-x86_64-unknown-linux-gnu-abi-0.20.0-0.1.0",
+        ] {
+            let mut entries = Vec::new();
+            add_notice_entries(&mut entries, root, &generated);
+            let archive = directory.join(format!("{root}.tar.gz"));
+            write_archive(&archive, &entries).expect("notice entries fit tar paths");
+            let extract_root = directory.join(format!("extract-{root}"));
+            fs::create_dir_all(&extract_root).expect("extract root");
+            let extracted = extract_archive(&archive, &extract_root).expect("extract archive");
+            assert!(extracted.join("THIRD_PARTY_NOTICES.md").is_file());
+            assert!(extracted.join("L").join(&digest[..32]).is_file());
+            assert!(extracted.join("N").join(&digest[..32]).is_file());
+        }
+        fs::remove_dir_all(directory).expect("cleanup");
     }
 }
