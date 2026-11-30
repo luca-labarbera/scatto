@@ -804,6 +804,13 @@ Evidence on this branch:
   Root and claim are unchanged within noise; allocation is about 13% slower
   on the reference path and remains a P2/P6 optimization target. Raw command
   and output are in `benches/raw/p2a-stw-fastpath.md`.
+- Fresh quick B0/B1 comparison against `dfcb5bc` with the same harness:
+  `w0-run` +5.52%, `w3-budget-check` +0.76%, `w4-data-run` +1.81% and
+  `w4-gc-stress-run` +16.45%. The forced-GC case is the expected P2 reference
+  cost and a P6 target. Build and Go-compiler deltas in the same report are not
+  used because `cmp-go-compile` moved -38.68% without any P2a change, proving
+  host/cache variance. Raw evidence is `benches/raw/m4.3b-p2-quick.json`,
+  `m4.3b-p2-quick-compare.json` and `m4.3b-p2-quick.md`.
 
 Open after P2a: real T-P04/T-P05/T-P06/T-P13 native/source cases beyond the
 unit harness, composite resource cleanup, worker-local allocation (P6), the

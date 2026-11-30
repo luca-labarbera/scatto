@@ -1,0 +1,2028 @@
+{
+  "schema_version": 1,
+  "revision": "42f2f2c965afd0f8a63e9bcd5147ee6abf94b29a",
+  "timestamp": "2026-11-30T11:18:20Z",
+  "host": {
+    "os": "27.3",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "ram_bytes": 25769803776,
+    "power_mode": "AC",
+    "runner_id": "local-m4.3b-p2"
+  },
+  "profile": "quick",
+  "seed": 6072176,
+  "toolchains": {
+    "cc": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "go": "go version go1.26.1 darwin/arm64",
+    "rust": "rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)"
+  },
+  "compiler": {
+    "path": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/scatto",
+    "version_json": "{\"abi\":\"0.22.0\",\"compiler\":\"0.1.0\",\"edition\":\"2026\",\"schema\":1,\"std\":\"0.1.0\",\"target\":\"aarch64-apple-darwin\"}",
+    "abi": "0.22.0",
+    "bytes": 14346560,
+    "modified_unix": 1796037432,
+    "runtime_tree": "8a2fc8fa97d939dc0bfeb2ad52fb329e20b18a15",
+    "abi_tree": "80613a6bc306b94131d6de14e98168c6dddbafd5"
+  },
+  "cases": [
+    {
+      "id": "startup",
+      "workload_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "--version"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "full process wall time",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 6.552166,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 3047424,
+          "exit_code": 0,
+          "output_hash": "5c899cefc40865c67e1c90131c709b9755bed2de28dbcc14529808ad17b26cf3",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.4545840000000005,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 3047424,
+          "exit_code": 0,
+          "output_hash": "5c899cefc40865c67e1c90131c709b9755bed2de28dbcc14529808ad17b26cf3",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 12.712083000000002,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 3047424,
+          "exit_code": 0,
+          "output_hash": "5c899cefc40865c67e1c90131c709b9755bed2de28dbcc14529808ad17b26cf3",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.324959,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 3047424,
+          "exit_code": 0,
+          "output_hash": "5c899cefc40865c67e1c90131c709b9755bed2de28dbcc14529808ad17b26cf3",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.0935,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 3047424,
+          "exit_code": 0,
+          "output_hash": "5c899cefc40865c67e1c90131c709b9755bed2de28dbcc14529808ad17b26cf3",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.4545840000000005,
+        "p95_wall_ms": 12.712083000000002,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w0-check",
+      "workload_hash": "540cd17a95065b210e87c05382326c392e180afbd543958eae800ead45a384c3",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 12.796708,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4816896,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.588042,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4800512,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.950708,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4816896,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.466875000000001,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4816896,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.8968750000000005,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4816896,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.466875000000001,
+        "p95_wall_ms": 12.796708,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w0-build-cold",
+      "workload_hash": "540cd17a95065b210e87c05382326c392e180afbd543958eae800ead45a384c3",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "cold_artifacts",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 109.579584,
+          "cpu_ms": 70.0,
+          "peak_rss_bytes": 47710208,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 0.288209,
+            "cache_lookup": 24.632417,
+            "mir": 0.112333,
+            "codegen": 1.089334,
+            "object_write": 0.608917,
+            "link": 42.332167,
+            "cache_publish": 31.866375,
+            "total": 101.050459
+          }
+        },
+        {
+          "wall_ms": 114.59275,
+          "cpu_ms": 80.0,
+          "peak_rss_bytes": 48234496,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 0.2595,
+            "cache_lookup": 11.504125,
+            "mir": 0.027125,
+            "codegen": 0.328042,
+            "object_write": 0.125333,
+            "link": 35.782416,
+            "cache_publish": 50.078875,
+            "total": 98.210625
+          }
+        },
+        {
+          "wall_ms": 105.865083,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47906816,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 0.277708,
+            "cache_lookup": 11.483375,
+            "mir": 0.022792,
+            "codegen": 0.327666,
+            "object_write": 0.156583,
+            "link": 37.303333,
+            "cache_publish": 46.216583,
+            "total": 95.897917
+          }
+        },
+        {
+          "wall_ms": 61.194083000000006,
+          "cpu_ms": 80.0,
+          "peak_rss_bytes": 47923200,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 0.248125,
+            "cache_lookup": 11.5535,
+            "mir": 0.024292,
+            "codegen": 0.33837500000000004,
+            "object_write": 0.155541,
+            "link": 34.963709,
+            "cache_publish": 7.880417,
+            "total": 55.266707999999994
+          }
+        },
+        {
+          "wall_ms": 79.30408299999999,
+          "cpu_ms": 80.0,
+          "peak_rss_bytes": 47710208,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 0.250334,
+            "cache_lookup": 11.466917,
+            "mir": 0.0255,
+            "codegen": 0.316208,
+            "object_write": 0.168791,
+            "link": 35.910791999999994,
+            "cache_publish": 25.900708,
+            "total": 74.14512500000001
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 105.865083,
+        "p95_wall_ms": 114.59275,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 411364,
+        "dist_bytes": 410736,
+        "peak_temp_bytes": null,
+        "binary_bytes": 410736
+      },
+      "warnings": [
+        "RSS is the wrapped compiler process peak; linker child peak is not summed"
+      ]
+    },
+    {
+      "id": "w0-build-warm",
+      "workload_hash": "540cd17a95065b210e87c05382326c392e180afbd543958eae800ead45a384c3",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "warm_noop",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 37.032000000000004,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 5259264,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 0.256791,
+            "cache_lookup": 11.963542,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 16.212500000000002
+          }
+        },
+        {
+          "wall_ms": 29.660292000000002,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 5373952,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 0.244041,
+            "cache_lookup": 12.075917,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 18.745792
+          }
+        },
+        {
+          "wall_ms": 25.299,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 5275648,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 0.231833,
+            "cache_lookup": 11.940375,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 14.611833
+          }
+        },
+        {
+          "wall_ms": 24.8725,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 5341184,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 0.26879200000000003,
+            "cache_lookup": 11.84275,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 14.1075
+          }
+        },
+        {
+          "wall_ms": 24.453958,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 5324800,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 0.242625,
+            "cache_lookup": 12.007125,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 15.09775
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 25.299,
+        "p95_wall_ms": 37.032000000000004,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 411364,
+        "dist_bytes": 410736,
+        "peak_temp_bytes": null,
+        "binary_bytes": 410736
+      },
+      "warnings": []
+    },
+    {
+      "id": "w0-run",
+      "workload_hash": "540cd17a95065b210e87c05382326c392e180afbd543958eae800ead45a384c3",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [],
+      "cache_state": "warm_noop",
+      "measurement_scope": "native executable process startup and execution",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 6.4858329999999995,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1687552,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.430333,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1687552,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.408166,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1687552,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.408958999999999,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1687552,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.597833,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1687552,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.408958999999999,
+        "p95_wall_ms": 6.4858329999999995,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 411364,
+        "dist_bytes": 410736,
+        "peak_temp_bytes": null,
+        "binary_bytes": 410736
+      },
+      "warnings": [
+        "compiler build is excluded from the timed run"
+      ]
+    },
+    {
+      "id": "w1-1k-check",
+      "workload_hash": "d0a0a47da1fd73fdf76db7efc41de666d344088ef6d93b2644fb65494a95a71c",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 11.69225,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 7815168,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 11.768959,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 7749632,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 12.843958,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 7749632,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 12.000958,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 7815168,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 12.745167,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 7782400,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 12.000958,
+        "p95_wall_ms": 12.843958,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w1-1k-build",
+      "workload_hash": "d0a0a47da1fd73fdf76db7efc41de666d344088ef6d93b2644fb65494a95a71c",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "cold_artifacts",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 99.08729199999999,
+          "cpu_ms": 80.0,
+          "peak_rss_bytes": 47988736,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 2.6142079999999996,
+            "cache_lookup": 11.86325,
+            "mir": 0.107208,
+            "codegen": 2.072584,
+            "object_write": 0.206084,
+            "link": 35.928000000000004,
+            "cache_publish": 38.007833999999995,
+            "total": 90.9575
+          }
+        },
+        {
+          "wall_ms": 86.268625,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 48021504,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 2.8111669999999997,
+            "cache_lookup": 11.5015,
+            "mir": 0.08508299999999999,
+            "codegen": 2.076833,
+            "object_write": 0.160792,
+            "link": 34.779125,
+            "cache_publish": 24.901792,
+            "total": 76.448833
+          }
+        },
+        {
+          "wall_ms": 96.344125,
+          "cpu_ms": 80.0,
+          "peak_rss_bytes": 47628288,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 2.879792,
+            "cache_lookup": 11.501417,
+            "mir": 0.08650000000000001,
+            "codegen": 2.045666,
+            "object_write": 0.530125,
+            "link": 34.640833,
+            "cache_publish": 33.800292000000006,
+            "total": 85.625833
+          }
+        },
+        {
+          "wall_ms": 159.06120800000002,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47841280,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 2.762208,
+            "cache_lookup": 11.590791,
+            "mir": 0.084125,
+            "codegen": 2.098333,
+            "object_write": 0.138958,
+            "link": 68.056917,
+            "cache_publish": 64.978167,
+            "total": 149.858625
+          }
+        },
+        {
+          "wall_ms": 69.138667,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 48087040,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 2.816875,
+            "cache_lookup": 11.582334,
+            "mir": 0.084375,
+            "codegen": 2.0889580000000003,
+            "object_write": 0.129166,
+            "link": 34.721458,
+            "cache_publish": 4.61775,
+            "total": 56.175292
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 96.344125,
+        "p95_wall_ms": 159.06120800000002,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 411364,
+        "dist_bytes": 410736,
+        "peak_temp_bytes": null,
+        "binary_bytes": 410736
+      },
+      "warnings": [
+        "RSS is the wrapped compiler process peak; linker child peak is not summed"
+      ]
+    },
+    {
+      "id": "w1-10k-check",
+      "workload_hash": "30f163181ac6a4ad5051539797425da9e1fe7df6722b97e13d41529cb6c25630",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 31.210874999999998,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 25903104,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 30.380208,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 25870336,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 29.638832999999998,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 25903104,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 29.185958000000003,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 26345472,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 31.023958,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 25968640,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 30.380208,
+        "p95_wall_ms": 31.210874999999998,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w1-10k-build",
+      "workload_hash": "30f163181ac6a4ad5051539797425da9e1fe7df6722b97e13d41529cb6c25630",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "cold_artifacts",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 136.40045800000001,
+          "cpu_ms": 130.0,
+          "peak_rss_bytes": 48054272,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 22.131208,
+            "cache_lookup": 11.940167,
+            "mir": 0.655208,
+            "codegen": 20.115375,
+            "object_write": 0.311667,
+            "link": 34.814875,
+            "cache_publish": 24.724957999999997,
+            "total": 115.310459
+          }
+        },
+        {
+          "wall_ms": 104.724083,
+          "cpu_ms": 130.0,
+          "peak_rss_bytes": 48168960,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 22.499125,
+            "cache_lookup": 11.427667,
+            "mir": 0.473625,
+            "codegen": 20.080375,
+            "object_write": 0.180667,
+            "link": 35.13525,
+            "cache_publish": 5.174583,
+            "total": 95.571167
+          }
+        },
+        {
+          "wall_ms": 106.294292,
+          "cpu_ms": 130.0,
+          "peak_rss_bytes": 48005120,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 22.700166,
+            "cache_lookup": 11.922917,
+            "mir": 0.51975,
+            "codegen": 20.377459,
+            "object_write": 0.170709,
+            "link": 35.135875,
+            "cache_publish": 4.256333000000001,
+            "total": 95.6955
+          }
+        },
+        {
+          "wall_ms": 103.885916,
+          "cpu_ms": 130.0,
+          "peak_rss_bytes": 47792128,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 22.238708,
+            "cache_lookup": 11.640166,
+            "mir": 0.48725,
+            "codegen": 19.7645,
+            "object_write": 0.185417,
+            "link": 34.748458,
+            "cache_publish": 4.5215000000000005,
+            "total": 94.191459
+          }
+        },
+        {
+          "wall_ms": 105.67475,
+          "cpu_ms": 120.0,
+          "peak_rss_bytes": 47890432,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 21.461875,
+            "cache_lookup": 11.863084,
+            "mir": 0.529417,
+            "codegen": 20.245791,
+            "object_write": 0.19575,
+            "link": 34.286708,
+            "cache_publish": 4.884208999999999,
+            "total": 94.147458
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 105.67475,
+        "p95_wall_ms": 136.40045800000001,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 411364,
+        "dist_bytes": 410736,
+        "peak_temp_bytes": null,
+        "binary_bytes": 410736
+      },
+      "warnings": [
+        "RSS is the wrapped compiler process peak; linker child peak is not summed"
+      ]
+    },
+    {
+      "id": "w1-100k-check",
+      "workload_hash": "74d2e2404e312ace1473b31f4a909d0ee535eeea164bdc80ee45a7e5858af3b6",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 219.63708400000002,
+          "cpu_ms": 210.0,
+          "peak_rss_bytes": 204849152,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 219.63708400000002,
+        "p95_wall_ms": 219.63708400000002,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": [
+        "sample count 1 is below the full-profile floor; p95 is limited"
+      ]
+    },
+    {
+      "id": "w2-noop",
+      "workload_hash": "dc51aced2b646d34084bb3a9360c7f13b852bf41358c8162ba87f0c88d0caee0",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "warm_noop",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 24.973167,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 8585216,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 5.501583,
+            "cache_lookup": 11.841833,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 19.261791
+          }
+        },
+        {
+          "wall_ms": 24.843833,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 8798208,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 5.614792,
+            "cache_lookup": 11.968540999999998,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 19.75075
+          }
+        },
+        {
+          "wall_ms": 24.829125,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 8814592,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 5.6452919999999995,
+            "cache_lookup": 11.967875,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 19.533667
+          }
+        },
+        {
+          "wall_ms": 24.813875,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 8781824,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 5.379916000000001,
+            "cache_lookup": 11.831375,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 19.243375
+          }
+        },
+        {
+          "wall_ms": 24.837292,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 8437760,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": true,
+          "phases": {
+            "check": 5.56775,
+            "cache_lookup": 12.11075,
+            "mir": null,
+            "codegen": null,
+            "object_write": null,
+            "link": null,
+            "cache_publish": null,
+            "total": 19.702708
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 24.837292,
+        "p95_wall_ms": 24.973167,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 435444,
+        "dist_bytes": 434816,
+        "peak_temp_bytes": null,
+        "binary_bytes": 434816
+      },
+      "warnings": []
+    },
+    {
+      "id": "w2-leaf-edit",
+      "workload_hash": "dc51aced2b646d34084bb3a9360c7f13b852bf41358c8162ba87f0c88d0caee0",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "warm_edit",
+      "measurement_scope": "process wall time plus phase timings for a real source edit",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 74.9385,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47906816,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 6.089459000000001,
+            "cache_lookup": 11.422208,
+            "mir": 0.110417,
+            "codegen": 9.232959,
+            "object_write": 0.168792,
+            "link": 34.758916,
+            "cache_publish": 6.851999999999999,
+            "total": 68.710208
+          }
+        },
+        {
+          "wall_ms": 72.649084,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47857664,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.620417,
+            "cache_lookup": 11.34075,
+            "mir": 0.111292,
+            "codegen": 9.282,
+            "object_write": 0.16716699999999998,
+            "link": 34.126833000000005,
+            "cache_publish": 6.832791,
+            "total": 67.55883299999999
+          }
+        },
+        {
+          "wall_ms": 73.779,
+          "cpu_ms": 100.0,
+          "peak_rss_bytes": 48152576,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.630083,
+            "cache_lookup": 11.404167,
+            "mir": 0.121166,
+            "codegen": 9.153542,
+            "object_write": 0.202417,
+            "link": 34.712624999999996,
+            "cache_publish": 7.55925,
+            "total": 68.85704199999999
+          }
+        },
+        {
+          "wall_ms": 74.446625,
+          "cpu_ms": 100.0,
+          "peak_rss_bytes": 47742976,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.477208,
+            "cache_lookup": 11.345875,
+            "mir": 0.11325,
+            "codegen": 9.086166,
+            "object_write": 0.189625,
+            "link": 35.063125,
+            "cache_publish": 4.455875,
+            "total": 65.817333
+          }
+        },
+        {
+          "wall_ms": 75.519917,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 48070656,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.387208,
+            "cache_lookup": 11.381208,
+            "mir": 0.113291,
+            "codegen": 9.013792,
+            "object_write": 0.16325,
+            "link": 36.403584,
+            "cache_publish": 5.62025,
+            "total": 68.155333
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 74.446625,
+        "p95_wall_ms": 75.519917,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 2612664,
+        "dist_bytes": 434816,
+        "peak_temp_bytes": null,
+        "binary_bytes": 434816
+      },
+      "warnings": [
+        "HIR and type checking remain whole-package; this is not a partial-check measurement",
+        "RSS is the wrapped compiler process peak; linker child peak is not summed"
+      ]
+    },
+    {
+      "id": "w2-interface-edit",
+      "workload_hash": "dc51aced2b646d34084bb3a9360c7f13b852bf41358c8162ba87f0c88d0caee0",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build"
+      ],
+      "cache_state": "warm_edit",
+      "measurement_scope": "process wall time plus phase timings for a real source edit",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 74.345125,
+          "cpu_ms": 100.0,
+          "peak_rss_bytes": 48218112,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.632459,
+            "cache_lookup": 11.548709,
+            "mir": 0.120375,
+            "codegen": 9.229917,
+            "object_write": 0.139834,
+            "link": 35.203832999999996,
+            "cache_publish": 4.214207999999999,
+            "total": 66.165334
+          }
+        },
+        {
+          "wall_ms": 74.526709,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47939584,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.508166999999999,
+            "cache_lookup": 11.570625,
+            "mir": 0.118209,
+            "codegen": 9.411916,
+            "object_write": 0.202458,
+            "link": 35.311333,
+            "cache_publish": 4.701333,
+            "total": 66.905416
+          }
+        },
+        {
+          "wall_ms": 74.193916,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47562752,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 6.397416000000001,
+            "cache_lookup": 11.45875,
+            "mir": 0.122125,
+            "codegen": 9.139458,
+            "object_write": 0.14733300000000002,
+            "link": 35.434917000000006,
+            "cache_publish": 4.672583,
+            "total": 67.453833
+          }
+        },
+        {
+          "wall_ms": 74.638417,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47841280,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.63275,
+            "cache_lookup": 11.514834,
+            "mir": 0.12904100000000002,
+            "codegen": 9.093334,
+            "object_write": 0.194834,
+            "link": 36.2575,
+            "cache_publish": 4.239625,
+            "total": 67.189125
+          }
+        },
+        {
+          "wall_ms": 75.856459,
+          "cpu_ms": 90.00000000000001,
+          "peak_rss_bytes": 47693824,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": false,
+          "phases": {
+            "check": 5.496583,
+            "cache_lookup": 11.491167,
+            "mir": 0.131792,
+            "codegen": 9.394082999999998,
+            "object_write": 0.202625,
+            "link": 35.660667,
+            "cache_publish": 5.009084,
+            "total": 67.497833
+          }
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 74.526709,
+        "p95_wall_ms": 75.856459,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 2612664,
+        "dist_bytes": 434816,
+        "peak_temp_bytes": null,
+        "binary_bytes": 434816
+      },
+      "warnings": [
+        "HIR and type checking remain whole-package; this is not a partial-check measurement",
+        "RSS is the wrapped compiler process peak; linker child peak is not summed"
+      ]
+    },
+    {
+      "id": "w3-generic-check",
+      "workload_hash": "9341428fc38809232f61088d5a491e0d85483c222e5622e126299af2d20e1d23",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 6.530374999999999,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 6160384,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 11.825292,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 6160384,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.980125,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 6062080,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.523707999999999,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 6062080,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.444959,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 6127616,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.444959,
+        "p95_wall_ms": 11.825292,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w3-generic-run",
+      "workload_hash": "9341428fc38809232f61088d5a491e0d85483c222e5622e126299af2d20e1d23",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "run"
+      ],
+      "cache_state": "warm_noop",
+      "measurement_scope": "process wall time for build/cache lookup plus native execution",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 80.783625,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 6471680,
+          "exit_code": 0,
+          "output_hash": "036fa1a0b7d05b20e952687cbc7b466b6dc50037e392a297fb9e8605603212e1",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 160.70612500000001,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 6455296,
+          "exit_code": 0,
+          "output_hash": "036fa1a0b7d05b20e952687cbc7b466b6dc50037e392a297fb9e8605603212e1",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 76.032791,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 6438912,
+          "exit_code": 0,
+          "output_hash": "036fa1a0b7d05b20e952687cbc7b466b6dc50037e392a297fb9e8605603212e1",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 76.079041,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 6340608,
+          "exit_code": 0,
+          "output_hash": "036fa1a0b7d05b20e952687cbc7b466b6dc50037e392a297fb9e8605603212e1",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 79.871209,
+          "cpu_ms": 10.0,
+          "peak_rss_bytes": 6471680,
+          "exit_code": 0,
+          "output_hash": "036fa1a0b7d05b20e952687cbc7b466b6dc50037e392a297fb9e8605603212e1",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 79.871209,
+        "p95_wall_ms": 160.70612500000001,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 433716,
+        "dist_bytes": 433088,
+        "peak_temp_bytes": null,
+        "binary_bytes": 433088
+      },
+      "warnings": []
+    },
+    {
+      "id": "w3-budget-check",
+      "workload_hash": "e040830d489c53309fb89fc409388dde4100fa13dc5b074c3e0f87655d620d32",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "check",
+        "--json"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 10.531167,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 5013504,
+          "exit_code": 1,
+          "output_hash": "b9d95b3d51cdd09ca53748da14289238e3623fddded741de6482f54a0d1dd467",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.553709,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 5013504,
+          "exit_code": 1,
+          "output_hash": "b9d95b3d51cdd09ca53748da14289238e3623fddded741de6482f54a0d1dd467",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.493209,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4997120,
+          "exit_code": 1,
+          "output_hash": "b9d95b3d51cdd09ca53748da14289238e3623fddded741de6482f54a0d1dd467",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.328333,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 5062656,
+          "exit_code": 1,
+          "output_hash": "b9d95b3d51cdd09ca53748da14289238e3623fddded741de6482f54a0d1dd467",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.026792,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 5029888,
+          "exit_code": 1,
+          "output_hash": "b9d95b3d51cdd09ca53748da14289238e3623fddded741de6482f54a0d1dd467",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.493209,
+        "p95_wall_ms": 10.531167,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": null
+      },
+      "warnings": []
+    },
+    {
+      "id": "w4-data-run",
+      "workload_hash": "902ed442b5bd9b7b1fb49bba603ae693e65b96a39450e48099b2ef716ba0cae1",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [],
+      "cache_state": "warm_noop",
+      "measurement_scope": "native managed data/text/JSON execution with build excluded",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 31.111167,
+          "cpu_ms": 20.0,
+          "peak_rss_bytes": 9519104,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 30.964624999999998,
+          "cpu_ms": 20.0,
+          "peak_rss_bytes": 9535488,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 31.122958999999998,
+          "cpu_ms": 20.0,
+          "peak_rss_bytes": 9551872,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 30.736916,
+          "cpu_ms": 20.0,
+          "peak_rss_bytes": 9535488,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 30.926292,
+          "cpu_ms": 20.0,
+          "peak_rss_bytes": 9551872,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 30.964624999999998,
+        "p95_wall_ms": 31.122958999999998,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 561348,
+        "dist_bytes": 560720,
+        "peak_temp_bytes": null,
+        "binary_bytes": 560720
+      },
+      "warnings": [
+        "compiler build is excluded from the timed run"
+      ]
+    },
+    {
+      "id": "w4-gc-stress-run",
+      "workload_hash": "902ed442b5bd9b7b1fb49bba603ae693e65b96a39450e48099b2ef716ba0cae1",
+      "language": "scatto",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [],
+      "cache_state": "warm_noop",
+      "measurement_scope": "native managed data/text/JSON execution with collection before every allocation",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 574.24425,
+          "cpu_ms": 560.0,
+          "peak_rss_bytes": 2605056,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 583.526709,
+          "cpu_ms": 570.0,
+          "peak_rss_bytes": 2588672,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 579.889042,
+          "cpu_ms": 560.0,
+          "peak_rss_bytes": 2523136,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 569.379041,
+          "cpu_ms": 560.0,
+          "peak_rss_bytes": 2605056,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 580.594,
+          "cpu_ms": 560.0,
+          "peak_rss_bytes": 2588672,
+          "exit_code": 0,
+          "output_hash": "22c2bf5ec6e27e3cc6209e1c42f0a5614f6b1b16eecd4b08c1d648ee2c9a8377",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 579.889042,
+        "p95_wall_ms": 583.526709,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": 561348,
+        "dist_bytes": 560720,
+        "peak_temp_bytes": null,
+        "binary_bytes": 560720
+      },
+      "warnings": [
+        "compiler build is excluded from the timed run",
+        "GC-stress timing is a correctness safety condition, not a normal throughput comparison"
+      ]
+    },
+    {
+      "id": "cmp-rust-compile",
+      "workload_hash": "4d7f2c378957a2d57723b84289f9f118595d5bf6e97e487bc72493e143c6f9e8",
+      "language": "rust",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "-O",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-rust-compile/hello.rs",
+        "-o",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-rust-compile/hello"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "full compiler process including native driver",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 301.513,
+          "cpu_ms": 210.00000000000003,
+          "peak_rss_bytes": 91668480,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 80.169917,
+          "cpu_ms": 120.0,
+          "peak_rss_bytes": 91668480,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 79.10033399999999,
+          "cpu_ms": 120.0,
+          "peak_rss_bytes": 91668480,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 78.355833,
+          "cpu_ms": 110.0,
+          "peak_rss_bytes": 91652096,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 78.83800000000001,
+          "cpu_ms": 110.0,
+          "peak_rss_bytes": 91668480,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 79.10033399999999,
+        "p95_wall_ms": 301.513,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": 431432
+      },
+      "warnings": []
+    },
+    {
+      "id": "cmp-rust-run",
+      "workload_hash": "4d7f2c378957a2d57723b84289f9f118595d5bf6e97e487bc72493e143c6f9e8",
+      "language": "rust",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "-O",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-rust-run/hello.rs",
+        "-o",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-rust-run/hello"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "native executable startup and execution",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 6.496,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1671168,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.431458999999999,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1671168,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.43675,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1671168,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.446292000000001,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1671168,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 5.7295419999999995,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 1671168,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.43675,
+        "p95_wall_ms": 6.496,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": 431432
+      },
+      "warnings": []
+    },
+    {
+      "id": "cmp-go-compile",
+      "workload_hash": "ca5fcf63df5889c93fe349f3b154fb64965e6ada2700333a9ecfb149599820d0",
+      "language": "go",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build",
+        "-o",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-go-compile/hello",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-go-compile/main.go"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "full compiler process including native driver",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 1815.9692079999998,
+          "cpu_ms": 6150.0,
+          "peak_rss_bytes": 292487168,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 104.57374999999999,
+          "cpu_ms": 169.99999999999997,
+          "peak_rss_bytes": 71843840,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 112.512958,
+          "cpu_ms": 160.0,
+          "peak_rss_bytes": 71696384,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 105.4165,
+          "cpu_ms": 160.0,
+          "peak_rss_bytes": 70746112,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 105.783917,
+          "cpu_ms": 160.0,
+          "peak_rss_bytes": 70696960,
+          "exit_code": 0,
+          "output_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 105.783917,
+        "p95_wall_ms": 1815.9692079999998,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": 2492450
+      },
+      "warnings": []
+    },
+    {
+      "id": "cmp-go-run",
+      "workload_hash": "ca5fcf63df5889c93fe349f3b154fb64965e6ada2700333a9ecfb149599820d0",
+      "language": "go",
+      "target": "aarch64-apple-darwin",
+      "flags": [],
+      "argv": [
+        "build",
+        "-o",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-go-run/hello",
+        "/Volumes/SSD/Codex/scatto/scatto-spec/benches/scatto-bench/../../benches/tmp/run-9937-1796037485149984000/cmp-go-run/main.go"
+      ],
+      "cache_state": "other",
+      "measurement_scope": "native executable startup and execution",
+      "status": "ok",
+      "reason": null,
+      "samples": [
+        {
+          "wall_ms": 6.516833,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4276224,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.5203750000000005,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4194304,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.477,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4128768,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.426,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4145152,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        },
+        {
+          "wall_ms": 6.438791,
+          "cpu_ms": 0.0,
+          "peak_rss_bytes": 4112384,
+          "exit_code": 0,
+          "output_hash": "a16072b1b0f8588ee724b9d9fef7771759b1a884dedd56b869049e07fee3559b",
+          "correct": true,
+          "cache_hit": null,
+          "phases": null
+        }
+      ],
+      "metrics": {
+        "median_wall_ms": 6.477,
+        "p95_wall_ms": 6.5203750000000005,
+        "toolchain_bytes": 22037872,
+        "packages_bytes": 0,
+        "cache_bytes": null,
+        "dist_bytes": null,
+        "peak_temp_bytes": null,
+        "binary_bytes": 2492450
+      },
+      "warnings": []
+    }
+  ]
+}
