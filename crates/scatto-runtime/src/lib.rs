@@ -3048,14 +3048,20 @@ fn map_table_bounds(payload: usize, payload_size: usize, header: &MapHeader) -> 
     (start, table_end)
 }
 
-fn map_find_slot(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapProbe {
+    Found(usize),
+    Vacant(usize),
+}
+
+fn map_probe_slot(
     payload: usize,
     payload_size: usize,
     header: &MapHeader,
     hash: u64,
     key_kind: u32,
     key_word: usize,
-) -> Option<usize> {
+) -> MapProbe {
     let (table, _) = map_table_bounds(payload, payload_size, header);
     let mask = header.table_capacity - 1;
     let mut slot = (hash as usize) & mask;
@@ -3064,7 +3070,7 @@ fn map_find_slot(
             ptr::read_unaligned((table + slot * std::mem::size_of::<u32>()) as *const u32)
         };
         if entry_index == MAP_INDEX_EMPTY {
-            return None;
+            return MapProbe::Vacant(slot);
         }
         let index = entry_index as usize;
         if index >= header.length {
@@ -3075,11 +3081,25 @@ fn map_find_slot(
             .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
         let stored_key = unsafe { ptr::read_unaligned(entry as *const usize) };
         if key_equal(key_kind, stored_key, key_word) {
-            return Some(index);
+            return MapProbe::Found(index);
         }
         slot = (slot + 1) & mask;
     }
     runtime_failure("scatto runtime: map table has no empty slot\n")
+}
+
+fn map_find_slot(
+    payload: usize,
+    payload_size: usize,
+    header: &MapHeader,
+    hash: u64,
+    key_kind: u32,
+    key_word: usize,
+) -> Option<usize> {
+    match map_probe_slot(payload, payload_size, header, hash, key_kind, key_word) {
+        MapProbe::Found(index) => Some(index),
+        MapProbe::Vacant(_) => None,
+    }
 }
 
 fn map_rebuild_table(
@@ -3141,15 +3161,15 @@ fn map_rebuild_table(
 /// slot, which holds because the table is sized for at least twice the entry
 /// capacity.
 #[allow(clippy::too_many_arguments)]
-fn insert_map_entry_in_place(
+fn append_map_entry_in_place(
     source: usize,
     payload_size: usize,
     header: &MapHeader,
-    hash: u64,
     key: usize,
     element: *const u8,
     value_offset: usize,
     value_size: usize,
+    table_slot: Option<usize>,
 ) {
     let index = header.length;
     if index >= u32::MAX as usize {
@@ -3169,30 +3189,30 @@ fn insert_map_entry_in_place(
             value_size,
         );
     }
-    let (table, _) = map_table_bounds(source, payload_size, header);
-    let mask = header.table_capacity - 1;
-    let mut slot = (hash as usize) & mask;
-    for _ in 0..header.table_capacity {
-        let current = unsafe {
-            ptr::read_unaligned((table + slot * std::mem::size_of::<u32>()) as *const u32)
-        };
-        if current == MAP_INDEX_EMPTY {
-            unsafe {
-                ptr::write_unaligned(
-                    (table + slot * std::mem::size_of::<u32>()) as *mut u32,
-                    index as u32,
-                );
-            }
-            let mut updated = *header;
-            updated.length = header.length + 1;
-            unsafe {
-                ptr::write_unaligned(source as *mut MapHeader, updated);
-            }
-            return;
+    if let Some(slot) = table_slot {
+        if slot >= header.table_capacity {
+            runtime_failure("scatto runtime: map insertion slot exceeds table capacity\n");
         }
-        slot = (slot + 1) & mask;
+        let (table, _) = map_table_bounds(source, payload_size, header);
+        let table_entry = table
+            .checked_add(
+                slot.checked_mul(std::mem::size_of::<u32>())
+                    .unwrap_or_else(|| runtime_failure("scatto runtime: map slot overflow\n")),
+            )
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map slot address overflow\n"));
+        let current = unsafe { ptr::read_unaligned(table_entry as *const u32) };
+        if current != MAP_INDEX_EMPTY {
+            runtime_failure("scatto runtime: map insertion slot is occupied\n");
+        }
+        unsafe {
+            ptr::write_unaligned(table_entry as *mut u32, index as u32);
+        }
     }
-    runtime_failure("scatto runtime: map table has no empty slot\n");
+    let mut updated = *header;
+    updated.length = header.length + 1;
+    unsafe {
+        ptr::write_unaligned(source as *mut MapHeader, updated);
+    }
 }
 
 /// Grows a uniquely-owned map into a freshly allocated object with spare
@@ -3204,7 +3224,6 @@ fn grow_unique_map(
     descriptor: &ObjectDescriptor,
     header: &MapHeader,
     entry_capacity: usize,
-    hash: u64,
     key: usize,
     element: *const u8,
     value_offset: usize,
@@ -3239,15 +3258,15 @@ fn grow_unique_map(
             }
         }
     }
-    insert_map_entry_in_place(
+    append_map_entry_in_place(
         destination,
         destination_view.payload_size,
         &new_header,
-        hash,
         key,
         element,
         value_offset,
         value_size,
+        None,
     );
     let rebuilt = map_geometry(destination, destination_view.payload_size, descriptor);
     map_rebuild_table(
@@ -3466,7 +3485,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
     }
     let normalized_key = normalize_key_word(key_kind, key_word);
     let hash = hash_key(key_kind, normalized_key, header.seed);
-    match map_find_slot(
+    match map_probe_slot(
         source,
         payload_size,
         &header,
@@ -3474,7 +3493,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
         key_kind,
         normalized_key,
     ) {
-        Some(index) => {
+        MapProbe::Found(index) => {
             let entry = source
                 .checked_add(map_entry_offset(&header, index))
                 .unwrap_or_else(|| runtime_failure("scatto runtime: map entry overflow\n"));
@@ -3486,7 +3505,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
             }
             source as *mut u8
         }
-        None => {
+        MapProbe::Vacant(table_slot) => {
             let entry_capacity = map_entry_capacity(&header);
             if header.length >= entry_capacity {
                 grow_unique_map(
@@ -3494,22 +3513,21 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
                     descriptor,
                     &header,
                     entry_capacity,
-                    hash,
                     normalized_key,
                     element,
                     value_offset,
                     value_size,
                 )
             } else {
-                insert_map_entry_in_place(
+                append_map_entry_in_place(
                     source,
                     payload_size,
                     &header,
-                    hash,
                     normalized_key,
                     element,
                     value_offset,
                     value_size,
+                    Some(table_slot),
                 );
                 source as *mut u8
             }

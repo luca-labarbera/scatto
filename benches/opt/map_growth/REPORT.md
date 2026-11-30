@@ -81,3 +81,46 @@ python3 benches/opt/map_growth/compare_refs.py \
   --scatto-commit 1e4d95cb2c79858be68251c81127d3f5ae184ec3 \
   --output benches/raw/opt-map-growth-cross-language.json
 ```
+
+## Cardinality sweep and probe reuse
+
+The proven-unique insert path used to probe the table once to determine whether
+the key existed, then probe it again to find the vacant bucket. On growth it
+also inserted the new entry into the freshly allocated table before clearing
+and rebuilding that table. The follow-up reuses the vacancy returned by the
+first probe and skips the redundant insertion before the growth rebuild. It
+does not change live-object validation, ownership proofs, or GC rooting.
+
+The targeted runtime checks passed: both unique-insert growth/pointer tests and
+the unique-versus-immutable differential lookup test. No broader test suite was
+rerun for this follow-up.
+
+The same cardinality sweep compared main, the prior candidate runtime, the
+updated runtime, Rust, and Go with 10 alternating samples and 3 warmups. Every
+implementation produced identical output in all warmups and measured rounds.
+
+| Workload | Original Scatto | Prior unique path | Probe reuse | Rust | Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32 keys | 2.284 ms | 2.077 ms | 2.269 ms | 2.080 ms | 2.849 ms |
+| 256 keys | 2.700 ms | 2.355 ms | 2.367 ms | 2.287 ms | 2.764 ms |
+| 4,000 keys | 77.054 ms | 3.260 ms | 2.907 ms | 2.602 ms | 3.104 ms |
+| 16,000 keys | 1,187.551 ms | 4.265 ms | 3.962 ms | 2.877 ms | 3.686 ms |
+| 4,000 keys × 8 | 594.498 ms | n/a | 5.496 ms | 3.707 ms | 4.336 ms |
+
+Against the prior unique path, the paired median improvement was 5.35% at
+4,000 keys and 8.17% at 16,000 keys; 8 of 10 pairs favored the change at each
+size. There was no measurable gain at 32 or 256 keys, where process startup
+dominates. This is a modest signal from one host and workload, not a general
+performance claim. Rust remained faster by about 12% at 4,000 keys and 38% at
+16,000 keys. The separate 4,000 × 8 run also remained slower than Rust and Go.
+
+The separate 4,000-entry, 8-round run amortizes process startup but does not
+include the prior runtime in its samples; it is therefore not used to estimate
+the probe change. The raw sweep files record exact sample order, output hashes,
+and compiler/runtime archive hashes:
+
+- [`benches/raw/opt-map-growth-sweep-change.json`](../../raw/opt-map-growth-sweep-change.json)
+- [`benches/raw/opt-map-growth-sweep-current.json`](../../raw/opt-map-growth-sweep-current.json)
+
+The cardinality runner is [`sweep.py`](sweep.py). Its output timings include
+process startup for every sample.

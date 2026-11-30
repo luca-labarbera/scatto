@@ -1,0 +1,29 @@
+import std.io as io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let mut total = 0
+    let mut round = 0
+    while round < @REPETITIONS@ {
+        let mut values = map.empty<Int, Int>()
+        let mut index = 0
+        while index < @CARDINALITY@ {
+            values = map.insert(values, index, index % 11)
+            index = index + 1
+        }
+
+        let mut checksum = 0
+        let mut probe = 0
+        while probe < @CARDINALITY@ {
+            let value = match map.get(values, probe) {
+                Some(found) => found,
+                None => 0 - 1,
+            }
+            checksum = checksum + value
+            probe = probe + 1
+        }
+        total = total + checksum
+        round = round + 1
+    }
+    io.print_int(total)
+}
