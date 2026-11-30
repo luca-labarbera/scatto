@@ -130,8 +130,18 @@ schema-v1 output contains only the exact documented code, condition and expected
 repair. Malformed and unknown codes exit 2 on stderr with no JSON, while output
 is deterministic and never opens a project, executes code, contacts the network
 or writes an index. The output is validated against
-`schemas/extensions/explain.schema.json`. `skills` export and `ask` remain open
-for X2.2.
+`schemas/extensions/explain.schema.json`.
+
+X2.2 also adds `scatto skills show` and
+`scatto skills export --format markdown [--output FILE]` under provisional
+ADR 0072. Both print the same deterministic, versioned, ASCII workflow guide
+unless an explicit output file is selected. The guide uses only commands and
+flags implemented in this branch and stops before automatic edits. Stdout modes
+do not write. Explicit output uses a synced temporary file and atomic rename,
+requires an existing real parent directory, and rejects `AGENTS.md`
+case-insensitively, symlink destinations or immediate parents, directories and
+`..` traversal. The command adds no JSON contract, model, network, shell or
+package operation. Retrieval-only `ask` remains open for X2.2.
 
 M5.2 adds read-only `context`, `inspect`, `references` and `impact` semantic
 commands under ADR 0063. Each command checks one project snapshot, supports an

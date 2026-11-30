@@ -1937,6 +1937,60 @@ cargo test --workspace --all-targets --locked
 exit 0; CLI library 13, CLI integration 87, all workspace targets passed
 ```
 
+## X2.2 Agent workflow guide
+
+Status: implemented on the `x2.2-skills` branch; provisional ADR 0072 and
+OPEN D109, with owner review pending. X2.2 is not complete because
+retrieval-only `ask` remains open.
+
+- Commands: `scatto skills show` and
+  `scatto skills export --format markdown [--output FILE]`.
+- Output: one checked-in version-1 Markdown guide, ASCII and bounded to 4096
+  bytes; stdout is byte-identical between `show` and `export` without
+  `--output`.
+- Workflow: actual `cli search`, `schema`/`inspect`, manual edit,
+  `check --json`, `explain`, `fix --safe --dry-run --json`, affected test plan
+  and execution, then full `test`.
+- Safety: no project open, model, network, shell, package operation or automatic
+  source edit. Explicit output is synced to a temporary regular file and renamed
+  atomically.
+- Path rejection: `AGENTS.md` case-insensitively at any destination, symlink
+  destinations or immediate symlink parents, directories, missing parents and
+  `..` traversal exit 2 without modifying the destination.
+- Contract: no JSON surface was added because the documentation does not require
+  one.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Live command surface | Unit test parses every emitted invocation against the running Clap command tree | pass |
+| Determinism | `show` and stdout `export` are byte-identical; guide is ASCII and within 4096 bytes | pass |
+| Explicit output | Existing regular destination is replaced with the guide and no temporary file remains | pass |
+| AGENTS.md | Root, nested and case-varied `AGENTS.md` destinations exit 2 and preserve the existing file | pass |
+| Symlink | Symlink destination exits 2 and its target is unchanged | pass |
+| Unsafe path | `..` traversal exits 2 and creates no escaped file | pass |
+| No implicit writes | `show` and stdout `export` leave an empty working directory empty | pass |
+
+Targeted commands and actual outcomes:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli skills --locked
+6 passed, 0 failed (1 library, 5 CLI integration)
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --lib discovery --locked
+3 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
+exit 0; CLI library 15, CLI integration 92, all workspace targets passed
+```
+
 ## X1.1 Offline local audit
 
 Status: VERIFIED against provisional ADR 0047 in commit `0e2304e`.
@@ -3736,8 +3790,9 @@ It emits schema v1 with usage, actual arguments, availability and side effects;
 unknown commands exit 2. The read-only `scatto explain CODE [--json]` slice
 resolves exact code, condition and expected repair from the shared diagnostic
 registry under ADR 0069; malformed and unknown codes exit 2. Both outputs are
-covered by CLI tests and their checked-in schema-v1 contracts. `skills` export
-and retrieval-only `ask` remain open.
+covered by CLI tests and their checked-in schema-v1 contracts. ADR 0072 adds
+the versioned `scatto skills show` guide and Markdown export under OPEN D109.
+Retrieval-only `ask` and owner review remain open.
 
 P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
 stop epochs, a serialized STW collector with watchdog and coalesced concurrent

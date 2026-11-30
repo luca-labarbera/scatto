@@ -7,6 +7,7 @@ mod mcp;
 mod metadata;
 mod search;
 mod semantic;
+mod skills;
 
 use std::env;
 use std::ffi::OsString;
@@ -85,6 +86,9 @@ const COMMAND_DOCTOR: &str = "doctor";
 const COMMAND_CLI: &str = "cli";
 const COMMAND_SEARCH: &str = "search";
 const COMMAND_SCHEMA: &str = "schema";
+const COMMAND_SKILLS: &str = "skills";
+const COMMAND_SHOW: &str = "show";
+const COMMAND_EXPORT: &str = "export";
 const COMMAND_ADD: &str = "add";
 const COMMAND_REMOVE: &str = "remove";
 const COMMAND_UPDATE: &str = "update";
@@ -620,6 +624,31 @@ pub fn command() -> Command {
                         .help("Write schema-v1 JSON to stdout"),
                 ),
         )
+        .subcommand(
+            Command::new(COMMAND_SKILLS)
+                .about("Show or export the local agent workflow guide")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(Command::new(COMMAND_SHOW).about("Print the versioned agent workflow guide"))
+                .subcommand(
+                    Command::new(COMMAND_EXPORT)
+                        .about("Export the versioned agent workflow guide")
+                        .arg(
+                            Arg::new(ARG_FORMAT)
+                                .long(ARG_FORMAT)
+                                .value_name("FORMAT")
+                                .value_parser(["markdown"])
+                                .required(true)
+                                .help("Select the markdown guide format"),
+                        )
+                        .arg(
+                            Arg::new(ARG_OUTPUT)
+                                .long(ARG_OUTPUT)
+                                .value_name("FILE")
+                                .help("Write atomically to an explicit file instead of stdout"),
+                        ),
+                ),
+        )
         .subcommand(Command::new(COMMAND_LSP).about("Run the Scatto language server on stdio"))
         .subcommand(
             Command::new(COMMAND_NEW)
@@ -839,6 +868,17 @@ where
                 .unwrap_or_default();
             discovery::schema(&command, matches.get_flag(ARG_JSON), stdout, stderr)
         }
+        Some((COMMAND_SKILLS, matches)) => match matches.subcommand() {
+            Some((COMMAND_SHOW, _)) => skills::show(stdout),
+            Some((COMMAND_EXPORT, matches)) => {
+                let output = matches.get_one::<String>(ARG_OUTPUT).map(PathBuf::from);
+                skills::export(output.as_deref(), stdout, stderr)
+            }
+            _ => {
+                command().write_help(stderr)?;
+                Ok(EXIT_USAGE)
+            }
+        },
         Some((COMMAND_LSP, _)) => run_lsp(stderr),
         Some((COMMAND_NEW, matches)) => run_new(
             matches.get_one::<String>(ARG_NAME).map(String::as_str),

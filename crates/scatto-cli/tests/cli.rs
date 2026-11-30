@@ -3450,6 +3450,199 @@ fn explain_runs_without_a_project_and_writes_nothing() {
 }
 
 #[test]
+fn skills_show_and_markdown_export_share_versioned_bounded_guide() {
+    let show = scatto(&["skills", "show"]);
+    assert_eq!(show.status.code(), Some(0));
+    assert!(show.stderr.is_empty());
+    let guide = String::from_utf8(show.stdout.clone()).unwrap();
+    assert!(guide.starts_with("# Scatto agent workflow guide v1\n"));
+    assert!(guide.is_ascii());
+    assert!(guide.len() <= 4_096);
+    assert!(!guide.contains('\u{2192}'));
+    for command in [
+        "scatto cli search \"TASK\" --json --limit 10",
+        "scatto schema COMMAND --json",
+        "scatto inspect MODULE.SYMBOL --json",
+        "scatto check --json",
+        "scatto explain CODE",
+        "scatto fix --safe --dry-run --json",
+        "scatto test --affected --changed PATH --plan",
+        "scatto test --affected --changed PATH",
+        "scatto test\n",
+    ] {
+        assert!(guide.contains(command), "missing guide command {command:?}");
+    }
+
+    let exported = scatto(&["skills", "export", "--format", "markdown"]);
+    assert_eq!(exported.status.code(), Some(0));
+    assert!(exported.stderr.is_empty());
+    assert_eq!(exported.stdout, show.stdout);
+
+    for args in [
+        vec!["skills"],
+        vec!["skills", "show", "--unknown"],
+        vec!["skills", "export"],
+        vec!["skills", "export", "--format", "json"],
+    ] {
+        let output = scatto(&args);
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+        assert!(output.stdout.is_empty(), "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+    }
+}
+
+#[test]
+fn skills_export_writes_only_the_explicit_output() {
+    let project = TempProject::new("skills-output");
+    let output = project.root.join("guide.md");
+    fs::write(&output, b"old contents").unwrap();
+
+    let exported = project.command(&[
+        "skills",
+        "export",
+        "--format",
+        "markdown",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        exported.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    assert!(exported.stdout.is_empty());
+    assert!(exported.stderr.is_empty());
+    let guide = fs::read_to_string(&output).unwrap();
+    assert!(guide.starts_with("# Scatto agent workflow guide v1\n"));
+    let leftovers = fs::read_dir(&project.root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".scatto-skills-")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn skills_export_refuses_agents_markdown_and_parent_traversal() {
+    let project = TempProject::new("skills-refuse");
+    let agents = project.root.join("AGENTS.md");
+    fs::write(&agents, b"owner instructions").unwrap();
+    fs::create_dir(project.root.join("docs")).unwrap();
+
+    for path in ["AGENTS.md", "agents.md", "docs/AGENTS.md"] {
+        let output =
+            project.command(&["skills", "export", "--format", "markdown", "--output", path]);
+        assert_eq!(output.status.code(), Some(2), "path {path}");
+        assert!(output.stdout.is_empty(), "path {path}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("AGENTS.md"),
+            "path {path}"
+        );
+    }
+    assert_eq!(fs::read(&agents).unwrap(), b"owner instructions");
+
+    let directory = project.root.join("guide-directory");
+    fs::create_dir(&directory).unwrap();
+    let output = project.command(&[
+        "skills",
+        "export",
+        "--format",
+        "markdown",
+        "--output",
+        directory.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(directory.is_dir());
+
+    fs::create_dir(project.root.join("nested")).unwrap();
+    let traversal = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args([
+            "skills",
+            "export",
+            "--format",
+            "markdown",
+            "--output",
+            "../escaped.md",
+        ])
+        .current_dir(project.root.join("nested"))
+        .output()
+        .unwrap();
+    assert_eq!(traversal.status.code(), Some(2));
+    assert!(traversal.stdout.is_empty());
+    assert!(!project.root.join("escaped.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_export_refuses_a_symlink_destination() {
+    use std::os::unix::fs::symlink;
+
+    let project = TempProject::new("skills-symlink");
+    let outside = project.root.join("outside.md");
+    fs::write(&outside, b"outside contents").unwrap();
+    let destination = project.root.join("guide-link.md");
+    symlink(&outside, &destination).unwrap();
+
+    let output = project.command(&[
+        "skills",
+        "export",
+        "--format",
+        "markdown",
+        "--output",
+        destination.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
+    assert_eq!(fs::read(&outside).unwrap(), b"outside contents");
+    assert!(
+        fs::symlink_metadata(&destination)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[test]
+fn skills_show_and_stdout_export_do_not_write_implicitly() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = target_root().join("tmp").join(format!(
+        "cli-skills-read-only-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).unwrap();
+
+    for args in [
+        &["skills", "show"][..],
+        &["skills", "export", "--format", "markdown"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+            .args(args)
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "args {args:?}");
+        assert!(output.stderr.is_empty(), "args {args:?}");
+        assert_eq!(
+            fs::read_dir(&directory).unwrap().count(),
+            0,
+            "args {args:?} must not write implicit project or index files"
+        );
+    }
+    fs::remove_dir(directory).unwrap();
+}
+
+#[test]
 fn cli_search_ranks_commands_deterministically_and_reports_no_match() {
     let tests = scatto(&["cli", "search", "run only affected tests", "--json"]);
     assert_eq!(tests.status.code(), Some(0));

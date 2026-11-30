@@ -581,6 +581,32 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["skills", "show"],
+        keywords: &[
+            "skills", "guide", "agent", "workflow", "commands", "llms", "guida", "agente",
+            "flusso", "comandi",
+        ],
+        aliases: &[
+            "show the agent workflow guide",
+            "print agent instructions",
+            "mostra la guida per agenti",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["skills", "export"],
+        keywords: &[
+            "skills", "guide", "export", "markdown", "agent", "workflow", "file", "esporta",
+            "guida", "agente", "flusso",
+        ],
+        aliases: &[
+            "export the agent workflow guide",
+            "write the agent guide as markdown",
+            "esporta la guida per agenti",
+        ],
+        side_effects: &["writes_project"],
+    },
+    CatalogEntry {
         path: &["add"],
         keywords: &[
             "add",
