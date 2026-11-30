@@ -4,7 +4,7 @@ Last updated: 2026-11-30.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
-verified with `std.path` under the current ABI `0.20.0`. M0-M2.5, M3.5, M3.6,
+verified with `std.path` under the current ABI `0.22.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
 verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
@@ -1939,8 +1939,8 @@ exit 0; CLI library 13, CLI integration 87, all workspace targets passed
 
 ## X2.2 Agent workflow guide
 
-Status: implemented on the `x2.2-skills` branch; provisional ADR 0072 and
-OPEN D109, with owner review pending. X2.2 is not complete because
+Status: implemented and integrated on `main`; provisional ADR 0072 and OPEN
+D109, with owner review pending. X2.2 is not complete because
 retrieval-only `ask` remains open.
 
 - Commands: `scatto skills show` and
@@ -3359,32 +3359,18 @@ The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints
 `42`.
 
-Verification on the `m5.1-distinct` worktree:
+Verification on `main` after integrating X2.1, X2.2 and M5.1:
 
 ```text
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
-  ./scripts/cargo test -p scatto-syntax -p scatto-hir -p scatto-types \
-  -p scatto-mir -p scatto-cranelift -p scatto-build -p scatto-interface \
-  -p scatto-db --locked --offline
-exit 0; all selected package tests passed, including parser/HIR/type/MIR cases
-
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
-  ./scripts/cargo test -p scatto-cli --test cli \
-  m5_1_distinct_int_example_checks_and_runs_natively --locked --offline -- --nocapture
-1 passed; the native example printed `42`
-
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
-  ./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
 exit 0
 
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
-  ./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
 
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
-  ./scripts/cargo test --workspace --all-targets --locked --offline
-exit 0; all workspace targets passed (the updated executable example was
-also rerun by the targeted CLI command above)
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; 98 CLI integration tests, the native `UserId` example, 140 runtime
+tests with 19 ignored and all remaining workspace targets passed
 ```
 
 ## M5.2 Typed holes and semantic CLI
