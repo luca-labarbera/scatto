@@ -29,20 +29,21 @@ pub(crate) struct GeneratedSbom {
 }
 
 #[derive(Debug, Deserialize)]
-struct CargoMetadata {
-    packages: Vec<CargoPackage>,
+pub(crate) struct CargoMetadata {
+    pub(crate) packages: Vec<CargoPackage>,
     resolve: CargoResolve,
     workspace_root: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct CargoPackage {
-    id: String,
-    name: String,
-    version: String,
-    license: Option<String>,
-    source: Option<String>,
-    manifest_path: String,
+pub(crate) struct CargoPackage {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) license: Option<String>,
+    pub(crate) license_file: Option<String>,
+    pub(crate) source: Option<String>,
+    pub(crate) manifest_path: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,7 +63,7 @@ struct CargoNodeDep {
 }
 
 #[derive(Debug, Deserialize)]
-struct CargoLock {
+pub(crate) struct CargoLock {
     #[serde(default)]
     package: Vec<CargoLockPackage>,
 }
@@ -182,29 +183,10 @@ pub(crate) fn resolve_created(
     Ok(utc_from_unix_seconds(seconds))
 }
 
-pub(crate) fn generate(
+pub(crate) fn read_metadata(
     source_root: &Path,
     target: &str,
-    product_version: &str,
-    source_commit: &str,
-    created: &str,
-    adapter_packages: &[&str],
-) -> Result<GeneratedSbom, ReleaseError> {
-    validate_created(created)?;
-    let metadata = read_metadata(source_root, target)?;
-    let lock = read_lockfile(source_root)?;
-    build(
-        &metadata,
-        &lock,
-        target,
-        product_version,
-        source_commit,
-        created,
-        adapter_packages,
-    )
-}
-
-fn read_metadata(source_root: &Path, target: &str) -> Result<CargoMetadata, ReleaseError> {
+) -> Result<CargoMetadata, ReleaseError> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args([
@@ -236,7 +218,7 @@ fn read_metadata(source_root: &Path, target: &str) -> Result<CargoMetadata, Rele
     })
 }
 
-fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
+pub(crate) fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
     let path = source_root.join("Cargo.lock");
     let contents = fs::read_to_string(&path)
         .map_err(|error| ReleaseError::io("read Cargo lockfile", &path, error))?;
@@ -244,7 +226,7 @@ fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
         .map_err(|error| ReleaseError::new(format!("parse Cargo.lock {}: {error}", path.display())))
 }
 
-fn build(
+pub(crate) fn build(
     metadata: &CargoMetadata,
     lock: &CargoLock,
     target: &str,
@@ -719,7 +701,7 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-fn is_spdx_expression(value: &str) -> bool {
+pub(crate) fn is_spdx_expression(value: &str) -> bool {
     let tokens = match tokenize_license(value) {
         Some(tokens) => tokens,
         None => return false,
@@ -732,6 +714,19 @@ fn is_spdx_expression(value: &str) -> bool {
         return false;
     }
     parser.position == parser.tokens.len()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{CargoMetadata, CargoPackage, CargoResolve};
+
+    pub(crate) fn metadata(packages: Vec<CargoPackage>, workspace_root: String) -> CargoMetadata {
+        CargoMetadata {
+            packages,
+            resolve: CargoResolve { nodes: Vec::new() },
+            workspace_root,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -897,6 +892,7 @@ mod tests {
                     name: "scatto-cli".to_owned(),
                     version: "0.1.0".to_owned(),
                     license: Some("MIT OR Apache-2.0".to_owned()),
+                    license_file: None,
                     source: None,
                     manifest_path: "/workspace/scatto-cli/Cargo.toml".to_owned(),
                 },
@@ -905,6 +901,7 @@ mod tests {
                     name: "scatto-runtime".to_owned(),
                     version: "0.1.0".to_owned(),
                     license: None,
+                    license_file: None,
                     source: None,
                     manifest_path: "/workspace/scatto-runtime/Cargo.toml".to_owned(),
                 },
@@ -914,6 +911,7 @@ mod tests {
                     name: "bitflags".to_owned(),
                     version: "1.3.2".to_owned(),
                     license: Some("MIT/Apache-2.0".to_owned()),
+                    license_file: None,
                     source: Some(
                         "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
                     ),
@@ -1050,8 +1048,11 @@ mod tests {
     #[ignore = "reads the real workspace lockfile and cargo metadata"]
     fn real_workspace_inventory_is_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let generated = generate(
-            &root,
+        let metadata = read_metadata(&root, crate::host_target()).expect("cargo metadata");
+        let lock = read_lockfile(&root).expect("Cargo.lock");
+        let generated = build(
+            &metadata,
+            &lock,
             crate::host_target(),
             "0.1.0",
             &"c".repeat(40),

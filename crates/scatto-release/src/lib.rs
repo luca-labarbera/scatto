@@ -15,9 +15,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod notices;
 mod sbom;
 
-pub const RELEASE_SCHEMA_VERSION: u32 = 2;
+pub const RELEASE_SCHEMA_VERSION: u32 = 3;
 const MAX_COMPONENT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
@@ -94,6 +95,7 @@ pub struct PackageOutcome {
     pub compiler: CompilerMetadata,
     pub archives: Vec<ArchiveRecord>,
     pub sbom: SbomRecord,
+    pub notices: NoticesRecord,
     pub manifest: PathBuf,
 }
 
@@ -105,6 +107,26 @@ pub struct SbomRecord {
     pub bytes: u64,
     pub packages: usize,
     pub license_noassertion: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NoticesRecord {
+    pub file: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub packages: usize,
+    pub resolved: usize,
+    pub unresolved: Vec<UnresolvedNoticeRecord>,
+    pub complete: bool,
+    pub license_texts: usize,
+    pub notice_files: usize,
+    pub bundled_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UnresolvedNoticeRecord {
+    pub package: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +203,7 @@ struct ArchivePayloads<'a> {
     net_adapter: Option<&'a [u8]>,
     http_server_adapter: Option<&'a [u8]>,
     sbom: &'a [u8],
+    notices: &'a notices::GeneratedNotices,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,6 +215,7 @@ struct ReleaseManifest {
     compiler: CompilerMetadata,
     archives: Vec<ArchiveRecord>,
     sbom: SbomRecord,
+    notices: NoticesRecord,
 }
 
 pub fn host_target() -> &'static str {
@@ -268,8 +292,11 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
     if http_server_adapter.is_some() {
         adapter_packages.push("scatto-http-server-adapter");
     }
-    let generated_sbom = sbom::generate(
-        &options.source_root,
+    let cargo_metadata = sbom::read_metadata(&options.source_root, &target)?;
+    let cargo_lock = sbom::read_lockfile(&options.source_root)?;
+    let generated_sbom = sbom::build(
+        &cargo_metadata,
+        &cargo_lock,
         &target,
         &version,
         &options.source_commit,
@@ -286,6 +313,48 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         packages: generated_sbom.packages,
         license_noassertion: generated_sbom.license_noassertion.clone(),
     };
+    let generated_notices = notices::generate(
+        &cargo_metadata,
+        &options.source_root,
+        &target,
+        &version,
+        &options.source_commit,
+    )?;
+    let notices_path = options.output.join(notices::NOTICES_FILE_NAME);
+    write_atomic(&notices_path, generated_notices.bytes.clone())?;
+    for text in &generated_notices.license_texts {
+        let path = options.output.join(&text.path);
+        if let Some(parent) = path.parent() {
+            create_directory(parent)?;
+        }
+        write_atomic(&path, text.bytes.clone())?;
+    }
+    for file in &generated_notices.notice_files {
+        let path = options.output.join(&file.path);
+        if let Some(parent) = path.parent() {
+            create_directory(parent)?;
+        }
+        write_atomic(&path, file.bytes.clone())?;
+    }
+    let notices = NoticesRecord {
+        file: notices::NOTICES_FILE_NAME.to_owned(),
+        sha256: sha256(&generated_notices.bytes),
+        bytes: generated_notices.bytes.len() as u64,
+        packages: generated_notices.packages,
+        resolved: generated_notices.resolved,
+        unresolved: generated_notices
+            .unresolved
+            .iter()
+            .map(|entry| UnresolvedNoticeRecord {
+                package: entry.package.clone(),
+                reason: entry.reason.clone(),
+            })
+            .collect(),
+        complete: generated_notices.unresolved.is_empty(),
+        license_texts: generated_notices.license_texts.len(),
+        notice_files: generated_notices.notice_files.len(),
+        bundled_bytes: generated_notices.bundled_bytes,
+    };
 
     let payloads = ArchivePayloads {
         compiler: &compiler_bytes,
@@ -293,6 +362,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         net_adapter: net_adapter.as_deref(),
         http_server_adapter: http_server_adapter.as_deref(),
         sbom: &generated_sbom.bytes,
+        notices: &generated_notices,
     };
     let toolchain_entries = toolchain_entries(options, &metadata, &toolchain_name, &payloads)?;
     let toolchain_path = options.output.join(&toolchain_archive);
@@ -334,6 +404,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         compiler: metadata.clone(),
         archives: archives.clone(),
         sbom: sbom.clone(),
+        notices: notices.clone(),
     };
     let manifest_path = options.output.join("release-manifest.json");
     write_atomic(
@@ -350,6 +421,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         compiler: metadata,
         archives,
         sbom,
+        notices,
         manifest: manifest_path,
     })
 }
@@ -805,14 +877,7 @@ fn toolchain_entries(
         "LICENSE-APACHE",
         0o644,
     )?;
-    add_source_file(
-        &mut entries,
-        options,
-        root,
-        "THIRD_PARTY_NOTICES.md",
-        "THIRD_PARTY_NOTICES.md",
-        0o644,
-    )?;
+    add_notice_entries(&mut entries, root, payloads.notices);
     let readme = release_readme(metadata, root);
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
     add_bytes(
@@ -910,14 +975,7 @@ fn target_kit_entries(
         "LICENSE-APACHE",
         0o644,
     )?;
-    add_source_file(
-        &mut entries,
-        options,
-        root,
-        "THIRD_PARTY_NOTICES.md",
-        "THIRD_PARTY_NOTICES.md",
-        0o644,
-    )?;
+    add_notice_entries(&mut entries, root, payloads.notices);
     let readme = target_readme(metadata, root);
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
     add_bytes(
@@ -1133,6 +1191,32 @@ fn add_directory(entries: &mut Vec<ArchiveEntry>, root: &str, relative: &str) {
         mode: 0o755,
         directory: true,
     });
+}
+
+fn add_notice_entries(
+    entries: &mut Vec<ArchiveEntry>,
+    root: &str,
+    notices: &notices::GeneratedNotices,
+) {
+    add_bytes(
+        entries,
+        root,
+        notices::NOTICES_FILE_NAME,
+        notices.bytes.clone(),
+        0o644,
+    );
+    if !notices.license_texts.is_empty() {
+        add_directory(entries, root, notices::LICENSE_DIR);
+        for text in &notices.license_texts {
+            add_bytes(entries, root, &text.path, text.bytes.clone(), 0o644);
+        }
+    }
+    if !notices.notice_files.is_empty() {
+        add_directory(entries, root, notices::NOTICE_DIR);
+        for file in &notices.notice_files {
+            add_bytes(entries, root, &file.path, file.bytes.clone(), 0o644);
+        }
+    }
 }
 
 fn add_bytes(
@@ -1568,6 +1652,16 @@ mod tests {
                 .expect("SBOM comment")
                 .contains("Public publication stays blocked")
         );
+        assert_eq!(outcome.notices.file, "THIRD_PARTY_NOTICES.md");
+        assert_eq!(outcome.notices.packages, 0);
+        assert!(outcome.notices.complete);
+        assert!(outcome.notices.unresolved.is_empty());
+        let notices_bytes =
+            fs::read(output.join("THIRD_PARTY_NOTICES.md")).expect("generated notices");
+        assert_eq!(sha256(&notices_bytes), outcome.notices.sha256);
+        let notices_text = String::from_utf8(notices_bytes).expect("notices text");
+        assert!(notices_text.contains("Generated third-party license and notice inventory"));
+        assert!(notices_text.contains("the locked inventory has no third-party packages"));
         assert!(
             output
                 .join(format!("{}.sha256", outcome.archives[0].file))
@@ -1582,6 +1676,11 @@ mod tests {
         assert_eq!(manifest["archives"].as_array().expect("archives").len(), 2);
         assert_eq!(manifest["sbom"]["file"], "SBOM.spdx.json");
         assert_eq!(manifest["sbom"]["sha256"], outcome.sbom.sha256);
+        assert_eq!(manifest["notices"]["file"], "THIRD_PARTY_NOTICES.md");
+        assert_eq!(manifest["notices"]["complete"], true);
+        assert_eq!(manifest["notices"]["packages"], 0);
+        assert_eq!(manifest["notices"]["notice_files"], 0);
+        assert_eq!(manifest["notices"]["bundled_bytes"], 0);
         assert_eq!(
             manifest["sbom"]["license_noassertion"]
                 .as_array()
@@ -1606,10 +1705,49 @@ mod tests {
                 .is_file()
         );
         assert!(extracted.join("SBOM.spdx.json").is_file());
+        assert!(extracted.join("THIRD_PARTY_NOTICES.md").is_file());
         let release = fs::read_to_string(extracted.join("release.json")).expect("release manifest");
         assert!(release.contains("SBOM.spdx.json"));
+        assert!(release.contains("THIRD_PARTY_NOTICES.md"));
         assert!(release.contains(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME));
         assert!(release.contains(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME));
+        let target_root = directory.join("extract-target");
+        fs::create_dir_all(&target_root).expect("create target extraction root");
+        let target_extracted =
+            extract_archive(&output.join(&outcome.archives[1].file), &target_root)
+                .expect("extract target kit");
+        assert!(target_extracted.join("SBOM.spdx.json").is_file());
+        assert!(target_extracted.join("THIRD_PARTY_NOTICES.md").is_file());
         fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn notice_entries_carry_generated_notices_and_texts() {
+        let generated = notices::GeneratedNotices {
+            bytes: b"# notices\n".to_vec(),
+            packages: 1,
+            resolved: 1,
+            unresolved: Vec::new(),
+            license_texts: vec![notices::BundledFile {
+                path: "THIRD_PARTY_LICENSES/abc-LICENSE".to_owned(),
+                bytes: b"MIT\n".to_vec(),
+            }],
+            notice_files: vec![notices::BundledFile {
+                path: "THIRD_PARTY_NOTICES/def-NOTICE".to_owned(),
+                bytes: b"Notice\n".to_vec(),
+            }],
+            bundled_bytes: 11,
+        };
+        let mut entries = Vec::new();
+        add_notice_entries(&mut entries, "root", &generated);
+        let names = entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"root/THIRD_PARTY_NOTICES.md"));
+        assert!(names.contains(&"root/THIRD_PARTY_LICENSES/"));
+        assert!(names.contains(&"root/THIRD_PARTY_LICENSES/abc-LICENSE"));
+        assert!(names.contains(&"root/THIRD_PARTY_NOTICES/"));
+        assert!(names.contains(&"root/THIRD_PARTY_NOTICES/def-NOTICE"));
     }
 }
