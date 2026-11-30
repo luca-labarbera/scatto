@@ -19,7 +19,7 @@ implemented on `main` as `7ce4d81` under provisional ADR 0071; ADR 0084 extends
 it to Bool and fixed-width integers, and ADR 0085 adds managed String/Bytes
 underlyings. The equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
-so its absence from `main` is not missing M5.1 code. D108/D121 remain OPEN
+so its absence from `main` is not missing M5.1 code. D108/D121/D122 remain OPEN
 pending owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
