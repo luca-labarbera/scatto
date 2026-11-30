@@ -11,7 +11,7 @@ use std::process;
 use std::ptr;
 use std::slice;
 use std::str;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod http;
@@ -856,22 +856,30 @@ struct HeapState {
 
 impl HeapState {
     fn new() -> Self {
+        let stress = std::env::var_os("SCATTO_GC_STRESS").is_some_and(|value| value == "1");
+        HEAP_BYTES.store(0, Ordering::Relaxed);
+        GC_THRESHOLD.store(GC_DEFAULT_THRESHOLD, Ordering::Relaxed);
+        GC_STRESS_ENABLED.store(stress, Ordering::Relaxed);
         Self {
             head: 0,
             objects: HashMap::new(),
             bytes: 0,
             live_bytes: 0,
             threshold: GC_DEFAULT_THRESHOLD,
-            stress: std::env::var_os("SCATTO_GC_STRESS").is_some_and(|value| value == "1"),
+            stress,
             collections: 0,
         }
     }
 }
 
 static HEAP: Mutex<Option<HeapState>> = Mutex::new(None);
+static HEAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+static GC_THRESHOLD: AtomicUsize = AtomicUsize::new(GC_DEFAULT_THRESHOLD);
+static GC_STRESS_ENABLED: AtomicBool = AtomicBool::new(false);
 
 fn with_heap<T>(operation: impl FnOnce(&mut HeapState) -> T) -> T {
     worker::claim_managed_thread();
+    worker::safepoint();
     let mut guard: MutexGuard<'static, Option<HeapState>> =
         HEAP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     operation(guard.get_or_insert_with(HeapState::new))
@@ -1505,8 +1513,7 @@ fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
     bytes
 }
 
-fn collect_locked(heap: &mut HeapState) {
-    GC_EPOCH.fetch_add(1, Ordering::AcqRel);
+fn collect_with_roots(heap: &mut HeapState, roots: &[RootEntry]) {
     for &header in heap.objects.values() {
         unsafe {
             (*(header as *mut ObjectHeader)).mark = 0;
@@ -1514,8 +1521,11 @@ fn collect_locked(heap: &mut HeapState) {
     }
 
     let mut worklist = Vec::new();
-    for entry in worker::root_snapshot() {
+    for entry in roots {
         if entry.address != 0 && entry.descriptor != 0 {
+            if !validate_worker_root_entry(entry) {
+                runtime_failure("scatto runtime: invalid root descriptor\n");
+            }
             scan_root(
                 entry.address,
                 entry.descriptor,
@@ -1525,16 +1535,6 @@ fn collect_locked(heap: &mut HeapState) {
                 &mut worklist,
             );
         }
-    }
-    for entry in task::root_snapshot() {
-        scan_root(
-            entry.address,
-            entry.descriptor,
-            0,
-            0,
-            &heap.objects,
-            &mut worklist,
-        );
     }
 
     while let Some(payload) = worklist.pop() {
@@ -1583,17 +1583,48 @@ fn collect_locked(heap: &mut HeapState) {
     heap.live_bytes = live_bytes;
     heap.threshold = GC_DEFAULT_THRESHOLD.max(live_bytes.saturating_mul(2));
     heap.collections = heap.collections.saturating_add(1);
+    HEAP_BYTES.store(heap.bytes, Ordering::Release);
+    GC_THRESHOLD.store(heap.threshold, Ordering::Release);
+}
+
+fn validate_worker_root_entry(entry: &RootEntry) -> bool {
+    let Some(size) = read_root_u32(entry.descriptor, 8) else {
+        return false;
+    };
+    let Some(align) = read_root_u32(entry.descriptor, 12) else {
+        return false;
+    };
+    let size = size as usize;
+    let align = align as usize;
+    if size == 0 || align == 0 || !align.is_power_of_two() {
+        return false;
+    }
+    validate_root_descriptor_node(entry.descriptor, entry.descriptor, 0, size, size).is_some()
 }
 
 pub(crate) fn current_gc_epoch() -> u64 {
     GC_EPOCH.load(Ordering::Acquire)
 }
 
-fn maybe_collect_locked(heap: &mut HeapState, requested: usize) {
-    let projected = heap.bytes.saturating_add(requested);
-    if heap.stress || projected >= heap.threshold {
-        collect_locked(heap);
-    }
+pub(crate) fn collect_garbage_with_timeout(
+    timeout: std::time::Duration,
+) -> Result<(), worker::StwError> {
+    let snapshot = worker::begin_gc(timeout)?;
+    debug_assert!(snapshot.epoch > 0);
+    GC_EPOCH.fetch_add(1, Ordering::AcqRel);
+    with_heap(|heap| collect_with_roots(heap, &snapshot.roots));
+    worker::finish_gc(snapshot);
+    Ok(())
+}
+
+fn collect_garbage() -> Result<(), worker::StwError> {
+    collect_garbage_with_timeout(worker::gc_watchdog())
+}
+
+fn allocation_needs_collection(requested: usize) -> bool {
+    GC_STRESS_ENABLED.load(Ordering::Relaxed)
+        || HEAP_BYTES.load(Ordering::Relaxed).saturating_add(requested)
+            >= GC_THRESHOLD.load(Ordering::Relaxed)
 }
 
 fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist: &mut Vec<usize>) {
@@ -2189,8 +2220,19 @@ fn alloc_raw(descriptor: usize, payload_size: usize) -> usize {
         .unwrap_or_else(|_| runtime_failure("scatto runtime: invalid object alignment\n"));
     let layout = Layout::from_size_align(total_size, align)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: invalid allocation layout\n"));
+    if allocation_needs_collection(total_size) {
+        collect_garbage().unwrap_or_else(|error| {
+            runtime_failure(match error {
+                worker::StwError::NotManaged => {
+                    "scatto runtime: collection requested outside a managed worker\n"
+                }
+                worker::StwError::Watchdog { .. } => {
+                    "scatto runtime: GC rendezvous watchdog expired\n"
+                }
+            })
+        });
+    }
     with_heap(|heap| {
-        maybe_collect_locked(heap, total_size);
         let raw = unsafe { alloc(layout) };
         if raw.is_null() {
             runtime_failure("scatto runtime: allocation failed\n");
@@ -2214,6 +2256,7 @@ fn alloc_raw(descriptor: usize, payload_size: usize) -> usize {
         heap.head = raw as usize;
         heap.objects.insert(payload, raw as usize);
         heap.bytes = heap.bytes.saturating_add(total_size);
+        HEAP_BYTES.store(heap.bytes, Ordering::Release);
         payload
     })
 }
@@ -3086,11 +3129,19 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_gc_collect() {
-    with_heap(collect_locked);
+    collect_garbage().unwrap_or_else(|error| {
+        runtime_failure(match error {
+            worker::StwError::NotManaged => {
+                "scatto runtime: collection requested outside a managed worker\n"
+            }
+            worker::StwError::Watchdog { .. } => "scatto runtime: GC rendezvous watchdog expired\n",
+        })
+    });
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_gc_stress(enabled: u8) {
+    GC_STRESS_ENABLED.store(enabled != 0, Ordering::Release);
     with_heap(|heap| heap.stress = enabled != 0);
 }
 
@@ -3149,6 +3200,175 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         worker::begin_test_managed_scope();
         TestGuard { _guard: guard }
+    }
+
+    #[test]
+    fn p2_worker_registry_registers_two_test_workers_and_rejects_a_third() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        assert_eq!(worker::registered_worker_count(), 1);
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            ready_tx.send(worker_guard.id()).unwrap();
+            exit_rx.recv().unwrap();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        assert_ne!(worker_id, 0);
+        assert_eq!(worker::registered_worker_count(), 2);
+        assert_eq!(
+            worker::registered_worker_state(worker_id),
+            Some(worker::WorkerState::Managed)
+        );
+
+        let third = std::thread::spawn(|| worker::begin_test_worker_thread().is_err());
+        assert!(third.join().unwrap());
+
+        exit_tx.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(worker::registered_worker_count(), 1);
+    }
+
+    #[test]
+    fn p2_native_quiescent_worker_is_stopped_for_the_rendezvous() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let _native = worker::NativeBoundary::enter();
+            ready_tx.send(worker_guard.id()).unwrap();
+            exit_rx.recv().unwrap();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        assert_eq!(
+            worker::registered_worker_state(worker_id),
+            Some(worker::WorkerState::NativeQuiescent)
+        );
+        collect_garbage_with_timeout(std::time::Duration::from_millis(500))
+            .expect("native-quiescent worker must count as stopped");
+
+        exit_tx.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(worker::registered_worker_count(), 1);
+    }
+
+    #[test]
+    fn p2_idle_quiescent_worker_is_stopped_and_can_reenter() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            worker::enter_test_idle_quiescent();
+            ready_tx.send(worker_guard.id()).unwrap();
+            exit_rx.recv().unwrap();
+            worker::exit_test_idle_quiescent();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        assert_eq!(
+            worker::registered_worker_state(worker_id),
+            Some(worker::WorkerState::IdleQuiescent)
+        );
+        collect_garbage_with_timeout(std::time::Duration::from_millis(500))
+            .expect("idle-quiescent worker must count as stopped");
+
+        exit_tx.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(worker::registered_worker_count(), 1);
+    }
+
+    #[test]
+    fn p2_stw_preserves_a_root_published_by_a_second_worker() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let mut text = managed_string(b"worker-root") as usize;
+            let mut entry = RootEntry {
+                address: &mut text as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            };
+            unsafe { scatto_rt_roots_push(&mut entry, 1) };
+            ready_tx.send(()).unwrap();
+            while !worker::stop_requested() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            worker::test_safepoint();
+            parked_tx.send(()).unwrap();
+            resume_rx.recv().unwrap();
+            scatto_rt_roots_pop();
+        });
+
+        ready_rx.recv().unwrap();
+        collect_garbage_with_timeout(std::time::Duration::from_millis(500))
+            .expect("second worker must join the rendezvous");
+        parked_rx.recv().unwrap();
+        assert!(
+            scatto_rt_gc_live_bytes() > 0,
+            "the second worker root was not preserved"
+        );
+
+        resume_tx.send(()).unwrap();
+        handle.join().unwrap();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn p2_stw_watchdog_aborts_without_sweeping() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let unrooted = managed_string(b"watchdog") as usize;
+        let bytes_before = object_bytes(unrooted).to_vec();
+        assert!(!bytes_before.is_empty());
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            ready_tx.send(worker_guard.id()).unwrap();
+            exit_rx.recv().unwrap();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        assert_eq!(
+            worker::registered_worker_state(worker_id),
+            Some(worker::WorkerState::Managed)
+        );
+        let error = collect_garbage_with_timeout(std::time::Duration::from_millis(30))
+            .expect_err("stuck worker must trip the watchdog");
+        assert!(matches!(error, worker::StwError::Watchdog { .. }));
+        assert_eq!(object_bytes(unrooted), bytes_before);
+        assert!(!worker::stop_requested());
+
+        exit_tx.send(()).unwrap();
+        handle.join().unwrap();
+        collect_garbage_with_timeout(std::time::Duration::from_millis(100))
+            .expect("watchdog abort must clear the stop request");
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 
     #[repr(C)]

@@ -762,5 +762,49 @@ the staged integration did not alter or reword any supplied specification.
 22. P8 process boundary: cancellation acknowledgement, retry/idempotency and
     database ownership contract.
 
+## P2a worker registry and STW reference branch evidence
+
+Status: implemented on the isolated `p2/worker-registry` branch, pending owner
+integration and review. Production still permits exactly one managed worker;
+the two-worker configuration exists only under `cfg(test)`. No ABI change.
+
+- `worker.rs` now has a process-wide registry with stable worker IDs and the
+  states `Starting`, `Managed`, `ParkedGC`, `NativeQuiescent`,
+  `IdleQuiescent` and `Exiting`. The production fast path remains TLS-cached
+  after the first claim; a second unregistered production thread fails closed.
+- GC requests coalesce through a serialized collector lock. The collector
+  publishes its own roots, requests an epoch, waits for registered
+  `Managed` workers to park, snapshots every published root plus the task
+  table, then takes the global heap lock for mark/sweep. A watchdog aborts
+  before sweep and clears the stop request.
+- Native-quiescent and idle-quiescent workers count as stopped. A worker that
+  tries to re-enter managed execution during an active epoch waits at the
+  epoch gate.
+- Allocation pressure is checked with atomics before taking the heap lock, so
+  the collector is not entered while the heap lock is held. The global heap
+  lock remains the P2 correctness reference.
+
+Evidence on this branch:
+
+- P2 unit tests: `p2_worker_registry_registers_two_test_workers_and_rejects_a_third`,
+  `p2_native_quiescent_worker_is_stopped_for_the_rendezvous`,
+  `p2_idle_quiescent_worker_is_stopped_and_can_reenter`,
+  `p2_stw_preserves_a_root_published_by_a_second_worker`,
+  `p2_stw_watchdog_aborts_without_sweeping`.
+- Runtime library: 127 passed, 0 failed, 19 ignored.
+- Runtime integration: `multicore_model` 27 passed; operations, parallel
+  contract and thread-affinity suites passed.
+- Full workspace `--all-targets`: passed.
+- Release fast-path microbenchmark: claim 2.295 ns, root push/pop 7.143 ns,
+  allocation 32.579 ns versus the recorded 2.26/7.16/28.83 ns P1 reference.
+  Root and claim are unchanged within noise; allocation is about 13% slower
+  on the reference path and remains a P2/P6 optimization target. Raw command
+  and output are in `benches/raw/p2a-stw-fastpath.md`.
+
+Open after P2a: real T-P04/T-P05/T-P06/T-P13 native/source cases beyond the
+unit harness, composite resource cleanup, worker-local allocation (P6), the
+real M:N scheduler and work stealing (P3), and a production worker-count
+surface (P7).
+
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.

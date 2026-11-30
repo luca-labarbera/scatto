@@ -1205,6 +1205,7 @@ static TASKS: Mutex<TaskTable> = Mutex::new(TaskTable::new());
 
 fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     crate::worker::claim_managed_thread();
+    crate::worker::safepoint();
     let mut guard: MutexGuard<'static, TaskTable> = TASKS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

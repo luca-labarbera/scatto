@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 #[cfg(test)]
-use std::sync::Mutex;
-#[cfg(not(test))]
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -14,19 +14,238 @@ pub(crate) const WORK_UNITS_PER_DISPATCH: u32 = 128;
 const SOFT_QUANTUM: Duration = Duration::from_millis(1);
 const QUANTUM_CHECK_UNITS: u32 = 16;
 
-static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
+pub(crate) type WorkerId = u64;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkerState {
+    Starting,
+    Managed,
+    ParkedGC,
+    NativeQuiescent,
+    #[allow(dead_code)]
+    IdleQuiescent,
+    Exiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RegistryError {
+    Limit,
+    InvalidState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StwError {
+    NotManaged,
+    Watchdog { epoch: u64, waiting: Vec<WorkerId> },
+}
+
+struct RootPublication {
+    roots: Mutex<Vec<RootEntry>>,
+}
+
+impl RootPublication {
+    fn new() -> Self {
+        Self {
+            roots: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn publish(&self, roots: Vec<RootEntry>) {
+        let mut published = self
+            .roots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *published = roots;
+    }
+
+    fn snapshot(&self) -> Vec<RootEntry> {
+        self.roots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+struct WorkerRecord {
+    thread: ThreadId,
+    state: WorkerState,
+    roots: Arc<RootPublication>,
+}
+
+struct RegistryState {
+    next_id: WorkerId,
+    workers: BTreeMap<WorkerId, WorkerRecord>,
+    stop_requested: bool,
+    stop_epoch: u64,
+    collector: Option<WorkerId>,
+}
+
+struct WorkerRegistry {
+    state: Mutex<RegistryState>,
+    changed: Condvar,
+}
+
+static REGISTRY: OnceLock<WorkerRegistry> = OnceLock::new();
+static STOP_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COLLECTOR_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+const MAX_MANAGED_WORKERS: usize = 2;
 #[cfg(not(test))]
-static MANAGED_THREAD: OnceLock<ThreadId> = OnceLock::new();
+const MAX_MANAGED_WORKERS: usize = 1;
+
+#[cfg(test)]
+const GC_WATCHDOG: Duration = Duration::from_millis(100);
+#[cfg(not(test))]
+const GC_WATCHDOG: Duration = Duration::from_secs(5);
+
+pub(crate) fn gc_watchdog() -> Duration {
+    GC_WATCHDOG
+}
+
+fn registry() -> &'static WorkerRegistry {
+    REGISTRY.get_or_init(|| WorkerRegistry {
+        state: Mutex::new(RegistryState {
+            next_id: 1,
+            workers: BTreeMap::new(),
+            stop_requested: false,
+            stop_epoch: 0,
+            collector: None,
+        }),
+        changed: Condvar::new(),
+    })
+}
+
+fn registry_lock() -> MutexGuard<'static, RegistryState> {
+    registry()
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(Clone)]
+struct WorkerRegistration {
+    id: WorkerId,
+    roots: Arc<RootPublication>,
+}
+
+fn register_current_worker() -> Result<WorkerRegistration, RegistryError> {
+    let current = thread::current().id();
+    let mut state = registry_lock();
+    if let Some((id, record)) = state
+        .workers
+        .iter()
+        .find(|(_, record)| record.thread == current)
+    {
+        if record.state == WorkerState::Exiting {
+            return Err(RegistryError::InvalidState);
+        }
+        return Ok(WorkerRegistration {
+            id: *id,
+            roots: record.roots.clone(),
+        });
+    }
+    if state.workers.len() >= MAX_MANAGED_WORKERS {
+        return Err(RegistryError::Limit);
+    }
+
+    let id = state.next_id;
+    state.next_id = state.next_id.wrapping_add(1).max(1);
+    if id == 0 {
+        return Err(RegistryError::InvalidState);
+    }
+    let roots = Arc::new(RootPublication::new());
+    state.workers.insert(
+        id,
+        WorkerRecord {
+            thread: current,
+            state: WorkerState::Starting,
+            roots: roots.clone(),
+        },
+    );
+    registry().changed.notify_all();
+
+    while state.stop_requested {
+        state = registry()
+            .changed
+            .wait(state)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    let record = state
+        .workers
+        .get_mut(&id)
+        .ok_or(RegistryError::InvalidState)?;
+    if record.state != WorkerState::Starting {
+        return Err(RegistryError::InvalidState);
+    }
+    record.state = WorkerState::Managed;
+    registry().changed.notify_all();
+    Ok(WorkerRegistration { id, roots })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn unregister_current_worker() {
+    let current = thread::current().id();
+    let mut state = registry_lock();
+    let Some((id, _)) = state
+        .workers
+        .iter()
+        .find(|(_, record)| record.thread == current)
+        .map(|(id, record)| (*id, record.state))
+    else {
+        return;
+    };
+    if let Some(record) = state.workers.get_mut(&id) {
+        record.state = WorkerState::Exiting;
+    }
+    state.workers.remove(&id);
+    if state.collector == Some(id) {
+        state.collector = None;
+        state.stop_requested = false;
+        STOP_REQUESTED.store(false, Ordering::Release);
+    }
+    registry().changed.notify_all();
+}
+
+fn set_registry_state(id: WorkerId, next: WorkerState) -> Result<(), RegistryError> {
+    let mut state = registry_lock();
+    let record = state
+        .workers
+        .get_mut(&id)
+        .ok_or(RegistryError::InvalidState)?;
+    let valid = matches!(
+        (record.state, next),
+        (WorkerState::Managed, WorkerState::ParkedGC)
+            | (WorkerState::ParkedGC, WorkerState::Managed)
+            | (WorkerState::Managed, WorkerState::NativeQuiescent)
+            | (WorkerState::NativeQuiescent, WorkerState::Managed)
+            | (WorkerState::Managed, WorkerState::IdleQuiescent)
+            | (WorkerState::IdleQuiescent, WorkerState::Managed)
+            | (WorkerState::Managed, WorkerState::Exiting)
+            | (_, WorkerState::Exiting)
+    );
+    if !valid {
+        return Err(RegistryError::InvalidState);
+    }
+    record.state = next;
+    registry().changed.notify_all();
+    Ok(())
+}
+
+fn current_worker_registration() -> Option<WorkerRegistration> {
+    WORKER.with(|worker| {
+        let worker = worker.borrow();
+        Some(WorkerRegistration {
+            id: worker.id?,
+            roots: worker.roots_publication.clone()?,
+        })
+    })
+}
 
 thread_local! {
     static MANAGED_ACCESS: Cell<bool> = const { Cell::new(false) };
 }
 
-// Libtest can run each unit test on a different OS thread. The serialized test
-// guard rebinds this owner only inside a managed test scope; helper threads do
-// not inherit that TLS permission. The integration suite exercises the strict
-// production OnceLock path.
 #[cfg(test)]
 static MANAGED_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
 
@@ -55,12 +274,10 @@ fn claim_managed_thread_with_native(allow_native: bool) {
     if MANAGED_ACCESS.with(Cell::get) {
         return;
     }
-    let current = thread::current().id();
-    let owner = MANAGED_THREAD.get_or_init(|| current);
-    if owner != &current {
-        crate::runtime_failure("scatto runtime: managed call from a foreign thread\n");
-    }
-    bind_worker_context();
+    let registration = register_current_worker().unwrap_or_else(|_| {
+        crate::runtime_failure("scatto runtime: managed call from a foreign thread\n")
+    });
+    bind_worker_context(registration);
     MANAGED_ACCESS.with(|access| access.set(true));
 }
 
@@ -78,7 +295,10 @@ fn claim_managed_thread_with_native(allow_native: bool) {
         return;
     }
     if TEST_MANAGED_SCOPE.with(Cell::get) {
-        bind_worker_context();
+        let registration = register_current_worker().unwrap_or_else(|_| {
+            crate::runtime_failure("scatto runtime: managed call from a foreign thread\n")
+        });
+        bind_worker_context(registration);
         MANAGED_ACCESS.with(|access| access.set(true));
         return;
     }
@@ -99,15 +319,17 @@ pub(crate) fn begin_test_managed_scope() {
     *MANAGED_THREAD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(current);
-    WORKER.with(|worker| worker.borrow_mut().reset_identity());
+    WORKER.with(|worker| worker.borrow_mut().reset());
     TEST_MANAGED_SCOPE.with(|scope| scope.set(true));
 }
 
 #[cfg(test)]
 pub(crate) fn end_test_managed_scope() {
+    unregister_current_worker();
     NATIVE_ACTIVE.with(|active| active.set(false));
     MANAGED_ACCESS.with(|access| access.set(false));
     TEST_MANAGED_SCOPE.with(|scope| scope.set(false));
+    WORKER.with(|worker| worker.borrow_mut().reset());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,17 +410,11 @@ impl ExecutionBudget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WorkerState {
-    Starting,
-    Managed,
-    NativeQuiescent,
-}
-
 struct WorkerContext {
-    id: Option<u64>,
+    id: Option<WorkerId>,
     state: WorkerState,
     roots: RootStack,
+    roots_publication: Option<Arc<RootPublication>>,
     tasks: Vec<i64>,
     budget: Option<ExecutionBudget>,
     observed_gc_epoch: u64,
@@ -210,6 +426,7 @@ impl WorkerContext {
             id: None,
             state: WorkerState::Starting,
             roots: RootStack { frames: Vec::new() },
+            roots_publication: None,
             tasks: Vec::new(),
             budget: None,
             observed_gc_epoch: 0,
@@ -217,21 +434,20 @@ impl WorkerContext {
     }
 
     #[cfg(test)]
-    fn reset_identity(&mut self) {
+    fn reset(&mut self) {
         self.id = None;
         self.state = WorkerState::Starting;
+        self.roots = RootStack::default();
+        self.roots_publication = None;
+        self.tasks.clear();
+        self.budget = None;
+        self.observed_gc_epoch = 0;
     }
 
-    fn bind(&mut self) {
-        if self.id.is_some() {
-            return;
-        }
-        let id = NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed);
-        if id == 0 {
-            crate::runtime_failure("scatto runtime: worker ID space exhausted\n");
-        }
-        self.id = Some(id);
+    fn bind(&mut self, registration: WorkerRegistration) {
+        self.id = Some(registration.id);
         self.state = WorkerState::Managed;
+        self.roots_publication = Some(registration.roots);
     }
 
     fn push_root_frame(&mut self, entries: usize, count: usize) {
@@ -323,6 +539,24 @@ impl WorkerContext {
         self.state = WorkerState::Managed;
         self.observed_gc_epoch = crate::current_gc_epoch();
     }
+
+    #[cfg(test)]
+    fn enter_idle_quiescent(&mut self) {
+        if self.state != WorkerState::Managed {
+            crate::runtime_failure("scatto runtime: invalid idle transition\n");
+        }
+        self.state = WorkerState::IdleQuiescent;
+        self.observed_gc_epoch = crate::current_gc_epoch();
+    }
+
+    #[cfg(test)]
+    fn exit_idle_quiescent(&mut self) {
+        if self.state != WorkerState::IdleQuiescent {
+            crate::runtime_failure("scatto runtime: idle transition not active\n");
+        }
+        self.state = WorkerState::Managed;
+        self.observed_gc_epoch = crate::current_gc_epoch();
+    }
 }
 
 thread_local! {
@@ -334,8 +568,8 @@ fn with_worker<T>(operation: impl FnOnce(&mut WorkerContext) -> T) -> T {
     WORKER.with(|worker| operation(&mut worker.borrow_mut()))
 }
 
-fn bind_worker_context() {
-    WORKER.with(|worker| worker.borrow_mut().bind());
+fn bind_worker_context(registration: WorkerRegistration) {
+    WORKER.with(|worker| worker.borrow_mut().bind(registration));
 }
 
 pub(crate) struct NativeBoundary {
@@ -359,7 +593,13 @@ impl Drop for NativeBoundary {
 
 fn enter_native_quiescent() {
     claim_managed_thread();
+    publish_current_roots();
     with_worker(WorkerContext::enter_native_quiescent);
+    if let Some(registration) = current_worker_registration() {
+        set_registry_state(registration.id, WorkerState::NativeQuiescent).unwrap_or_else(|_| {
+            crate::runtime_failure("scatto runtime: invalid worker transition\n")
+        });
+    }
     NATIVE_ACTIVE.with(|active| active.set(true));
     #[cfg(test)]
     NATIVE_ENTER_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -367,8 +607,205 @@ fn enter_native_quiescent() {
 
 fn exit_native_quiescent() {
     claim_managed_thread_with_native(true);
+    if let Some(registration) = current_worker_registration() {
+        let mut state = registry_lock();
+        while state.stop_requested {
+            state = registry()
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        if let Some(record) = state.workers.get_mut(&registration.id) {
+            record.state = WorkerState::Managed;
+        }
+        registry().changed.notify_all();
+    }
     WORKER.with(|worker| worker.borrow_mut().exit_native_quiescent());
     NATIVE_ACTIVE.with(|active| active.set(false));
+}
+
+fn publish_current_roots() {
+    let registration = WORKER.with(|worker| {
+        let worker = worker.borrow();
+        Some(WorkerRegistration {
+            id: worker.id?,
+            roots: worker.roots_publication.clone()?,
+        })
+    });
+    let Some(registration) = registration else {
+        return;
+    };
+    let roots = WORKER.with(|worker| worker.borrow().roots.snapshot());
+    registration.roots.publish(roots);
+}
+
+pub(crate) fn safepoint() {
+    if !STOP_REQUESTED.load(Ordering::Acquire) {
+        return;
+    }
+    claim_managed_thread();
+    let Some(registration) = current_worker_registration() else {
+        return;
+    };
+    publish_current_roots();
+    let mut state = registry_lock();
+    loop {
+        if !state.stop_requested || state.collector == Some(registration.id) {
+            return;
+        }
+        let Some(record_state) = state
+            .workers
+            .get(&registration.id)
+            .map(|record| record.state)
+        else {
+            return;
+        };
+        match record_state {
+            WorkerState::ParkedGC => {
+                state = registry()
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            WorkerState::Managed => {
+                if let Some(record) = state.workers.get_mut(&registration.id) {
+                    record.state = WorkerState::ParkedGC;
+                }
+                WORKER.with(|worker| {
+                    worker.borrow_mut().state = WorkerState::ParkedGC;
+                });
+                registry().changed.notify_all();
+                while state.stop_requested {
+                    state = registry()
+                        .changed
+                        .wait(state)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
+                if let Some(record) = state.workers.get_mut(&registration.id) {
+                    record.state = WorkerState::Managed;
+                }
+                WORKER.with(|worker| {
+                    worker.borrow_mut().state = WorkerState::Managed;
+                });
+                registry().changed.notify_all();
+                return;
+            }
+            WorkerState::NativeQuiescent
+            | WorkerState::IdleQuiescent
+            | WorkerState::Starting
+            | WorkerState::Exiting => return,
+        }
+    }
+}
+
+pub(crate) struct GcSnapshot {
+    pub(crate) epoch: u64,
+    pub(crate) roots: Vec<RootEntry>,
+    _guard: CollectionGuard,
+}
+
+struct CollectionGuard {
+    serial: Option<MutexGuard<'static, ()>>,
+}
+
+impl CollectionGuard {
+    fn new(serial: MutexGuard<'static, ()>) -> Self {
+        Self {
+            serial: Some(serial),
+        }
+    }
+}
+
+impl Drop for CollectionGuard {
+    fn drop(&mut self) {
+        let mut state = registry_lock();
+        state.stop_requested = false;
+        state.collector = None;
+        STOP_REQUESTED.store(false, Ordering::Release);
+        registry().changed.notify_all();
+        drop(state);
+        drop(self.serial.take());
+    }
+}
+
+pub(crate) fn begin_gc(timeout: Duration) -> Result<GcSnapshot, StwError> {
+    claim_managed_thread();
+    let Some(registration) = current_worker_registration() else {
+        return Err(StwError::NotManaged);
+    };
+    let serial = COLLECTOR_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    publish_current_roots();
+
+    let mut state = registry_lock();
+    let epoch = state.stop_epoch.wrapping_add(1).max(1);
+    state.stop_epoch = epoch;
+    state.stop_requested = true;
+    state.collector = Some(registration.id);
+    STOP_REQUESTED.store(true, Ordering::Release);
+    registry().changed.notify_all();
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        let waiting = awaiting_workers(&state, registration.id);
+        if waiting.is_empty() {
+            break;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            drop(state);
+            drop(CollectionGuard::new(serial));
+            return Err(StwError::Watchdog { epoch, waiting });
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let (next, timed_out) = registry()
+            .changed
+            .wait_timeout(state, remaining)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state = next;
+        if timed_out.timed_out() && Instant::now() >= deadline {
+            let waiting = awaiting_workers(&state, registration.id);
+            drop(state);
+            drop(CollectionGuard::new(serial));
+            return Err(StwError::Watchdog { epoch, waiting });
+        }
+    }
+
+    let mut roots = Vec::new();
+    for (id, record) in &state.workers {
+        if *id == registration.id || record.state == WorkerState::Exiting {
+            continue;
+        }
+        if matches!(
+            record.state,
+            WorkerState::ParkedGC | WorkerState::NativeQuiescent | WorkerState::IdleQuiescent
+        ) {
+            roots.extend(record.roots.snapshot());
+        }
+    }
+    roots.extend(registration.roots.snapshot());
+    drop(state);
+
+    roots.extend(crate::task::root_snapshot());
+    Ok(GcSnapshot {
+        epoch,
+        roots,
+        _guard: CollectionGuard::new(serial),
+    })
+}
+
+fn awaiting_workers(state: &RegistryState, collector: WorkerId) -> Vec<WorkerId> {
+    state
+        .workers
+        .iter()
+        .filter(|(id, record)| **id != collector && record.state == WorkerState::Managed)
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+pub(crate) fn finish_gc(snapshot: GcSnapshot) {
+    drop(snapshot);
 }
 
 pub(crate) fn push_root_frame(entries: usize, count: usize) {
@@ -384,6 +821,7 @@ pub(crate) fn root_depth() -> usize {
     with_worker(|worker| worker.roots.depth())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn root_snapshot() -> Vec<RootEntry> {
     with_worker(|worker| worker.roots.snapshot())
 }
@@ -397,6 +835,7 @@ pub(crate) fn leave_task(handle: i64) -> bool {
 }
 
 pub(crate) fn begin_dispatch(handle: i64) {
+    safepoint();
     let now = Instant::now();
     with_worker(|worker| worker.begin_dispatch(handle, now));
 }
@@ -411,15 +850,18 @@ pub(crate) fn charge_work(units: u32) -> bool {
 }
 
 pub(crate) fn observe_gc_epoch() {
+    safepoint();
     with_worker(WorkerContext::observe_gc_epoch);
 }
 
 pub(crate) fn charge_checkpoint() -> bool {
+    safepoint();
     with_worker(WorkerContext::charge_checkpoint)
 }
 
 #[cfg(test)]
 pub(crate) fn checkpoint() -> bool {
+    safepoint();
     with_worker(WorkerContext::checkpoint)
 }
 
@@ -446,6 +888,89 @@ pub(crate) fn is_native_quiescent() -> bool {
 #[cfg(test)]
 pub(crate) fn native_enter_count() -> u64 {
     NATIVE_ENTER_COUNT.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) struct TestWorkerGuard {
+    id: WorkerId,
+}
+
+#[cfg(test)]
+impl TestWorkerGuard {
+    pub(crate) fn id(&self) -> WorkerId {
+        self.id
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestWorkerGuard {
+    fn drop(&mut self) {
+        unregister_current_worker();
+        MANAGED_ACCESS.with(|access| access.set(false));
+        NATIVE_ACTIVE.with(|active| active.set(false));
+        WORKER.with(|worker| worker.borrow_mut().reset());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn begin_test_worker_thread() -> Result<TestWorkerGuard, RegistryError> {
+    NATIVE_ACTIVE.with(|active| active.set(false));
+    MANAGED_ACCESS.with(|access| access.set(false));
+    let registration = register_current_worker()?;
+    let id = registration.id;
+    bind_worker_context(registration);
+    MANAGED_ACCESS.with(|access| access.set(true));
+    Ok(TestWorkerGuard { id })
+}
+
+#[cfg(test)]
+pub(crate) fn registered_worker_count() -> usize {
+    registry_lock().workers.len()
+}
+
+#[cfg(test)]
+pub(crate) fn registered_worker_state(id: WorkerId) -> Option<WorkerState> {
+    registry_lock().workers.get(&id).map(|record| record.state)
+}
+
+#[cfg(test)]
+pub(crate) fn stop_requested() -> bool {
+    STOP_REQUESTED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn test_safepoint() {
+    safepoint();
+}
+
+#[cfg(test)]
+pub(crate) fn enter_test_idle_quiescent() {
+    claim_managed_thread();
+    publish_current_roots();
+    with_worker(WorkerContext::enter_idle_quiescent);
+    if let Some(registration) = current_worker_registration() {
+        set_registry_state(registration.id, WorkerState::IdleQuiescent).unwrap_or_else(|_| {
+            crate::runtime_failure("scatto runtime: invalid worker transition\n")
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn exit_test_idle_quiescent() {
+    if let Some(registration) = current_worker_registration() {
+        let mut state = registry_lock();
+        while state.stop_requested {
+            state = registry()
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        if let Some(record) = state.workers.get_mut(&registration.id) {
+            record.state = WorkerState::Managed;
+        }
+        registry().changed.notify_all();
+    }
+    with_worker(WorkerContext::exit_idle_quiescent);
 }
 
 #[cfg(test)]
