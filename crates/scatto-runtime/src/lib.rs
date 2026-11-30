@@ -1609,7 +1609,11 @@ pub(crate) fn current_gc_epoch() -> u64 {
 pub(crate) fn collect_garbage_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<(), worker::StwError> {
-    let snapshot = worker::begin_gc(timeout)?;
+    let snapshot = match worker::begin_gc(timeout) {
+        Ok(snapshot) => snapshot,
+        Err(worker::StwError::Coalesced) => return Ok(()),
+        Err(error) => return Err(error),
+    };
     debug_assert!(snapshot.epoch > 0);
     GC_EPOCH.fetch_add(1, Ordering::AcqRel);
     with_heap(|heap| collect_with_roots(heap, &snapshot.roots));
@@ -2225,6 +2229,9 @@ fn alloc_raw(descriptor: usize, payload_size: usize) -> usize {
             runtime_failure(match error {
                 worker::StwError::NotManaged => {
                     "scatto runtime: collection requested outside a managed worker\n"
+                }
+                worker::StwError::Coalesced => {
+                    "scatto runtime: coalesced collection escaped the entry point\n"
                 }
                 worker::StwError::Watchdog { .. } => {
                     "scatto runtime: GC rendezvous watchdog expired\n"
@@ -3134,6 +3141,9 @@ pub extern "C" fn scatto_rt_gc_collect() {
             worker::StwError::NotManaged => {
                 "scatto runtime: collection requested outside a managed worker\n"
             }
+            worker::StwError::Coalesced => {
+                "scatto runtime: coalesced collection escaped the entry point\n"
+            }
             worker::StwError::Watchdog { .. } => "scatto runtime: GC rendezvous watchdog expired\n",
         })
     });
@@ -3368,6 +3378,54 @@ mod tests {
         handle.join().unwrap();
         collect_garbage_with_timeout(std::time::Duration::from_millis(100))
             .expect("watchdog abort must clear the stop request");
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn p2_two_workers_serialize_concurrent_collection_requests() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let mut main_text = managed_string(b"main-root") as usize;
+        let mut main_entry = RootEntry {
+            address: &mut main_text as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        unsafe { scatto_rt_roots_push(&mut main_entry, 1) };
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_barrier = barrier.clone();
+        let handle = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let mut text = managed_string(b"second-root") as usize;
+            let mut entry = RootEntry {
+                address: &mut text as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            };
+            unsafe { scatto_rt_roots_push(&mut entry, 1) };
+            worker_barrier.wait();
+            let result = collect_garbage_with_timeout(std::time::Duration::from_millis(500));
+            scatto_rt_roots_pop();
+            result
+        });
+
+        barrier.wait();
+        let main_result = collect_garbage_with_timeout(std::time::Duration::from_millis(500));
+        assert!(
+            main_result.is_ok(),
+            "main collection failed: {main_result:?}"
+        );
+
+        let worker_result = handle.join().unwrap();
+        assert!(
+            worker_result.is_ok(),
+            "worker collection failed: {worker_result:?}"
+        );
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 

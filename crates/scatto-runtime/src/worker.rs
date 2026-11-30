@@ -36,6 +36,7 @@ pub(crate) enum RegistryError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StwError {
     NotManaged,
+    Coalesced,
     Watchdog { epoch: u64, waiting: Vec<WorkerId> },
 }
 
@@ -733,9 +734,21 @@ pub(crate) fn begin_gc(timeout: Duration) -> Result<GcSnapshot, StwError> {
     let Some(registration) = current_worker_registration() else {
         return Err(StwError::NotManaged);
     };
-    let serial = COLLECTOR_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if STOP_REQUESTED.load(Ordering::Acquire) {
+        safepoint();
+        return Err(StwError::Coalesced);
+    }
+    let serial = loop {
+        if STOP_REQUESTED.load(Ordering::Acquire) {
+            safepoint();
+            return Err(StwError::Coalesced);
+        }
+        match COLLECTOR_LOCK.try_lock() {
+            Ok(serial) => break serial,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => thread::yield_now(),
+        }
+    };
     publish_current_roots();
 
     let mut state = registry_lock();
