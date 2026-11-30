@@ -7,6 +7,8 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::worker::WorkerId;
 
@@ -43,6 +45,73 @@ pub(crate) enum QueueError {
     DuplicateHandle(TaskHandle),
     InvalidHandle(TaskHandle),
     CapacityExceeded { injector_capacity: usize },
+    TotalCapacityExceeded { capacity: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParkOutcome {
+    Woke,
+    TimedOut,
+}
+
+#[derive(Debug)]
+struct ParkState {
+    generation: u64,
+}
+
+/// Generation-based gate for the TaskTable check-before-park boundary.
+#[derive(Debug)]
+pub(crate) struct ParkGate {
+    state: Mutex<ParkState>,
+    changed: Condvar,
+}
+
+impl ParkGate {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Mutex::new(ParkState { generation: 0 }),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .generation
+    }
+
+    pub(crate) fn notify(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.generation = state.generation.wrapping_add(1);
+        self.changed.notify_all();
+    }
+
+    pub(crate) fn park_until(&self, generation: u64, timeout: Duration) -> ParkOutcome {
+        let deadline = Instant::now() + timeout;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if state.generation != generation {
+                return ParkOutcome::Woke;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return ParkOutcome::TimedOut;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next, _) = self
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
+        }
+    }
 }
 
 /// Per-worker deques plus one bounded global injector.
@@ -57,11 +126,20 @@ pub(crate) struct WorkStealingQueues {
     queued: BTreeSet<TaskHandle>,
     local_capacity: usize,
     injector_capacity: usize,
+    total_capacity: usize,
 }
 
 impl WorkStealingQueues {
     pub(crate) fn new(local_capacity: usize, injector_capacity: usize) -> Option<Self> {
-        if local_capacity == 0 || injector_capacity == 0 {
+        Self::with_total_capacity(local_capacity, injector_capacity, usize::MAX)
+    }
+
+    pub(crate) fn with_total_capacity(
+        local_capacity: usize,
+        injector_capacity: usize,
+        total_capacity: usize,
+    ) -> Option<Self> {
+        if local_capacity == 0 || injector_capacity == 0 || total_capacity == 0 {
             return None;
         }
         Some(Self {
@@ -70,6 +148,7 @@ impl WorkStealingQueues {
             queued: BTreeSet::new(),
             local_capacity,
             injector_capacity,
+            total_capacity,
         })
     }
 
@@ -107,6 +186,11 @@ impl WorkStealingQueues {
         if self.queued.contains(&handle) {
             return Err(QueueError::DuplicateHandle(handle));
         }
+        if self.queued.len() >= self.total_capacity {
+            return Err(QueueError::TotalCapacityExceeded {
+                capacity: self.total_capacity,
+            });
+        }
         let local = self
             .locals
             .get_mut(&worker)
@@ -128,6 +212,12 @@ impl WorkStealingQueues {
 
     pub(crate) fn owner_take(&mut self, worker: WorkerId) -> Option<TaskHandle> {
         let handle = self.locals.get_mut(&worker)?.pop_back()?;
+        self.queued.remove(&handle);
+        Some(handle)
+    }
+
+    pub(crate) fn owner_take_oldest(&mut self, worker: WorkerId) -> Option<TaskHandle> {
+        let handle = self.locals.get_mut(&worker)?.pop_front()?;
         self.queued.remove(&handle);
         Some(handle)
     }
@@ -619,5 +709,19 @@ mod tests {
             gate.park_until(generation, Duration::from_millis(10)),
             ParkOutcome::TimedOut
         );
+    }
+
+    #[test]
+    fn explicit_total_capacity_bounds_all_worker_queues() {
+        let mut queues = WorkStealingQueues::with_total_capacity(4, 4, 2).expect("queues");
+        queues.register_worker(1).unwrap();
+        assert_eq!(queues.admit_for(1, 1), Ok(Admission::Local));
+        assert_eq!(queues.admit_for(1, 2), Ok(Admission::Local));
+        assert_eq!(
+            queues.admit_for(1, 3),
+            Err(QueueError::TotalCapacityExceeded { capacity: 2 })
+        );
+        assert_eq!(queues.owner_take_oldest(1), Some(1));
+        assert_eq!(queues.admit_for(1, 3), Ok(Admission::Local));
     }
 }

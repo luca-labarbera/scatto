@@ -865,8 +865,9 @@ reference queue, no worker pool is started, and production remains at N=1.
 - Runtime library: 140 passed, 0 failed, 19 ignored. The multicore model passes
   27/27. Full workspace `--all-targets`, formatter check and Clippy with
   `-D warnings` passed on the branch.
-- Release microbenchmark on Apple M4 Pro: median 9.393 ns local push/pop,
-  10.784 ns injector push/take and 20.734 ns per successful one-probe steal.
+- Release microbenchmark on Apple M4 Pro: median 9.303 ns local push/pop,
+  10.621 ns injector push/take and 19.944 ns per successful one-probe steal
+  across 20 measured samples after three warmups.
   The command and raw output are in `benches/raw/p3a-work-stealing.md`.
 
 At the P3a snapshot the next step was TaskTable wiring; that work is recorded in
@@ -912,8 +913,9 @@ worker pool is started.
 - Tests cover work-first local order, injector fallback, total-capacity
   rejection, coalesced wake, park timeout, wake-after-check and wake from a
   blocked thread.
-- After rebasing PR #4 onto `529a433`, full workspace tests, formatter and
-  Clippy pass on the branch. N>1 remains disabled.
+- After rebasing PR #4 onto `0e6f5d7` (main with PR #2 merged), the serial
+  runtime suite passes 148 tests with 20 ignored; workspace `--all-targets`,
+  formatter and Clippy `-D warnings` pass. N>1 remains disabled.
 
 The real worker loop, active-stack/root transfer, timer-aware parking, T-P01 and
 T-P03 remain separate follow-up gates. Passing this staged slice does not close
