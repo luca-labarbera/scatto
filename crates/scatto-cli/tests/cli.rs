@@ -4836,6 +4836,53 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn m5_1_distinct_managed_underlyings_survive_gc_stress() {
+    let project = TempProject::new("m5-1-distinct-managed");
+    project.source(
+        "\
+import std.io
+import std.map as map
+import std.text as txt
+
+type Name = distinct String
+type Token = distinct Bytes
+
+fn main() -> Unit effects [Console] {
+    let name = Name(\"agent\")
+    let token = Token(txt.to_utf8(\"token\"))
+    let names = map.empty<Name, Int>()
+    let filled = map.insert(names, name, 42)
+    let tokens = map.empty<Token, Int>()
+    let _tokens = map.insert(tokens, token, 7)
+    let found = map.get(filled, Name(\"agent\"))
+    let _status = match found {
+        Some(value) => io.print_int(value),
+        None => io.print_int(0),
+    }
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

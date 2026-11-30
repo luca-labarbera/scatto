@@ -1780,6 +1780,13 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::ServerAction,
         )
         | TypeKind::JsonError => Ok(true),
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => contains_managed(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+        ),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
@@ -1843,12 +1850,14 @@ fn root_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
-            Ok(RootDescriptorNode::Scalar {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => root_descriptor_node(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+            depth + 1,
+        ),
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -2041,12 +2050,14 @@ fn layout_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
-            Ok(RootDescriptorNode::Scalar {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => layout_descriptor_node(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+            depth + 1,
+        ),
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -6605,7 +6616,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
 }
 
 fn is_distinct_type(program: &Program, ty: Type) -> bool {
-    distinct_underlying(program, ty).is_some_and(Type::is_distinct_scalar_underlying)
+    distinct_underlying(program, ty).is_some_and(Type::is_distinct_underlying)
 }
 
 fn distinct_underlying(program: &Program, ty: Type) -> Option<Type> {

@@ -151,6 +151,31 @@ fn main() -> Unit {
 }
 
 #[test]
+fn m5_1_distinct_managed_underlyings_keep_equality_and_hash_capability() {
+    let source = "\
+import std.map as map
+import std.text as txt
+type Name = distinct String
+type Token = distinct Bytes
+fn main() -> Unit {
+    let name = Name(\"agent\")
+    let token = Token(txt.to_utf8(\"token\"))
+    let _name = name.value
+    let _token = token.value
+    let names = map.empty<Name, Int>()
+    let _filled = map.insert(names, name, 1)
+    let tokens = map.empty<Token, Int>()
+    let _token_entry = map.insert(tokens, token, 2)
+    let _equal = name == Name(\"agent\")
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
 fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity() {
     let invalid_underlying = "type Ratio = distinct F64\nfn main() -> Unit {}\n";
     let invalid_result = check_one(invalid_underlying);
@@ -198,13 +223,13 @@ fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity()
             })
     }));
 
-    let string_underlying = "type Name = distinct String\nfn main() -> Unit {}\n";
-    let string_result = check_one(string_underlying);
+    let array_underlying = "type Values = distinct Array<Int>\nfn main() -> Unit {}\n";
+    let array_result = check_one(array_underlying);
     assert_error_at(
-        string_underlying,
-        &string_result,
+        array_underlying,
+        &array_result,
         DiagnosticCode::E0003,
-        "String",
+        "Array<Int>",
     );
 
     let arity = "type UserId = distinct Int\nfn main() -> Unit { let id = UserId() }\n";

@@ -86,25 +86,27 @@ required semantic checks. Generic code sharing via a uniform boxed
 representation/type descriptor and specialized primitive shapes requires a
 separate benchmark-backed ADR. No claim of zero duplication is made.
 
-## Distinct scalar types (M5.1 partial)
+## Distinct types (M5.1 partial)
 
-This slice accepts distinct declarations over `Bool` and the fixed-width
-integer types. The declaration is nominal: its HIR/MIR identity differs from
-the underlying type and every other distinct type, even though layout and
-machine representation are identical to the underlying scalar. The constructor
-requires exactly one argument of the declared underlying type; `.value` is the
-only supported unwrap and returns that exact type. There is no implicit
-conversion in either direction or between distinct types, including at
-function, return, assignment, equality and Map-key boundaries. Distinct keys
-use the checked hash representation of their underlying scalar.
+This slice accepts distinct declarations over `Bool`, the fixed-width integer
+types, `String` and `Bytes`. The declaration is nominal: its HIR/MIR identity
+differs from the underlying type and every other distinct type, even though
+layout and machine representation are identical to the underlying. The
+constructor requires exactly one argument of the declared underlying type;
+`.value` is the only supported unwrap and returns that exact type. There is no
+implicit conversion in either direction or between distinct types, including
+at function, return, assignment, equality and Map-key boundaries. Distinct
+managed values delegate root/container descriptors to their underlying String
+or Bytes object and use its checked hash representation as Map keys.
 
 The checker reports ordinary mismatches with `E2001`, constructor arity with
 `E2006`, `.value` on a non-distinct value or an unknown distinct field with
 `E2005`, and duplicate/conflicting declarations with `E1002`. Aliases,
-generic distinct declarations, float or managed underlying types, refinements,
-predicates, casts and refinement constructors remain staged and use `E0003`;
-they are not silently lowered to the underlying scalar. No `where` predicate
-or generic distinct declaration is part of the M5.1 executable subset.
+generic distinct declarations, float, aggregate or opaque underlying types,
+refinements, predicates, casts and refinement constructors remain staged and
+use `E0003`; they are not silently lowered to the underlying value. No `where`
+predicate or generic distinct declaration is part of the M5.1 executable
+subset.
 
 ## Pattern and flow
 

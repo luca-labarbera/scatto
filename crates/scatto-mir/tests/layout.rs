@@ -105,12 +105,20 @@ fn m5_1_distinct_scalar_underlyings_keep_the_underlying_layout() {
 type Enabled = distinct Bool
 type Port = distinct I32
 type Offset = distinct U64
+type Name = distinct String
+type Token = distinct Bytes
 fn main() -> Unit {
 }
 ",
     );
     let layouts = Layouts::new(&program).expect("distinct layouts");
-    for (name, expected) in [("Enabled", (1, 1)), ("Port", (4, 4)), ("Offset", (8, 8))] {
+    for (name, expected) in [
+        ("Enabled", (1, 1)),
+        ("Port", (4, 4)),
+        ("Offset", (8, 8)),
+        ("Name", (8, 8)),
+        ("Token", (8, 8)),
+    ] {
         let declaration = program
             .type_declarations
             .iter()

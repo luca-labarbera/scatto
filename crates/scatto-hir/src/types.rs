@@ -107,6 +107,16 @@ impl Type {
                 | Self::U64
         )
     }
+
+    /// Managed Hash-compatible handles enabled for distinct types.
+    pub const fn is_distinct_managed_underlying(self) -> bool {
+        matches!(self, Self::String | Self::Bytes)
+    }
+
+    /// Any underlying type enabled for the current distinct-type surface.
+    pub const fn is_distinct_underlying(self) -> bool {
+        self.is_distinct_scalar_underlying() || self.is_distinct_managed_underlying()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

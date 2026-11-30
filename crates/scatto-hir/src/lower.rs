@@ -723,12 +723,12 @@ pub(crate) fn resolve_module_types(
                         )
                     })
                     .and_then(|ty| {
-                        if ty.is_distinct_scalar_underlying() {
+                        if ty.is_distinct_underlying() {
                             Some(ty)
                         } else {
                             diagnostics.push(Diagnostic::error(
                                 DiagnosticCode::E0003,
-                                "distinct types support Bool and fixed-width integer underlyings",
+                                "distinct types support Bool, integer, String and Bytes underlyings",
                                 declaration
                                     .underlying_type_node
                                     .as_ref()
