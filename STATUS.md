@@ -3508,7 +3508,7 @@ thread without touching the task table, drain runs on the managed thread and
 settles a completion under a generation check (stale generation, unknown handle
 and terminal task are discarded without touching managed state); applying
 records the status and wakes the task through the existing queue.
-The execution slice landed at commit `9020961` and adds
+The execution slice landed at commit `447da60` and adds
 `scatto_rt_http_defaults`, `scatto_rt_http_get_task`,
 `scatto_rt_http_body_task`, `scatto_rt_http_close` and
 `scatto_rt_http_complete`; `RequestOptions` is a managed 16-byte payload,
