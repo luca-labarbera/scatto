@@ -1,11 +1,12 @@
 use std::io::{self, Write};
 
-use scatto_diagnostics::{DiagnosticCode, SCHEMA_VERSION};
+use scatto_diagnostics::DiagnosticCode;
 use serde_json::json;
 
 use crate::{EXIT_INTERNAL, EXIT_USAGE};
 
 const CODE_BYTES: usize = 5;
+const EXPLAIN_SCHEMA_VERSION: u32 = 1;
 
 pub(crate) fn parse_code(value: &str) -> Result<String, String> {
     let bytes = value.as_bytes();
@@ -50,7 +51,7 @@ pub(crate) fn run(
 
     if json_output {
         let value = json!({
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": EXPLAIN_SCHEMA_VERSION,
             "code": code.as_str(),
             "condition": spec.condition,
             "expected_repair": spec.expected_repair,
@@ -67,6 +68,11 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explain_schema_version_is_independent_from_diagnostic_reports() {
+        assert_eq!(EXPLAIN_SCHEMA_VERSION, 1);
+    }
 
     #[test]
     fn code_input_is_exactly_five_ascii_bytes() {
