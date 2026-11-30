@@ -565,6 +565,16 @@ mod tests {
         local_push_pop.drain(..3);
         injector_push_take.drain(..3);
         steal.drain(..3);
+        for (sample, ((local, injector), steal)) in local_push_pop
+            .iter()
+            .zip(&injector_push_take)
+            .zip(&steal)
+            .enumerate()
+        {
+            println!(
+                "sample={sample} local_push_pop_ns={local:.3} injector_push_take_ns={injector:.3} steal_ns={steal:.3}"
+            );
+        }
         println!(
             "samples={SAMPLES} cycles_per_sample={CYCLES} local_push_pop_ns={:.3} injector_push_take_ns={:.3} steal_ns={:.3}",
             median(&mut local_push_pop),
