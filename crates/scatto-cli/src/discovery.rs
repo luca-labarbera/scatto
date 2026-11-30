@@ -1004,28 +1004,51 @@ pub(crate) fn schema(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
-    if path.is_empty() {
-        writeln!(stderr, "scatto: command schema requires a command path")?;
-        return Ok(EXIT_USAGE);
-    }
-    let mut wanted = path.join(" ");
-    if wanted != "scatto" && !wanted.starts_with("scatto ") {
-        wanted = format!("scatto {wanted}");
-    }
-    let entries = match build_entries() {
-        Ok(entries) => entries,
-        Err(error) => {
+    let report = match schema_report(path) {
+        Ok(report) => report,
+        Err(SchemaError::Registry(error)) => {
             writeln!(stderr, "scatto: command registry error: {error}")?;
             return Ok(EXIT_INTERNAL);
         }
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_USAGE);
+        }
     };
-    let Some(entry) = entries.iter().find(|entry| entry.info.command == wanted) else {
-        writeln!(stderr, "scatto: unknown command schema `{wanted}`")?;
-        return Ok(EXIT_USAGE);
-    };
-    let info = &entry.info;
     if json_output {
-        let value = json!({
+        let value = report.to_json();
+        writeln!(stdout, "{value}")?;
+    } else {
+        report.write_human(stdout)?;
+    }
+    Ok(0)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SchemaError {
+    Empty,
+    Unknown(String),
+    Registry(String),
+}
+
+impl std::fmt::Display for SchemaError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => formatter.write_str("command schema requires a command path"),
+            Self::Unknown(wanted) => write!(formatter, "unknown command schema `{wanted}`"),
+            Self::Registry(error) => write!(formatter, "command registry error: {error}"),
+        }
+    }
+}
+
+pub(crate) struct SchemaReport {
+    info: CommandInfo,
+}
+
+impl SchemaReport {
+    pub(crate) fn to_json(&self) -> Value {
+        let info = &self.info;
+        json!({
             "schema_version": SCHEMA_VERSION,
             "scope": "cli",
             "source": "running_executable",
@@ -1036,9 +1059,11 @@ pub(crate) fn schema(
             "arguments": info.arguments.iter().map(argument_json).collect::<Vec<_>>(),
             "side_effects": info.side_effects,
             "availability": info.availability,
-        });
-        writeln!(stdout, "{value}")?;
-    } else {
+        })
+    }
+
+    fn write_human(&self, stdout: &mut impl Write) -> io::Result<()> {
+        let info = &self.info;
         writeln!(stdout, "{}", info.command)?;
         writeln!(stdout, "  {}", info.summary)?;
         writeln!(stdout, "  usage: {}", info.usage)?;
@@ -1055,8 +1080,28 @@ pub(crate) fn schema(
                 writeln!(stdout, "    {}", argument.help)?;
             }
         }
+        Ok(())
     }
-    Ok(0)
+}
+
+pub(crate) fn schema_json(path: &[String]) -> Result<Value, SchemaError> {
+    Ok(schema_report(path)?.to_json())
+}
+
+fn schema_report(path: &[String]) -> Result<SchemaReport, SchemaError> {
+    if path.is_empty() {
+        return Err(SchemaError::Empty);
+    }
+    let mut wanted = path.join(" ");
+    if wanted != "scatto" && !wanted.starts_with("scatto ") {
+        wanted = format!("scatto {wanted}");
+    }
+    let entries = build_entries().map_err(SchemaError::Registry)?;
+    let entry = entries
+        .into_iter()
+        .find(|entry| entry.info.command == wanted)
+        .ok_or(SchemaError::Unknown(wanted))?;
+    Ok(SchemaReport { info: entry.info })
 }
 
 fn build_entries() -> Result<Vec<SearchEntry>, String> {

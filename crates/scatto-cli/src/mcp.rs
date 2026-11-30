@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
@@ -7,8 +7,8 @@ use scatto_build::{Project, context, impact, inspect, propose_fix, references, t
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::semantic;
 use crate::{COMPILER_VERSION, EDITION};
+use crate::{discovery, explain, search, semantic};
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ContextInput {
@@ -85,6 +85,47 @@ fn default_schema_version() -> u8 {
     1
 }
 
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct SearchInput {
+    /// Task, command, API or diagnostic terms, at most 4096 UTF-8 bytes.
+    pub query: String,
+    /// Optional project root. It must resolve to the server's project root.
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u8>,
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ExplainInput {
+    /// One canonical diagnostic code: uppercase E followed by four ASCII digits.
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum CommandPath {
+    Segments(Vec<String>),
+    Line(String),
+}
+
+impl CommandPath {
+    fn segments(&self) -> Vec<String> {
+        match self {
+            Self::Segments(segments) => segments.clone(),
+            Self::Line(line) => line.split(' ').map(ToOwned::to_owned).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct SchemaInput {
+    /// Command path as path segments or the equivalent space-delimited CLI form.
+    pub command: CommandPath,
+}
+
 #[derive(Debug, Clone)]
 pub struct ScattoMcpServer {
     root: PathBuf,
@@ -102,9 +143,9 @@ impl ScattoMcpServer {
         })
     }
 
-    fn project(&self, root: Option<&str>) -> Result<Project, String> {
+    fn root(&self, root: Option<&str>) -> Result<&Path, String> {
         let Some(root) = root else {
-            return Project::open(&self.root).map_err(|error| error.to_string());
+            return Ok(&self.root);
         };
         let requested = std::fs::canonicalize(root)
             .map_err(|error| format!("cannot resolve MCP root `{root}`: {error}"))?;
@@ -115,7 +156,12 @@ impl ScattoMcpServer {
                 self.root.display()
             ));
         }
-        Project::open(&requested).map_err(|error| error.to_string())
+        Ok(&self.root)
+    }
+
+    fn project(&self, root: Option<&str>) -> Result<Project, String> {
+        let root = self.root(root)?;
+        Project::open(root).map_err(|error| error.to_string())
     }
 
     async fn scatto_context_json(
@@ -264,6 +310,49 @@ impl ScattoMcpServer {
         }
         bounded_json(&report, "test plan")
     }
+
+    async fn scatto_search_json(
+        &self,
+        params: Parameters<SearchInput>,
+    ) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let query = discovery::parse_query(&params.query)?;
+        let limit = params.limit.unwrap_or(10);
+        if !(1..=discovery::MAX_LIMIT).contains(&limit) {
+            return Err(format!(
+                "limit must be between 1 and {}",
+                discovery::MAX_LIMIT
+            ));
+        }
+        let root = self.root(params.root.as_deref())?;
+        let report = search::retrieve_at(&query, usize::from(limit), Some(root))?;
+        if let Some(expected) = params.revision.as_deref()
+            && report.revision() != Some(expected)
+        {
+            return Err(format!(
+                "stale revision: expected {expected}, current {}",
+                report.revision().unwrap_or("unavailable")
+            ));
+        }
+        parse_json(report.into_bounded_json()?, "search")
+    }
+
+    async fn scatto_explain_json(
+        &self,
+        params: Parameters<ExplainInput>,
+    ) -> Result<Json<Value>, String> {
+        let value = explain::value(&params.0.code).map_err(|error| error.to_string())?;
+        Ok(Json(value))
+    }
+
+    async fn scatto_schema_json(
+        &self,
+        params: Parameters<SchemaInput>,
+    ) -> Result<Json<Value>, String> {
+        let command = params.0.command.segments();
+        let value = discovery::schema_json(&command).map_err(|error| error.to_string())?;
+        Ok(Json(value))
+    }
 }
 
 fn semantic_limit(limit: Option<u16>) -> Result<usize, String> {
@@ -398,6 +487,33 @@ impl ScattoMcpServer {
     ) -> Result<Json<Value>, String> {
         self.scatto_test_plan_json(params).await
     }
+
+    #[tool(
+        name = "scatto_search",
+        description = "Search live CLI commands, checked local public APIs/docs and the shared diagnostic registry. Read-only: never executes the returned command."
+    )]
+    async fn scatto_search(&self, params: Parameters<SearchInput>) -> Result<Json<Value>, String> {
+        self.scatto_search_json(params).await
+    }
+
+    #[tool(
+        name = "scatto_explain",
+        description = "Explain one canonical E#### diagnostic code from the shared registry. Read-only."
+    )]
+    async fn scatto_explain(
+        &self,
+        params: Parameters<ExplainInput>,
+    ) -> Result<Json<Value>, String> {
+        self.scatto_explain_json(params).await
+    }
+
+    #[tool(
+        name = "scatto_schema",
+        description = "Return the live CLI command schema, usage, arguments and side effects. Read-only."
+    )]
+    async fn scatto_schema(&self, params: Parameters<SchemaInput>) -> Result<Json<Value>, String> {
+        self.scatto_schema_json(params).await
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -406,7 +522,7 @@ impl ServerHandler for ScattoMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("scatto", COMPILER_VERSION))
             .with_instructions(format!(
-                "Read-only Scatto semantic tools for edition {EDITION}. The server root is fixed at startup; all queries reject stale revisions and return bounded JSON."
+                "Read-only Scatto semantic, search, explanation and command-schema tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
             ))
     }
 }

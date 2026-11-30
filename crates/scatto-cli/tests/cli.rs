@@ -1749,11 +1749,14 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
             [
                 "scatto_check",
                 "scatto_context",
+                "scatto_explain",
                 "scatto_impact",
                 "scatto_inspect",
                 "scatto_inspect_hole",
                 "scatto_propose_fix",
                 "scatto_references",
+                "scatto_schema",
+                "scatto_search",
                 "scatto_test_plan",
             ]
         );
@@ -1854,6 +1857,12 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 .and_then(|value| value["success"].as_bool()),
             Some(false)
         );
+        let current_revision = check
+            .structured_content
+            .as_ref()
+            .and_then(|value| value["revision"].as_str())
+            .expect("check report revision")
+            .to_owned();
 
         let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
         let fixes = client
@@ -1889,6 +1898,114 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
             Some(1)
         );
 
+        let arguments = serde_json::from_value(serde_json::json!({
+            "query": "diagnostic",
+            "revision": current_revision,
+        }))
+        .unwrap();
+        let search = client
+            .call_tool(CallToolRequestParams::new("scatto_search").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(search.is_error, Some(false));
+        let search_value = search
+            .structured_content
+            .as_ref()
+            .expect("search structured content");
+        validate_unified_search_schema(search_value);
+        assert_eq!(search_value["query"], "diagnostic");
+        assert_eq!(search_value["revision"], current_revision);
+        assert_eq!(search_value["results"].as_array().map(Vec::len), Some(10));
+        assert_eq!(search_value["truncated"], true);
+
+        let arguments = serde_json::from_value(serde_json::json!({"code": "E6003"})).unwrap();
+        let explain = client
+            .call_tool(CallToolRequestParams::new("scatto_explain").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(explain.is_error, Some(false));
+        let explain_value = explain
+            .structured_content
+            .as_ref()
+            .expect("explain structured content");
+        validate_schema(
+            "../../schemas/extensions/explain.schema.json",
+            explain_value,
+            "MCP diagnostic explanation",
+        );
+        assert_eq!(explain_value["code"], "E6003");
+
+        let arguments =
+            serde_json::from_value(serde_json::json!({"command": ["cli", "search"]})).unwrap();
+        let schema = client
+            .call_tool(CallToolRequestParams::new("scatto_schema").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(schema.is_error, Some(false));
+        let schema_value = schema
+            .structured_content
+            .as_ref()
+            .expect("schema structured content");
+        validate_schema(
+            "../../schemas/extensions/cli-schema.schema.json",
+            schema_value,
+            "MCP command schema",
+        );
+        assert_eq!(schema_value["command"], "scatto cli search");
+
+        let arguments =
+            serde_json::from_value(serde_json::json!({"command": "cli search"})).unwrap();
+        let schema_line = client
+            .call_tool(CallToolRequestParams::new("scatto_schema").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(schema_line.is_error, Some(false));
+        assert_eq!(schema_line.structured_content.as_ref(), Some(schema_value));
+
+        for (tool, arguments, expected) in [
+            (
+                "scatto_search",
+                serde_json::json!({"query": "diagnostic", "limit": 0}),
+                "limit must be between 1 and 50",
+            ),
+            (
+                "scatto_search",
+                serde_json::json!({"query": "diagnostic", "limit": 51}),
+                "limit must be between 1 and 50",
+            ),
+            (
+                "scatto_search",
+                serde_json::json!({"query": "q".repeat(4097)}),
+                "the maximum is 4096",
+            ),
+            (
+                "scatto_search",
+                serde_json::json!({"query": "diagnostic", "revision": "stale"}),
+                "stale revision",
+            ),
+            (
+                "scatto_explain",
+                serde_json::json!({"code": "e6003"}),
+                "diagnostic code must be E followed by exactly four ASCII digits",
+            ),
+            (
+                "scatto_schema",
+                serde_json::json!({"command": ["not-a-command"]}),
+                "unknown command schema",
+            ),
+        ] {
+            let arguments = serde_json::from_value(arguments).unwrap();
+            let error = client
+                .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+                .await
+                .expect("tool error response");
+            assert_eq!(error.is_error, Some(true), "tool {tool}");
+            assert!(
+                serde_json::to_string(&error).unwrap().contains(expected),
+                "tool {tool} did not report {expected:?}"
+            );
+        }
+
         let outside = serde_json::from_value(serde_json::json!({
             "symbol": "util.inc",
             "root": "/"
@@ -1896,6 +2013,22 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         .unwrap();
         let error = client
             .call_tool(CallToolRequestParams::new("scatto_inspect").with_arguments(outside))
+            .await
+            .expect("tool error response");
+        assert_eq!(error.is_error, Some(true));
+        assert!(
+            serde_json::to_string(&error)
+                .unwrap()
+                .contains("outside the server scope")
+        );
+
+        let outside_search = serde_json::from_value(serde_json::json!({
+            "query": "diagnostic",
+            "root": "/"
+        }))
+        .unwrap();
+        let error = client
+            .call_tool(CallToolRequestParams::new("scatto_search").with_arguments(outside_search))
             .await
             .expect("tool error response");
         assert_eq!(error.is_error, Some(true));

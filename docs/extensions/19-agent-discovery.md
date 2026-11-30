@@ -54,6 +54,11 @@ Model extension: `ask --model <configured-profile>` opt-in only after M5.4 model
 
 Extend existing MCP stdio adapter with `scatto_search`, `scatto_explain`, `scatto_ask`, `scatto_schema`, `scatto_recipe`, `scatto_doctor`, `scatto_audit` (read-only local modes). Same services as CLI, same limits/revision. Tools explicitly describe scope and side effects; no generic execute tool, shell or arbitrary URL. `skills show` lists recommended workflow: search task → inspect signature → apply edits manually → check JSON → explain diagnostic → safe fix preview → test affected → full tests. Generate compact `llms.txt` style index and optional agent Markdown guide from actual command registry. Exporting guide is not writing repository instructions without explicit output approval. No dependency on MCP for CLI.
 
+The bounded X2.3 slice now adds `scatto_search`, `scatto_explain` and
+`scatto_schema` over the existing CLI JSON contracts. `scatto_ask`,
+`scatto_recipe`, `scatto_doctor` and `scatto_audit` remain future slices; this
+paragraph does not promote X2.3 or X2.2 to complete.
+
 ## Acceptance
 
 Golden queries in English and curated Italian aliases; at least 60 task queries split between development and held-out relevance set. Include exact command, error ID, synonym, unavailable feature, conflicting installed version, hostile prompt text, no match. Evaluate Recall@5, MRR, unsupported API rate (must be zero in available-only responses), valid source refs (100%), output byte cap, p50/p95 latency (stretch <100 ms local on W2; report startup separately), deterministic output. Tested recipe fixture must compile and run on declared version before availability. Incremental index must match clean regeneration. Offline network-denied integration test. Measure search-only vs ask template vs optional model in benchmark A2. A corpus with no relevant evidence must decline rather than fabricate. No automatic edits or execution in any search mode.

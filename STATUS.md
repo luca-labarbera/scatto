@@ -8,8 +8,11 @@ verified with `std.path` under the current ABI `0.22.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
 verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
-`context`/`inspect`/`references`/`impact` family under ADR 0063 and six MCP
-stdio tools under ADR 0064. M4.5 packaging is verified by the first green
+`context`/`inspect`/`references`/`impact` family under ADR 0063 and eight MCP
+stdio semantic/agent-action tools under ADR 0064/0065. The provisional X2.3
+slice adds three more read-only MCP tools (`scatto_search`, `scatto_explain`,
+`scatto_schema`) under ADR 0074; X2.2 and X2.3 are still in progress. M4.5
+packaging is verified by the first green
 hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
 implemented under provisional ADR 0071; D108 remains OPEN pending owner review,
 and M5.1 is still in progress. Safe-fix proposals and test planning remain open.
@@ -2051,6 +2054,68 @@ exit 0
 
 SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
 exit 0; CLI integration 103 passed, all workspace targets passed
+```
+
+## X2.3 Initial MCP parity
+
+Status: implemented under provisional ADR 0074 and OPEN D111; owner review is
+pending. This is a bounded slice, not completion of X2.3. X2.2 remains open.
+
+- Tools: `scatto_search`, `scatto_explain` and `scatto_schema` are added to the
+  existing eight read-only MCP tools, for a complete 11-tool router.
+- Search: reuses the internal unified retrieval over live CLI commands,
+  checked local public API/docs and the shared diagnostic registry. Query input
+  is bounded to 4096 UTF-8 bytes, the default result limit is 10, and the
+  accepted range is 1 through 50.
+- Search output: exactly search-result schema v1. The optional fixed root uses
+  the existing canonical-root check; a supplied revision must match the
+  report revision or the call fails with the shared stale-revision error.
+  Over-limit responses drop ranked results from the end and set `truncated`.
+- Explain: reuses the shared diagnostic registry and returns explain schema v1
+  for exactly one canonical uppercase `E` plus four ASCII digits.
+- Schema: reuses the live Clap registry and static side-effect catalog and
+  returns CLI-schema schema v1. Array path segments and the equivalent
+  space-delimited string produce the same object.
+- Safety: no model, network, shell, project execution, source write, arbitrary
+  path or automatic edit. `scatto_ask`, recipe, doctor and audit are not
+  exposed in this slice.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Complete router | MCP client lists exactly the eight prior tools plus the three new tools | pass |
+| Search contract | A real `scatto_search` call validates against search-result schema v1 and reports 10 results by default | pass |
+| Search revision | The current revision is accepted; a stale revision returns a tool error | pass |
+| Search limits | Limits 0 and 51 are rejected; a 4097-byte query is rejected | pass |
+| Search bound | A synthetic oversized ranked report is trimmed below 64 KiB and sets `truncated` | pass |
+| Explain contract | `E6003` validates against explain schema v1 | pass |
+| Explain input | Lowercase `e6003` is rejected | pass |
+| Schema contract | `["cli", "search"]` validates against CLI-schema v1 | pass |
+| Schema equivalence | `"cli search"` returns the same object as the array form | pass |
+| Unknown command | `["not-a-command"]` returns a tool error | pass |
+| Root scope | Search with `root: "/"` returns an out-of-scope tool error | pass |
+
+Targeted commands and actual outcomes:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --lib --locked
+19 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli mcp_stdio_exposes_only_implemented_read_only_tools --locked
+1 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli --locked
+103 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
+exit 0; all workspace targets passed, with 19 CLI library and 103 CLI integration tests
 ```
 
 ## X1.1 Offline local audit

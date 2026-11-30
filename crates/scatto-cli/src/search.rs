@@ -1,5 +1,6 @@
 use std::env;
 use std::io::{self, Write};
+use std::path::Path;
 
 use scatto_build::{MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, PublicType};
 use scatto_diagnostics::DIAGNOSTIC_REGISTRY;
@@ -37,7 +38,7 @@ enum WorkspaceApi {
     Ready(PublicApi),
 }
 
-struct RetrievalReport {
+pub(crate) struct RetrievalReport {
     query: String,
     revision: Option<String>,
     status: &'static str,
@@ -109,6 +110,14 @@ pub(crate) fn ask(
 }
 
 fn retrieve(query: &str, limit: usize) -> Result<RetrievalReport, String> {
+    retrieve_at(query, limit, None)
+}
+
+pub(crate) fn retrieve_at(
+    query: &str,
+    limit: usize,
+    root: Option<&Path>,
+) -> Result<RetrievalReport, String> {
     let command_hits = discovery::unified_command_hits(query)?;
     let mut results = command_hits
         .into_iter()
@@ -128,7 +137,7 @@ fn retrieve(query: &str, limit: usize) -> Result<RetrievalReport, String> {
         .collect::<Vec<_>>();
     results.extend(diagnostic_results(query));
 
-    let workspace = current_workspace_api();
+    let workspace = current_workspace_api(root);
     let mut revision = None;
     let mut warnings = vec![RECIPES_WARNING.to_owned()];
     let mut incomplete = false;
@@ -176,6 +185,10 @@ fn retrieve(query: &str, limit: usize) -> Result<RetrievalReport, String> {
 }
 
 impl RetrievalReport {
+    pub(crate) fn revision(&self) -> Option<&str> {
+        self.revision.as_deref()
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "schema_version": SCHEMA_VERSION,
@@ -187,6 +200,24 @@ impl RetrievalReport {
             "next_cursor": Value::Null,
             "warnings": self.warnings,
         })
+    }
+
+    pub(crate) fn into_bounded_json(mut self) -> Result<String, String> {
+        let mut json = serde_json::to_string(&self.to_json())
+            .map_err(|error| format!("cannot serialize search report: {error}"))?;
+        while json.len() > crate::semantic::MAX_SEMANTIC_BYTES && !self.results.is_empty() {
+            self.results.pop();
+            self.truncated = true;
+            json = serde_json::to_string(&self.to_json())
+                .map_err(|error| format!("cannot serialize search report: {error}"))?;
+        }
+        if json.len() > crate::semantic::MAX_SEMANTIC_BYTES {
+            return Err(format!(
+                "search report exceeds the {}-byte response limit",
+                crate::semantic::MAX_SEMANTIC_BYTES
+            ));
+        }
+        Ok(json)
     }
 }
 
@@ -208,16 +239,20 @@ impl SearchItem {
     }
 }
 
-fn current_workspace_api() -> WorkspaceApi {
-    let root = match env::current_dir() {
-        Ok(root) => root,
-        Err(error) => {
-            return WorkspaceApi::Failed {
-                revision: None,
-                warning: format!(
-                    "workspace public API search is incomplete: cannot read current directory: {error}"
-                ),
-            };
+fn current_workspace_api(root: Option<&Path>) -> WorkspaceApi {
+    let root = if let Some(root) = root {
+        root.to_path_buf()
+    } else {
+        match env::current_dir() {
+            Ok(root) => root,
+            Err(error) => {
+                return WorkspaceApi::Failed {
+                    revision: None,
+                    warning: format!(
+                        "workspace public API search is incomplete: cannot read current directory: {error}"
+                    ),
+                };
+            }
         }
     };
     if !root.join(MANIFEST_FILE_NAME).is_file() {
@@ -541,5 +576,40 @@ mod tests {
             assert!(result.verified_fixture.is_none());
             assert_eq!(result.version, VersionInfo::current().compiler);
         }
+    }
+
+    #[test]
+    fn bounded_json_trims_results_instead_of_emitting_oversized_json() {
+        let results = (0..50)
+            .map(|index| SearchItem {
+                id: format!("cli:{index}"),
+                kind: "command",
+                title: format!("scatto command {index}"),
+                summary: "x".repeat(2_000),
+                source_ref: format!("cli:{index}"),
+                version: VersionInfo::current().compiler.to_owned(),
+                availability: "available".to_owned(),
+                signature: None,
+                effects: Vec::new(),
+                verified_fixture: None,
+                score: 1,
+            })
+            .collect();
+        let report = RetrievalReport {
+            query: "command".to_owned(),
+            revision: None,
+            status: "ok",
+            results,
+            truncated: false,
+            warnings: Vec::new(),
+        };
+
+        let json = report.into_bounded_json().unwrap();
+        assert!(json.len() <= crate::semantic::MAX_SEMANTIC_BYTES);
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["truncated"], true);
+        let results = value["results"].as_array().unwrap();
+        assert!(!results.is_empty());
+        assert!(results.len() < 50);
     }
 }

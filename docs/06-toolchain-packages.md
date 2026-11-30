@@ -161,6 +161,16 @@ revision checks, rejects out-of-scope roots, and never builds, executes tests,
 fetches URLs, spawns shells or applies edits. ADR 0065 adds the read-only
 `scatto_propose_fix` and `scatto_test_plan` tools.
 
+ADR 0074 adds the read-only `scatto_search`, `scatto_explain` and
+`scatto_schema` tools for the bounded X2.3 parity slice. Search reuses the
+internal unified retrieval, applies the 4096-byte query bound, defaults its
+limit to 10 with a maximum of 50, validates the optional fixed root and rejects
+a stale revision; its output is search-result schema v1, trimmed to 64 KiB
+with `truncated` when necessary. Explain returns explain schema v1 from the
+shared diagnostic registry, and schema returns CLI-schema v1 from the live
+Clap registry for an array or equivalent space-delimited command path. Ask,
+recipe, doctor and audit tools remain future slices.
+
 `scatto fix --safe --dry-run --json [--revision H]` emits only compiler-safe,
 non-overlapping edits with BLAKE3 source hashes; review fixes are counted, not
 emitted. Reports carry revision, completeness and truncation, and are bounded

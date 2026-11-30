@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use scatto_diagnostics::DiagnosticCode;
+use scatto_diagnostics::{DiagnosticCode, DiagnosticSpec};
 use serde_json::json;
 
 use crate::{EXIT_INTERNAL, EXIT_USAGE};
@@ -19,6 +19,48 @@ pub(crate) fn parse_code(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ExplainError {
+    Invalid(String),
+    Unknown(String),
+    Internal(String),
+}
+
+impl std::fmt::Display for ExplainError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(message) | Self::Unknown(message) | Self::Internal(message) => {
+                formatter.write_str(message)
+            }
+        }
+    }
+}
+
+pub(crate) fn lookup(
+    code: &str,
+) -> Result<(DiagnosticCode, &'static DiagnosticSpec), ExplainError> {
+    let code = parse_code(code).map_err(ExplainError::Invalid)?;
+    let code = DiagnosticCode::from_code(&code)
+        .ok_or_else(|| ExplainError::Unknown(format!("unknown diagnostic code `{code}`")))?;
+    let spec = code.spec().ok_or_else(|| {
+        ExplainError::Internal(format!(
+            "diagnostic registry is missing entry `{}`",
+            code.as_str()
+        ))
+    })?;
+    Ok((code, spec))
+}
+
+pub(crate) fn value(code: &str) -> Result<serde_json::Value, ExplainError> {
+    let (code, spec) = lookup(code)?;
+    Ok(json!({
+        "schema_version": EXPLAIN_SCHEMA_VERSION,
+        "code": code.as_str(),
+        "condition": spec.condition,
+        "expected_repair": spec.expected_repair,
+    }))
+}
+
 pub(crate) fn run(
     code: Option<&str>,
     json_output: bool,
@@ -29,33 +71,22 @@ pub(crate) fn run(
         writeln!(stderr, "scatto: explain requires a diagnostic code")?;
         return Ok(EXIT_USAGE);
     };
-    let code = match parse_code(code) {
-        Ok(code) => code,
+    let (code, spec) = match lookup(code) {
+        Ok(entry) => entry,
+        Err(ExplainError::Internal(error)) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
         Err(error) => {
             writeln!(stderr, "scatto: {error}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let Some(code) = DiagnosticCode::from_code(&code) else {
-        writeln!(stderr, "scatto: unknown diagnostic code `{code}`")?;
-        return Ok(EXIT_USAGE);
-    };
-    let Some(spec) = code.spec() else {
-        writeln!(
-            stderr,
-            "scatto: diagnostic registry is missing entry `{}`",
-            code.as_str()
-        )?;
-        return Ok(EXIT_INTERNAL);
-    };
 
     if json_output {
-        let value = json!({
-            "schema_version": EXPLAIN_SCHEMA_VERSION,
-            "code": code.as_str(),
-            "condition": spec.condition,
-            "expected_repair": spec.expected_repair,
-        });
+        let value = value(code.as_str()).map_err(|error| {
+            io::Error::other(format!("cannot build diagnostic explanation: {error}"))
+        })?;
         writeln!(stdout, "{value}")?;
     } else {
         writeln!(stdout, "{}", code.as_str())?;

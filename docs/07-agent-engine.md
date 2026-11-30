@@ -73,6 +73,15 @@ and `scatto_test_plan`: both are read-only, revision checked, fixed-root tools
 that neither execute tests nor apply edits. Changed paths are explicit, and
 unknown dependencies remain conservative as specified in that ADR.
 
+ADR 0074 starts X2.3 with `scatto_search`, `scatto_explain` and
+`scatto_schema`. They reuse the X2.1 retrieval function, shared diagnostic
+registry and live Clap schema serializer respectively, returning the existing
+schema-v1 CLI objects. Search keeps the 4096-byte query bound, default limit
+10, maximum 50, fixed-root validation and exact revision check; MCP trims its
+ranked results to the 64 KiB response bound and reports `truncated`. No ask,
+recipe, doctor or audit tool is exposed in this slice, and X2.3/X2.2 remain
+in progress.
+
 ## Agent evaluation
 
 Compare workflows with fixed tasks and agent versions: time from task to passing independent tests, number of edits/checks, tokens (input/output), number of compiler diagnostics, semantic bugs after successful compile, rate of unsupported feature hallucination. Benchmark plain CLI vs semantic engine separately, track model cost and cache. Use fixed seeds when possible, multiple runs, same context/budget across competitors. No model-specific syntax designed to exploit benchmark. A faster successful build is not sufficient if tests reveal incorrect behavior.
