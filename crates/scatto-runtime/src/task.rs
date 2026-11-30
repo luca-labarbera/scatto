@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::reactor::{Completion, GLOBAL_INBOX, MAX_COMPLETIONS, PostError};
+use crate::scheduler::WorkStealingQueues;
 use crate::{RootEntry, runtime_failure};
 
 const MAX_TASKS: usize = 65_536;
@@ -306,6 +307,7 @@ struct TaskTable {
     generations: Vec<u32>,
     active: Vec<i64>,
     runnable: VecDeque<i64>,
+    stealing: Option<WorkStealingQueues>,
     queue_capacity: usize,
     queue_high_water: usize,
     timers: BTreeMap<(Instant, u64), TimerEntry>,
@@ -321,6 +323,7 @@ impl TaskTable {
             generations: Vec::new(),
             active: Vec::new(),
             runnable: VecDeque::new(),
+            stealing: None,
             queue_capacity: MAX_TASKS,
             queue_high_water: 0,
             timers: BTreeMap::new(),
@@ -334,6 +337,62 @@ impl TaskTable {
         let mut table = Self::new();
         table.queue_capacity = capacity;
         table
+    }
+
+    #[cfg(test)]
+    fn with_work_stealing(local_capacity: usize) -> Self {
+        let total_capacity = local_capacity * 2;
+        let mut queues =
+            WorkStealingQueues::with_total_capacity(local_capacity, local_capacity, total_capacity)
+                .expect("non-zero scheduler capacities");
+        queues.register_worker(1).expect("owner worker");
+        let mut table = Self::new();
+        table.stealing = Some(queues);
+        table.queue_capacity = total_capacity;
+        table
+    }
+
+    fn runnable_len(&self) -> usize {
+        self.stealing
+            .as_ref()
+            .map_or_else(|| self.runnable.len(), WorkStealingQueues::total_len)
+    }
+
+    fn runnable_is_empty(&self) -> bool {
+        self.runnable_len() == 0
+    }
+
+    fn push_runnable(&mut self, handle: i64) {
+        if let Some(queues) = &mut self.stealing {
+            if queues.admit_for(1, handle).is_err() {
+                runtime_failure("scatto runtime: scheduler queue admission failed\n");
+            }
+        } else {
+            self.runnable.push_back(handle);
+        }
+        let len = self.runnable_len();
+        self.queue_high_water = self.queue_high_water.max(len);
+    }
+
+    fn pop_runnable(&mut self) -> Option<i64> {
+        if let Some(queues) = &mut self.stealing {
+            queues.owner_take(1).or_else(|| queues.injector_take())
+        } else {
+            self.runnable.pop_front()
+        }
+    }
+
+    fn remove_runnable(&mut self, handle: i64) {
+        if let Some(queues) = &mut self.stealing {
+            if queues.remove(handle).is_none() {
+                runtime_failure("scatto runtime: missing scheduler queue entry\n");
+            }
+            return;
+        }
+        let Some(index) = self.runnable.iter().position(|queued| *queued == handle) else {
+            runtime_failure("scatto runtime: missing runnable queue entry\n");
+        };
+        self.runnable.remove(index);
     }
 
     fn insert(&mut self, mut record: TaskRecord) -> Option<i64> {
@@ -376,7 +435,7 @@ impl TaskTable {
             }
             _ => return ScheduleResult::InvalidState,
         }
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return ScheduleResult::QueueFull;
         }
 
@@ -386,8 +445,7 @@ impl TaskTable {
         record.state = TaskState::Runnable;
         record.queued = true;
         record.notified = false;
-        self.runnable.push_back(handle);
-        self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+        self.push_runnable(handle);
         ScheduleResult::Enqueued
     }
 
@@ -429,7 +487,7 @@ impl TaskTable {
                     self.clear_timer(handle);
                     return ScheduleResult::Coalesced;
                 }
-                if self.runnable.len() >= self.queue_capacity {
+                if self.runnable_len() >= self.queue_capacity {
                     return ScheduleResult::QueueFull;
                 }
                 let Some(record) = self.slots[index].as_deref_mut() else {
@@ -439,8 +497,7 @@ impl TaskTable {
                 record.queued = true;
                 record.notified = false;
                 self.clear_timer(handle);
-                self.runnable.push_back(handle);
-                self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+                self.push_runnable(handle);
                 ScheduleResult::Enqueued
             }
         }
@@ -495,7 +552,7 @@ impl TaskTable {
         if record.state != TaskState::Running || record.queued {
             return ScheduleResult::InvalidState;
         }
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return ScheduleResult::QueueFull;
         }
 
@@ -507,8 +564,7 @@ impl TaskTable {
         record.state = TaskState::Runnable;
         record.queued = true;
         record.notified = false;
-        self.runnable.push_back(handle);
-        self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+        self.push_runnable(handle);
         ScheduleResult::Enqueued
     }
 
@@ -750,7 +806,7 @@ impl TaskTable {
 
         let enqueue = child_record.state == TaskState::New;
         if enqueue {
-            if self.runnable.len() >= self.queue_capacity {
+            if self.runnable_len() >= self.queue_capacity {
                 return Err(WaiterError::QueueFull);
             }
             if self.enqueue_first(child) != ScheduleResult::Enqueued {
@@ -802,7 +858,7 @@ impl TaskTable {
         // would be marked `Complete` with both edges cleared, and a full
         // runnable queue would then leave the parent `Waiting` forever with no
         // edge to re-create the wake.
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return Err(WaiterError::QueueFull);
         }
 
@@ -1012,7 +1068,7 @@ impl TaskTable {
     }
 
     fn dequeue_next(&mut self) -> Option<i64> {
-        let handle = self.runnable.pop_front()?;
+        let handle = self.pop_runnable()?;
         let Some(record) = self.record_mut(handle) else {
             runtime_failure("scatto runtime: missing queued task\n");
         };
@@ -1026,10 +1082,7 @@ impl TaskTable {
     }
 
     fn remove_queued(&mut self, handle: i64) {
-        let Some(index) = self.runnable.iter().position(|queued| *queued == handle) else {
-            runtime_failure("scatto runtime: missing runnable queue entry\n");
-        };
-        self.runnable.remove(index);
+        self.remove_runnable(handle);
     }
 
     fn slot(handle: i64) -> Option<(usize, u32)> {
@@ -1159,7 +1212,7 @@ impl TaskTable {
         }
         if let Some(parent) = record.waiter {
             let parent_is_active = self.active.contains(&parent);
-            let can_enqueue = self.runnable.len() < self.queue_capacity;
+            let can_enqueue = self.runnable_len() < self.queue_capacity;
             let mut wake_parent = false;
             if let Some(parent_record) = self.record_mut(parent)
                 && parent_record.waiting_on == Some(handle)
@@ -1178,8 +1231,7 @@ impl TaskTable {
                 }
             }
             if wake_parent {
-                self.runnable.push_back(parent);
-                self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+                self.push_runnable(parent);
             }
         }
         if let Some(child) = record.waiting_on
@@ -1777,7 +1829,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                     return Err((PollOutcome::Terminal, false));
                 }
                 (TaskState::Waiting, _) => {
-                    if tasks.runnable.is_empty() {
+                    if tasks.runnable_is_empty() {
                         match tasks.wait_deadline(handle) {
                             Some(deadline) if deadline <= now => {
                                 return Err((PollOutcome::Failure, true));
@@ -2027,8 +2079,7 @@ fn start_join_tasks(tasks: &mut TaskTable, handles: &[i64]) -> Result<(), i32> {
         }
     }
     if tasks
-        .runnable
-        .len()
+        .runnable_len()
         .checked_add(new_count)
         .is_none_or(|total| total > tasks.queue_capacity)
     {
@@ -3579,6 +3630,45 @@ mod tests {
         assert!(!first_record.queued);
         assert_eq!(first_record.poll_count, 1);
 
+        assert_eq!(table.dequeue_next(), Some(second));
+        assert_eq!(table.dequeue_next(), None);
+    }
+
+    #[test]
+    fn task_table_uses_local_work_first_and_injector_fallback() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(2);
+        let first = insert_queue_task(&mut table);
+        let second = insert_queue_task(&mut table);
+        let third = insert_queue_task(&mut table);
+
+        assert_eq!(table.enqueue_first(first), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(second), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(third), ScheduleResult::Enqueued);
+        assert_eq!(table.publish_wake(first), ScheduleResult::Coalesced);
+        assert_eq!(table.runnable_len(), 3);
+        assert_eq!(table.queue_high_water, 3);
+
+        assert_eq!(table.dequeue_next(), Some(second));
+        assert_eq!(table.dequeue_next(), Some(first));
+        assert_eq!(table.dequeue_next(), Some(third));
+        assert_eq!(table.dequeue_next(), None);
+        assert_eq!(table.runnable_len(), 0);
+    }
+
+    #[test]
+    fn task_table_work_stealing_mode_preserves_total_capacity() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(1);
+        let first = insert_queue_task(&mut table);
+        let second = insert_queue_task(&mut table);
+        let third = insert_queue_task(&mut table);
+
+        assert_eq!(table.enqueue_first(first), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(second), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(third), ScheduleResult::QueueFull);
+        assert_eq!(table.runnable_len(), 2);
+        assert_eq!(table.dequeue_next(), Some(first));
         assert_eq!(table.dequeue_next(), Some(second));
         assert_eq!(table.dequeue_next(), None);
     }
