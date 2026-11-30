@@ -1460,6 +1460,7 @@ fn instruction_result_type(
                 Constant::Bool(_) => Type::Bool,
                 Constant::Integer { ty, .. } | Constant::Float { ty, .. } => ty,
                 Constant::HttpError(_) => Type::HttpError,
+                Constant::RefinementError(_) => Type::RefinementError,
                 Constant::ServerMethod(_) => Type::ServerMethod,
                 Constant::ServerError(_) => Type::ServerError,
             },
@@ -1847,7 +1848,10 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::TaskError
         | TypeKind::Task(_)
         | TypeKind::Opaque(
-            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+            OpaqueKind::HttpError
+            | OpaqueKind::RefinementError
+            | OpaqueKind::ServerMethod
+            | OpaqueKind::ServerError,
         )
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
@@ -1989,7 +1993,10 @@ fn root_descriptor_node(
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
-            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+            OpaqueKind::HttpError
+            | OpaqueKind::RefinementError
+            | OpaqueKind::ServerMethod
+            | OpaqueKind::ServerError,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2194,7 +2201,10 @@ fn layout_descriptor_node(
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
-            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+            OpaqueKind::HttpError
+            | OpaqueKind::RefinementError
+            | OpaqueKind::ServerMethod
+            | OpaqueKind::ServerError,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2815,6 +2825,10 @@ impl FunctionEmitter<'_, '_> {
                     Constant::HttpError(tag) => (
                         MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
                         Type::HttpError,
+                    ),
+                    Constant::RefinementError(tag) => (
+                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
+                        Type::RefinementError,
                     ),
                     Constant::ServerMethod(tag) => (
                         MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),

@@ -4997,6 +4997,48 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn m5_1_refined_try_from_checks_values_at_runtime() {
+    let project = TempProject::new("m5-1-refined-try-from");
+    project.source(
+        "\
+import std.io
+
+type Port = Int where self in 0..=65535
+
+fn main() -> Unit effects [Console] {
+    let valid = match Port.try_from(80) {
+        Ok(value) => value.value,
+        Err(_) => 0,
+    }
+    let invalid = match Port.try_from(-1) {
+        Ok(value) => value.value,
+        Err(_) => 0,
+    }
+    io.print_int(valid + invalid)
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"80\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

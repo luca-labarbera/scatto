@@ -2436,6 +2436,17 @@ fn constant_type(
                 ))
             }
         }
+        Constant::RefinementError(tag) => {
+            if tag == 0 {
+                Ok(Type::RefinementError)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("RefinementError constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
         Constant::ServerMethod(tag) => {
             if tag <= 6 {
                 Ok(Type::ServerMethod)

@@ -797,6 +797,15 @@ impl SemanticIndex {
                                 records,
                             );
                         }
+                        CallTarget::RefinedTryFrom(declaration) => {
+                            self.push_type_id_reference(
+                                *declaration,
+                                &expression.span,
+                                source,
+                                "type",
+                                records,
+                            );
+                        }
                         CallTarget::Builtin(_) => {}
                     }
                 }

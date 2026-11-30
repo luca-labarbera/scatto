@@ -17,10 +17,13 @@ packaging is verified by the first green
 hosted release-workflow run. The first executable M5.1 distinct slice is
 implemented on `main` as `7ce4d81` under provisional ADR 0071; ADR 0084 extends
 it to Bool and fixed-width integers, ADR 0085 adds managed String/Bytes
-underlyings, and ADR 0087 adds transparent aliases. The equivalent
+underlyings, ADR 0087 adds transparent aliases, and ADR 0088 adds integer
+refined types with `try_from`. The equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
 so its absence from `main` is not missing M5.1 code. D108/D121/D122 remain OPEN
-pending owner review, D123 is accepted, and M5.1 is still in progress. Safe-fix proposals and test
+pending owner review; D123, D124 and D018 are locked, so the documented M5.1
+subset is implemented while casts, generic forms and float/String-length
+predicates stay staged. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; source API, static
@@ -3657,11 +3660,13 @@ component hash. The final documentation/status commit records this verification;
 the disconnect-during-handler and idle poll/wake gates have deterministic tests
 on both supported hosts.
 
-## M5.1 Distinct types and transparent aliases
+## M5.1 Distinct types, transparent aliases and refinements
 
-Status: IN PROGRESS under provisional ADR 0071/0084/0085 and accepted ADR 0087;
-D108/D121/D122 remain OPEN pending owner review, while D123 is locked. This is
-a bounded executable slice, not completion of M5.1.
+Status: the documented M5.1 subset is implemented under provisional ADR
+0071/0084/0085 and accepted ADR 0087/0088; D108/D121/D122 remain OPEN pending
+owner review, while D123/D124 and D018 are locked. Casts, generic aliases,
+generic distinct declarations, float/aggregate underlyings and String-length
+predicates stay explicitly staged with E0003.
 
 The parser, HIR, checker, layout, MIR verifier and Cranelift support nominal
 distinct types over Bool, fixed-width integers, String and Bytes. `pub` is
@@ -3680,11 +3685,27 @@ Negative coverage checks generic aliases, generic/refinement forms and
 float/aggregate underlyings with E0003 spans; constructor mismatches use E2001,
 constructor arity uses E2006, invalid `.value` access uses E2005, and duplicate
 or conflicting declarations use E1002. Forged MIR with a wrong nominal or
-underlying type is rejected. Refinement predicates, checked casts, methods,
-generic distinct declarations, generic aliases, float/aggregate/opaque
-underlyings and unchecked conversions are not implemented. The distinct-type
-decisions remain open until D108/D121/D122 and ADR 0071/0084/0085 receive owner
-review; D123 and ADR 0087 record the accepted alias contract.
+underlying type is rejected. Checked casts, methods, generic distinct
+declarations, generic aliases, float/aggregate/opaque underlyings and unchecked
+conversions are not implemented. The distinct-type decisions remain open until
+D108/D121/D122 and ADR 0071/0084/0085 receive owner review; D123 and ADR 0087
+record the accepted alias contract.
+
+ADR 0088/D124 adds refined types declared as `type Name = Type where
+predicate`, using the predicate grammar fixed by docs/16 (`self` comparisons
+and `self in a..=b`). `Name.try_from(value)` is the only constructor and
+returns `Result<Name, RefinementError>`; the MIR lowering evaluates the same
+comparisons at runtime before wrapping the value. Direct `Name(value)`
+construction and empty predicate domains report `E2031`. Refined values keep
+the underlying layout, nominal identity and Map-key representation; `.value`
+exposes the underlying value. `self.len` is rejected on integer underlyings
+(`E2005`) and String-length predicates remain staged with `E0003`.
+
+Refinement evidence: `scatto-types` m5_1 (14 tests, including nominal identity,
+Map keys, direct-constructor and empty-domain rejection), the parser suite,
+two new `fixtures/type/fail` cases pinning E2031 spans, a native CLI case that
+accepts `Port.try_from(1024)` and rejects `Port.try_from(70000)`, and the
+shipped `examples/refinement.sctt`, which prints `8080` through `scatto run`.
 
 The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints

@@ -10,7 +10,7 @@ stage.
 | `getting-started/checked-arithmetic.sctt` | M2.5 | Executable `std.num` checked-addition and `Result` match example used by `docs/26-getting-started.md` and CI |
 | `hello.sctt` | M1 | Console effect and integer result |
 | `result.sctt` | M2 | Tagged errors, exact propagation, exhaustive match |
-| `refinement.sctt` | M5 | Distinct/refined values and validation |
+| `refinement.sctt` | M5.1 | Integer refined type with `try_from` validation (ADR 0088) |
 | `http.sctt` | M4.3a | Executable async `std.http.get`/`body_text` shape with propagated `HttpError`; error-variant matching remains staged |
 | `hole.sctt` | M5 | Negative fixture, E5001 |
 

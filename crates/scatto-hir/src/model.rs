@@ -1398,6 +1398,7 @@ pub enum CallTarget {
     Builtin(BuiltinFunction),
     Constructor(Constructor),
     DistinctConstructor(NominalTypeId),
+    RefinedTryFrom(NominalTypeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1652,10 +1653,42 @@ pub struct HirTypeDecl {
     pub type_parameters: Vec<TypeParameter>,
     pub kind: TypeDeclKind,
     pub underlying_type: Option<Type>,
+    pub refinement: Option<RefinementPredicate>,
     pub fields: Vec<HirField>,
     pub variants: Vec<HirVariant>,
     pub span: Span,
     pub name_span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefinementPredicate {
+    pub constraints: Vec<RefinementConstraint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefinementSubject {
+    Value,
+    Length,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefinementConstraint {
+    pub subject: RefinementSubject,
+    pub op: RefinementOp,
+    pub constant: i128,
+    pub upper: Option<i128>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefinementOp {
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    Equal,
+    NotEqual,
+    InRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

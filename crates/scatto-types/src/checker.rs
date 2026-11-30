@@ -4100,6 +4100,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Opaque(
                 OpaqueKind::RequestOptions
                 | OpaqueKind::Header
+                | OpaqueKind::RefinementError
                 | OpaqueKind::ServerOptions
                 | OpaqueKind::ServerRoute
                 | OpaqueKind::ServerHeader
@@ -4649,6 +4650,21 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     self.internal_error("distinct constructor targets a non-distinct type", span);
                     return ExprKindDraft::Invalid;
                 }
+                if info.refinement.is_some() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2031,
+                        format!(
+                            "refined type `{}` requires the checked `{}.try_from({})` constructor",
+                            info.name,
+                            info.name,
+                            info.underlying_type
+                                .map(|ty| self.types.name(ty))
+                                .unwrap_or_else(|| "value".to_owned())
+                        ),
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
                 let Some(underlying_type) = info.underlying_type else {
                     return ExprKindDraft::Invalid;
                 };
@@ -4674,6 +4690,61 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     "distinct constructor argument",
                 );
                 let result = self.types.nominal(*declaration, Vec::new());
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
+                ExprKindDraft::Call {
+                    target: *target,
+                    arguments: checked,
+                    return_type: Ty::Known(result),
+                }
+            }
+            CallTarget::RefinedTryFrom(declaration) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "refined constructors do not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                let Some(info) = self.context.analysis.type_decl(*declaration).cloned() else {
+                    self.internal_error("refined declaration is missing", span);
+                    return ExprKindDraft::Invalid;
+                };
+                if info.kind != scatto_hir::TypeDeclKind::Distinct || info.refinement.is_none() {
+                    self.internal_error("refined constructor targets a non-refined type", span);
+                    return ExprKindDraft::Invalid;
+                }
+                let Some(underlying_type) = info.underlying_type else {
+                    return ExprKindDraft::Invalid;
+                };
+                let checked = arguments
+                    .iter()
+                    .map(|argument| {
+                        self.check_expression_expected(
+                            argument,
+                            reachable,
+                            Some(Ty::Known(underlying_type)),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if checked.len() != 1 {
+                    self.constructor_arity(1, checked.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                self.expect_type(
+                    checked[0].ty,
+                    Ty::Known(underlying_type),
+                    &checked[0].span,
+                    "refined constructor argument",
+                );
+                let refined = self.types.nominal(*declaration, Vec::new());
+                let result = self.types.result(refined, Type::RefinementError);
                 if let Some(expected) = expected
                     && expected
                         .public()

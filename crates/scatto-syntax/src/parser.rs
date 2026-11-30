@@ -355,12 +355,110 @@ impl Parser<'_, '_> {
             let range = self.current_range();
             self.error(
                 DiagnosticCode::E0003,
-                "refinement predicates are not available in this M5.1 slice",
+                "refinements are declared as `type Name = Type where ...` without `distinct`",
                 range,
             );
             self.consume_until_declaration_end();
         }
         self.finish();
+    }
+
+    fn parse_refinement_predicate(&mut self) {
+        self.start(SyntaxKind::REFINEMENT_PREDICATE);
+        loop {
+            self.start(SyntaxKind::REFINEMENT_CONSTRAINT);
+            self.parse_refinement_subject();
+            if self.at(SyntaxKind::IN) {
+                self.bump();
+                self.parse_refinement_literal();
+                self.expect(
+                    SyntaxKind::DOT_DOT_EQ,
+                    "expected `..=` in the refinement range",
+                );
+                self.parse_refinement_literal();
+                self.finish();
+                if !self.at(SyntaxKind::AMP_AMP) {
+                    break;
+                }
+                self.bump();
+                continue;
+            }
+            if !matches!(
+                self.current_kind(),
+                SyntaxKind::LT
+                    | SyntaxKind::LT_EQ
+                    | SyntaxKind::GT
+                    | SyntaxKind::GT_EQ
+                    | SyntaxKind::EQ_EQ
+                    | SyntaxKind::BANG_EQ
+            ) {
+                self.error_current(
+                    DiagnosticCode::E0002,
+                    "expected a refinement comparison operator",
+                );
+            } else {
+                self.bump();
+            }
+            self.parse_refinement_literal();
+            self.finish();
+            if !self.at(SyntaxKind::AMP_AMP) {
+                break;
+            }
+            self.bump();
+        }
+        self.finish();
+    }
+
+    fn parse_refinement_subject(&mut self) {
+        if !self.at(SyntaxKind::IDENT) {
+            self.error_current(
+                DiagnosticCode::E0002,
+                "expected `self` in the refinement predicate",
+            );
+            return;
+        }
+        let index = self.current_significant_index().expect("identifier index");
+        let range = self.tokens[index].range;
+        if &self.text[range.start()..range.end()] != "self" {
+            self.error(
+                DiagnosticCode::E0003,
+                "refinement predicates may only compare `self` or `self.len`",
+                range,
+            );
+        }
+        self.bump();
+        if !self.at(SyntaxKind::DOT) {
+            return;
+        }
+        self.bump();
+        if !self.at(SyntaxKind::IDENT) {
+            self.error_current(DiagnosticCode::E0002, "expected `len` after `self.`");
+            return;
+        }
+        let index = self.current_significant_index().expect("identifier index");
+        let range = self.tokens[index].range;
+        if &self.text[range.start()..range.end()] != "len" {
+            self.error(
+                DiagnosticCode::E0003,
+                "refinement predicates may only compare `self.len`",
+                range,
+            );
+        }
+        self.bump();
+    }
+
+    fn parse_refinement_literal(&mut self) {
+        if self.at(SyntaxKind::MINUS) {
+            self.bump();
+        }
+        if !self.at(SyntaxKind::INT_LITERAL) {
+            self.error_current(
+                DiagnosticCode::E0002,
+                "expected an integer literal in the refinement predicate",
+            );
+        } else {
+            self.bump();
+        }
     }
 
     fn parse_type_alias_decl(&mut self) {
@@ -384,13 +482,8 @@ impl Parser<'_, '_> {
         self.expect(SyntaxKind::EQ, "expected `=` after type name");
         self.parse_type();
         if self.at(SyntaxKind::WHERE) {
-            let range = self.current_range();
-            self.error(
-                DiagnosticCode::E0003,
-                "refinement predicates are not available in this M5.1 slice",
-                range,
-            );
-            self.consume_until_declaration_end();
+            self.bump();
+            self.parse_refinement_predicate();
         }
         self.finish();
     }

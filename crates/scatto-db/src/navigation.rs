@@ -435,6 +435,24 @@ fn call_target_info(
                 Some(definition_of(module, &type_declaration.name_span)),
             )
         }
+        CallTarget::RefinedTryFrom(declaration) => {
+            let Some((module, type_declaration)) = analysis.modules.iter().find_map(|module| {
+                module
+                    .types
+                    .iter()
+                    .find(|candidate| candidate.id == declaration)
+                    .map(|candidate| (module, candidate))
+            }) else {
+                return ("refined constructor".to_owned(), None);
+            };
+            (
+                format!(
+                    "refined constructor `{}`\n\nChecks the underlying value against the refinement predicate.",
+                    type_declaration.name
+                ),
+                Some(definition_of(module, &type_declaration.name_span)),
+            )
+        }
     }
 }
 

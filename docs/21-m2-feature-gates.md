@@ -23,7 +23,8 @@ ADR 0010, ADR 0011, ADR 0016 and ADR 0017 pending owner review.
 | `Array<T>`, `Map<K,V>` | yes | M3.2 managed values and container builtins | no equality or public Map iteration |
 | Struct patterns and match guards | no grammar | not claimed | later ADR |
 | `distinct Int`, constructor, `.value` | yes | M5.1 partial | - |
-| Other distinct underlyings, generic distinct, aliases, refinement/`where` | yes | E0003 | later M5.1 slices |
+| Other distinct underlyings, generic distinct, generic aliases | yes | E0003 | later M5.1 slices |
+| Integer refinement `where`, `try_from`, `RefinementError` (ADR 0088) | yes | enabled in M5.1 | float/String-length predicates remain E0003 |
 | Managed references and allocation | yes | M3.1/M3.2 descriptors, roots and container payloads | tasks/threads remain later |
 
 `Int` and `Float` are aliases, not distinct types. The M5.1 distinct slice is

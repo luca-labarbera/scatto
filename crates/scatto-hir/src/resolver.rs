@@ -1013,6 +1013,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
             self.field_access(parts);
             return None;
         }
+        if let Some(declaration) = self.resolve_refined_try_from(parts) {
+            return Some(CallTarget::RefinedTryFrom(declaration));
+        }
         if let Some(declaration) = self.resolve_imported_distinct_type(parts) {
             return Some(CallTarget::DistinctConstructor(declaration));
         }
@@ -1059,6 +1062,59 @@ impl<'a, 'd> Resolver<'a, 'd> {
         self.used_imports.insert(alias.clone());
         self.check_type_visibility(module_id, &info, parts.span.clone());
         Some(info.id)
+    }
+
+    fn resolve_refined_try_from(&mut self, parts: &PathParts) -> Option<crate::NominalTypeId> {
+        if parts.segments.len() == 2 && parts.segments[1].text == "try_from" {
+            let info = self
+                .current_lookup()
+                .type_map
+                .get(&parts.segments[0].text)
+                .cloned()?;
+            if info.kind == crate::TypeDeclKind::Distinct {
+                if info.has_refinement {
+                    return Some(info.id);
+                }
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    format!(
+                        "type `{}` has no refinement predicate",
+                        parts.segments[0].text
+                    ),
+                    Some(parts.span.clone()),
+                ));
+                return None;
+            }
+            return None;
+        }
+        if parts.segments.len() == 3 && parts.segments[2].text == "try_from" {
+            let alias = &parts.segments[0].text;
+            let import = self.current_lookup().import(alias)?.clone();
+            let ModuleTarget::Source(module_id) = import.target? else {
+                return None;
+            };
+            let info = self.lookups[module_id.as_u32() as usize]
+                .type_map
+                .get(&parts.segments[1].text)?
+                .clone();
+            if info.kind == crate::TypeDeclKind::Distinct {
+                if info.has_refinement {
+                    self.used_imports.insert(alias.clone());
+                    self.check_type_visibility(module_id, &info, parts.span.clone());
+                    return Some(info.id);
+                }
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    format!(
+                        "type `{}` has no refinement predicate",
+                        parts.segments[1].text
+                    ),
+                    Some(parts.span.clone()),
+                ));
+                return None;
+            }
+        }
+        None
     }
 
     fn resolve_single_value(&mut self, name: &str, span: Span) -> Option<ValueRef> {

@@ -149,6 +149,7 @@ pub enum Constant {
     Integer { value: i128, ty: Type },
     Float { bits: u64, ty: Type },
     HttpError(u32),
+    RefinementError(u32),
     ServerMethod(u32),
     ServerError(u32),
 }

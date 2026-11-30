@@ -171,6 +171,9 @@ fn call_name(analysis: &Analysis, target: CallTarget) -> String {
         CallTarget::DistinctConstructor(declaration) => {
             format!("distinct-constructor {declaration:?}")
         }
+        CallTarget::RefinedTryFrom(declaration) => {
+            format!("refined-constructor {declaration:?}")
+        }
     }
 }
 

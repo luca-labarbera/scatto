@@ -1,0 +1,5 @@
+type Port = Int where self in 0..=65535
+
+fn main() -> Unit {
+    let _port = Port(80)
+}

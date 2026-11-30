@@ -102,10 +102,34 @@ or Bytes object and use its checked hash representation as Map keys.
 The checker reports ordinary mismatches with `E2001`, constructor arity with
 `E2006`, `.value` on a non-distinct value or an unknown distinct field with
 `E2005`, and duplicate/conflicting declarations with `E1002`. Generic distinct
-declarations, float, aggregate or opaque underlying types, refinements,
-predicates, casts and refinement constructors remain staged and use `E0003`;
-they are not silently lowered to the underlying value. No `where` predicate or
-generic distinct declaration is part of the M5.1 executable subset.
+declarations, float, aggregate or opaque underlying types and casts remain
+staged and use `E0003`; they are not silently lowered to the underlying value.
+`where` predicates declare refined types as described below; generic distinct
+declarations are not part of the M5.1 executable subset.
+
+## Refinements (M5.1)
+
+`type Name = Type where predicate` declares a nominal refined type over an
+integer `Type` (`Int` or a fixed-width integer). The predicate uses only the
+grammar fixed by 16: conjunctions of `self` comparisons against integer
+literals and `self in literal..=literal` membership. `distinct` is not
+repeated in this form; `type Name = distinct Type where ...` is rejected.
+
+`Name.try_from(value)` is the only constructor: it takes the underlying type
+and returns `Result<Name, RefinementError>`, evaluating the same predicate at
+runtime. `Name(value)` is rejected with `E2031`, whose message names the
+checked constructor. `.value` exposes the underlying value, and there is no
+implicit conversion in either direction. Refined types are nominal, so
+function parameters, returns, aggregate fields and Map keys behave like the
+distinct types above and keep the underlying layout and key representation.
+
+An empty domain is rejected with `E2031` after normalising the interval bounds:
+`self > 10 && self < 5`, conflicting `self == a && self == b`, and a singleton
+excluded by `self != a` are not accepted. `self.len` requires a `String`
+underlying; using it on an integer reports `E2005`, and String-length
+predicates remain staged with `E0003` until the `String.len` operator is
+exposed to MIR. Floats, aggregates and opaque underlyings remain staged.
+Pedicate evaluation never calls user code and there is no solver.
 
 ## Transparent type aliases (M5.1 partial)
 
@@ -121,16 +145,22 @@ detection and a missing or cyclic target is rejected before MIR.
 
 Alias declarations stay visible in documentation and canonical interfaces with
 their target type, but the MIR program does not emit them as nominal type
-declarations. Generic aliases, refinements and casts remain staged with
-`E0003`.
+declarations. Generic aliases and casts remain staged with `E0003`; `where`
+predicates declare refined types as described next.
 
 ## Pattern and flow
 
 Finite constructors (Bool, enum, tuple recursively) use usefulness/exhaustiveness matrix, constructor specialization; infinite literal domains require wildcard/binding; recursively expanded patterns budgeted. Duplicate/subsumed arm error. Each arm bindings distinct and visible only in its expression. Guard support deferred to avoid pretending guarded arms cover all cases. Branch result unification exact, internal Never unifies with any reachable result. CFG blocks have explicit terminators. Every reachable non-Unit function exit returns; detect statements following return/break/continue, constant Bool conditions and unused locals; avoid unsound claims about arbitrary loops. Definite initialization from `let` and explicit CFG; no read before binding. Unused expression results are errors; discarding with `_` only ordinary types. Boundaries validate type/error/effect of foreign adapters too.
 
-## Refinements (M5; not in the M5.1 slice)
+## Refinements beyond M5.1
 
 Predicates restricted to conjunction of comparisons against integer/finite Float constants and String byte length, inclusive/exclusive interval or membership in finite literal set. No user calls, loops, division, cross-variable constraints or solver. Normalize intervals; reject empty domains, NaN and ill-typed predicates. Prove literals, constants, and simple interval propagation for checked `+`/`-` only when no overflow possible. Otherwise emit E2031 with suggested `Type.try_from`. Constructor `try_from` returns `Result<Type, RefinementError>`; runtime same predicate; preserve invariant across serialization, FFI and rewrite. Arithmetic on refined values returns base type via `.value`, never silently refined. No proof from arbitrary `if` initially (flow narrowing optional). A refined String is immutable so invariant cannot be invalidated through aliases. No claim of full dependent types.
+
+M5.1 implements this contract for integer underlyings and the documented
+predicate grammar (ADR 0088). Float predicates, String byte-length predicates,
+finite literal-set membership, static literal proof and interval propagation,
+and boundary preservation for serialization/FFI/rewrite remain open and are
+not silently accepted.
 
 ## Diagnostic registry (initial codes reserved)
 

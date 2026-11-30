@@ -73,6 +73,9 @@ fn call_name(program: &CheckedProgram, target: CallTarget) -> String {
         CallTarget::DistinctConstructor(declaration) => {
             format!("distinct-constructor {declaration:?}")
         }
+        CallTarget::RefinedTryFrom(declaration) => {
+            format!("refined-constructor {declaration:?}")
+        }
     }
 }
 

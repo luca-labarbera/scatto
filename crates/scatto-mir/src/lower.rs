@@ -4,7 +4,7 @@ use std::fmt;
 
 use scatto_hir::{
     BinaryOp as HirBinaryOp, BuiltinFunction, CallTarget, Constructor, FunctionId as HirFunctionId,
-    Span, Type, UnaryOp as HirUnaryOp,
+    RefinementOp, Span, Type, UnaryOp as HirUnaryOp,
 };
 use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedMatchArm, CheckedPattern,
@@ -870,6 +870,20 @@ impl<'a> FunctionLowerer<'a> {
                             value: *value,
                         })
                     }
+                    CallTarget::RefinedTryFrom(declaration) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "refined constructor must have one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        self.lower_refined_try_from(
+                            *declaration,
+                            *value,
+                            expression.ty,
+                            &expression.span,
+                        )
+                    }
                     CallTarget::Builtin(BuiltinFunction::ConsolePrintInt) => {
                         let [argument] = values.as_slice() else {
                             return Err(self.invalid(
@@ -1654,6 +1668,148 @@ impl<'a> FunctionLowerer<'a> {
         self.load_temporary(temporary)
     }
 
+    fn lower_refinement_comparison(
+        &mut self,
+        value_local: LocalId,
+        underlying: Type,
+        operator: BinaryOp,
+        constant: i128,
+    ) -> Result<ValueId, LowerError> {
+        let left = self.load_temporary(value_local)?;
+        let right = self.new_value();
+        self.emit_value(Inst::Const {
+            result: right,
+            value: Constant::Integer {
+                value: constant,
+                ty: underlying,
+            },
+        })?;
+        let condition = self.new_value();
+        self.emit_value(Inst::Binary {
+            result: condition,
+            operator,
+            left,
+            right,
+        })?;
+        Ok(condition)
+    }
+
+    fn lower_refined_try_from(
+        &mut self,
+        declaration: scatto_hir::NominalTypeId,
+        value: ValueId,
+        result_type: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        let declaration_info = self
+            .declarations
+            .get(&declaration)
+            .ok_or_else(|| self.invalid("refined declaration is missing", Some(span.clone())))?;
+        let predicate = declaration_info.refinement.as_ref().ok_or_else(|| {
+            self.invalid("refined declaration has no predicate", Some(span.clone()))
+        })?;
+        let underlying = declaration_info.underlying_type.ok_or_else(|| {
+            self.invalid(
+                "refined declaration has no underlying type",
+                Some(span.clone()),
+            )
+        })?;
+        let value_local = self.store_temporary(underlying, value)?;
+        let result_local = self.allocate_temporary(result_type);
+        let success = self.new_block();
+        let error = self.new_block();
+        let join = self.new_block();
+        let mut current = self.current_or_error(span)?;
+
+        let checks = predicate
+            .constraints
+            .iter()
+            .flat_map(refinement_checks)
+            .collect::<Vec<_>>();
+        if checks.is_empty() {
+            return Err(self.invalid(
+                "refined declaration has no executable predicate",
+                Some(span.clone()),
+            ));
+        }
+        for (index, (operator, constant)) in checks.iter().enumerate() {
+            let condition =
+                self.lower_refinement_comparison(value_local, underlying, *operator, *constant)?;
+            let next = if index + 1 == checks.len() {
+                success
+            } else {
+                self.new_block()
+            };
+            self.terminate_in(
+                current,
+                Terminator::Branch {
+                    condition,
+                    then_block: next,
+                    else_block: error,
+                },
+            )?;
+            if index + 1 < checks.len() {
+                self.switch_to(next);
+                current = next;
+            }
+        }
+
+        self.switch_to(success);
+        let value = self.load_temporary(value_local)?;
+        let refined = self.new_value();
+        self.emit_value(Inst::DistinctWrap {
+            result: refined,
+            declaration,
+            value,
+        })?;
+        let ok = self.new_value();
+        self.emit_value(Inst::Aggregate {
+            result: ok,
+            ty: result_type,
+            variant: Some(1),
+            fields: vec![refined],
+        })?;
+        self.emit(Inst::StoreLocal {
+            local: result_local,
+            value: ok,
+        })?;
+        let Some(success_end) = self.current else {
+            return Err(self.invalid(
+                "refined success path has no current block",
+                Some(span.clone()),
+            ));
+        };
+        self.terminate_in(success_end, Terminator::Goto(join))?;
+
+        self.switch_to(error);
+        let error_value = self.new_value();
+        self.emit_value(Inst::Const {
+            result: error_value,
+            value: Constant::RefinementError(0),
+        })?;
+        let error_result = self.new_value();
+        self.emit_value(Inst::Aggregate {
+            result: error_result,
+            ty: result_type,
+            variant: Some(0),
+            fields: vec![error_value],
+        })?;
+        self.emit(Inst::StoreLocal {
+            local: result_local,
+            value: error_result,
+        })?;
+        let Some(error_end) = self.current else {
+            return Err(self.invalid(
+                "refined error path has no current block",
+                Some(span.clone()),
+            ));
+        };
+        self.terminate_in(error_end, Terminator::Goto(join))?;
+
+        self.switch_to(join);
+        self.load_temporary(result_local)
+    }
+
     fn lower_match(
         &mut self,
         scrutinee: &CheckedExpr,
@@ -2300,6 +2456,24 @@ impl<'a> FunctionLowerer<'a> {
             message: message.to_owned(),
             span,
         }
+    }
+}
+
+fn refinement_checks(constraint: &scatto_hir::RefinementConstraint) -> Vec<(BinaryOp, i128)> {
+    match constraint.op {
+        RefinementOp::InRange => {
+            let upper = constraint.upper.unwrap_or(constraint.constant);
+            vec![
+                (BinaryOp::GreaterEqual, constraint.constant),
+                (BinaryOp::LessEqual, upper),
+            ]
+        }
+        RefinementOp::Less => vec![(BinaryOp::Less, constraint.constant)],
+        RefinementOp::LessEqual => vec![(BinaryOp::LessEqual, constraint.constant)],
+        RefinementOp::Greater => vec![(BinaryOp::Greater, constraint.constant)],
+        RefinementOp::GreaterEqual => vec![(BinaryOp::GreaterEqual, constraint.constant)],
+        RefinementOp::Equal => vec![(BinaryOp::Equal, constraint.constant)],
+        RefinementOp::NotEqual => vec![(BinaryOp::NotEqual, constraint.constant)],
     }
 }
 

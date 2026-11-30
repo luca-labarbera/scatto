@@ -32,6 +32,7 @@ pub(crate) struct TypeDeclBuild {
     pub(crate) kind: TypeDeclKind,
     pub(crate) underlying_type_node: Option<SyntaxNode>,
     pub(crate) underlying_type: Option<Type>,
+    pub(crate) refinement: Option<crate::RefinementPredicate>,
     pub(crate) fields: Vec<FieldBuild>,
     pub(crate) variants: Vec<VariantBuild>,
     pub(crate) span: Span,
@@ -154,7 +155,13 @@ pub(crate) fn lower_module(
         let kind = match declaration.kind() {
             SyntaxKind::STRUCT_DECL => TypeDeclKind::Struct,
             SyntaxKind::ENUM_DECL => TypeDeclKind::Enum,
-            SyntaxKind::TYPE_ALIAS_DECL => TypeDeclKind::Alias,
+            SyntaxKind::TYPE_ALIAS_DECL => {
+                if direct_child(&declaration, SyntaxKind::REFINEMENT_PREDICATE).is_some() {
+                    TypeDeclKind::Distinct
+                } else {
+                    TypeDeclKind::Alias
+                }
+            }
             SyntaxKind::DISTINCT_TYPE_DECL => TypeDeclKind::Distinct,
             _ => continue,
         };
@@ -424,11 +431,209 @@ fn lower_type_decl(
         kind,
         underlying_type_node,
         underlying_type: None,
+        refinement: lower_refinement_predicate(module, declaration_node, diagnostics),
         fields,
         variants,
         span: span_for_node(&module.source_path, declaration_node),
         name_span,
     });
+}
+
+fn lower_refinement_predicate(
+    module: &ModuleBuild,
+    declaration_node: &SyntaxNode,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<crate::RefinementPredicate> {
+    let predicate = direct_child(declaration_node, SyntaxKind::REFINEMENT_PREDICATE)?;
+    let mut constraints = Vec::new();
+    for node in predicate
+        .children()
+        .filter(|node| node.kind() == SyntaxKind::REFINEMENT_CONSTRAINT)
+    {
+        let span = span_for_node(&module.source_path, &node);
+        let tokens = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| !token.kind().is_trivia())
+            .collect::<Vec<_>>();
+        let mut cursor = 0;
+        let mut subject = crate::RefinementSubject::Value;
+        if let Some(token) = tokens.get(cursor)
+            && token.kind() == SyntaxKind::IDENT
+            && token.text() == "self"
+        {
+            cursor += 1;
+            if token_at(&tokens, cursor).is_some_and(|token| token.kind() == SyntaxKind::DOT) {
+                cursor += 1;
+                if token_at(&tokens, cursor)
+                    .is_some_and(|token| token.kind() == SyntaxKind::IDENT && token.text() == "len")
+                {
+                    subject = crate::RefinementSubject::Length;
+                    cursor += 1;
+                }
+            }
+        }
+        if token_at(&tokens, cursor).is_some_and(|token| token.kind() == SyntaxKind::IN) {
+            cursor += 1;
+            let lower = refinement_literal(&tokens, &mut cursor);
+            if !token_at(&tokens, cursor)
+                .is_some_and(|token| token.kind() == SyntaxKind::DOT_DOT_EQ)
+            {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0002,
+                    "expected `..=` in the refinement range",
+                    Some(span),
+                ));
+                continue;
+            }
+            cursor += 1;
+            let upper = refinement_literal(&tokens, &mut cursor);
+            match (lower, upper) {
+                (Some(lower), Some(upper)) => constraints.push(crate::RefinementConstraint {
+                    subject,
+                    op: crate::RefinementOp::InRange,
+                    constant: lower,
+                    upper: Some(upper),
+                    span,
+                }),
+                _ => diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    "refinement ranges must use integer literals",
+                    Some(span),
+                )),
+            }
+            continue;
+        }
+        let mut op = None;
+        if let Some(token) = token_at(&tokens, cursor) {
+            op = match token.kind() {
+                SyntaxKind::LT => Some(crate::RefinementOp::Less),
+                SyntaxKind::LT_EQ => Some(crate::RefinementOp::LessEqual),
+                SyntaxKind::GT => Some(crate::RefinementOp::Greater),
+                SyntaxKind::GT_EQ => Some(crate::RefinementOp::GreaterEqual),
+                SyntaxKind::EQ_EQ => Some(crate::RefinementOp::Equal),
+                SyntaxKind::BANG_EQ => Some(crate::RefinementOp::NotEqual),
+                _ => None,
+            };
+        }
+        if let Some(operator) = op {
+            cursor += 1;
+            let constant = refinement_literal(&tokens, &mut cursor);
+            match constant {
+                Some(constant) => constraints.push(crate::RefinementConstraint {
+                    subject,
+                    op: operator,
+                    constant,
+                    upper: None,
+                    span,
+                }),
+                None => diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    "refinement constraint must compare `self` with an integer constant",
+                    Some(span),
+                )),
+            }
+        } else {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E0003,
+                "refinement constraint must compare `self` with an integer constant",
+                Some(span),
+            ));
+        }
+    }
+    if constraints.is_empty() {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::E0003,
+            "refinement predicate has no supported constraints",
+            Some(span_for_node(&module.source_path, &predicate)),
+        ));
+        None
+    } else {
+        Some(crate::RefinementPredicate { constraints })
+    }
+}
+
+fn token_at(tokens: &[SyntaxToken], index: usize) -> Option<&SyntaxToken> {
+    tokens.get(index)
+}
+
+fn refinement_literal(tokens: &[SyntaxToken], cursor: &mut usize) -> Option<i128> {
+    let mut negative = false;
+    if token_at(tokens, *cursor).is_some_and(|token| token.kind() == SyntaxKind::MINUS) {
+        negative = true;
+        *cursor += 1;
+    }
+    let token = token_at(tokens, *cursor)?;
+    if token.kind() != SyntaxKind::INT_LITERAL {
+        return None;
+    }
+    *cursor += 1;
+    let text = token.text().replace('_', "");
+    text.parse::<i128>()
+        .ok()
+        .map(|value| if negative { -value } else { value })
+}
+
+fn refinement_domain_is_empty(predicate: &crate::RefinementPredicate) -> bool {
+    let mut lower: Option<i128> = None;
+    let mut upper: Option<i128> = None;
+    let mut equal: Option<i128> = None;
+    let mut excluded: Vec<i128> = Vec::new();
+    for constraint in &predicate.constraints {
+        if constraint.subject != crate::RefinementSubject::Value {
+            continue;
+        }
+        let constant = constraint.constant;
+        match constraint.op {
+            crate::RefinementOp::InRange => {
+                let upper_bound = constraint.upper.unwrap_or(constant);
+                if constant > upper_bound {
+                    return true;
+                }
+                lower = Some(lower.map_or(constant, |current| current.max(constant)));
+                upper = Some(upper.map_or(upper_bound, |current| current.min(upper_bound)));
+            }
+            crate::RefinementOp::Less => {
+                if let Some(bound) = constant.checked_sub(1) {
+                    upper = Some(upper.map_or(bound, |current| current.min(bound)));
+                }
+            }
+            crate::RefinementOp::LessEqual => {
+                upper = Some(upper.map_or(constant, |current| current.min(constant)));
+            }
+            crate::RefinementOp::Greater => {
+                if let Some(bound) = constant.checked_add(1) {
+                    lower = Some(lower.map_or(bound, |current| current.max(bound)));
+                }
+            }
+            crate::RefinementOp::GreaterEqual => {
+                lower = Some(lower.map_or(constant, |current| current.max(constant)));
+            }
+            crate::RefinementOp::Equal => match equal {
+                Some(current) if current != constant => return true,
+                _ => equal = Some(constant),
+            },
+            crate::RefinementOp::NotEqual => excluded.push(constant),
+        }
+    }
+    if let Some(value) = equal {
+        if lower.is_some_and(|bound| value < bound) || upper.is_some_and(|bound| value > bound) {
+            return true;
+        }
+        return excluded.contains(&value);
+    }
+    let Some(lower) = lower else {
+        return false;
+    };
+    if let Some(upper) = upper
+        && lower > upper
+    {
+        return true;
+    }
+    if upper == Some(lower) && excluded.contains(&lower) {
+        return true;
+    }
+    false
 }
 
 fn lower_type_parameters(
@@ -754,6 +959,45 @@ pub(crate) fn resolve_module_types(
                 None
             };
             module.types[declaration_index].underlying_type = underlying_type;
+            if let Some(refinement) = &declaration.refinement {
+                let underlying_kind = underlying_type.map(|ty| types.kind(ty).clone());
+                match underlying_kind {
+                    Some(crate::TypeKind::Integer { .. }) => {
+                        if refinement.constraints.iter().any(|constraint| {
+                            constraint.subject == crate::RefinementSubject::Length
+                        }) {
+                            diagnostics.push(Diagnostic::error(
+                                DiagnosticCode::E2005,
+                                "`self.len` is only available on String refinements",
+                                Some(declaration.name_span.clone()),
+                            ));
+                        }
+                    }
+                    Some(crate::TypeKind::String) => {
+                        diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E0003,
+                            "string-length refinement predicates are staged behind the String length operator",
+                            Some(declaration.name_span.clone()),
+                        ));
+                    }
+                    Some(_) | None => {
+                        diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E0003,
+                            "refinement predicates currently support Int and fixed-width integer underlyings",
+                            Some(declaration.name_span.clone()),
+                        ));
+                    }
+                }
+            }
+            if let Some(refinement) = &declaration.refinement
+                && refinement_domain_is_empty(refinement)
+            {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2031,
+                    "refinement predicate has an empty domain",
+                    Some(declaration.name_span.clone()),
+                ));
+            }
 
             let fields = declaration.fields.clone();
             let mut resolved_fields = Vec::with_capacity(fields.len());
@@ -1222,6 +1466,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "Header" => Some(Type::Header),
         "Response" => Some(Type::Response),
         "HttpError" => Some(Type::HttpError),
+        "RefinementError" => Some(Type::RefinementError),
         "ServerOptions" => Some(Type::ServerOptions),
         "ServerRoute" => Some(Type::ServerRoute),
         "ServerHeader" => Some(Type::ServerHeader),

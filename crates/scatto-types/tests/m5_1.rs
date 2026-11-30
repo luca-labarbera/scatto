@@ -32,6 +32,16 @@ fn assert_error_at(source: &str, result: &CheckResult, code: DiagnosticCode, nee
     );
 }
 
+fn assert_error(result: &CheckResult, code: DiagnosticCode, needle: &str) {
+    assert!(
+        errors(result)
+            .iter()
+            .any(|diagnostic| diagnostic.code == code && diagnostic.message.contains(needle)),
+        "expected {code} mentioning {needle:?}, got {:?}",
+        result.diagnostics
+    );
+}
+
 #[test]
 fn m5_1_distinct_int_constructor_and_value_accessor_keep_nominal_identity() {
     let source = "\
@@ -345,4 +355,121 @@ fn main() -> Unit {}
         "{:?}",
         missing_result.diagnostics
     );
+}
+
+#[test]
+fn m5_1_refined_try_from_checks_the_predicate_shape_and_argument() {
+    let source = "\
+type Port = Int where self in 0..=65535
+fn main() -> Unit {
+    let _value = match Port.try_from(80) {
+        Ok(value) => value.value,
+        Err(_) => 0,
+    }
+}
+";
+    let result = check_one(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+
+    let wrong_argument = "\
+type Port = Int where self >= 0
+fn main() -> Unit {
+    let _value = Port.try_from(true)
+}
+";
+    let wrong_result = check_one(wrong_argument);
+    assert_error_at(wrong_argument, &wrong_result, DiagnosticCode::E2001, "true");
+
+    let no_predicate = "\
+type Port = distinct Int
+fn main() -> Unit {
+    let _value = Port.try_from(1)
+}
+";
+    let no_predicate_result = check_one(no_predicate);
+    assert!(
+        errors(&no_predicate_result)
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0003),
+        "{:?}",
+        no_predicate_result.diagnostics
+    );
+
+    let string_underlying = "type Name = String where self.len > 0\nfn main() -> Unit {}\n";
+    let string_result = check_one(string_underlying);
+    assert_error_at(
+        string_underlying,
+        &string_result,
+        DiagnosticCode::E0003,
+        "Name",
+    );
+}
+
+#[test]
+fn m5_1_refined_types_reject_unchecked_construction_and_empty_domains() {
+    let direct_constructor = "\
+type Port = Int where self in 0..=65535
+fn main() -> Unit {
+    let _port = Port(80)
+}
+";
+    let direct_result = check_one(direct_constructor);
+    assert_error(&direct_result, DiagnosticCode::E2031, "Port.try_from");
+    assert!(direct_result.program.is_none());
+
+    let empty_interval = "\
+type Port = Int where self > 10 && self < 5
+fn main() -> Unit {}
+";
+    let empty_result = check_one(empty_interval);
+    assert_error(&empty_result, DiagnosticCode::E2031, "empty domain");
+
+    let conflicting_equalities = "\
+type Port = Int where self == 1 && self == 2
+fn main() -> Unit {}
+";
+    let conflicting_result = check_one(conflicting_equalities);
+    assert_error(&conflicting_result, DiagnosticCode::E2031, "empty domain");
+
+    let excluded_singleton = "\
+type Port = Int where self in 5..=5 && self != 5
+fn main() -> Unit {}
+";
+    let excluded_result = check_one(excluded_singleton);
+    assert_error(&excluded_result, DiagnosticCode::E2031, "empty domain");
+
+    let non_empty = "\
+type Port = Int where self in 5..=5 && self != 6
+fn main() -> Unit {}
+";
+    let non_empty_result = check_one(non_empty);
+    assert!(
+        non_empty_result.diagnostics.is_empty(),
+        "{:?}",
+        non_empty_result.diagnostics
+    );
+}
+
+#[test]
+fn m5_1_refined_values_keep_nominal_identity_and_map_key_semantics() {
+    let source = "\
+import std.map as map
+type Port = Int where self in 0..=65535
+type I32Port = I32 where self > 0
+fn echo(value: Port) -> Port {
+    return value
+}
+fn main() -> Unit {
+    let ports = map.empty<Port, Int>()
+    let _ports = ports
+    let _value = match I32Port.try_from(443) {
+        Ok(value) => value.value,
+        Err(_) => 0,
+    }
+}
+";
+    let result = check_one(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
 }

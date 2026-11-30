@@ -118,14 +118,26 @@ fn m5_1_alias_declaration_is_parsed_and_generic_forms_stay_staged() {
         );
     }
 
-    let refinement = "type Small = distinct Int where .value > 0";
+    let refinement = "type Small = Int where self in 1..=10 && self > 0";
     let parsed = parse(refinement);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert_eq!(
+        parsed
+            .syntax
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::REFINEMENT_CONSTRAINT)
+            .count(),
+        2
+    );
+
+    let malformed = "type Small = Int where self >";
+    let parsed = parse(malformed);
     assert!(
-        parsed.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == DiagnosticCode::E0003
-                && diagnostic.range == range_of(refinement, "where")
-        }),
-        "expected staged E0003 at `where`, got {:?}",
+        parsed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E0002),
+        "{:?}",
         parsed.diagnostics
     );
 }

@@ -1,0 +1,4 @@
+type Port = Int where self in 10..=5
+
+fn main() -> Unit {
+}

@@ -44,6 +44,7 @@ pub(crate) struct TypeInfo {
     pub(crate) type_parameter_count: usize,
     pub(crate) variants: BTreeMap<String, u32>,
     pub(crate) alias_type: Option<crate::Type>,
+    pub(crate) has_refinement: bool,
 }
 
 pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
@@ -208,6 +209,7 @@ fn analyze_parsed_impl(
                         .collect(),
                     kind: declaration.kind,
                     underlying_type: declaration.underlying_type,
+                    refinement: declaration.refinement,
                     fields: declaration
                         .fields
                         .into_iter()
@@ -294,6 +296,7 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
                 type_parameter_count: declaration.type_parameters.len(),
                 variants,
                 alias_type: declaration.underlying_type,
+                has_refinement: declaration.refinement.is_some(),
             },
         );
     }

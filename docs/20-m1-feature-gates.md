@@ -34,7 +34,8 @@ does not make a construct available.
 | Holes | yes | HOLE_EXPR | M5.2 check slice; build blocked by E5001 |
 | Using/resources | yes | E0003 | M3.4 |
 | Async/await | yes | yes | M4.1 parser/HIR/checking/ready-task lowering |
-| For, distinct, refinement, where | yes | E0003 | M5 |
+| For, distinct | yes | E0003 | M5 |
+| Refinement `where` over integer types | yes | enabled | M5.1 (ADR 0088); float/String-length predicates remain E0003 |
 | Trait/impl/class/macros/null/throw/try and other reserved words | yes | E0003 | No current release gate |
 
 M1 accepted type names were exactly `Int`, `Bool` and `Unit`, and the initial
