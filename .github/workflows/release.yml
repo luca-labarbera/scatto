@@ -1,5 +1,14 @@
 name: release
 
+# Release policy (D095 / ADR 0061): archives produced here are unsigned
+# internal artifacts and this workflow never publishes a GitHub Release.
+# Keyless Sigstore artifact attestation for this private repository requires
+# GitHub Enterprise Cloud, so no attestation job is enabled. When the owner
+# authorizes an entitled plan, add a tags/manual-only attestation job with
+# permissions contents: read, id-token: write, attestations: write and
+# actions/attest pinned by full commit SHA, attesting only the release
+# archives (and the SPDX JSON SBOM once scatto-release emits one). Until
+# then, make no signature claim and add no job that cannot run here.
 on:
   push:
     tags: ['v*']
