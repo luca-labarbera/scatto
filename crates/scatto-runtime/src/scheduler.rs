@@ -262,10 +262,14 @@ impl WorkStealingQueues {
         if self.queued.contains(&handle) {
             return Err(QueueError::DuplicateHandle(handle));
         }
-        if self.queued.len() >= self.total_capacity || self.injector.len() >= self.injector_capacity
-        {
-            return Err(QueueError::CapacityExceeded {
+        if self.queued.len() >= self.total_capacity {
+            return Err(QueueError::TotalCapacityExceeded {
                 capacity: self.total_capacity,
+            });
+        }
+        if self.injector.len() >= self.injector_capacity {
+            return Err(QueueError::CapacityExceeded {
+                injector_capacity: self.injector_capacity,
             });
         }
         self.injector.push_back(handle);
