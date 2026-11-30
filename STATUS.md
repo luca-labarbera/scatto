@@ -1998,8 +1998,9 @@ exit 0; CLI library 15, CLI integration 92, all workspace targets passed
 
 ## X2.2 Retrieval-only ask
 
-Status: implemented under provisional ADR 0073 and OPEN D110; owner review is
-pending. X2.2 is not complete, and model-assisted ask remains X2.4.
+Status: implemented and integrated on `main` under provisional ADR 0073 and
+OPEN D110; owner review is pending. X2.2 is not complete, and model-assisted
+ask remains X2.4.
 
 - Command: `scatto ask QUERY`, with human stdout only.
 - Retrieval: the handler calls the same internal unified-search routine used by
@@ -2059,8 +2060,9 @@ exit 0; CLI integration 103 passed, all workspace targets passed
 
 ## X2.3 Initial MCP parity
 
-Status: implemented under provisional ADR 0074 and OPEN D111; owner review is
-pending. This is a bounded slice, not completion of X2.3. X2.2 remains open.
+Status: implemented and integrated on `main` under provisional ADR 0074 and
+OPEN D111; owner review is pending. This is a bounded slice, not completion of
+X2.3. X2.2 remains open.
 
 - Tools: `scatto_search`, `scatto_explain` and `scatto_schema` are added to the
   existing eight read-only MCP tools, for a complete 11-tool router.
@@ -2121,9 +2123,10 @@ exit 0; all workspace targets passed, with 19 CLI library and 103 CLI integratio
 
 ## X2.3 MCP doctor and audit
 
-Status: implemented under provisional ADR 0075 and OPEN D112; owner review is
-pending. This is a bounded slice, not completion of X2.3. X2.2 and X2.3 remain
-open, and `scatto_ask`/recipe remain outside this slice.
+Status: implemented and integrated on `main` under provisional ADR 0075 and
+OPEN D112; owner review is pending. This is a bounded slice, not completion of
+X2.3. X2.2 and X2.3 remain open, and `scatto_ask`/recipe remain outside this
+slice.
 
 - Tools: `scatto_doctor` and `scatto_audit` are added to the existing 11
   read-only MCP tools, for a complete 13-tool router.
