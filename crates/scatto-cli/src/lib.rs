@@ -42,6 +42,7 @@ const ARG_ALLOW: &str = "allow";
 const ARG_PROGRAM_ARGS: &str = "args";
 const ARG_VERBOSE: &str = "verbose";
 const ARG_QUERY: &str = "query";
+const ARG_COMMAND: &str = "command";
 const ARG_LIMIT: &str = "limit";
 const ARG_OFFLINE: &str = "offline";
 const ARG_LOCKED: &str = "locked";
@@ -79,6 +80,7 @@ const COMMAND_LSP: &str = "lsp";
 const COMMAND_DOCTOR: &str = "doctor";
 const COMMAND_CLI: &str = "cli";
 const COMMAND_SEARCH: &str = "search";
+const COMMAND_SCHEMA: &str = "schema";
 const COMMAND_ADD: &str = "add";
 const COMMAND_REMOVE: &str = "remove";
 const COMMAND_UPDATE: &str = "update";
@@ -555,6 +557,23 @@ pub fn command() -> Command {
                         ),
                 ),
         )
+        .subcommand(
+            Command::new(COMMAND_SCHEMA)
+                .about("Show the actual arguments, flags and side effects of a command")
+                .arg(
+                    Arg::new(ARG_COMMAND)
+                        .value_name("COMMAND")
+                        .required(true)
+                        .num_args(1..)
+                        .help("Command path, for example `check` or `cli search`"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write schema-v1 JSON to stdout"),
+                ),
+        )
         .subcommand(Command::new(COMMAND_LSP).about("Run the Scatto language server on stdio"))
         .subcommand(
             Command::new(COMMAND_NEW)
@@ -754,6 +773,13 @@ where
                 Ok(EXIT_USAGE)
             }
         },
+        Some((COMMAND_SCHEMA, matches)) => {
+            let command = matches
+                .get_many::<String>(ARG_COMMAND)
+                .map(|values| values.cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            discovery::schema(&command, matches.get_flag(ARG_JSON), stdout, stderr)
+        }
         Some((COMMAND_LSP, _)) => run_lsp(stderr),
         Some((COMMAND_NEW, matches)) => run_new(
             matches.get_one::<String>(ARG_NAME).map(String::as_str),

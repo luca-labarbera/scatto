@@ -3286,6 +3286,53 @@ fn cli_search_json_uses_the_live_registry_and_schema() {
 }
 
 #[test]
+fn command_schema_json_reports_live_arguments_and_side_effects() {
+    let output = scatto(&["schema", "run", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["scope"], "cli");
+    assert_eq!(report["source"], "running_executable");
+    assert_eq!(report["command"], "scatto run");
+    assert_eq!(report["availability"], "available");
+    let effects = report["side_effects"].as_array().unwrap();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| effect.as_str() == Some("executes"))
+    );
+    let arguments = report["arguments"].as_array().unwrap();
+    let allow = arguments
+        .iter()
+        .find(|argument| argument["long"] == "--allow")
+        .unwrap();
+    assert_eq!(allow["value_name"], "CAPABILITY");
+    assert_eq!(allow["multiple"], true);
+
+    let nested = scatto(&["schema", "cli", "search", "--json"]);
+    assert_eq!(nested.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&nested.stdout).unwrap();
+    assert_eq!(report["command"], "scatto cli search");
+}
+
+#[test]
+fn command_schema_rejects_unknown_commands() {
+    let output = scatto(&["schema", "not-a-command"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown command schema"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn cli_search_ranks_commands_deterministically_and_reports_no_match() {
     let tests = scatto(&["cli", "search", "run only affected tests", "--json"]);
     assert_eq!(tests.status.code(), Some(0));

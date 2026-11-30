@@ -508,6 +508,31 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["schema"],
+        keywords: &[
+            "schema",
+            "arguments",
+            "flags",
+            "options",
+            "usage",
+            "side effects",
+            "json",
+            "command",
+            "comando",
+            "argomenti",
+            "opzioni",
+            "effetti",
+        ],
+        aliases: &[
+            "show a command schema",
+            "inspect command arguments and flags",
+            "show command side effects",
+            "mostra lo schema di un comando",
+            "ispeziona argomenti e opzioni",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["add"],
         keywords: &[
             "add",
@@ -833,6 +858,67 @@ pub(crate) fn run(
         writeln!(stdout, "{}", report.to_json(&entries))?;
     } else {
         report.write_human(&entries, stdout)?;
+    }
+    Ok(0)
+}
+
+pub(crate) fn schema(
+    path: &[String],
+    json_output: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    if path.is_empty() {
+        writeln!(stderr, "scatto: command schema requires a command path")?;
+        return Ok(EXIT_USAGE);
+    }
+    let mut wanted = path.join(" ");
+    if wanted != "scatto" && !wanted.starts_with("scatto ") {
+        wanted = format!("scatto {wanted}");
+    }
+    let entries = match build_entries() {
+        Ok(entries) => entries,
+        Err(error) => {
+            writeln!(stderr, "scatto: command registry error: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let Some(entry) = entries.iter().find(|entry| entry.info.command == wanted) else {
+        writeln!(stderr, "scatto: unknown command schema `{wanted}`")?;
+        return Ok(EXIT_USAGE);
+    };
+    let info = &entry.info;
+    if json_output {
+        let value = json!({
+            "schema_version": SCHEMA_VERSION,
+            "scope": "cli",
+            "source": "running_executable",
+            "compiler": VersionInfo::current().compiler,
+            "command": info.command,
+            "summary": info.summary,
+            "usage": info.usage,
+            "arguments": info.arguments.iter().map(argument_json).collect::<Vec<_>>(),
+            "side_effects": info.side_effects,
+            "availability": info.availability,
+        });
+        writeln!(stdout, "{value}")?;
+    } else {
+        writeln!(stdout, "{}", info.command)?;
+        writeln!(stdout, "  {}", info.summary)?;
+        writeln!(stdout, "  usage: {}", info.usage)?;
+        writeln!(stdout, "  availability: {}", info.availability)?;
+        writeln!(stdout, "  side effects: {}", info.side_effects.join(", "))?;
+        for argument in &info.arguments {
+            let name = argument
+                .long
+                .as_deref()
+                .or(argument.short.as_deref())
+                .unwrap_or(&argument.name);
+            writeln!(stdout, "  {} ({})", name, argument.kind)?;
+            if !argument.help.is_empty() {
+                writeln!(stdout, "    {}", argument.help)?;
+            }
+        }
     }
     Ok(0)
 }

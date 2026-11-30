@@ -3552,6 +3552,13 @@ deferred. M5.2 is verified: typed-hole syntax, bounded `inspect-hole`,
 read-only `context`/`inspect`/`references`/`impact`, dry-run safe fixes,
 explicit-path affected-test planning and eight stdio MCP tools under ADR
 0057/0058/0063/0064/0065.
+X2.2 now includes the read-only `scatto schema COMMAND... [--json]` slice,
+implemented from the live Clap registry and the existing side-effect catalog.
+It emits schema v1 with usage, actual arguments, availability and side effects;
+unknown commands exit 2. The output is covered by CLI tests and
+`schemas/extensions/cli-schema.schema.json`. `explain`, `skills` and `ask`
+remain open.
+
 P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
 stop epochs, a serialized STW collector with watchdog and coalesced concurrent
 requests. P2b adds worker-exit and native-quiescence rendezvous tests at

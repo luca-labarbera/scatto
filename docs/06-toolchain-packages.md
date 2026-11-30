@@ -114,6 +114,15 @@ Search is local and read-only, never executes the returned command and accepts
 only the flags implemented by this slice. The versioned output is validated
 against `schemas/extensions/cli-search.schema.json`.
 
+X2.2 adds the read-only `scatto schema COMMAND... [--json]` slice. It reuses
+the same live Clap registry and static side-effect catalog as `cli search`;
+`scatto schema cli search` and `scatto schema "cli search"` address the same
+command. The schema-v1 output lists the actual usage, every non-hidden argument,
+the catalog side-effect class and availability for one command. Unknown
+commands exit 2 and produce no JSON. The output is validated against
+`schemas/extensions/cli-schema.schema.json`. `explain`, `skills` and `ask`
+remain open for X2.2.
+
 M5.2 adds read-only `context`, `inspect`, `references` and `impact` semantic
 commands under ADR 0063. Each command checks one project snapshot, supports an
 optional expected revision, uses opaque page tokens bound to the query and
