@@ -3727,6 +3727,10 @@ server adapter archive.
 A follow-up CLI case exercises `distinct String` through a function parameter
 and return, a struct field and an `Option<Name>` payload under
 `SCATTO_GC_STRESS=1`, with map allocations between publication and use.
+It passed on macOS arm64 and on Linux x86_64 from the `8c5d517` archive
+(SHA-256
+`2ba4f99d77b6574eb39e13d9223befea9c11a859ee11a984af215d2620c71816`),
+where `m5_1` was 9/9 and workspace Clippy stayed clean.
 
 ## M5.2 Typed holes and semantic CLI
 
