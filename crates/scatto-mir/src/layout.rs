@@ -450,7 +450,7 @@ impl Layouts {
                     TypeDeclKind::Distinct => {
                         let underlying = source
                             .underlying_type
-                            .filter(|underlying| *underlying == Type::Int)
+                            .filter(|underlying| underlying.is_distinct_underlying())
                             .ok_or(LayoutError::InvalidDistinctType(declaration))?;
                         self.compute(underlying, depth + 1, visiting)?
                     }

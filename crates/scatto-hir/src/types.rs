@@ -87,6 +87,36 @@ impl Type {
     pub const fn as_u32(self) -> u32 {
         self.0
     }
+
+    /// Scalar underlying types enabled for the first distinct-type expansion.
+    ///
+    /// These are exactly the built-in Hash-compatible scalar types. Managed
+    /// underlying types and floats remain staged because they need separate
+    /// ownership and hash-key decisions.
+    pub const fn is_distinct_scalar_underlying(self) -> bool {
+        matches!(
+            self,
+            Self::Bool
+                | Self::I8
+                | Self::I16
+                | Self::I32
+                | Self::I64
+                | Self::U8
+                | Self::U16
+                | Self::U32
+                | Self::U64
+        )
+    }
+
+    /// Managed Hash-compatible handles enabled for distinct types.
+    pub const fn is_distinct_managed_underlying(self) -> bool {
+        matches!(self, Self::String | Self::Bytes)
+    }
+
+    /// Any underlying type enabled for the current distinct-type surface.
+    pub const fn is_distinct_underlying(self) -> bool {
+        self.is_distinct_scalar_underlying() || self.is_distinct_managed_underlying()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

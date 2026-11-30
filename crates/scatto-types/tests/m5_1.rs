@@ -125,23 +125,101 @@ fn main() -> Unit {
 }
 
 #[test]
-fn m5_1_rejects_non_int_underlying_type_duplicate_and_bad_constructor_arity() {
-    let invalid_underlying = "type Flag = distinct Bool\nfn main() -> Unit {}\n";
+fn m5_1_distinct_scalar_underlyings_construct_unwrap_and_use_hash_representations() {
+    let source = "\
+import std.map as map
+type Enabled = distinct Bool
+type Port = distinct I32
+type Offset = distinct U64
+fn main() -> Unit {
+    let enabled = Enabled(true)
+    let port = Port(443)
+    let offset = Offset(9)
+    let _enabled = enabled.value
+    let _port = port.value
+    let _offset = offset.value
+    let ports = map.empty<Port, Int>()
+    let _filled = map.insert(ports, port, 1)
+    let flags = map.empty<Enabled, Int>()
+    let _flag = map.insert(flags, enabled, 2)
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn m5_1_distinct_managed_underlyings_keep_equality_and_hash_capability() {
+    let source = "\
+import std.map as map
+import std.text as txt
+type Name = distinct String
+type Token = distinct Bytes
+fn main() -> Unit {
+    let name = Name(\"agent\")
+    let token = Token(txt.to_utf8(\"token\"))
+    let _name = name.value
+    let _token = token.value
+    let names = map.empty<Name, Int>()
+    let _filled = map.insert(names, name, 1)
+    let tokens = map.empty<Token, Int>()
+    let _token_entry = map.insert(tokens, token, 2)
+    let _equal = name == Name(\"agent\")
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn m5_1_distinct_managed_values_cross_calls_and_aggregates() {
+    let source = "\
+import std.text as txt
+type Name = distinct String
+struct User { name: Name, }
+fn identity(value: Name) -> Name {
+    return value
+}
+fn maybe(value: Name) -> Option<Name> {
+    return Some(value)
+}
+fn main() -> Unit {
+    let user = User { name: identity(Name(\"agent\")) }
+    let maybe_name = maybe(user.name)
+    let _length = match maybe_name {
+        Some(value) => txt.char_count(value.value),
+        None => 0,
+    }
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity() {
+    let invalid_underlying = "type Ratio = distinct F64\nfn main() -> Unit {}\n";
     let invalid_result = check_one(invalid_underlying);
     assert_error_at(
         invalid_underlying,
         &invalid_result,
         DiagnosticCode::E0003,
-        "Bool",
+        "F64",
     );
     let invalid_with_use =
-        "type Flag = distinct Bool\nfn main() -> Unit { let flag = Flag(true) }\n";
+        "type Ratio = distinct F64\nfn main() -> Unit { let ratio = Ratio(1.0) }\n";
     let invalid_with_use_result = check_one(invalid_with_use);
     assert_error_at(
         invalid_with_use,
         &invalid_with_use_result,
         DiagnosticCode::E0003,
-        "Bool",
+        "F64",
     );
     assert!(
         errors(&invalid_with_use_result)
@@ -172,13 +250,13 @@ fn m5_1_rejects_non_int_underlying_type_duplicate_and_bad_constructor_arity() {
             })
     }));
 
-    let string_underlying = "type Name = distinct String\nfn main() -> Unit {}\n";
-    let string_result = check_one(string_underlying);
+    let array_underlying = "type Values = distinct Array<Int>\nfn main() -> Unit {}\n";
+    let array_result = check_one(array_underlying);
     assert_error_at(
-        string_underlying,
-        &string_result,
+        array_underlying,
+        &array_result,
         DiagnosticCode::E0003,
-        "String",
+        "Array<Int>",
     );
 
     let arity = "type UserId = distinct Int\nfn main() -> Unit { let id = UserId() }\n";

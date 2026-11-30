@@ -18,8 +18,8 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
     BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layout, Layouts, LocalId,
-    NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type, TypeKind,
-    UnaryOp, ValueId,
+    NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type,
+    TypeKind, UnaryOp, ValueId,
 };
 
 use super::{CodegenError, is_supported_target};
@@ -1064,6 +1064,7 @@ fn collect_container_types(
 }
 
 fn map_key_kind(program: &Program, key: Type) -> Result<u32, CodegenError> {
+    let key = distinct_underlying(program, key).unwrap_or(key);
     Ok(match program.types.kind(key) {
         TypeKind::Bool => scatto_abi::KEY_KIND_BOOL,
         TypeKind::Integer {
@@ -1100,7 +1101,6 @@ fn map_key_kind(program: &Program, key: Type) -> Result<u32, CodegenError> {
         } => scatto_abi::KEY_KIND_U64,
         TypeKind::String => scatto_abi::KEY_KIND_STRING,
         TypeKind::Bytes => scatto_abi::KEY_KIND_BYTES,
-        TypeKind::Nominal { .. } if is_distinct_type(program, key) => scatto_abi::KEY_KIND_I64,
         _ => {
             return Err(CodegenError::Internal(
                 "map key has no supported Hash representation".to_owned(),
@@ -1525,7 +1525,16 @@ fn instruction_result_type(
                 .nominal_type(*declaration)
                 .ok_or_else(|| CodegenError::Internal("distinct type is missing".to_owned()))?,
         ),
-        Inst::DistinctUnwrap { result, .. } => (*result, Type::Int),
+        Inst::DistinctUnwrap {
+            result,
+            declaration,
+            ..
+        } => (
+            *result,
+            declaration_underlying(program, *declaration).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+        ),
         Inst::TaskCombinator {
             result,
             destination,
@@ -1793,6 +1802,13 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::ServerAction,
         )
         | TypeKind::JsonError => Ok(true),
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => contains_managed(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+        ),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
@@ -1856,12 +1872,14 @@ fn root_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
-            Ok(RootDescriptorNode::Scalar {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => root_descriptor_node(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+            depth + 1,
+        ),
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -2054,12 +2072,14 @@ fn layout_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
-            Ok(RootDescriptorNode::Scalar {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => layout_descriptor_node(
+            program,
+            layouts,
+            distinct_underlying(program, ty).ok_or_else(|| {
+                CodegenError::Internal("distinct underlying type is missing".to_owned())
+            })?,
+            depth + 1,
+        ),
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -3058,9 +3078,16 @@ impl FunctionEmitter<'_, '_> {
                     .ok_or_else(|| CodegenError::Internal("distinct type is missing".to_owned()))?;
                 self.define(*result, MachineValue::Scalar(scalar), ty)
             }
-            Inst::DistinctUnwrap { result, value, .. } => {
+            Inst::DistinctUnwrap {
+                result,
+                declaration,
+                value,
+            } => {
                 let scalar = self.scalar(*value)?;
-                self.define(*result, MachineValue::Scalar(scalar), Type::Int)
+                let ty = declaration_underlying(self.program, *declaration).ok_or_else(|| {
+                    CodegenError::Internal("distinct underlying type is missing".to_owned())
+                })?;
+                self.define(*result, MachineValue::Scalar(scalar), ty)
             }
             Inst::TaskCreate {
                 result,
@@ -6568,7 +6595,9 @@ fn process_entry_signature(call_conv: CallConv) -> ClifSignature {
 
 fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Type> {
     match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => Some(types::I64),
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
+            machine_type(program, distinct_underlying(program, ty)?)
+        }
         TypeKind::Unit => None,
         TypeKind::Bool => Some(types::I8),
         TypeKind::Integer { bits, .. } => match bits {
@@ -6629,14 +6658,22 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
 }
 
 fn is_distinct_type(program: &Program, ty: Type) -> bool {
+    distinct_underlying(program, ty).is_some_and(Type::is_distinct_underlying)
+}
+
+fn distinct_underlying(program: &Program, ty: Type) -> Option<Type> {
     let TypeKind::Nominal { declaration, .. } = program.types.kind(ty) else {
-        return false;
+        return None;
     };
+    declaration_underlying(program, *declaration)
+}
+
+fn declaration_underlying(program: &Program, declaration: NominalTypeId) -> Option<Type> {
     program
         .type_declarations
         .iter()
-        .find(|candidate| candidate.id == *declaration)
-        .is_some_and(|candidate| candidate.underlying_type == Some(Type::Int))
+        .find(|candidate| candidate.id == declaration)
+        .and_then(|candidate| candidate.underlying_type)
 }
 
 fn is_integer_type(program: &Program, ty: Type) -> bool {

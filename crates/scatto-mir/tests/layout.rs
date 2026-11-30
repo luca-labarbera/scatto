@@ -99,6 +99,41 @@ fn main() -> Int {
 }
 
 #[test]
+fn m5_1_distinct_scalar_underlyings_keep_the_underlying_layout() {
+    let program = program(
+        "\
+type Enabled = distinct Bool
+type Port = distinct I32
+type Offset = distinct U64
+type Name = distinct String
+type Token = distinct Bytes
+fn main() -> Unit {
+}
+",
+    );
+    let layouts = Layouts::new(&program).expect("distinct layouts");
+    for (name, expected) in [
+        ("Enabled", (1, 1)),
+        ("Port", (4, 4)),
+        ("Offset", (8, 8)),
+        ("Name", (8, 8)),
+        ("Token", (8, 8)),
+    ] {
+        let declaration = program
+            .type_declarations
+            .iter()
+            .find(|declaration| declaration.name == name)
+            .expect("distinct declaration");
+        let ty = program
+            .types
+            .nominal_type(declaration.id)
+            .expect("nominal distinct type");
+        let layout = layouts.layout(ty).expect("distinct scalar layout");
+        assert_eq!((layout.size(), layout.align()), expected, "{name}");
+    }
+}
+
+#[test]
 fn enums_options_results_and_tuples_use_the_documented_tag_layout() {
     let program = program(
         "\

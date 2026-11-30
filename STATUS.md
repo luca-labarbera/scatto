@@ -14,11 +14,13 @@ slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
 total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
-hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
-implemented on `main` as `7ce4d81` under provisional ADR 0071; the equivalent
+hosted release-workflow run. The first executable M5.1 distinct slice is
+implemented on `main` as `7ce4d81` under provisional ADR 0071; ADR 0084 extends
+it to Bool and fixed-width integers, and ADR 0085 adds managed String/Bytes
+underlyings. The equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
-so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
-owner review, and M5.1 is still in progress. Safe-fix proposals and test
+so its absence from `main` is not missing M5.1 code. D108/D121/D122 remain OPEN
+pending owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; source API, static
@@ -3655,30 +3657,33 @@ component hash. The final documentation/status commit records this verification;
 the disconnect-during-handler and idle poll/wake gates have deterministic tests
 on both supported hosts.
 
-## M5.1 Distinct types: initial Int-only slice
+## M5.1 Distinct types: scalar underlyings
 
-Status: IN PROGRESS under provisional ADR 0071; D108 remains OPEN pending owner
-review. This is a narrow executable slice, not completion of M5.1.
+Status: IN PROGRESS under provisional ADR 0071/0084; D108/D121 remain OPEN
+pending owner review. This is a bounded executable slice, not completion of
+M5.1.
 
 The parser, HIR, checker, layout, MIR verifier and Cranelift support nominal
-distinct types over `Int`. `pub` is optional on the declaration; construction
-uses the exact underlying `Int` (`UserId(value)`), `.value` explicitly unwraps
-to `Int`, and no implicit conversion exists between `Int` and a distinct type
-or between distinct types. Distinct `Int` retains its nominal identity while
-using the I64 scalar layout and existing Map-key hash/equality representation.
-MIR wrap/unwrap operations are verifier-checked; code generation forwards the
-scalar without a runtime wrapper. That slice did not change the runtime ABI
-(`0.22.0` at the time); M4.4 subsequently bumped it to `0.23.0`, and M4.3b
-then bumped it to `0.24.0`.
+distinct types over Bool, fixed-width integers, String and Bytes. `pub` is
+optional on the declaration; construction uses the exact underlying type,
+`.value` explicitly unwraps to it, and no implicit conversion exists between
+the underlying type and a distinct type or between distinct types. Every
+distinct value retains its nominal identity while using the underlying layout
+and Map-key hash/equality representation. Managed distinct values delegate
+root/container descriptors to the underlying String or Bytes object. MIR
+wrap/unwrap operations are verifier-checked; code generation forwards the
+underlying machine value without a runtime wrapper. The initial slice did not
+change the runtime ABI (`0.22.0` at the time); M4.4 subsequently bumped it to
+`0.23.0`, and M4.3b then bumped it to `0.24.0`.
 
 Negative coverage checks staged aliases, generic/refinement forms and
-non-`Int` underlyings with E0003 spans; constructor mismatches use E2001,
+float/aggregate underlyings with E0003 spans; constructor mismatches use E2001,
 constructor arity uses E2006, invalid `.value` access uses E2005, and duplicate
 or conflicting declarations use E1002. Forged MIR with a wrong nominal or
 underlying type is rejected. Refinement predicates, checked casts, methods,
-generic distinct declarations, transparent aliases, other underlying types
-and unchecked conversions are not implemented. The feature decision is not
-locked until D108 and ADR 0071 receive owner review.
+generic distinct declarations, transparent aliases, float/aggregate/opaque
+underlyings and unchecked conversions are not implemented. The feature decision
+is not locked until D108/D121/D122 and ADR 0071/0084/0085 receive owner review.
 
 The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints
@@ -3698,6 +3703,34 @@ exit 0
 exit 0; 98 CLI integration tests, the native `UserId` example, 140 runtime
 tests with 19 ignored and all remaining workspace targets passed
 ```
+
+ADR 0084 scalar-underlying verification landed at commit `941b997` and used
+archive SHA-256
+`89caeaf45756523cbefd5899196c49320142c26872bffae714219c3a8fb607c2`.
+On macOS arm64, formatter and workspace Clippy were clean and
+`cargo test --workspace --all-targets --locked` passed, including 106 CLI
+tests and the native Bool/I32 distinct test. On Linux x86_64, the formatter,
+workspace Clippy, full workspace suite, `native_http` (6/6) and
+`native_http_server` (4/4) also passed with the test-support adapters.
+
+ADR 0085 managed-underlying verification landed at commit `11d1302` and used
+Linux archive SHA-256
+`cacc9b081f6efac8598d98b1b11720952f17870cee5d515bd56af831baaa3f4e`.
+On macOS arm64, formatter, workspace Clippy and `cargo test --workspace
+--all-targets --locked` passed; the native distinct managed test survived
+`SCATTO_GC_STRESS=1`, and the `m5_1` and layout suites were green. On Linux
+x86_64, formatter and workspace Clippy were clean; the focused `m5_1` (8/8),
+layout (9/9) and native distinct (3/3) suites passed, and the complete
+workspace suite was green with the test-support network adapter and the built
+server adapter archive.
+
+A follow-up CLI case exercises `distinct String` through a function parameter
+and return, a struct field and an `Option<Name>` payload under
+`SCATTO_GC_STRESS=1`, with map allocations between publication and use.
+It passed on macOS arm64 and on Linux x86_64 from the `8c5d517` archive
+(SHA-256
+`2ba4f99d77b6574eb39e13d9223befea9c11a859ee11a984af215d2620c71816`),
+where `m5_1` was 9/9 and workspace Clippy stayed clean.
 
 ## M5.2 Typed holes and semantic CLI
 

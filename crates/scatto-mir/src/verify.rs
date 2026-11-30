@@ -89,7 +89,9 @@ fn verify_type_declarations(program: &Program) -> Result<(), VerifyError> {
                 if !declaration.fields.is_empty()
                     || !declaration.variants.is_empty()
                     || !declaration.type_parameters.is_empty()
-                    || declaration.underlying_type != Some(Type::Int)
+                    || !declaration
+                        .underlying_type
+                        .is_some_and(Type::is_distinct_underlying)
                 {
                     return Err(program_error(format!(
                         "distinct type `{}` has unsupported declaration metadata",
@@ -683,14 +685,24 @@ fn verify_instruction(
             value,
         } => {
             let info = declaration_info(program, *declaration, function, block)?;
-            if info.kind != TypeDeclKind::Distinct || info.underlying_type != Some(Type::Int) {
+            let underlying = info
+                .underlying_type
+                .filter(|underlying| underlying.is_distinct_underlying())
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "distinct wrap targets an invalid declaration",
+                    )
+                })?;
+            if info.kind != TypeDeclKind::Distinct {
                 return Err(function_error(
                     function,
                     Some(block),
                     "distinct wrap targets an invalid declaration",
                 ));
             }
-            if value_type(function, block, *value, values)? != Type::Int {
+            if value_type(function, block, *value, values)? != underlying {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -712,7 +724,17 @@ fn verify_instruction(
             value,
         } => {
             let info = declaration_info(program, *declaration, function, block)?;
-            if info.kind != TypeDeclKind::Distinct || info.underlying_type != Some(Type::Int) {
+            let underlying = info
+                .underlying_type
+                .filter(|underlying| underlying.is_distinct_underlying())
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "distinct unwrap targets an invalid declaration",
+                    )
+                })?;
+            if info.kind != TypeDeclKind::Distinct {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -733,7 +755,7 @@ fn verify_instruction(
                     "distinct unwrap input has the wrong nominal type",
                 ));
             }
-            define_value(function, block, *result, Type::Int, values, seen_values)
+            define_value(function, block, *result, underlying, values, seen_values)
         }
         Inst::Call {
             result,
@@ -2824,7 +2846,9 @@ fn is_hash_capable(program: &Program, ty: Type) -> bool {
         .find(|declaration| declaration.id == id)
         .is_some_and(|declaration| {
             declaration.kind == TypeDeclKind::Distinct
-                && declaration.underlying_type == Some(Type::Int)
+                && declaration.underlying_type.is_some_and(|underlying| {
+                    underlying.is_distinct_underlying() && program.types.is_hash_capable(underlying)
+                })
         })
 }
 

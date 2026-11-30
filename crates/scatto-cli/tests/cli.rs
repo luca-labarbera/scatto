@@ -4786,6 +4786,163 @@ fn m5_1_distinct_int_example_checks_and_runs_natively() {
 }
 
 #[test]
+fn m5_1_distinct_scalar_underlyings_check_and_run_natively() {
+    let project = TempProject::new("m5-1-distinct-scalars");
+    project.source(
+        "\
+import std.io
+import std.map as map
+
+type Enabled = distinct Bool
+type Port = distinct I32
+
+fn main() -> Unit effects [Console] {
+    let enabled = Enabled(true)
+    let port = Port(443)
+    let ports = map.empty<Port, Int>()
+    let filled = map.insert(ports, port, 42)
+    let found = map.get(filled, Port(443))
+    if enabled == Enabled(true) {
+        let _status = match found {
+            Some(value) => io.print_int(value),
+            None => io.print_int(0),
+        }
+    } else {
+        io.print_int(0)
+    }
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(check.stdout.is_empty());
+    assert!(check.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn m5_1_distinct_managed_underlyings_survive_gc_stress() {
+    let project = TempProject::new("m5-1-distinct-managed");
+    project.source(
+        "\
+import std.io
+import std.map as map
+import std.text as txt
+
+type Name = distinct String
+type Token = distinct Bytes
+
+fn main() -> Unit effects [Console] {
+    let name = Name(\"agent\")
+    let token = Token(txt.to_utf8(\"token\"))
+    let names = map.empty<Name, Int>()
+    let filled = map.insert(names, name, 42)
+    let tokens = map.empty<Token, Int>()
+    let _tokens = map.insert(tokens, token, 7)
+    let found = map.get(filled, Name(\"agent\"))
+    let _status = match found {
+        Some(value) => io.print_int(value),
+        None => io.print_int(0),
+    }
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn m5_1_distinct_managed_values_survive_calls_aggregates_and_gc() {
+    let project = TempProject::new("m5-1-distinct-managed-aggregate");
+    project.source(
+        "\
+import std.io
+import std.map as map
+import std.text as txt
+
+type Name = distinct String
+struct User { name: Name, }
+
+fn identity(value: Name) -> Name {
+    return value
+}
+
+fn maybe(value: Name) -> Option<Name> {
+    return Some(value)
+}
+
+fn noise(seed: Int) -> Int {
+    let empty = map.empty<Int, Int>()
+    let filled = map.insert(empty, seed, seed)
+    let _found = map.get(filled, seed)
+    return seed
+}
+
+fn main() -> Unit effects [Console] {
+    let user = User { name: identity(Name(\"agent\")) }
+    let _first = noise(1)
+    let maybe_name = maybe(user.name)
+    let _second = noise(2)
+    let length = match maybe_name {
+        Some(value) => txt.char_count(value.value),
+        None => 0,
+    }
+    io.print_int(length)
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"5\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

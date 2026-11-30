@@ -17,5 +17,7 @@ pub use model::{
     Function, FunctionId, HttpBodyMode, Inst, Local, LocalId, LocalKind, NumericOp, Program,
     Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
 };
-pub use scatto_hir::{NumericErrorVariant, OpaqueKind, Span, Type, TypeKind, TypeTable};
+pub use scatto_hir::{
+    NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type, TypeKind, TypeTable,
+};
 pub use verify::{VerifyError, verify};
