@@ -22,7 +22,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 Observed after rebase: 155 passed, 0 failed, 22 ignored.
 
-The new functional cases cover:
+The added functional cases cover:
 
 - two different OS threads and two different managed worker IDs reaching a
   barrier concurrently;
@@ -32,7 +32,11 @@ The new functional cases cover:
 - monotonic timer park and resume;
 - cooperative cancellation of a running task;
 - a registered worker completing a real GC rendezvous while executing a task;
-- transfer of a departing worker's local runnable handles to the injector.
+- TaskTable's direct unregister/transfer operation for a departing worker's
+  local runnable handles (the OS thread guard does not yet invoke this path).
+- reactor completion retained when runnable capacity is full;
+- a GC request waking an idle worker parked on the scheduler gate despite a
+  distant task timer.
 
 ## Release smoke
 
@@ -52,8 +56,8 @@ Observed:
 ```text
 p-b0,n=1,tasks=1000,elapsed_ns=195750,ns_per_task=195
 p-b0,n=1,tasks=10000,elapsed_ns=1969458,ns_per_task=196
-p-b0,n=2,tasks=1000,elapsed_ns=101826584,ns_per_task=101826,polls=1000,main_polls=506,helper_polls=494
-p-b0,n=2,tasks=10000,elapsed_ns=20283125,ns_per_task=2028,polls=10000,main_polls=3566,helper_polls=6434
+p-b0,n=2,tasks=1000,elapsed_ns=216319083,ns_per_task=216319,polls=1000,main_polls=436,helper_polls=564
+p-b0,n=2,tasks=10000,elapsed_ns=18175042,ns_per_task=1817,polls=10000,main_polls=4225,helper_polls=5775
 ```
 
 The N=2/1000 row remains a large first-park/startup outlier. Both workers
@@ -71,8 +75,13 @@ cargo test --release -p scatto-runtime --lib \
 Observed:
 
 ```text
-p-b6,n=2,timers=32,cpu_tasks=4,cpu_steps=200000,elapsed_ns=125815708,timer_p50_ns=25006041,timer_p95_ns=25021542,cancellation_ns=6542,cancel_result=2,main_polls=2327,helper_polls=1732,cpu_polls=1566
+p-b6,n=2,timers=32,cpu_tasks=4,cpu_steps=200000,elapsed_ns=25046958,timer_p50_ns=25012333,timer_p95_ns=25023959,cancellation_ns=0,cancel_result=0,main_polls=2716,helper_polls=1321,cpu_polls=1566
 ```
+
+In this run the cancellation request won before the target's first poll
+(`cancel_result=0`); the zero latency is not a measurement of running-task
+cancellation. The separate functional checkpoint test covers cancellation of
+a running task.
 
 `SCATTO_P3_BENCH_MAX=100000` enables the prepared 100k P-B0 case. These are
 single-run smoke measurements. Full P-B evidence still needs the repository's

@@ -761,6 +761,9 @@ pub(crate) fn begin_gc(timeout: Duration) -> Result<GcSnapshot, StwError> {
     registry().changed.notify_all();
 
     let deadline = Instant::now() + timeout;
+    drop(state);
+    crate::task::notify_scheduler_wakeup();
+    let mut state = registry_lock();
     loop {
         let waiting = awaiting_workers(&state, registration.id);
         if waiting.is_empty() {

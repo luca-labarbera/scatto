@@ -34,9 +34,10 @@ limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; ADR 0060 adds `await`-only `std.task.join2`,
-`try_join2` and `timeout`; arbitrary scope syntax, reactor I/O, a real
-concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
-observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
+`try_join2` and `timeout`; arbitrary scope syntax and reactor I/O remain open.
+The P2 worker registry/STW reference and test-only multi-worker GC rendezvous
+are integrated; production remains N=1. N=1 checkpoint safepoint observation
+is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
 running cancellation at eligible loop checkpoints; ADR 0052 adds internal
 monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
 native transition quiescence for the current blocking filesystem and entropy

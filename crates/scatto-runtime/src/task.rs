@@ -301,6 +301,7 @@ enum TimerWakeError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompletionOutcome {
     Applied,
+    Deferred,
     Stale,
     AlreadyTerminal,
     InvalidHandle,
@@ -311,6 +312,7 @@ struct TaskTable {
     generations: Vec<u32>,
     active: BTreeMap<WorkerId, Vec<i64>>,
     runnable: VecDeque<i64>,
+    deferred_reactor_completions: VecDeque<Completion>,
     stealing: Option<WorkStealingQueues>,
     steal_cursor: usize,
     current_worker: WorkerId,
@@ -330,6 +332,7 @@ impl TaskTable {
             generations: Vec::new(),
             active: BTreeMap::new(),
             runnable: VecDeque::new(),
+            deferred_reactor_completions: VecDeque::new(),
             stealing: None,
             steal_cursor: 0,
             current_worker: 1,
@@ -606,13 +609,39 @@ impl TaskTable {
             TaskState::Complete | TaskState::Cancelled => CompletionOutcome::AlreadyTerminal,
             TaskState::New => CompletionOutcome::Stale,
             TaskState::Runnable | TaskState::Running | TaskState::Waiting => {
+                match self.publish_wake(handle) {
+                    ScheduleResult::QueueFull => return CompletionOutcome::Deferred,
+                    ScheduleResult::Enqueued | ScheduleResult::Coalesced => {}
+                    ScheduleResult::AlreadyTerminal => return CompletionOutcome::AlreadyTerminal,
+                    ScheduleResult::InvalidHandle | ScheduleResult::InvalidState => {
+                        return CompletionOutcome::Stale;
+                    }
+                }
                 if let Some(record) = self.slots[index].as_deref_mut() {
                     record.reactor_status = Some(status);
                 }
-                let _ = self.publish_wake(handle);
                 CompletionOutcome::Applied
             }
         }
+    }
+
+    fn drain_deferred_reactor_completions(&mut self) -> i32 {
+        let mut applied = 0;
+        while let Some(completion) = self.deferred_reactor_completions.front().copied() {
+            match self.apply_reactor_completion(
+                completion.handle,
+                completion.generation,
+                completion.status,
+            ) {
+                CompletionOutcome::Deferred => break,
+                CompletionOutcome::Applied => applied += 1,
+                CompletionOutcome::Stale
+                | CompletionOutcome::AlreadyTerminal
+                | CompletionOutcome::InvalidHandle => {}
+            }
+            self.deferred_reactor_completions.pop_front();
+        }
+        applied
     }
 
     fn requeue_yield(&mut self, handle: i64) -> ScheduleResult {
@@ -1398,6 +1427,12 @@ impl TaskTable {
 static TASKS: Mutex<TaskTable> = Mutex::new(TaskTable::new());
 static PARK_GATE: ParkGate = ParkGate::new();
 
+#[derive(Clone, Copy)]
+struct IdleParkRequest {
+    generation: u64,
+    deadline: Option<Instant>,
+}
+
 fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     crate::worker::claim_managed_thread();
     crate::worker::safepoint();
@@ -1421,21 +1456,28 @@ pub(crate) fn notify_scheduler_wakeup() {
     PARK_GATE.notify();
 }
 
-fn next_idle_deadline() -> (u64, Option<Instant>) {
-    with_tasks(|tasks| (PARK_GATE.generation(), tasks.next_timer_deadline()))
+fn idle_park_request(tasks: &TaskTable) -> Option<IdleParkRequest> {
+    // Snapshot the generation before checking the predicates. Any event after
+    // the checks increments it; an event before the checks is observed below.
+    let generation = PARK_GATE.generation();
+    if !tasks.runnable_is_empty()
+        || !tasks.deferred_reactor_completions.is_empty()
+        || GLOBAL_INBOX.has_pending()
+    {
+        return None;
+    }
+    Some(IdleParkRequest {
+        generation,
+        deadline: tasks.next_timer_deadline(),
+    })
 }
 
-fn park_worker_until_event(deadline: Option<Instant>) -> ParkOutcome {
-    let (generation, fresh_deadline) = next_idle_deadline();
-    let deadline = match (deadline, fresh_deadline) {
-        (Some(left), Some(right)) => Some(left.min(right)),
-        (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
-        (None, None) => None,
-    };
+fn park_worker_until_event(request: IdleParkRequest) -> ParkOutcome {
+    let deadline = request.deadline;
     let timeout = deadline
         .map(|deadline| deadline.saturating_duration_since(Instant::now()))
         .unwrap_or(IDLE_PARK_FALLBACK);
-    PARK_GATE.park_until(generation, timeout)
+    PARK_GATE.park_until(request.generation, timeout)
 }
 
 #[cfg(test)]
@@ -1503,24 +1545,17 @@ pub extern "C" fn scatto_rt_reactor_post(handle: i64, generation: u32, status: u
 /// generation check; stale, terminal and unknown-target completions are
 /// discarded. Returns the number of completions applied.
 pub extern "C" fn scatto_rt_reactor_drain() -> i32 {
-    let mut completions = Vec::new();
-    GLOBAL_INBOX.drain(MAX_COMPLETIONS, &mut completions);
-    if completions.is_empty() {
-        return 0;
-    }
     with_tasks(|tasks| {
-        let mut applied = 0i32;
-        for completion in &completions {
-            if tasks.apply_reactor_completion(
-                completion.handle,
-                completion.generation,
-                completion.status,
-            ) == CompletionOutcome::Applied
-            {
-                applied += 1;
-            }
+        if tasks.deferred_reactor_completions.is_empty() {
+            let mut completions = Vec::new();
+            GLOBAL_INBOX.drain(MAX_COMPLETIONS, &mut completions);
+            tasks.deferred_reactor_completions.extend(completions);
         }
-        applied
+        if tasks.deferred_reactor_completions.is_empty() {
+            0
+        } else {
+            tasks.drain_deferred_reactor_completions()
+        }
     })
 }
 
@@ -2035,7 +2070,8 @@ pub unsafe extern "C" fn scatto_rt_task_await(
 ) -> i32 {
     enum AwaitStep {
         Dispatch(i64),
-        Park(Option<Instant>),
+        Park(IdleParkRequest),
+        Retry,
     }
 
     let mut polls = 0usize;
@@ -2068,7 +2104,19 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                         if deadline.is_none() && !tasks.expects_reactor_completion(handle) {
                             return Err((PollOutcome::Failure, true));
                         }
-                        return Ok(AwaitStep::Park(deadline));
+                        return Ok(match idle_park_request(tasks) {
+                            Some(mut request) => {
+                                request.deadline = match (request.deadline, deadline) {
+                                    (Some(left), Some(right)) => Some(left.min(right)),
+                                    (Some(deadline), None) | (None, Some(deadline)) => {
+                                        Some(deadline)
+                                    }
+                                    (None, None) => None,
+                                };
+                                AwaitStep::Park(request)
+                            }
+                            None => AwaitStep::Retry,
+                        });
                     }
                 }
                 (TaskState::New, false) => match tasks.enqueue_first(handle) {
@@ -2100,10 +2148,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             Ok(AwaitStep::Dispatch(next))
         });
         let next = match step {
-            Ok(AwaitStep::Park(deadline)) => {
-                let _ = park_worker_until_event(deadline);
+            Ok(AwaitStep::Park(request)) => {
+                let _ = park_worker_until_event(request);
                 continue;
             }
+            Ok(AwaitStep::Retry) => continue,
             Ok(AwaitStep::Dispatch(next)) => next,
             Err((outcome, remove)) => {
                 if remove {
@@ -2753,18 +2802,20 @@ mod tests {
         let mut polls = 0usize;
         while !stop.load(Ordering::Acquire) && !done() {
             let _ = scatto_rt_reactor_drain();
-            let next = with_tasks(|tasks| {
+            let (next, park_request) = with_tasks(|tasks| {
                 if tasks.deliver_due_timers(Instant::now()).is_err() {
                     runtime_failure("scatto runtime: worker-loop timer delivery failed\n");
                 }
-                tasks.dequeue_next()
+                match tasks.dequeue_next() {
+                    Some(handle) => (Some(handle), None),
+                    None => (None, idle_park_request(tasks)),
+                }
             });
             if let Some(handle) = next {
                 polls = polls.saturating_add(1);
                 let _ = unsafe { poll_running(handle, &internal_request) };
-            } else {
-                let deadline = with_tasks(|tasks| tasks.next_timer_deadline());
-                let _ = park_worker_until_event(deadline);
+            } else if let Some(request) = park_request {
+                let _ = park_worker_until_event(request);
             }
         }
         polls
@@ -2891,6 +2942,14 @@ mod tests {
         let started = fixture.started.lock().unwrap().expect("timer start");
         *fixture.completed_after.lock().unwrap() = Some(started.elapsed());
         TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn long_timer_poll(_frame: *mut u8) -> i32 {
+        assert_eq!(
+            arm_current_timer(Duration::from_secs(30)),
+            TimerResult::Armed
+        );
+        TASK_STATUS_PENDING
     }
 
     struct CancelFixture {
@@ -3409,6 +3468,32 @@ mod tests {
             table.apply_reactor_completion(0, generation, 8),
             CompletionOutcome::InvalidHandle
         );
+    }
+
+    #[test]
+    fn reactor_completion_is_retained_until_runnable_capacity_opens() {
+        let mut table = TaskTable::with_queue_capacity(1);
+        let waiting = insert_queue_task(&mut table);
+        let queued = insert_queue_task(&mut table);
+        let generation = (waiting as u64 >> 32) as u32;
+        table.record_mut(waiting).unwrap().state = TaskState::Waiting;
+        assert_eq!(table.enqueue_first(queued), ScheduleResult::Enqueued);
+
+        table.deferred_reactor_completions.push_back(Completion {
+            handle: waiting,
+            generation,
+            status: 7,
+        });
+        assert_eq!(table.drain_deferred_reactor_completions(), 0);
+        assert_eq!(table.deferred_reactor_completions.len(), 1);
+        assert_eq!(table.record(waiting).unwrap().state, TaskState::Waiting);
+        assert_eq!(table.record(waiting).unwrap().reactor_status, None);
+
+        assert_eq!(table.dequeue_next(), Some(queued));
+        assert_eq!(table.drain_deferred_reactor_completions(), 1);
+        assert!(table.deferred_reactor_completions.is_empty());
+        assert_eq!(table.record(waiting).unwrap().state, TaskState::Runnable);
+        assert_eq!(table.record(waiting).unwrap().reactor_status, Some(7));
     }
 
     fn insert_await_chain(depth: usize) -> (TaskTable, Vec<i64>) {
@@ -4466,6 +4551,19 @@ mod tests {
     }
 
     #[test]
+    fn enqueue_after_idle_snapshot_wakes_without_fallback_delay() {
+        let _guard = test_lock();
+        let request = with_tasks(|tasks| {
+            assert!(tasks.runnable_is_empty());
+            idle_park_request(tasks).expect("idle park request")
+        });
+        with_tasks(|tasks| tasks.push_runnable(123));
+
+        assert_eq!(park_worker_until_event(request), ParkOutcome::Woke);
+        with_tasks(|tasks| tasks.remove_queued(123));
+    }
+
+    #[test]
     fn seeded_worker_park_wake_cycles_dispatch_each_task_exactly_once() {
         let _guard = test_lock();
         let main_worker = crate::worker::current_worker_id().expect("main managed worker");
@@ -4642,6 +4740,39 @@ mod tests {
         );
         assert_eq!(task_state(task), None);
         assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn gc_wakes_an_idle_worker_parked_on_a_distant_timer() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+
+        let task = new_pointer_task(long_timer_poll as *const () as usize, std::ptr::null());
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        start.send(()).expect("start helper worker");
+        assert!(wait_for(
+            || PARK_GATE.parked_waiters() > 0,
+            Duration::from_secs(2)
+        ));
+
+        let result = crate::worker::begin_gc(Duration::from_millis(250));
+        let completed = result.is_ok();
+        if let Ok(snapshot) = result {
+            crate::worker::finish_gc(snapshot);
+        }
+        let _ = stop_test_worker(&stop, helper);
+        with_tasks(|tasks| {
+            tasks.remove(task);
+        });
+
+        assert!(completed, "GC rendezvous did not wake the parked worker");
+        assert_eq!(task_state(task), None);
     }
 
     #[test]
