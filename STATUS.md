@@ -3525,7 +3525,7 @@ and a manual `scatto run --allow network` against `https://example.com` returned
 the live verified body. The committed native local-TLS matrix now covers
 `get` + `body_text`, `get` + `body_bytes` through `std.text.from_utf8`,
 `std.task.timeout` cancellation of a stalled request and the adapter timeout
-path; this matrix landed at commit `45a6f4a`. The timeout fixture uses the test-support-only
+path; this matrix landed at commit `114dadd`. The timeout fixture uses the test-support-only
 `SCATTO_NET_TEST_TIMEOUT_MS` clamp; ordinary builds keep the documented
 30-second default, and no public `RequestOptions` setter exists yet. The link
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
