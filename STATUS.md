@@ -3548,8 +3548,8 @@ open.
 
 ## M4.3b Request options and custom headers
 
-Status: VERIFIED on macOS arm64 for the approved ADR 0083/D120 slice. Runtime
-ABI is `0.24.0` and the opt-in client adapter is ABI `3`.
+Status: VERIFIED on macOS arm64 and Linux x86_64 for the approved ADR 0083/D120
+slice. Runtime ABI is `0.24.0` and the opt-in client adapter is ABI `3`.
 
 The compiler recognises three pure helpers:
 `std.http.options(timeout_ms, max_redirects, max_body_bytes)`,
@@ -3568,8 +3568,11 @@ record order, duplicates, invalid fields, the 64-header bound and the public
 with `http.options` + `http.header` + `http.with_header` and observes the
 custom header on the server. `cargo fmt --all -- --check`, workspace Clippy
 with `-D warnings` and `cargo test --workspace --all-targets --locked` pass.
-Linux x86_64 rerun remains pending for this slice; the code path is portable
-and the existing Linux CI remains the next remote gate.
+Linux x86_64 verification used archive SHA-256
+`749436ceb2c9366b5c9f8ccd41b541e79be2df44be30473ffb0a5b536e06d74b` on commit
+`f75eb86`: formatter and Clippy were clean; the complete workspace suite was
+green with the test-support network adapter and server adapter; `native_http`
+passed 6/6 and `native_http_server` passed 4/4.
 
 ## M4.4 Local HTTP server: bounded serving and packaging
 
