@@ -268,6 +268,10 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
+        | Inst::HttpServerValue { result, .. }
+        | Inst::HttpServerStartTask { result, .. }
+        | Inst::HttpServerStopTask { result, .. }
+        | Inst::HttpServerRunTask { result, .. }
         | Inst::ConsolePrintInt { result, .. }
         | Inst::ConsolePrintString { result, .. }
         | Inst::TextCharCount { result, .. }
@@ -336,6 +340,13 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
+        Inst::HttpServerValue { arguments, .. } => arguments.clone(),
+        Inst::HttpServerStartTask {
+            options, routes, ..
+        } => vec![*options, *routes],
+        Inst::HttpServerStopTask { server, .. } | Inst::HttpServerRunTask { server, .. } => {
+            vec![*server]
+        }
         Inst::ConsolePrintInt { argument, .. }
         | Inst::ConsolePrintString { argument, .. }
         | Inst::TextCharCount { argument, .. }

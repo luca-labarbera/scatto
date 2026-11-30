@@ -4089,3 +4089,28 @@ Raw evidence is under `benches/raw/m4.3b-p2-quick*` and the full ledger is
 `MULTICORE-STATUS.md`.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.
+
+## R2 proof-gated Map updates
+
+Integrated on the current `main` base (`dd4f404`) in local branch
+`opt/r2-main-integration`. The Release MIR pass selects in-place updates only
+for a locally constructed scalar Map whose loaded values and insert results
+remain within the same local update chain; all unproven cases keep the
+immutable path. Unique insertion uses spare capacity and geometric growth.
+The runtime reuses the vacancy from its first probe and performs one table
+rebuild after growth. The MIR use analysis also accounts for the M4.4 HTTP
+server instructions.
+
+Validation on the integration branch: `cargo fmt --all -- --check`,
+`cargo test --workspace --all-targets --locked`, and
+`cargo clippy --workspace --all-targets --locked -- -D warnings` passed with
+Homebrew Rust/Cargo 1.97.1; the repo wrapper could not find its isolated rustup
+toolchain. The HTTP server conformance tests require the local
+`scatto-http-server-adapter` archive, which was built before the passing full
+test run. The performance fixtures and raw samples are in
+`benches/opt/map_growth/` and `benches/raw/opt-map-growth-sweep-*.json`.
+On the recorded M4 Pro workload, probe reuse improved paired medians 5.35%
+at 4,000 keys and 8.17% at 16,000 keys (8/10 pairs each); Scatto remained
+about 12% slower than Rust at 4,000 keys and 38% slower at 16,000. These
+results do not support a general speed claim. Runtime-owner review remains
+open under ADR 0083.
