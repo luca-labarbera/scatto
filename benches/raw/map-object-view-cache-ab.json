@@ -2,8 +2,8 @@
   "schema": "scatto.map-growth.object-view-cache.v1",
   "comparison": {
     "baseline_commit": "0604a2acadc2873d88c087b816bd078c98be3c31",
-    "prior_commit": "223a920",
-    "candidate_commit": "4bcf97f-working-tree-object-cache",
+    "prior_commit": "4bcf97f",
+    "candidate_commit": "6956cc1",
     "samples_per_workload": 10,
     "warmup_rounds_per_workload": 3,
     "timing": "process wall time via perf_counter_ns; includes process startup",
@@ -12,8 +12,10 @@
     "scatto_unique_map_enabled": true,
     "scatto_cargo_version": "cargo 1.97.1 (c980f4866 2026-06-30) (Homebrew)",
     "scatto_rustc_version": "rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)",
-    "scatto_candidate_compiler_sha256": "dc297850ccf8aa9a5760b4798d3853f7e8e18829a6178d8b0c25f7671ff8bc84",
+    "scatto_candidate_compiler_sha256": "5a950c502589d14f8fc316cb282e9f5af98d8ab3b7884dd0674e015fab99849a",
     "scatto_candidate_runtime_sha256": "30899d3b385b7b37968f0b80b8c31a945c429ca7f776b4b023e7b6f39793a64b",
+    "scatto_prior_compiler_sha256": "5a950c502589d14f8fc316cb282e9f5af98d8ab3b7884dd0674e015fab99849a",
+    "scatto_prior_runtime_sha256": "6a776a0c0e31982d6df91df6aa23f165fb52b429a06dc0c2d145406427088022",
     "rust_toolchain": "rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)",
     "go_toolchain": "go version go1.26.1 darwin/arm64"
   },
@@ -31,19 +33,19 @@
       "n4000-r8": "675c55d54ba31d8e2b245e0d2457153ca7330925cdb0685aae31f497ff45d442"
     },
     "prior": {
-      "n4000-r1": "99d0386f687069918f0dad7ab532608a3e76c4c1d8c26367a4f608c72f9b518f",
-      "n16000-r1": "5a70c939f29775fabb4e97657aea7cbcc74d3c96ac22faebcbb45e5e03585f2e",
-      "n4000-r8": "2d2c1bc366f7baba471feddcdee1d10e1b45256ee9042f1c8e8602c30e273fc1"
+      "n4000-r1": "688c5f13864a518029cb1b080014b3386d244de63781ebf6b963148ed56bf086",
+      "n16000-r1": "ef0a2889e5325a491c6aff7afa496c90ca1ff1df8e0f847d8cdc7346e43f6ce7",
+      "n4000-r8": "d1d2fffa0bb2542dd4c7a2c45e8b9708818a6006a11c1038313622da86e2a2d6"
     },
     "candidate": {
-      "n4000-r1": "5c73f3b2c40464e5e0b6478a9b531861c6b7de868222ea725a14588381091452",
-      "n16000-r1": "47eed95e18cf315d7a12c368ab678346069dcc9c836bfced96996fd2b5af6c48",
-      "n4000-r8": "191d06cacc1d7a6badfc2191b9981dd2c1c14ae4c08b545a954a1652482240c6"
+      "n4000-r1": "5915a4ca0bd7d60cc1b8ecf3d5955e714761735652e1a491a8868fd472a9b0f2",
+      "n16000-r1": "b56095797587018806099bccd7b177961e2b725f96696973ccd87eda124d0d96",
+      "n4000-r8": "83b5e52a8847af0a9067a8b5404a38bb46fbd293de20ff9379c9239318875883"
     }
   },
   "source_sha256": {
     "baseline_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
-    "prior_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
+    "prior_n4000-r1": "212d763d678a950ba0133cabe6140aad4034930028becf07bd6c1e3b19a59c8a",
     "candidate_n4000-r1": "87114d93784febd508dad5f8886f326e37eca41cd34e0996010c97debb3a6a9f",
     "baseline_n16000-r1": "9f8df4dd66fa0fd1cc4825c48b180b49c3924fc41ebd5a1b39274f6c4da96d48",
     "prior_n16000-r1": "9f8df4dd66fa0fd1cc4825c48b180b49c3924fc41ebd5a1b39274f6c4da96d48",
@@ -185,11 +187,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 75663250,
-        "prior": 3357000,
-        "candidate": 2406375,
-        "rust": 2417583,
-        "go": 3397375
+        "baseline": 77002083,
+        "prior": 3392167,
+        "candidate": 2808375,
+        "rust": 2576208,
+        "go": 3114791
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -210,11 +212,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3488959,
-        "candidate": 2861708,
-        "rust": 2724125,
-        "go": 3083958,
-        "baseline": 75571667
+        "prior": 3024792,
+        "candidate": 3042333,
+        "rust": 2546291,
+        "go": 3131958,
+        "baseline": 76140042
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -235,11 +237,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3505042,
-        "rust": 2603917,
-        "go": 3603709,
-        "baseline": 76144458,
-        "prior": 3626292
+        "candidate": 2947792,
+        "rust": 2560417,
+        "go": 3183750,
+        "baseline": 77111708,
+        "prior": 3579167
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -260,11 +262,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2734375,
-        "go": 3308416,
-        "baseline": 75460125,
-        "prior": 3362875,
-        "candidate": 2791375
+        "rust": 2864000,
+        "go": 2924833,
+        "baseline": 75723791,
+        "prior": 3495666,
+        "candidate": 2708666
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -285,11 +287,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3183500,
-        "baseline": 76693750,
-        "prior": 3188375,
-        "candidate": 2706917,
-        "rust": 2580708
+        "go": 3057334,
+        "baseline": 77698584,
+        "prior": 3217959,
+        "candidate": 2505000,
+        "rust": 2684625
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -310,11 +312,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 76888458,
-        "prior": 3404792,
-        "candidate": 2529333,
-        "rust": 2573416,
-        "go": 3567208
+        "baseline": 77368084,
+        "prior": 3577375,
+        "candidate": 3111500,
+        "rust": 2717917,
+        "go": 3039042
       },
       "output_sha256": {
         "baseline": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -335,11 +337,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3110042,
-        "candidate": 3065750,
-        "rust": 2758833,
-        "go": 3159208,
-        "baseline": 76308792
+        "prior": 2892875,
+        "candidate": 2826625,
+        "rust": 2310542,
+        "go": 2943583,
+        "baseline": 74921750
       },
       "output_sha256": {
         "prior": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -360,11 +362,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3346750,
-        "rust": 2841292,
-        "go": 3411000,
-        "baseline": 75328292,
-        "prior": 3335583
+        "candidate": 3228583,
+        "rust": 2337792,
+        "go": 3058041,
+        "baseline": 76299125,
+        "prior": 3351542
       },
       "output_sha256": {
         "candidate": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -385,11 +387,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2524125,
-        "go": 3253167,
-        "baseline": 76666042,
-        "prior": 3262667,
-        "candidate": 2978916
+        "rust": 2742417,
+        "go": 3126125,
+        "baseline": 77394041,
+        "prior": 3518083,
+        "candidate": 3497833
       },
       "output_sha256": {
         "rust": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -410,11 +412,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3380750,
-        "baseline": 77055417,
-        "prior": 3285125,
-        "candidate": 2407709,
-        "rust": 2420208
+        "go": 3811875,
+        "baseline": 77441208,
+        "prior": 3511916,
+        "candidate": 2517292,
+        "rust": 3080375
       },
       "output_sha256": {
         "go": "00985b423e191e6c3d53bc6caa531b9b7de006476812a18c3153057c90684603",
@@ -435,11 +437,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1163390209,
-        "prior": 4229541,
-        "candidate": 3378333,
-        "rust": 2715459,
-        "go": 3449375
+        "baseline": 1169934125,
+        "prior": 4178042,
+        "candidate": 3714417,
+        "rust": 3225667,
+        "go": 4251708
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -460,11 +462,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3644792,
-        "candidate": 3385875,
-        "rust": 2808333,
-        "go": 3386583,
-        "baseline": 1174204625
+        "prior": 4017333,
+        "candidate": 3308417,
+        "rust": 2967667,
+        "go": 3378417,
+        "baseline": 1189508666
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -485,11 +487,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 3936500,
-        "rust": 2792416,
-        "go": 3460833,
-        "baseline": 1174072125,
-        "prior": 3971416
+        "candidate": 4031834,
+        "rust": 3087958,
+        "go": 3338125,
+        "baseline": 1162761084,
+        "prior": 4065250
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -510,11 +512,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2645958,
-        "go": 3565417,
-        "baseline": 1175666667,
-        "prior": 4221708,
-        "candidate": 3172291
+        "rust": 3154792,
+        "go": 3485667,
+        "baseline": 1190613917,
+        "prior": 4218917,
+        "candidate": 3787875
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -535,11 +537,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3118500,
-        "baseline": 1171062875,
-        "prior": 3977541,
-        "candidate": 3248375,
-        "rust": 2893208
+        "go": 3555500,
+        "baseline": 1172582584,
+        "prior": 4272375,
+        "candidate": 3979042,
+        "rust": 3112750
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -560,11 +562,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 1167335625,
-        "prior": 4271167,
-        "candidate": 3485250,
-        "rust": 2750000,
-        "go": 3801959
+        "baseline": 1172512458,
+        "prior": 4464791,
+        "candidate": 3645791,
+        "rust": 2733333,
+        "go": 3452208
       },
       "output_sha256": {
         "baseline": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -585,11 +587,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 3802459,
-        "candidate": 3616375,
-        "rust": 2659625,
-        "go": 3465417,
-        "baseline": 1165010250
+        "prior": 3283916,
+        "candidate": 3577583,
+        "rust": 2954209,
+        "go": 3298958,
+        "baseline": 1195490625
       },
       "output_sha256": {
         "prior": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -610,11 +612,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4599708,
-        "rust": 3139417,
-        "go": 3655375,
-        "baseline": 1171981000,
-        "prior": 4946208
+        "candidate": 3826833,
+        "rust": 3222291,
+        "go": 3728833,
+        "baseline": 1183428917,
+        "prior": 4102084
       },
       "output_sha256": {
         "candidate": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -635,11 +637,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 2709541,
-        "go": 3331250,
-        "baseline": 1163813375,
-        "prior": 4015042,
-        "candidate": 3302750
+        "rust": 3459041,
+        "go": 4044125,
+        "baseline": 1208688167,
+        "prior": 3966750,
+        "candidate": 3613375
       },
       "output_sha256": {
         "rust": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -660,11 +662,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 3525333,
-        "baseline": 1150306250,
-        "prior": 4238958,
-        "candidate": 3336708,
-        "rust": 2834125
+        "go": 3648041,
+        "baseline": 1191551375,
+        "prior": 4338542,
+        "candidate": 3388334,
+        "rust": 2667833
       },
       "output_sha256": {
         "go": "543b930f622130c656fba9884d20ba713f35980eadc92477054a7db8a3d3e55c",
@@ -685,11 +687,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 583289208,
-        "prior": 5703917,
-        "candidate": 4657333,
-        "rust": 3158458,
-        "go": 4225166
+        "baseline": 590741666,
+        "prior": 5590791,
+        "candidate": 4740750,
+        "rust": 3113125,
+        "go": 4187917
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -710,11 +712,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 4882583,
-        "candidate": 4258625,
-        "rust": 2894125,
-        "go": 4071041,
-        "baseline": 578916666
+        "prior": 4683292,
+        "candidate": 4256125,
+        "rust": 3077584,
+        "go": 3995500,
+        "baseline": 584707750
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -735,11 +737,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4761584,
-        "rust": 3388875,
-        "go": 4127417,
-        "baseline": 577006166,
-        "prior": 5589541
+        "candidate": 4800125,
+        "rust": 3743791,
+        "go": 4309583,
+        "baseline": 591144125,
+        "prior": 6446041
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -760,11 +762,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 3396792,
-        "go": 4666459,
-        "baseline": 581639542,
-        "prior": 5559917,
-        "candidate": 4526750
+        "rust": 3955667,
+        "go": 5387333,
+        "baseline": 600525083,
+        "prior": 5595209,
+        "candidate": 4633833
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -785,11 +787,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 4442667,
-        "baseline": 592063208,
-        "prior": 5111667,
-        "candidate": 4440750,
-        "rust": 3448709
+        "go": 4667209,
+        "baseline": 588503000,
+        "prior": 5442417,
+        "candidate": 4553166,
+        "rust": 3338750
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -810,11 +812,11 @@
         "go"
       ],
       "wall_ns": {
-        "baseline": 591787875,
-        "prior": 5195667,
-        "candidate": 4665000,
-        "rust": 3635167,
-        "go": 4249083
+        "baseline": 602641667,
+        "prior": 5334167,
+        "candidate": 4978250,
+        "rust": 3615333,
+        "go": 4963958
       },
       "output_sha256": {
         "baseline": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -835,11 +837,11 @@
         "baseline"
       ],
       "wall_ns": {
-        "prior": 5430167,
-        "candidate": 4664375,
-        "rust": 3498709,
-        "go": 5104209,
-        "baseline": 592795708
+        "prior": 5473041,
+        "candidate": 4638958,
+        "rust": 3481333,
+        "go": 4531750,
+        "baseline": 590205917
       },
       "output_sha256": {
         "prior": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -860,11 +862,11 @@
         "prior"
       ],
       "wall_ns": {
-        "candidate": 4729584,
-        "rust": 3234583,
-        "go": 4195125,
-        "baseline": 590329292,
-        "prior": 5229375
+        "candidate": 5259542,
+        "rust": 3741542,
+        "go": 4377167,
+        "baseline": 592438792,
+        "prior": 5421208
       },
       "output_sha256": {
         "candidate": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -885,11 +887,11 @@
         "candidate"
       ],
       "wall_ns": {
-        "rust": 3213125,
-        "go": 3955000,
-        "baseline": 578917250,
-        "prior": 5216708,
-        "candidate": 4326208
+        "rust": 3415709,
+        "go": 4309875,
+        "baseline": 593670042,
+        "prior": 7367250,
+        "candidate": 4586791
       },
       "output_sha256": {
         "rust": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",
@@ -910,11 +912,11 @@
         "rust"
       ],
       "wall_ns": {
-        "go": 4167875,
-        "baseline": 583768708,
-        "prior": 6509625,
-        "candidate": 5932041,
-        "rust": 3627416
+        "go": 4412250,
+        "baseline": 594633750,
+        "prior": 5729042,
+        "candidate": 4868250,
+        "rust": 4011125
       },
       "output_sha256": {
         "go": "0bcaab99ed5add4f64f7a754adf77518f94ac28fbcf25866eff66448ea58a29a",

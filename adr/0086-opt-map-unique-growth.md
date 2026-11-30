@@ -1,4 +1,4 @@
-# ADR 0083: proof-gated Map updates and amortized growth
+# ADR 0086: proof-gated Map updates and amortized growth
 
 Status: PROVISIONAL. Integrated and verified on current main; runtime-owner
 review and the broader performance goal remain open.
@@ -29,6 +29,8 @@ immutable observable behavior and runtime synchronization contract.
 - Map runtime helpers pass one validated payload size through their internal
   lookup and table rebuild work. Text-key validation remains checked; paired
   text equality resolves both objects together.
+- Each map operation derives the descriptor layout once and reuses it for the
+  source and destination geometry checks instead of recomputing it per step.
 - The runtime caches one resolved object view per worker thread, keyed by the
   payload address and the process-wide GC epoch. Every lookup still performs
   managed-worker and safepoint checks. The stop-the-world collector advances
@@ -66,11 +68,19 @@ tests cover MIR proof and alias rejection, runtime geometric growth, immutable
 differential behavior, cross-worker GC-epoch cache invalidation, and Release
 native execution with unique and aliased values. The M4 Pro Map measurements
 are recorded in `benches/opt/map_growth/REPORT.md` with raw samples. The
-object-view cache reduced paired median process time 16.05% at 4,000 keys,
-18.04% at 16,000 keys and 13.61% at 4,000 keys repeated eight times versus the
-prior R2 candidate, with 9/10, 10/10 and 10/10 pairs favoring the cache.
-Scatto remained about 9% slower than Rust at 4,000 keys, 22% slower at 16,000
-and 37% slower in the repeated workload; no general speed claim is made.
+cache-isolated A/B uses adjacent commits `4bcf97f` and `6956cc1`, matching
+Scatto compiler binary hashes and differing runtime archive hashes. The
+object-view cache reduced paired median process time 15.12% at 4,000 keys,
+9.56% at 16,000 keys and 15.22% at 4,000 keys repeated eight times, with 9/10,
+9/10 and 10/10 pairs favoring the cache. Scatto remained about 10% slower than
+Rust at 4,000 keys, 19% slower at 16,000 and 32% slower in the repeated
+workload; no general speed claim is made.
+
+The layout-reuse follow-up at `a80e135` used the same compiler binary as
+`cefde74` and different runtime archives, with 20 alternating samples per
+workload. It improved paired median wall time 9.91% at 4,000 keys, 9.94% at
+16,000 and 4.35% at 4,000 × 8, with 17/20, 18/20 and 14/20 pairs favoring the
+candidate. Raw samples are in `benches/raw/map-layout-cache-ab.json`.
 
 ## Migration and impacted contracts
 

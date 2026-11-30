@@ -4145,7 +4145,7 @@ On the recorded M4 Pro workload, probe reuse improved paired medians 5.35%
 at 4,000 keys and 8.17% at 16,000 keys (8/10 pairs each); Scatto remained
 about 12% slower than Rust at 4,000 keys and 38% slower at 16,000. These
 results do not support a general speed claim. Runtime-owner review remains
-open under ADR 0083.
+open under ADR 0086.
 
 ## R2 object-view cache follow-up
 
@@ -4156,14 +4156,24 @@ views on every worker before reclaimed object addresses can be reused. A
 cross-worker regression test passes: the second worker's cached view is
 rejected after the main worker collects.
 
-On the M4 Pro paired workload, the cache improves median process time over the
-R2 binary without the cache by 16.05% at 4,000 keys, 18.04% at 16,000 keys and
-13.61% at 4,000 keys × 8. The runtime test, raw data and reproduction runner
+On the M4 Pro cache-isolated paired workload, both builds use the same Scatto
+compiler binary and differ in the runtime archive. The cache improves median
+process time over R2 without the cache by 15.12% at 4,000 keys, 9.56% at 16,000
+keys and 15.22% at 4,000 keys × 8. The runtime test, raw data and reproduction runner
 are `crates/scatto-runtime/src/lib.rs`,
 `benches/raw/map-object-view-cache-ab.json` and
 `benches/opt/map_growth/object_view_cache_ab.py`. Relative to Rust, the
-candidate is about 9% slower at 4,000 keys, 22% at 16,000 and 37% in the
+candidate is about 10% slower at 4,000 keys, 19% at 16,000 and 32% in the
 repeated workload; no general speed claim is made. `cargo fmt --all -- --check`,
 `cargo test --workspace --all-targets --locked`, and workspace Clippy with
 `-D warnings` passed on the M4.3b merge head using Homebrew Rust/Cargo 1.97.1
 and local HTTP server/network adapter archives on SSD.
+
+The follow-up `a80e135` reuses the descriptor layout across map geometry
+checks. A cache-isolated A/B on `cefde74` used the same compiler binary and
+different runtime archives, with 20 alternating samples per workload. Paired
+median wall time improved 9.91% at 4,000 keys, 9.94% at 16,000 and 4.35% at
+4,000 × 8 (17/20, 18/20 and 14/20 pairs). The candidate remained about 9.7%
+slower than Rust at 4,000 keys and 13.5% at 16,000. Raw samples are in
+`benches/raw/map-layout-cache-ab.json`; this is one host and one integer-map
+workload.

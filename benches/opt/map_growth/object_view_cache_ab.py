@@ -52,6 +52,8 @@ def main() -> None:
     parser.add_argument("--baseline-root", type=Path, required=True)
     parser.add_argument("--prior-root", type=Path, required=True)
     parser.add_argument("--candidate-root", type=Path, required=True)
+    parser.add_argument("--prior-compiler", type=Path, required=True)
+    parser.add_argument("--prior-runtime", type=Path, required=True)
     parser.add_argument("--candidate-compiler", type=Path, required=True)
     parser.add_argument("--candidate-runtime", type=Path, required=True)
     parser.add_argument("--rust", type=Path, required=True)
@@ -155,6 +157,8 @@ def main() -> None:
             "scatto_rustc_version": rust_version,
             "scatto_candidate_compiler_sha256": file_hash(args.candidate_compiler.resolve()),
             "scatto_candidate_runtime_sha256": file_hash(args.candidate_runtime.resolve()),
+            "scatto_prior_compiler_sha256": file_hash(args.prior_compiler.resolve()),
+            "scatto_prior_runtime_sha256": file_hash(args.prior_runtime.resolve()),
             "rust_toolchain": rust_version,
             "go_toolchain": go_version,
         },
