@@ -3469,7 +3469,9 @@ scope under ADR 0035. M4.2 is verified for the approved N=1 two-child
 join/try_join2/timeout surface under ADR 0060, including sibling cancellation,
 first-cause priority, monotonic deadlines and ABI `0.20.0`. Arbitrary scope
 blocks, composite resource cleanup, the 256-child/64-MiB scope limits, reactor
-I/O and N>1 remain separate contracts; the multi-worker registry remains P2.
+I/O and N>1 remain separate contracts; P2a/P2b now provide the registry and
+STW rendezvous reference, while production still permits exactly one managed
+worker.
 M4.3 has a verified internal HTTPS transport foundation under ADR 0066, with
 bounded GET, TLS/hostname verification, timeout/redirect/body limits and a
 local TLS fixture. ADR 0067 now executes the compiler-recognised `std.http`
@@ -3550,5 +3552,14 @@ deferred. M5.2 is verified: typed-hole syntax, bounded `inspect-hole`,
 read-only `context`/`inspect`/`references`/`impact`, dry-run safe fixes,
 explicit-path affected-test planning and eight stdio MCP tools under ADR
 0057/0058/0063/0064/0065.
+P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
+stop epochs, a serialized STW collector with watchdog and coalesced concurrent
+requests. P2b adds worker-exit and native-quiescence rendezvous tests at
+`7fe27e3`; the allocation-stress case at `42f2f2c` passed 500 consecutive runs.
+K=2 remains test-only and no ABI changed. A fresh quick B0/B1 comparison against
+`dfcb5bc` recorded `w0-run` +5.52%, `w4-data-run` +1.81% and
+`w4-gc-stress-run` +16.45%; build/Go deltas were discarded as host/cache noise.
+Raw evidence is under `benches/raw/m4.3b-p2-quick*` and the full ledger is
+`MULTICORE-STATUS.md`.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.
