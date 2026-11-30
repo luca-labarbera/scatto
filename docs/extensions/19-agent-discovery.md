@@ -65,11 +65,12 @@ running Clap command tree and the checked local public API index. API results
 include attached `///` docs, signatures, effects, source locations and the
 exact checked revision. Search uses only `available` results.
 
-The diagnostic enum currently provides code IDs, while the explanatory table
-is authored Markdown; there is no machine-readable description/repair registry
-for search to reuse. The local recipe documents are migration/design notes,
-not a verified task-recipe catalog. Both source classes are explicitly omitted
-with warnings. Installed dependency indexes, private workspace symbols,
-standalone Markdown, scope/availability flags, planned entries and pagination
-remain deferred. The 60-query held-out/development relevance gate has not been
-run, so this is an initial slice rather than full X2.1 completion.
+Search includes diagnostic codes, condition and repair terms from the shared
+`scatto_diagnostics::DIAGNOSTIC_REGISTRY`, with source references to the
+diagnostic registry section in `docs/02-types-and-checks.md`. The local recipe
+documents are migration/design notes, not a verified task-recipe catalog;
+recipes are omitted with an explicit warning. Installed dependency indexes,
+private workspace symbols, standalone Markdown, scope/availability flags,
+planned entries and pagination remain deferred. The 60-query
+held-out/development relevance gate has not been run, so this is an initial
+slice rather than full X2.1 completion.

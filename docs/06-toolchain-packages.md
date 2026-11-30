@@ -205,9 +205,10 @@ X2.1's initial slice is `scatto search QUERY [--json] [--limit N]` under
 provisional ADR 0070. It combines live Clap command results with the checked
 local public API index and attached `///` documentation. API results carry
 the exact `PublicApi.revision`; without a project, `revision` is `null`. Results
-currently use only `availability: "available"`. Diagnostic descriptions and
-verified task recipes are omitted with explicit warnings because no
-machine-readable diagnostic metadata or verified recipe catalog exists.
+currently use only `availability: "available"`. Diagnostic results come from
+the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`; verified task recipes
+remain omitted with an explicit warning because no verified recipe catalog
+exists.
 Private symbols, standalone Markdown, dependency API indexes, scope flags,
 planned results and pagination are not part of this slice. The 60-query
 development/held-out evaluation remains an open X2.1 gate.

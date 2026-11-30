@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://scatto.dev/schemas/extensions/search-result-v1.json",
-  "$comment": "Unified search v1. CLI enforces a 4096 UTF-8 byte query bound. revision is the exact checked workspace snapshot used for api results, or null when no such snapshot is available. warnings identify source classes omitted from this initial slice.",
+  "$comment": "Unified search v1. CLI enforces a 4096 UTF-8 byte query bound. revision is the exact checked workspace snapshot used for api results, or null when no such snapshot is available. Diagnostic results come from scatto_diagnostics::DIAGNOSTIC_REGISTRY. Unverified task recipes are omitted with a warning.",
   "title": "Scatto unified search result v1",
   "type": "object",
   "additionalProperties": false,
@@ -82,6 +82,7 @@
           "minLength": 1
         },
         "kind": {
+          "description": "diagnostic records use id diagnostic:<CODE>, title CODE, condition summary, and a source_ref to the registry section in docs/02-types-and-checks.md",
           "enum": [
             "command",
             "doc",
@@ -137,7 +138,46 @@
           "type": "number",
           "minimum": 1
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "diagnostic"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "pattern": "^diagnostic:E[0-9]{4}$"
+              },
+              "title": {
+                "pattern": "^E[0-9]{4}$"
+              },
+              "source_ref": {
+                "const": "docs/02-types-and-checks.md#diagnostic-registry-initial-codes-reserved"
+              },
+              "availability": {
+                "const": "available"
+              },
+              "signature": {
+                "type": "null"
+              },
+              "effects": {
+                "maxItems": 0
+              },
+              "verified_fixture": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

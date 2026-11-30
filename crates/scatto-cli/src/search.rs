@@ -2,13 +2,13 @@ use std::env;
 use std::io::{self, Write};
 
 use scatto_build::{MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, PublicType};
+use scatto_diagnostics::DIAGNOSTIC_REGISTRY;
 use serde_json::{Value, json};
 
 use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery};
 
 const SCHEMA_VERSION: u32 = 1;
 
-const DIAGNOSTICS_WARNING: &str = "diagnostics are omitted: diagnostic IDs and the authored table are available, but no machine-readable description and repair registry exists";
 const RECIPES_WARNING: &str = "recipes are omitted: local recipe notes are illustrative or migration guidance, not verified task recipes";
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
 const PUBLIC_SCOPE_WARNING: &str = "workspace search covers local public API declarations and their attached docs; private symbols and standalone Markdown are omitted";
@@ -78,10 +78,11 @@ pub(crate) fn run(
             score: hit.score,
         })
         .collect::<Vec<_>>();
+    results.extend(diagnostic_results(&query));
 
     let workspace = current_workspace_api();
     let mut revision = None;
-    let mut warnings = vec![DIAGNOSTICS_WARNING.to_owned(), RECIPES_WARNING.to_owned()];
+    let mut warnings = vec![RECIPES_WARNING.to_owned()];
     let mut incomplete = false;
     match workspace {
         WorkspaceApi::NoProject => warnings.push(NO_PROJECT_WARNING.to_owned()),
@@ -232,6 +233,34 @@ fn api_results(api: &PublicApi, query: &str) -> Vec<SearchItem> {
     results
 }
 
+fn diagnostic_results(query: &str) -> Vec<SearchItem> {
+    DIAGNOSTIC_REGISTRY
+        .iter()
+        .filter_map(|spec| {
+            let code = spec.code.as_str();
+            let keywords = ["diagnostic", "error", code];
+            let details = [spec.expected_repair];
+            let score =
+                discovery::score_unified_fields(query, code, spec.condition, &keywords, &details);
+            (score > 0).then(|| SearchItem {
+                id: format!("diagnostic:{code}"),
+                kind: "diagnostic",
+                title: code.to_owned(),
+                summary: spec.condition.to_owned(),
+                source_ref:
+                    "docs/02-types-and-checks.md#diagnostic-registry-initial-codes-reserved"
+                        .to_owned(),
+                version: VersionInfo::current().compiler.to_owned(),
+                availability: "available".to_owned(),
+                signature: None,
+                effects: Vec::new(),
+                verified_fixture: None,
+                score,
+            })
+        })
+        .collect()
+}
+
 fn function_result(
     api: &PublicApi,
     module: &scatto_build::PublicModule,
@@ -312,11 +341,14 @@ fn summary_text(docs: Option<&str>, fallback: &str) -> String {
     if text.is_empty() {
         return fallback.to_owned();
     }
-    let mut summary = text.chars().take(240).collect::<String>();
-    if text.chars().count() > 240 {
-        summary.push('…');
+    let char_count = text.chars().count();
+    if char_count <= 240 {
+        text
+    } else {
+        let mut summary = text.chars().take(237).collect::<String>();
+        summary.push_str("...");
+        summary
     }
-    summary
 }
 
 fn source_ref(path: &str, line: usize) -> String {
@@ -364,11 +396,39 @@ mod tests {
             "first second"
         );
         let long = "é".repeat(241);
-        assert_eq!(summary_text(Some(&long), "fallback").chars().count(), 241);
+        let summary = summary_text(Some(&long), "fallback");
+        assert_eq!(summary.chars().count(), 240);
+        assert!(summary.ends_with("..."));
     }
 
     #[test]
     fn terminal_output_escapes_control_characters() {
         assert_eq!(terminal_safe("line\n\u{1b}[31m"), "line\\n\\u{1b}[31m");
+    }
+
+    #[test]
+    fn diagnostic_results_cover_the_shared_registry() {
+        let results = diagnostic_results("diagnostic");
+        assert_eq!(results.len(), DIAGNOSTIC_REGISTRY.len());
+
+        for spec in DIAGNOSTIC_REGISTRY {
+            let code = spec.code.as_str();
+            let result = results
+                .iter()
+                .find(|result| result.id == format!("diagnostic:{code}"))
+                .unwrap_or_else(|| panic!("missing search result for {code}"));
+            assert_eq!(result.title, code);
+            assert_eq!(result.summary, spec.condition);
+            assert_eq!(result.kind, "diagnostic");
+            assert_eq!(result.availability, "available");
+            assert_eq!(
+                result.source_ref,
+                "docs/02-types-and-checks.md#diagnostic-registry-initial-codes-reserved"
+            );
+            assert!(result.signature.is_none());
+            assert!(result.effects.is_empty());
+            assert!(result.verified_fixture.is_none());
+            assert_eq!(result.version, VersionInfo::current().compiler);
+        }
     }
 }

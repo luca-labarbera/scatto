@@ -22,11 +22,13 @@ Default maximum result 200 symbols, 64 KiB JSON, page token opaque revision-boun
 The initial X2.1 `search` slice combines the running Clap registry with
 local public functions and types from `Project::documentation()`. Attached
 `///` comments and signatures are searchable, and the report revision is the
-exact `PublicApi.revision`. Without a project the revision is null. Only
-available results are emitted; warnings identify omitted diagnostic and recipe
-sources. Private symbols, standalone Markdown, installed dependency APIs,
-planned entries and pagination remain outside this slice. Full X2.1 evaluation
-is still open.
+exact `PublicApi.revision`. Diagnostic code, condition and expected-repair
+search terms come from the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`;
+results link to the diagnostic registry section in `docs/02-types-and-checks.md`.
+Without a project the revision is null. Only available results are emitted;
+warnings identify unverified task recipes. Private symbols, standalone
+Markdown, installed dependency APIs, planned entries and pagination remain
+outside this slice. Full X2.1 evaluation is still open.
 
 ADR 0003 fixes the bootstrap interpretation: stored source is LF-normalized,
 diagnostic and parser spans use normalized UTF-8 bytes, and original ranges

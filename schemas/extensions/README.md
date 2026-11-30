@@ -18,8 +18,8 @@ real X1.2 `scatto doc` output, including advisory and strict check reports with
 broken local Markdown reference findings and an explicit stale-example gap.
 `benchmark-report.schema.json` retains its benchmark-harness validation.
 `search-result.schema.json` is validated against the initial schema-v1
-`scatto search --json` slice (live CLI commands and checked local public API
-results). Its schema permits later result kinds, but diagnostics, recipes,
-private symbols and standalone documents are not emitted by that slice.
+`scatto search --json` slice (live CLI commands, checked local public API
+results and diagnostic-registry records). Recipes, private symbols and
+standalone documents are not emitted by that slice.
 `sandbox-plan.schema.json` remains draft-only until its ticket emits and tests
 it.

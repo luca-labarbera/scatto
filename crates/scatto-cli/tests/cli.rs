@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use scatto_diagnostics::DIAGNOSTIC_REGISTRY;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -3550,16 +3551,6 @@ fn unified_search_combines_live_commands_and_checked_public_api() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|warning| warning
-                .as_str()
-                .unwrap()
-                .contains("diagnostics are omitted"))
-    );
-    assert!(
-        report["warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
             .any(|warning| warning.as_str().unwrap().contains("recipes are omitted"))
     );
 
@@ -3571,6 +3562,86 @@ fn unified_search_combines_live_commands_and_checked_public_api() {
     let repeated = project.command(&["search", "build a greeting", "--json", "--limit", "50"]);
     assert_eq!(repeated.status.code(), Some(0));
     assert_eq!(output.stdout, repeated.stdout);
+}
+
+#[test]
+fn unified_search_exposes_registered_diagnostic_with_schema_contract() {
+    let project = TempProject::new("unified-search-diagnostics");
+    let no_project_directory = project.root.join("outside-project");
+    fs::create_dir(&no_project_directory).unwrap();
+    let output = project.command_at(
+        &no_project_directory,
+        &["search", "E2017", "--json", "--limit", "50"],
+        runtime_archive(),
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["status"], "ok");
+    let results = report["results"].as_array().unwrap();
+    let diagnostic = results
+        .iter()
+        .find(|result| result["id"] == "diagnostic:E2017")
+        .unwrap();
+    let spec = DIAGNOSTIC_REGISTRY
+        .iter()
+        .find(|spec| spec.code.as_str() == "E2017")
+        .unwrap();
+    assert_eq!(diagnostic["kind"], "diagnostic");
+    assert_eq!(diagnostic["title"], "E2017");
+    assert_eq!(diagnostic["summary"], spec.condition);
+    assert_eq!(
+        diagnostic["source_ref"],
+        "docs/02-types-and-checks.md#diagnostic-registry-initial-codes-reserved"
+    );
+    assert_eq!(diagnostic["availability"], "available");
+    assert_eq!(diagnostic["signature"], Value::Null);
+    assert_eq!(diagnostic["effects"], serde_json::json!([]));
+    assert_eq!(diagnostic["verified_fixture"], Value::Null);
+    assert!(
+        diagnostic["version"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    );
+    assert!(
+        !report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| {
+                warning
+                    .as_str()
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .contains("diagnostic")
+            })
+    );
+    assert!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| { warning.as_str().unwrap().contains("recipes are omitted") })
+    );
+
+    let mut invalid = report.clone();
+    let invalid_diagnostic = invalid["results"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|result| result["id"] == "diagnostic:E2017")
+        .unwrap();
+    invalid_diagnostic["source_ref"] = Value::String("docs/old-diagnostic-table.md".to_owned());
+    let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/search-result.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(schema_path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(!validator.is_valid(&invalid));
 }
 
 #[test]

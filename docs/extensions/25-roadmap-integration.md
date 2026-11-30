@@ -36,13 +36,13 @@ variants, including local Markdown link/image target validation with canonical
 project-root containment. External links, pure fragments and stale examples
 remain outside coverage.
 
-X2.1 has an initial schema-v1 CLI/API slice under provisional ADR 0070. It
-searches the live command registry and checked local public APIs with attached
-documentation, preserving the exact public API revision. Diagnostic prose and
-task recipes are omitted because there is no machine-readable diagnostic
-metadata or verified recipe catalog; each report warns about both omissions.
-This is not the 60-query relevance evaluation and does not close the X2.1
-acceptance gate.
+X2.1 has an initial schema-v1 CLI/API/diagnostic slice under provisional ADR
+0070. It searches the live command registry, checked local public APIs with
+attached documentation, and diagnostic metadata from the shared
+`scatto_diagnostics::DIAGNOSTIC_REGISTRY`, preserving the exact public API
+revision. Task recipes are omitted because the local notes are not a verified
+recipe catalog; reports warn about that omission. This is not the 60-query
+relevance evaluation and does not close the X2.1 acceptance gate.
 
 Parallelize only independent work; do not modify same ABI/semantic DB from multiple agents without review. B0/B1 and small X0 additions can be done now, then resume M3. X3.3 depends on actual process adapter, JSON/Bytes and deadlines; X4.2 only after Linux CI and policy. Do not create placeholder commands which claim success; unavailable CLI may be omitted or explicitly report unsupported. Package names remain proposals, not registry claims. Defer remote broker/gRPC, native callbacks, direct Go cgo bridge, public registry and embeddings until necessary and reviewed. No dedicated Shrink feature; binary size budgets remain. No self-hosting/LLVM/VM backend expansion just for extension.
 
