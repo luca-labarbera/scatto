@@ -9,7 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use scatto_cranelift::{NativeExport, emit_program_object};
+use scatto_cranelift::{
+    CodegenProfile, NativeExport, emit_program_object, emit_program_object_with_profile,
+};
 use scatto_hir::{ModuleSource, analyze};
 use scatto_link::SystemLinker;
 use scatto_mir::{Program, Type, TypeKind, lower, verify};
@@ -1582,4 +1584,92 @@ fn http_example_lowers_and_emits_an_object() {
     let program = lower_source(&source);
     let object = emit_program_object(&program, None).expect("emit http object");
     assert!(!object.is_empty());
+}
+
+#[test]
+fn release_map_update_keeps_unique_and_aliased_values_correct() {
+    let directory = work_dir_for("map-unique-release");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create map update work directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    let source = "\
+import std.map as map
+
+fn main() -> Int {
+    let mut unique = map.empty<Int, Int>()
+    unique = map.insert(unique, 7, 1)
+    unique = map.insert(unique, 7, 9)
+    let unique_value = match map.get(unique, 7) {
+        Some(value) => value,
+        None => 0,
+    }
+
+    let mut aliased = map.empty<Int, Int>()
+    aliased = map.insert(aliased, 7, 1)
+    let before = aliased
+    aliased = map.insert(aliased, 7, 9)
+    let old_value = match map.get(before, 7) {
+        Some(value) => value,
+        None => 0,
+    }
+    let new_value = match map.get(aliased, 7) {
+        Some(value) => value,
+        None => 0,
+    }
+    if unique_value == 9 && old_value == 1 && new_value == 9 {
+        return 42
+    }
+    return 0
+}
+";
+    let program = lower_source(source);
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let export = NativeExport::new(main.id, "scatto_case").expect("valid native export");
+    let object = emit_program_object_with_profile(&program, Some(&export), CodegenProfile::Release)
+        .expect("optimized native object");
+    let object_path = directory.join("main.o");
+    fs::write(&object_path, object).expect("write native object");
+    let harness = directory.join("harness.c");
+    let harness_object = directory.join("harness.o");
+    fs::write(
+        &harness,
+        harness_source(&program, main.signature.return_type),
+    )
+    .expect("write C harness");
+    let compilation = Command::new(&linker)
+        .arg("-std=c11")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg("-Werror")
+        .arg("-c")
+        .arg(&harness)
+        .arg("-o")
+        .arg(&harness_object)
+        .output()
+        .expect("C harness compiler must start");
+    assert!(
+        compilation.status.success(),
+        "harness compilation failed:\n{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    let executable = directory.join("map-unique-release");
+    SystemLinker::new(&linker)
+        .link_objects(
+            &[harness_object.as_path(), object_path.as_path()],
+            &runtime_archive,
+            &executable,
+        )
+        .expect("link native map program");
+    let output = Command::new(&executable)
+        .output()
+        .expect("execute native map program");
+    assert_eq!(output.status.code(), Some(42));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    fs::remove_dir_all(directory).expect("remove native map work directory");
 }

@@ -45,6 +45,8 @@ pub const RUNTIME_ARRAY_SET_SYMBOL: &str = "scatto_rt_array_set";
 pub const RUNTIME_MAP_EMPTY_SYMBOL: &str = "scatto_rt_map_empty";
 pub const RUNTIME_MAP_GET_SYMBOL: &str = "scatto_rt_map_get";
 pub const RUNTIME_MAP_INSERT_SYMBOL: &str = "scatto_rt_map_insert";
+/// Internal fast path emitted only when MIR proves the source Map is unique.
+pub const RUNTIME_MAP_INSERT_UNIQUE_SYMBOL: &str = "scatto_rt_map_insert_unique";
 pub const RUNTIME_FS_OPEN_SYMBOL: &str = "scatto_rt_fs_open";
 pub const RUNTIME_FS_READ_SYMBOL: &str = "scatto_rt_fs_read";
 pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
@@ -270,6 +272,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
+    RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_PATH_EXTENSION_SYMBOL,
     RUNTIME_PATH_FILE_NAME_SYMBOL,
     RUNTIME_PATH_IS_ABSOLUTE_SYMBOL,
@@ -421,6 +424,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
+    RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_FS_OPEN_SYMBOL,
     RUNTIME_FS_READ_SYMBOL,
     RUNTIME_FS_READ_CHUNK_SYMBOL,

@@ -63,6 +63,13 @@ pub enum CodegenProfile {
     Release,
 }
 
+fn unique_map_updates_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_MAP_UNIQUE") {
+        Ok(value) => !matches!(value.as_str(), "0" | "off" | "false"),
+        Err(_) => true,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeExportMode {
     Value,
@@ -166,6 +173,7 @@ struct RuntimeIds {
     map_empty: FuncId,
     map_get: FuncId,
     map_insert: FuncId,
+    map_insert_unique: FuncId,
     fs_open: FuncId,
     fs_read: FuncId,
     fs_read_chunk: FuncId,
@@ -228,6 +236,7 @@ struct RuntimeRefs {
     map_empty: FuncRef,
     map_get: FuncRef,
     map_insert: FuncRef,
+    map_insert_unique: FuncRef,
     fs_open: FuncRef,
     fs_read: FuncRef,
     fs_read_chunk: FuncRef,
@@ -290,6 +299,17 @@ pub fn emit_program_object_with_profile(
     export: Option<&NativeExport>,
     profile: CodegenProfile,
 ) -> Result<Vec<u8>, CodegenError> {
+    let optimized;
+    let program = if profile == CodegenProfile::Release && unique_map_updates_enabled() {
+        optimized = {
+            let mut optimized = program.clone();
+            scatto_mir::mark_unique_map_updates(&mut optimized);
+            optimized
+        };
+        &optimized
+    } else {
+        program
+    };
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
     validate_export(program, export)?;
     let layouts = Layouts::new(program)
@@ -520,6 +540,8 @@ fn define_async_poll(
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
+            map_insert_unique: module
+                .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
             fs_open: module.declare_func_in_func(runtime_ids.fs_open, builder.func),
             fs_read: module.declare_func_in_func(runtime_ids.fs_read, builder.func),
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
@@ -1657,7 +1679,7 @@ fn instruction_result_type(
                 .ok_or_else(|| CodegenError::Internal("map.get result has no type".to_owned()))?;
             (*result, ty)
         }
-        Inst::MapInsert { result, map, .. } => {
+        Inst::MapInsert { result, map, .. } | Inst::MapInsertUnique { result, map, .. } => {
             let ty = values.get(map).copied().ok_or_else(|| {
                 CodegenError::Internal("map.insert argument has no inferred type".to_owned())
             })?;
@@ -2350,6 +2372,8 @@ fn define_mir_function(
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
+            map_insert_unique: module
+                .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
             fs_open: module.declare_func_in_func(runtime_ids.fs_open, builder.func),
             fs_read: module.declare_func_in_func(runtime_ids.fs_read, builder.func),
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
@@ -3768,6 +3792,12 @@ impl FunctionEmitter<'_, '_> {
                 map,
                 key,
                 value,
+            }
+            | Inst::MapInsertUnique {
+                result,
+                map,
+                key,
+                value,
             } => {
                 let map_ty = self.value_type(*map)?;
                 let TypeKind::Map(key_ty, _) = self.program.types.kind(map_ty) else {
@@ -3781,10 +3811,15 @@ impl FunctionEmitter<'_, '_> {
                 let key_word = self.scalar_as_i64(*key)?;
                 let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
                 let element = self.value_address(*value)?;
-                let call = self.builder.ins().call(
-                    self.runtime_refs.map_insert,
-                    &[map, descriptor, key_kind, key_word, element],
-                );
+                let target = if matches!(instruction, Inst::MapInsertUnique { .. }) {
+                    self.runtime_refs.map_insert_unique
+                } else {
+                    self.runtime_refs.map_insert
+                };
+                let call = self
+                    .builder
+                    .ins()
+                    .call(target, &[map, descriptor, key_kind, key_word, element]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), map_ty)
             }
@@ -6088,6 +6123,13 @@ fn declare_runtime_imports(
         map_insert: import(
             module,
             scatto_abi::RUNTIME_MAP_INSERT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I32, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        map_insert_unique: import(
+            module,
+            scatto_abi::RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I32, types::I64, types::I64],
             Some(types::I64),

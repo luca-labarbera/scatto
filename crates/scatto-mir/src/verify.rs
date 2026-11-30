@@ -1660,6 +1660,12 @@ fn verify_instruction(
             map,
             key,
             value,
+        }
+        | Inst::MapInsertUnique {
+            result,
+            map,
+            key,
+            value,
         } => {
             let map_type = value_type(function, block, *map, values)?;
             let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {

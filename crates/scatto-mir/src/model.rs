@@ -468,6 +468,12 @@ pub enum Inst {
         key: ValueId,
         value: ValueId,
     },
+    MapInsertUnique {
+        result: ValueId,
+        map: ValueId,
+        key: ValueId,
+        value: ValueId,
+    },
     FsOpen {
         result: ValueId,
         path: ValueId,

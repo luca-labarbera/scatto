@@ -214,6 +214,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::MapEmpty { result, .. }
                 | Inst::MapGet { result, .. }
                 | Inst::MapInsert { result, .. }
+                | Inst::MapInsertUnique { result, .. }
                 | Inst::FsOpen { result, .. }
                 | Inst::FsRead { result, .. }
                 | Inst::FsReadChunk { result, .. }

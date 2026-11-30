@@ -3,12 +3,14 @@
 mod frame;
 mod layout;
 mod lower;
+mod map_update;
 mod model;
 mod verify;
 
 pub use frame::FrameError;
 pub use layout::{Layout, LayoutError, Layouts};
 pub use lower::{LowerError, lower};
+pub use map_update::{MapUpdateStats, mark_unique_map_updates};
 pub use model::{
     ASYNC_FRAME_HEADER_SIZE, ASYNC_FRAME_MAX_ALIGN, ASYNC_FRAME_VERSION, AsyncFrame,
     AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
