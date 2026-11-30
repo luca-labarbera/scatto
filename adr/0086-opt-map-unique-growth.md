@@ -94,3 +94,7 @@ Impacted files: `crates/scatto-mir/src/map_update.rs`, MIR model and verifier,
 Cranelift lowering, `crates/scatto-runtime/src/lib.rs`, ABI symbol inventory
 and P7 classification, runtime and native conformance tests. Related contracts: `AGENTS-OPTIMIZATION.md`,
 `docs/extensions/45-opt-runtime-contract.md` and `docs/extensions/47-opt-roadmap.md`.
+
+## Decision-register row
+
+| D113 | OPEN | R2 adds proof-gated in-place Map updates with amortized geometric growth, a GC-epoch object-view cache and single-layout reuse inside map geometry checks. Release codegen selects in-place updates only for locally constructed scalar maps whose values and insert results stay in the update chain; aliases, parameters, `using` locals and escaping results keep the immutable path. No Map header, descriptor or runtime ABI layout changes; the internal optimization switch is excluded from cache identity. ADR 0086 is provisional pending owner review, and D114-D118 remain reserved for later performance decisions |
