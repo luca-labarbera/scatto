@@ -102,6 +102,7 @@ impl Manifest {
         let permissions = Permissions::from_entries_and_args(
             [
                 (Capability::Network, raw.permissions.network),
+                (Capability::NetworkListen, raw.permissions.network_listen),
                 (Capability::FileRead, raw.permissions.filesystem_read),
                 (Capability::FileWrite, raw.permissions.filesystem_write),
                 (Capability::Env, raw.permissions.env),
@@ -165,6 +166,7 @@ impl Manifest {
         } else {
             Some(RawPermissionsOut {
                 network: self.permissions.values(Capability::Network).to_vec(),
+                network_listen: self.permissions.values(Capability::NetworkListen).to_vec(),
                 filesystem_read: self.permissions.values(Capability::FileRead).to_vec(),
                 filesystem_write: self.permissions.values(Capability::FileWrite).to_vec(),
                 env: self.permissions.values(Capability::Env).to_vec(),
@@ -194,6 +196,7 @@ impl Manifest {
         !self.permissions.requested_args()
             && [
                 Capability::Network,
+                Capability::NetworkListen,
                 Capability::FileRead,
                 Capability::FileWrite,
                 Capability::Env,
@@ -397,6 +400,7 @@ impl Default for RawTest {
 #[serde(default, deny_unknown_fields)]
 struct RawPermissions {
     network: Vec<String>,
+    network_listen: Vec<String>,
     filesystem_read: Vec<String>,
     filesystem_write: Vec<String>,
     env: Vec<String>,
@@ -435,6 +439,7 @@ struct RawTestOut {
 #[derive(Serialize)]
 struct RawPermissionsOut {
     network: Vec<String>,
+    network_listen: Vec<String>,
     filesystem_read: Vec<String>,
     filesystem_write: Vec<String>,
     env: Vec<String>,
@@ -491,7 +496,7 @@ mod tests {
         let root = test_dir("permissions");
         write_manifest(
             &root,
-            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://b.example\", \"https://a.example\", \"https://a.example\"]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./output\"]\nenv = [\"APP_MODE\"]\nargs = true\nprocess = []\n",
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://b.example\", \"https://a.example\", \"https://a.example\"]\nnetwork_listen = [\"127.0.0.1:8080\"]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./output\"]\nenv = [\"APP_MODE\"]\nargs = true\nprocess = []\n",
         );
 
         let manifest = Manifest::load(&root).unwrap();
@@ -502,11 +507,24 @@ mod tests {
             permissions.values(Capability::Network),
             ["https://a.example", "https://b.example"]
         );
+        assert!(permissions.requested(Capability::NetworkListen));
+        assert_eq!(
+            permissions.values(Capability::NetworkListen),
+            ["127.0.0.1:8080"]
+        );
         assert!(permissions.requested(Capability::FileRead));
         assert!(permissions.requested(Capability::FileWrite));
         assert!(permissions.requested(Capability::Env));
         assert!(permissions.requested_args());
         assert!(!permissions.requested(Capability::Process));
+        let rendered = manifest
+            .render_with_dependencies(manifest.dependencies())
+            .unwrap();
+        let reparsed = Manifest::parse_text(&rendered, &root.join(MANIFEST_FILE_NAME)).unwrap();
+        assert_eq!(
+            reparsed.permissions().values(Capability::NetworkListen),
+            ["127.0.0.1:8080"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -535,6 +553,10 @@ mod tests {
             (
                 "relative-network",
                 "[permissions]\nnetwork = [\"example.com\"]\n",
+            ),
+            (
+                "wildcard-listen",
+                "[permissions]\nnetwork_listen = [\"0.0.0.0:8080\"]\n",
             ),
             (
                 "absolute-read",

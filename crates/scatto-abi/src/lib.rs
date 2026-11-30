@@ -1,3 +1,5 @@
+pub mod http_server;
+
 pub const ABI_VERSION: &str = "0.22.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked

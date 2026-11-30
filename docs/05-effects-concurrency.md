@@ -26,9 +26,9 @@ A pure caller cannot call report. Tests can use explicit deterministic clock/ran
 Manifest requests capabilities, never grants itself capability; caller/operator approves with explicit run flags/config. `scatto run --restricted` denies unspecified network/files/process/env; `run` default also denies external capabilities except console and project build operations needed to produce artifact (build separate trust domain). Permission config in 06. Runtime checks at trusted adapter before each effect: canonical paths rooted in allowed directories, resolve symlinks and avoid TOCTOU with descriptor-relative safe OS operations where available; if cannot enforce robustly, reject restricted operation rather than claim sandbox. Network allowlist scheme/host/port, DNS resolution/IP checks and redirect each hop; prevent access to private/local/metadata IPs unless explicitly authorized, validate TLS certificates and hostnames. No credentials in permissions/logs. Process denied by default, explicit executable allowlist + args policy, never shell concatenation. Native effect prohibited in restricted execution unless built-in audited adapter; native executable can call OS directly if compromised. Real hostile code isolation requires OS sandbox/container/VM; language runtime checks alone insufficient. `scatto run` environment access explicitly selected; child inherits no secret env by default. `scatto build` never executes project code or package scripts. Capability check errors typed Result; unapproved permission E3002 before run or runtime error at operation.
 
 M3.3 implements the class-level preflight slice. The optional manifest table
-supports the five documented keys, requires non-empty resource lists to count
-as requests, and retains their canonical values for later adapters. `scatto
-run` is restricted by default; repeated `--allow network`,
+supports the six documented keys, requires non-empty resource lists to count as
+requests, and retains their canonical values for later adapters. `scatto run`
+is restricted by default; repeated `--allow network`, `--allow network_listen`,
 `--allow filesystem_read`, `--allow filesystem_write`, `--allow env` and
 `--allow process` grant classes for that invocation. The effective decision is
 manifest request plus explicit operator grant. Missing request or grant is
@@ -68,6 +68,13 @@ must be UTF-8, and direct execution denies lookup. ADR 0029 adds bounded
 authorize arguments without exposing any variable. The executable path is
 excluded, values must be UTF-8, and direct execution fails closed with runtime
 exit code `70`. Network endpoints and process allowlists remain future work.
+
+ADR 0082 keeps inbound and outbound network authorization separate.
+`network_listen` accepts only canonical IPv4 loopback authorities with a fixed
+port in 1024..=65535; the runner forwards that bounded tuple through internal
+indexed variables only after the manifest request and operator grant match. The
+runtime must verify the tuple before bind. An outbound `network` request grants
+no listener and `network_listen` grants no outbound request.
 
 `Clock` is a closed effect but has no manifest capability. `std.time` exposes
 only opaque process-local monotonic milliseconds and signed Unix milliseconds;

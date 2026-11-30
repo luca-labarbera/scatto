@@ -15,8 +15,13 @@ slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
 hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
-implemented under provisional ADR 0071; D108 remains OPEN pending owner review,
-and M5.1 is still in progress. Safe-fix proposals and test planning remain open.
+implemented on `main` as `7ce4d81` under provisional ADR 0071; the equivalent
+implementation commit `ff6f9d0` exists only on the separate performance branch,
+so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
+owner review, and M5.1 is still in progress. Safe-fix proposals and test
+planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is in
+progress with the separate `network_listen` permission and server adapter ABI
+v1 contract.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -3548,7 +3553,8 @@ The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints
 `42`.
 
-Verification on `main` after integrating X2.1, X2.2 and M5.1:
+Verification on `main` after integrating X2.1, X2.2 and M5.1 (`7ce4d81`; not
+the separate `ff6f9d0` branch commit):
 
 ```text
 ./scripts/cargo fmt --all -- --check

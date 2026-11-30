@@ -61,9 +61,10 @@ yet.
 
 M3.3 adds full closed effect syntax and restricted-run preflight. `scatto run`
 accepts `--restricted`, repeated `--allow CAPABILITY` and program arguments
-after `--`. The capability tokens are `network`, `filesystem_read`,
-`filesystem_write`, `env` and `process`. Run is deny-by-default for mapped
-external effects; a manifest request and an operator grant are both required.
+after `--`. The capability tokens are `network`, `network_listen`,
+`filesystem_read`, `filesystem_write`, `env` and `process`. Run is
+deny-by-default for mapped external effects; a manifest request and an operator
+grant are both required.
 The test runner applies the same class policy without a grant flag. Child
 processes inherit no ambient environment except `SCATTO_GC_STRESS`. This is not
 an OS sandbox. M3.5 canonical root enforcement currently covers read and
@@ -284,6 +285,7 @@ kind = "bin"
 
 [permissions]
 network = ["https://api.example.com:443"]
+network_listen = ["127.0.0.1:8080"]
 filesystem_read = ["./data"]
 filesystem_write = ["./output"]
 env = ["APP_MODE"]
@@ -314,6 +316,14 @@ process arguments after the executable path. The runner sets the internal
 `SCATTO_ENV_ARGS_ALLOWED` marker only after the request and `env` grant, and
 never exposes it through `std.env.get`. Direct execution fails closed. Network
 endpoints and process allowlists remain adapter policy work.
+
+ADR 0082 adds the separate `network_listen` key for the M4.4 local server. Its
+values must be canonical `127.0.0.1:PORT` authorities with a fixed port in
+1024..=65535. A manifest request plus `scatto run --allow network_listen`
+forwards only the bounded indexed endpoint policy
+(`SCATTO_NETWORK_LISTEN_COUNT` and `SCATTO_NETWORK_LISTEN_ENDPOINT_<i>`);
+outbound `network` grants do not imply listening and vice versa. The source API
+and runtime bind are not exposed by the slice-1 contract.
 
 No scripts, Git hooks, postinstall, dynamic code generation or arbitrary compiler plugins. Unknown keys rejected (except explicitly namespaced metadata). Semver parser exact; support exact, caret ranges initially, no prerelease unless specified. Resolver deterministic highest compatible version from pinned registry snapshot; backtrack bounded; one version per package in first implementation, conflict diagnostic and explicit upgrade, no silent duplicate type identities. Lock entries package identity, version, source registry, archive SHA-256, dependency identities, std/compiler constraints, optional feature set. Lock sorted canonical serialization; no timestamps in reproducibility key. Local path dependency requires explicit workspace containment, content hash for builds; publish rejects unpinned local sources. Optional feature selection explicit, no arbitrary compile-time script. Package/module namespaces: source import `import web.router` resolves dependency alias `web`; alias conflicts explicit in manifest (`{ version = "...", alias = "web" }`). `std` reserved. Package IDs lowercase ASCII `scope/name`, hyphen permitted in registry name but alias valid identifier. Public symbols exposed via modules, no wildcard imports. Package version and identity in type identity.
 

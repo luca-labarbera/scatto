@@ -102,6 +102,7 @@ impl Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
     Network,
+    NetworkListen,
     FileRead,
     FileWrite,
     Env,
@@ -110,8 +111,9 @@ pub enum Capability {
 
 impl Capability {
     /// All capability keys currently defined by the toolchain contract.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Network,
+        Self::NetworkListen,
         Self::FileRead,
         Self::FileWrite,
         Self::Env,
@@ -122,6 +124,7 @@ impl Capability {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Network => "network",
+            Self::NetworkListen => "network_listen",
             Self::FileRead => "filesystem_read",
             Self::FileWrite => "filesystem_write",
             Self::Env => "env",
@@ -133,6 +136,7 @@ impl Capability {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "network" => Some(Self::Network),
+            "network_listen" => Some(Self::NetworkListen),
             "filesystem_read" => Some(Self::FileRead),
             "filesystem_write" => Some(Self::FileWrite),
             "env" => Some(Self::Env),
@@ -169,6 +173,7 @@ mod tests {
     #[test]
     fn documented_effects_map_to_the_documented_capabilities() {
         assert_eq!(Effect::Network.capability(), Some(Capability::Network));
+        assert_eq!(Effect::Task.capability(), None);
         assert_eq!(Effect::FileRead.capability(), Some(Capability::FileRead));
         assert_eq!(Effect::FileWrite.capability(), Some(Capability::FileWrite));
         assert_eq!(Effect::Env.capability(), Some(Capability::Env));

@@ -433,6 +433,31 @@ pub(crate) fn restricted_execution_command(
             command.env(scatto_abi::ENV_ARGS_ALLOWED_ENV, "1");
         }
     }
+    if policy.grants(Capability::NetworkListen)
+        && manifest.permissions().requested(Capability::NetworkListen)
+    {
+        let endpoints = manifest.permissions().values(Capability::NetworkListen);
+        if endpoints.len() > scatto_abi::http_server::HTTP_SERVER_MAX_ENDPOINTS {
+            return Err(BuildError::Io {
+                operation: "apply network_listen permission endpoints",
+                path: root.to_path_buf(),
+                source: io::Error::other("network_listen endpoint count exceeds the runtime limit"),
+            });
+        }
+        for (index, endpoint) in endpoints.iter().enumerate() {
+            command.env(
+                format!(
+                    "{}{index}",
+                    scatto_abi::http_server::NETWORK_LISTEN_ENDPOINT_ENV_PREFIX
+                ),
+                endpoint,
+            );
+        }
+        command.env(
+            scatto_abi::http_server::NETWORK_LISTEN_COUNT_ENV,
+            endpoints.len().to_string(),
+        );
+    }
     Ok(command)
 }
 
@@ -474,6 +499,15 @@ fn validate_permission_value(
     match capability {
         Capability::Network => {
             validate_network_endpoint(capability, entry, value)?;
+        }
+        Capability::NetworkListen => {
+            if scatto_abi::http_server::parse_loopback_endpoint(value).is_none() {
+                return Err(invalid(
+                    capability,
+                    entry,
+                    "expected canonical 127.0.0.1:PORT with port in 1024..=65535",
+                ));
+            }
         }
         Capability::FileRead | Capability::FileWrite => {
             validate_manifest_path(capability, entry, value)?;
@@ -692,6 +726,10 @@ mod tests {
             (Capability::Network, "https://user:secret@example.com"),
             (Capability::Network, "https://example.com:0"),
             (Capability::Network, "https://example.com/a b"),
+            (Capability::NetworkListen, "0.0.0.0:8080"),
+            (Capability::NetworkListen, "127.0.0.1:80"),
+            (Capability::NetworkListen, "127.0.0.1:08080"),
+            (Capability::NetworkListen, "127.0.0.1:8080/path"),
             (Capability::FileRead, "../secret"),
             (Capability::FileRead, "data\\secret"),
             (Capability::FileWrite, "/tmp/out"),
@@ -943,6 +981,53 @@ mod tests {
             restricted_execution_command(Path::new("/bin/true"), &root, &file_manifest, &granted)
                 .is_err()
         );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restricted_command_installs_network_listen_policy_only_with_request_and_grant() {
+        let root = std::env::temp_dir().join(format!(
+            "scatto-permission-listen-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = Manifest::parse_text(
+            "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://example.com\"]\nnetwork_listen = [\"127.0.0.1:8080\"]\n",
+            &root.join("scatto.toml"),
+        )
+        .unwrap();
+
+        let mut granted = RunPolicy::restricted();
+        granted.grant(Capability::NetworkListen);
+        let command =
+            restricted_execution_command(Path::new("/bin/true"), &root, &manifest, &granted)
+                .unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(scatto_abi::http_server::NETWORK_LISTEN_COUNT_ENV)
+                && value == Some(std::ffi::OsStr::new("1"))
+        }));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new("SCATTO_NETWORK_LISTEN_ENDPOINT_0")
+                && value == Some(std::ffi::OsStr::new("127.0.0.1:8080"))
+        }));
+        let denied = restricted_execution_command(
+            Path::new("/bin/true"),
+            &root,
+            &manifest,
+            &RunPolicy::restricted(),
+        )
+        .unwrap();
+        assert!(!denied.get_envs().any(|(name, _)| {
+            name == std::ffi::OsStr::new(scatto_abi::http_server::NETWORK_LISTEN_COUNT_ENV)
+                || name
+                    .to_string_lossy()
+                    .starts_with(scatto_abi::http_server::NETWORK_LISTEN_ENDPOINT_ENV_PREFIX)
+        }));
 
         std::fs::remove_dir_all(root).unwrap();
     }

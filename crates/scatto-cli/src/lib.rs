@@ -1533,7 +1533,7 @@ fn run_program(
         let Some(capability) = Capability::from_name(value) else {
             writeln!(
                 stderr,
-                "scatto: unknown permission `{value}`; expected network, filesystem_read, filesystem_write, env or process"
+                "scatto: unknown permission `{value}`; expected network, network_listen, filesystem_read, filesystem_write, env or process"
             )?;
             return Ok(EXIT_USAGE);
         };

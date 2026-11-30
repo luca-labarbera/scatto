@@ -465,6 +465,20 @@ Adapter ABI `2` adds `scatto_net_adapter_submit`; adapter-owned symbols remain
 outside `ALL_RUNTIME_SYMBOLS`. The runtime has no link-time reference to the
 adapter or TLS.
 
+## M4.4 HTTP server adapter ABI 1 (slice 1)
+
+ADR 0082 reserves a separate opt-in TLS-free
+`libscatto_http_server_adapter.a` with independent adapter ABI `1`. The fixed
+C function table, operation/status tags, little-endian wire envelope, bind,
+next and reply layouts, limits and indexed `network_listen` policy are
+specified in `27-http-server-abi-v1.md` and checked by `scatto-abi` golden
+layout tests.
+
+Slice 1 adds no `scatto_rt_http_server_*` entry point, no source-level
+`std.http_server` API and no base-runtime ABI change; runtime ABI remains
+`0.22.0`. The server adapter symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly
+as the client adapter symbols are.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global

@@ -4532,6 +4532,18 @@ fn unknown_run_permission_is_a_usage_error() {
 }
 
 #[test]
+fn network_listen_is_a_known_run_permission() {
+    let project = TempProject::new("permission-listen");
+    project.source(HELLO);
+
+    let run = project.command(&["run", "--allow", "network_listen"]);
+
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn native_effect_fails_closed_without_an_audited_adapter() {
     let project = TempProject::new("permission-native");
     project.source(
