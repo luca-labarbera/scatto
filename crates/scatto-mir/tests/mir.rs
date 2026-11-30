@@ -1422,6 +1422,32 @@ async fn main() -> Unit effects [Task] {
 }
 
 #[test]
+fn verifier_rejects_async_frame_alignment_outside_the_abi() {
+    let source = "\
+async fn delayed(value: Int) -> Int {
+    return value
+}
+async fn main() -> Unit effects [Task] {
+    let task = delayed(41)
+    let _value = await task
+}
+";
+    let mut invalid = lower_source(source);
+    invalid.functions[0]
+        .async_frame
+        .as_mut()
+        .expect("async frame")
+        .align = 128;
+
+    assert!(
+        verify(&invalid)
+            .unwrap_err()
+            .to_string()
+            .contains("async frame alignment is outside the runtime ABI")
+    );
+}
+
+#[test]
 fn async_loops_lower_to_empty_checkpoint_blocks_before_the_condition() {
     let program = lower_source(
         "\
