@@ -844,6 +844,10 @@ pub(crate) fn current_task() -> Option<i64> {
     with_worker(|worker| worker.tasks.last().copied())
 }
 
+pub(crate) fn current_worker_id() -> Option<WorkerId> {
+    with_worker(|worker| worker.id)
+}
+
 pub(crate) fn leave_task(handle: i64) -> bool {
     with_worker(|worker| worker.leave_task(handle))
 }

@@ -57,6 +57,7 @@ pub(crate) enum ParkOutcome {
 #[derive(Debug)]
 struct ParkState {
     generation: u64,
+    waiters: usize,
 }
 
 /// Generation-based gate for the TaskTable check-before-park boundary.
@@ -67,9 +68,12 @@ pub(crate) struct ParkGate {
 }
 
 impl ParkGate {
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
-            state: Mutex::new(ParkState { generation: 0 }),
+            state: Mutex::new(ParkState {
+                generation: 0,
+                waiters: 0,
+            }),
             changed: Condvar::new(),
         }
     }
@@ -96,13 +100,24 @@ impl ParkGate {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut counted = false;
         loop {
             if state.generation != generation {
+                if counted {
+                    state.waiters = state.waiters.saturating_sub(1);
+                }
                 return ParkOutcome::Woke;
             }
             let now = Instant::now();
             if now >= deadline {
+                if counted {
+                    state.waiters = state.waiters.saturating_sub(1);
+                }
                 return ParkOutcome::TimedOut;
+            }
+            if !counted {
+                state.waiters = state.waiters.saturating_add(1);
+                counted = true;
             }
             let remaining = deadline.saturating_duration_since(now);
             let (next, _) = self
@@ -111,6 +126,14 @@ impl ParkGate {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state = next;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parked_waiters(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .waiters
     }
 }
 
@@ -162,6 +185,10 @@ impl WorkStealingQueues {
         let previous = self.locals.insert(worker, VecDeque::new());
         debug_assert!(previous.is_none());
         Ok(())
+    }
+
+    pub(crate) fn contains_worker(&self, worker: WorkerId) -> bool {
+        self.locals.contains_key(&worker)
     }
 
     pub(crate) fn contains(&self, handle: TaskHandle) -> bool {
@@ -226,6 +253,24 @@ impl WorkStealingQueues {
         let handle = self.injector.pop_front()?;
         self.queued.remove(&handle);
         Some(handle)
+    }
+
+    pub(crate) fn admit_to_injector(&mut self, handle: TaskHandle) -> Result<(), QueueError> {
+        if handle <= 0 {
+            return Err(QueueError::InvalidHandle(handle));
+        }
+        if self.queued.contains(&handle) {
+            return Err(QueueError::DuplicateHandle(handle));
+        }
+        if self.queued.len() >= self.total_capacity || self.injector.len() >= self.injector_capacity
+        {
+            return Err(QueueError::CapacityExceeded {
+                capacity: self.total_capacity,
+            });
+        }
+        self.injector.push_back(handle);
+        self.queued.insert(handle);
+        Ok(())
     }
 
     /// Steals at most one oldest handle from the first non-empty victim.
@@ -298,6 +343,13 @@ impl WorkStealingQueues {
         let result = self.steal_from(thief, &victims, probes)?;
         *cursor = (start + 1) % workers.len();
         Ok(result)
+    }
+
+    pub(crate) fn steal_probe_limit(&self, thief: WorkerId) -> usize {
+        self.locals
+            .keys()
+            .filter(|worker| **worker != thief)
+            .count()
     }
 
     /// Removes a handle from whichever queue owns it.
