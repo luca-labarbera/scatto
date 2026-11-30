@@ -3492,7 +3492,8 @@ HTTP calls before `await` so the awaited value has the documented Result type.
 `HttpError.<Variant>` is observable in expressions and patterns, with
 exhaustiveness over the ten documented variants, MIR tag verification and a
 scalar Cranelift switch; the native timeout matrix matches
-`HttpError.Timeout` end to end. The `Response` close-path
+`HttpError.Timeout` end to end; this M4.3b slice landed at commit `a14aac6`.
+The `Response` close-path
 hazard flagged by the
 multicore track is closed: only `ReadFile` is closable (`is_closable_resource`),
 the checker rejects `using` on a non-closable resource with `E4003` and the MIR
