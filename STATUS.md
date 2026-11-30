@@ -3724,6 +3724,10 @@ layout (9/9) and native distinct (3/3) suites passed, and the complete
 workspace suite was green with the test-support network adapter and the built
 server adapter archive.
 
+A follow-up CLI case exercises `distinct String` through a function parameter
+and return, a struct field and an `Option<Name>` payload under
+`SCATTO_GC_STRESS=1`, with map allocations between publication and use.
+
 ## M5.2 Typed holes and semantic CLI
 
 Status: VERIFIED. ADR 0057 implements the first typed-hole slice:

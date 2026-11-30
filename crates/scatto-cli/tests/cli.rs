@@ -4883,6 +4883,66 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn m5_1_distinct_managed_values_survive_calls_aggregates_and_gc() {
+    let project = TempProject::new("m5-1-distinct-managed-aggregate");
+    project.source(
+        "\
+import std.io
+import std.map as map
+import std.text as txt
+
+type Name = distinct String
+struct User { name: Name, }
+
+fn identity(value: Name) -> Name {
+    return value
+}
+
+fn maybe(value: Name) -> Option<Name> {
+    return Some(value)
+}
+
+fn noise(seed: Int) -> Int {
+    let empty = map.empty<Int, Int>()
+    let filled = map.insert(empty, seed, seed)
+    let _found = map.get(filled, seed)
+    return seed
+}
+
+fn main() -> Unit effects [Console] {
+    let user = User { name: identity(Name(\"agent\")) }
+    let _first = noise(1)
+    let maybe_name = maybe(user.name)
+    let _second = noise(2)
+    let length = match maybe_name {
+        Some(value) => txt.char_count(value.value),
+        None => 0,
+    }
+    io.print_int(length)
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"5\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

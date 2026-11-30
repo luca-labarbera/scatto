@@ -176,6 +176,33 @@ fn main() -> Unit {
 }
 
 #[test]
+fn m5_1_distinct_managed_values_cross_calls_and_aggregates() {
+    let source = "\
+import std.text as txt
+type Name = distinct String
+struct User { name: Name, }
+fn identity(value: Name) -> Name {
+    return value
+}
+fn maybe(value: Name) -> Option<Name> {
+    return Some(value)
+}
+fn main() -> Unit {
+    let user = User { name: identity(Name(\"agent\")) }
+    let maybe_name = maybe(user.name)
+    let _length = match maybe_name {
+        Some(value) => txt.char_count(value.value),
+        None => 0,
+    }
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
 fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity() {
     let invalid_underlying = "type Ratio = distinct F64\nfn main() -> Unit {}\n";
     let invalid_result = check_one(invalid_underlying);
