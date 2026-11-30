@@ -286,6 +286,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
         TypeDeclKind::Distinct => "distinct",
+        TypeDeclKind::Alias => "alias",
     }
 }
 

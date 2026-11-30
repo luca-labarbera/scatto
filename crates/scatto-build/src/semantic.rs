@@ -1065,6 +1065,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
         TypeDeclKind::Distinct => "distinct",
+        TypeDeclKind::Alias => "alias",
     }
 }
 
@@ -1079,6 +1080,15 @@ fn type_signature(analysis: &Analysis, declaration: &HirTypeDecl) -> String {
     let mut signature = if declaration.kind == TypeDeclKind::Distinct {
         format!(
             "type {} = distinct {}",
+            declaration.name,
+            declaration
+                .underlying_type
+                .map(|ty| analysis.types.name(ty))
+                .unwrap_or_else(|| "<unresolved>".to_owned())
+        )
+    } else if declaration.kind == TypeDeclKind::Alias {
+        format!(
+            "type {} = {}",
             declaration.name,
             declaration
                 .underlying_type

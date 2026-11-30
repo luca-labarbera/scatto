@@ -347,6 +347,7 @@ define_syntax_kinds!(
     EXPR_STMT,
     STRUCT_DECL,
     ENUM_DECL,
+    TYPE_ALIAS_DECL,
     DISTINCT_TYPE_DECL,
     FIELD_DECL,
     VARIANT_DECL,

@@ -99,6 +99,18 @@ fn verify_type_declarations(program: &Program) -> Result<(), VerifyError> {
                     )));
                 }
             }
+            TypeDeclKind::Alias => {
+                if !declaration.fields.is_empty()
+                    || !declaration.variants.is_empty()
+                    || !declaration.type_parameters.is_empty()
+                    || declaration.underlying_type.is_none()
+                {
+                    return Err(program_error(format!(
+                        "type alias `{}` has unsupported declaration metadata",
+                        declaration.name
+                    )));
+                }
+            }
         }
     }
     Ok(())
@@ -2603,6 +2615,11 @@ fn aggregate_field_types(
                     Some(block),
                     "distinct types do not support aggregate construction",
                 )),
+                TypeDeclKind::Alias => Err(function_error(
+                    function,
+                    Some(block),
+                    "type aliases are transparent and do not support construction",
+                )),
             }
         }
         _ => Err(function_error(
@@ -2912,6 +2929,9 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
                     .flatten()
                     .all(|payload| is_equality_capable(program, layouts, *payload, depth + 1)),
                 TypeDeclKind::Distinct => declaration.underlying_type.is_some_and(|underlying| {
+                    is_equality_capable(program, layouts, underlying, depth + 1)
+                }),
+                TypeDeclKind::Alias => declaration.underlying_type.is_some_and(|underlying| {
                     is_equality_capable(program, layouts, underlying, depth + 1)
                 }),
             }

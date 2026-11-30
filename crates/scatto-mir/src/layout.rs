@@ -454,6 +454,12 @@ impl Layouts {
                             .ok_or(LayoutError::InvalidDistinctType(declaration))?;
                         self.compute(underlying, depth + 1, visiting)?
                     }
+                    TypeDeclKind::Alias => {
+                        let underlying = source
+                            .underlying_type
+                            .ok_or(LayoutError::InvalidDistinctType(declaration))?;
+                        self.compute(underlying, depth + 1, visiting)?
+                    }
                 }
             }
         };

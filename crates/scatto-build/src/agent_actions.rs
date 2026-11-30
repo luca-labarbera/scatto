@@ -283,6 +283,7 @@ pub fn test_plan(
                     scatto_hir::TypeDeclKind::Struct => "struct",
                     scatto_hir::TypeDeclKind::Enum => "enum",
                     scatto_hir::TypeDeclKind::Distinct => "distinct",
+                    scatto_hir::TypeDeclKind::Alias => "alias",
                 };
                 changed_symbols.insert(format!(
                     "{}::{}::{kind}::{}",

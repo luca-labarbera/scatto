@@ -92,11 +92,21 @@ fn m5_1_distinct_int_declaration_is_parsed_as_a_type_declaration() {
 }
 
 #[test]
-fn m5_1_distinct_parser_keeps_aliases_generics_and_refinements_staged() {
-    for (source, marker) in [
-        ("type UserId = Int", "type"),
-        ("type UserId<T> = distinct Int", "type"),
-    ] {
+fn m5_1_alias_declaration_is_parsed_and_generic_forms_stay_staged() {
+    let alias = "pub type UserId = Int\n";
+    let parsed = parse(alias);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert_eq!(parsed.syntax.text().to_string(), alias);
+    let declaration = first_descendant(&parsed, SyntaxKind::TYPE_ALIAS_DECL);
+    assert_eq!(declaration.text().to_string(), alias.trim_end());
+    assert!(
+        declaration
+            .children()
+            .any(|node| node.kind() == SyntaxKind::TYPE_REF)
+    );
+
+    for source in ["type UserId<T> = distinct Int", "type UserId<T> = Int"] {
+        let marker = "type";
         let parsed = parse(source);
         assert!(
             parsed.diagnostics.iter().any(|diagnostic| {
@@ -206,7 +216,6 @@ fn newline_after_operator_continues_but_newline_before_operator_ends_expression(
 #[test]
 fn recognized_staged_features_emit_e0003_at_the_feature_span() {
     let cases = [
-        ("type T = Int", "type", "type declaration"),
         ("const C: Int = 1", "const", "const declaration"),
         (
             "fn main() -> Unit { for item in items {} }",

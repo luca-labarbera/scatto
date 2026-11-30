@@ -395,6 +395,11 @@ fn render_type_signature(
             "pub type {name} = distinct {}",
             underlying_type.unwrap_or_else(|| "<unresolved>".to_owned())
         )
+    } else if kind == TypeDeclKind::Alias {
+        format!(
+            "pub type {name} = {}",
+            underlying_type.unwrap_or_else(|| "<unresolved>".to_owned())
+        )
     } else {
         format!("pub {} {name}", type_kind(kind))
     };
@@ -415,6 +420,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
         TypeDeclKind::Distinct => "distinct",
+        TypeDeclKind::Alias => "alias",
     }
 }
 
@@ -540,5 +546,13 @@ mod tests {
         let docs = documentation_map(source);
         assert!(!docs.contains_key(&source.find("pub fn first").unwrap()));
         assert!(!docs.contains_key(&source.find("pub fn second").unwrap()));
+    }
+
+    #[test]
+    fn transparent_alias_signature_uses_the_target_type() {
+        assert_eq!(
+            render_type_signature(TypeDeclKind::Alias, "UserId", &[], Some("I64".to_owned())),
+            "pub type UserId = I64"
+        );
     }
 }

@@ -101,12 +101,28 @@ or Bytes object and use its checked hash representation as Map keys.
 
 The checker reports ordinary mismatches with `E2001`, constructor arity with
 `E2006`, `.value` on a non-distinct value or an unknown distinct field with
-`E2005`, and duplicate/conflicting declarations with `E1002`. Aliases,
-generic distinct declarations, float, aggregate or opaque underlying types,
-refinements, predicates, casts and refinement constructors remain staged and
-use `E0003`; they are not silently lowered to the underlying value. No `where`
-predicate or generic distinct declaration is part of the M5.1 executable
-subset.
+`E2005`, and duplicate/conflicting declarations with `E1002`. Generic distinct
+declarations, float, aggregate or opaque underlying types, refinements,
+predicates, casts and refinement constructors remain staged and use `E0003`;
+they are not silently lowered to the underlying value. No `where` predicate or
+generic distinct declaration is part of the M5.1 executable subset.
+
+## Transparent type aliases (M5.1 partial)
+
+Non-generic `type Name = Type` declarations add a source-level name without a
+new nominal identity. Every use of `Name` resolves to the exact target type, so
+assignment, function parameters and returns, aggregate fields, Map keys,
+equality and layout are those of the target. A transparent alias has no
+constructor; `type AccountId = Id` requires `Id(...)` at construction and
+accepts the result wherever `AccountId` is expected. Aliases may target
+built-ins, tuples, `Option`, `Result`, `Array`, `Map`, `Task`, structs, enums,
+distinct types and other aliases. Alias chains are resolved with cycle
+detection and a missing or cyclic target is rejected before MIR.
+
+Alias declarations stay visible in documentation and canonical interfaces with
+their target type, but the MIR program does not emit them as nominal type
+declarations. Generic aliases, refinements and casts remain staged with
+`E0003`.
 
 ## Pattern and flow
 

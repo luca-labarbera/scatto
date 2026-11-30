@@ -154,6 +154,7 @@ pub(crate) fn lower_module(
         let kind = match declaration.kind() {
             SyntaxKind::STRUCT_DECL => TypeDeclKind::Struct,
             SyntaxKind::ENUM_DECL => TypeDeclKind::Enum,
+            SyntaxKind::TYPE_ALIAS_DECL => TypeDeclKind::Alias,
             SyntaxKind::DISTINCT_TYPE_DECL => TypeDeclKind::Distinct,
             _ => continue,
         };
@@ -303,7 +304,7 @@ fn lower_type_decl(
 
     let mut fields = Vec::new();
     let mut variants = Vec::new();
-    let underlying_type_node = (kind == TypeDeclKind::Distinct)
+    let underlying_type_node = matches!(kind, TypeDeclKind::Distinct | TypeDeclKind::Alias)
         .then(|| direct_child(declaration_node, SyntaxKind::TYPE_REF))
         .flatten();
     let mut member_names = BTreeMap::<String, Span>::new();
@@ -381,7 +382,7 @@ fn lower_type_decl(
                 });
             }
         }
-        TypeDeclKind::Distinct => {}
+        TypeDeclKind::Distinct | TypeDeclKind::Alias => {}
     }
 
     match kind {
@@ -401,7 +402,7 @@ fn lower_type_decl(
             ));
             variants.truncate(MAX_AGGREGATE_MEMBERS);
         }
-        TypeDeclKind::Distinct => {}
+        TypeDeclKind::Distinct | TypeDeclKind::Alias => {}
         _ => {}
     }
     for variant in &mut variants {
@@ -707,7 +708,19 @@ pub(crate) fn resolve_module_types(
             }
             module.types[declaration_index].type_parameters = resolved_parameters;
 
-            let underlying_type = if declaration.kind == TypeDeclKind::Distinct {
+            if declaration.kind == TypeDeclKind::Alias
+                && !module.types[declaration_index].type_parameters.is_empty()
+            {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    "generic type aliases are not available in this M5.1 slice",
+                    Some(declaration.name_span.clone()),
+                ));
+            }
+
+            let underlying_type = if declaration.kind == TypeDeclKind::Alias {
+                declaration.underlying_type
+            } else if declaration.kind == TypeDeclKind::Distinct {
                 declaration
                     .underlying_type_node
                     .as_ref()
@@ -1110,6 +1123,17 @@ fn resolve_type_ref_at(
         Some(base)
     } else {
         let info = lookup_named_type(current_module, lookups, &parts, diagnostics, type_ref)?;
+        if info.kind == TypeDeclKind::Alias {
+            if !type_arguments.is_empty() {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E2006,
+                    format!("type alias `{name}` does not accept type arguments"),
+                    Some(span),
+                ));
+                return None;
+            }
+            return info.alias_type;
+        }
         if type_arguments.len() != info.type_parameter_count {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2006,

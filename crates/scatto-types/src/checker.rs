@@ -73,7 +73,13 @@ pub(crate) fn check(analysis: &Analysis) -> CheckResult {
         type_declarations: analysis
             .modules
             .iter()
-            .flat_map(|module| module.types.iter().cloned())
+            .flat_map(|module| {
+                module
+                    .types
+                    .iter()
+                    .filter(|declaration| declaration.kind != scatto_hir::TypeDeclKind::Alias)
+                    .cloned()
+            })
             .collect(),
     };
     let mut instantiations = Instantiations::new(analysis);
@@ -5750,6 +5756,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     scatto_hir::TypeDeclKind::Distinct => {
                         info.underlying_type.into_iter().collect()
                     }
+                    scatto_hir::TypeDeclKind::Alias => info.underlying_type.into_iter().collect(),
                 };
                 members.into_iter().all(|member| {
                     let Some(member) = self.nominal_argument_type(ty, member) else {

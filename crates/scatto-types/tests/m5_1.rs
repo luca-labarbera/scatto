@@ -273,3 +273,76 @@ fn m5_1_rejects_non_scalar_underlying_type_duplicate_and_bad_constructor_arity()
         "UserId<Int>(42)",
     );
 }
+
+#[test]
+fn m5_1_aliases_are_transparent_in_parameters_returns_structs_and_map_keys() {
+    let source = "\
+import std.map as map
+
+type UserId = Int
+type Key = String
+type Names = Array<String>
+type MaybeName = Option<String>
+type Id = distinct Int
+type AccountId = Id
+
+struct User {
+    id: UserId,
+    key: Key,
+}
+
+fn identity(value: UserId) -> UserId {
+    return value
+}
+
+fn take_names(_names: Names) -> Unit {}
+fn take_maybe(_value: MaybeName) -> Unit {}
+
+fn main() -> Unit {
+    let user = User { id: identity(7), key: \"agent\" }
+    let _account: AccountId = Id(1)
+    let keys = map.empty<Key, Int>()
+    let _filled = map.insert(keys, user.key, user.id)
+}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.program.is_some());
+}
+
+#[test]
+fn m5_1_alias_chains_resolve_and_cycles_report_e0003() {
+    let chained = "\
+type A = Int
+type B = A
+fn main() -> B {
+    return 7
+}
+";
+    let chained_result = check_one(chained);
+    assert!(
+        chained_result.diagnostics.is_empty(),
+        "{:?}",
+        chained_result.diagnostics
+    );
+    assert!(chained_result.program.is_some());
+
+    let cyclic = "\
+type A = B
+type B = A
+fn main() -> Unit {}
+";
+    let cyclic_result = check_one(cyclic);
+    assert_error_at(cyclic, &cyclic_result, DiagnosticCode::E0003, "A");
+
+    let missing = "type A = Missing\nfn main() -> Unit {}\n";
+    let missing_result = check_one(missing);
+    assert!(
+        errors(&missing_result)
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E1001),
+        "{:?}",
+        missing_result.diagnostics
+    );
+}

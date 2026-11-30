@@ -167,9 +167,13 @@ impl Parser<'_, '_> {
             } else if self.starts_enum() {
                 self.seen_non_import = true;
                 self.parse_enum();
-            } else if self.starts_distinct_type_decl() {
+            } else if self.starts_type_decl() {
                 self.seen_non_import = true;
-                self.parse_distinct_type_decl();
+                if self.starts_distinct_type_decl() {
+                    self.parse_distinct_type_decl();
+                } else {
+                    self.parse_type_alias_decl();
+                }
             } else if self.unsupported_declaration_marker().is_some() {
                 self.seen_non_import = true;
                 self.parse_unsupported_declaration();
@@ -346,6 +350,38 @@ impl Parser<'_, '_> {
         self.parse_name();
         self.expect(SyntaxKind::EQ, "expected `=` after type name");
         self.expect(SyntaxKind::DISTINCT, "expected `distinct`");
+        self.parse_type();
+        if self.at(SyntaxKind::WHERE) {
+            let range = self.current_range();
+            self.error(
+                DiagnosticCode::E0003,
+                "refinement predicates are not available in this M5.1 slice",
+                range,
+            );
+            self.consume_until_declaration_end();
+        }
+        self.finish();
+    }
+
+    fn parse_type_alias_decl(&mut self) {
+        self.start(SyntaxKind::TYPE_ALIAS_DECL);
+        if self.at(SyntaxKind::PUB) {
+            self.bump();
+        }
+        self.expect(SyntaxKind::TYPE, "expected `type`");
+        self.parse_name();
+        if self.at(SyntaxKind::LT) {
+            let range = self.current_range();
+            self.error(
+                DiagnosticCode::E0003,
+                "generic type aliases are not available in this M5.1 slice",
+                range,
+            );
+            self.consume_until_declaration_end();
+            self.finish();
+            return;
+        }
+        self.expect(SyntaxKind::EQ, "expected `=` after type name");
         self.parse_type();
         if self.at(SyntaxKind::WHERE) {
             let range = self.current_range();
@@ -1412,7 +1448,7 @@ impl Parser<'_, '_> {
         self.start(SyntaxKind::UNSUPPORTED);
         self.consume_until_declaration_end();
         let message = if marker_kind == Some(SyntaxKind::TYPE) {
-            "type aliases and generic distinct declarations are not available in this M5.1 slice"
+            "generic type aliases and generic distinct declarations are not available in this M5.1 slice"
         } else {
             "this declaration is not available in M1"
         };
@@ -1449,7 +1485,7 @@ impl Parser<'_, '_> {
         }
     }
 
-    fn starts_distinct_type_decl(&self) -> bool {
+    fn starts_type_decl(&self) -> bool {
         let Some(type_index) = (if self.at(SyntaxKind::PUB) {
             self.next_significant()
         } else {
@@ -1472,6 +1508,23 @@ impl Parser<'_, '_> {
         if self.tokens.get(eq_index).map(|token| token.kind) != Some(SyntaxKind::EQ) {
             return false;
         }
+        true
+    }
+
+    fn starts_distinct_type_decl(&self) -> bool {
+        let Some(type_index) = (if self.at(SyntaxKind::PUB) {
+            self.next_significant()
+        } else {
+            self.current_significant_index()
+        }) else {
+            return false;
+        };
+        let Some(name_index) = self.next_significant_after(type_index) else {
+            return false;
+        };
+        let Some(eq_index) = self.next_significant_after(name_index) else {
+            return false;
+        };
         self.next_significant_after(eq_index)
             .and_then(|index| self.tokens.get(index))
             .is_some_and(|token| token.kind == SyntaxKind::DISTINCT)

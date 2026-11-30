@@ -4943,6 +4943,60 @@ fn main() -> Unit effects [Console] {
 }
 
 #[test]
+fn m5_1_transparent_aliases_check_and_run_natively() {
+    let project = TempProject::new("m5-1-transparent-aliases");
+    project.source(
+        "\
+import std.io
+import std.map as map
+
+type UserId = Int
+type Alias = UserId
+type Id = distinct Int
+type AccountId = Id
+
+struct User {
+    id: UserId,
+}
+
+fn identity(value: UserId) -> UserId {
+    return value
+}
+
+fn main() -> Unit effects [Console] {
+    let user = User { id: identity(41) }
+    let _account: AccountId = Id(1)
+    let values = map.empty<Alias, Int>()
+    let filled = map.insert(values, user.id, 1)
+    let status = match map.get(filled, 41) {
+        Some(value) => value,
+        None => 0,
+    }
+    io.print_int(user.id + status)
+}
+",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

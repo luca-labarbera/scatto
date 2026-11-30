@@ -16,11 +16,11 @@ total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
 hosted release-workflow run. The first executable M5.1 distinct slice is
 implemented on `main` as `7ce4d81` under provisional ADR 0071; ADR 0084 extends
-it to Bool and fixed-width integers, and ADR 0085 adds managed String/Bytes
-underlyings. The equivalent
+it to Bool and fixed-width integers, ADR 0085 adds managed String/Bytes
+underlyings, and ADR 0087 adds transparent aliases. The equivalent
 implementation commit `ff6f9d0` exists only on the separate performance branch,
 so its absence from `main` is not missing M5.1 code. D108/D121/D122 remain OPEN
-pending owner review, and M5.1 is still in progress. Safe-fix proposals and test
+pending owner review, D123 is accepted, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; source API, static
@@ -3657,11 +3657,11 @@ component hash. The final documentation/status commit records this verification;
 the disconnect-during-handler and idle poll/wake gates have deterministic tests
 on both supported hosts.
 
-## M5.1 Distinct types: scalar underlyings
+## M5.1 Distinct types and transparent aliases
 
-Status: IN PROGRESS under provisional ADR 0071/0084; D108/D121 remain OPEN
-pending owner review. This is a bounded executable slice, not completion of
-M5.1.
+Status: IN PROGRESS under provisional ADR 0071/0084/0085 and accepted ADR 0087;
+D108/D121/D122 remain OPEN pending owner review, while D123 is locked. This is
+a bounded executable slice, not completion of M5.1.
 
 The parser, HIR, checker, layout, MIR verifier and Cranelift support nominal
 distinct types over Bool, fixed-width integers, String and Bytes. `pub` is
@@ -3676,14 +3676,15 @@ underlying machine value without a runtime wrapper. The initial slice did not
 change the runtime ABI (`0.22.0` at the time); M4.4 subsequently bumped it to
 `0.23.0`, and M4.3b then bumped it to `0.24.0`.
 
-Negative coverage checks staged aliases, generic/refinement forms and
+Negative coverage checks generic aliases, generic/refinement forms and
 float/aggregate underlyings with E0003 spans; constructor mismatches use E2001,
 constructor arity uses E2006, invalid `.value` access uses E2005, and duplicate
 or conflicting declarations use E1002. Forged MIR with a wrong nominal or
 underlying type is rejected. Refinement predicates, checked casts, methods,
-generic distinct declarations, transparent aliases, float/aggregate/opaque
-underlyings and unchecked conversions are not implemented. The feature decision
-is not locked until D108/D121/D122 and ADR 0071/0084/0085 receive owner review.
+generic distinct declarations, generic aliases, float/aggregate/opaque
+underlyings and unchecked conversions are not implemented. The distinct-type
+decisions remain open until D108/D121/D122 and ADR 0071/0084/0085 receive owner
+review; D123 and ADR 0087 record the accepted alias contract.
 
 The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints

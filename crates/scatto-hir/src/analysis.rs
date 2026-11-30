@@ -43,6 +43,7 @@ pub(crate) struct TypeInfo {
     pub(crate) name_span: Span,
     pub(crate) type_parameter_count: usize,
     pub(crate) variants: BTreeMap<String, u32>,
+    pub(crate) alias_type: Option<crate::Type>,
 }
 
 pub fn analyze(sources: impl IntoIterator<Item = ModuleSource>) -> Analysis {
@@ -169,8 +170,10 @@ fn analyze_parsed_impl(
         }
     }
 
-    let lookups: Vec<ModuleLookup> = modules.iter().map(build_lookup).collect();
+    let lookups: Vec<ModuleLookup> = build_lookups(&modules);
     report_import_cycles(&lookups, &mut diagnostics);
+    resolve_aliases(&mut modules, &mut types, &mut diagnostics);
+    let lookups = build_lookups(&modules);
     lower::resolve_module_types(&mut modules, &lookups, &mut types, &mut diagnostics);
     resolver::resolve_bodies(&mut modules, &lookups, &mut types, &mut diagnostics);
     sort_diagnostics(&mut diagnostics);
@@ -290,6 +293,7 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
                 name_span: declaration.name_span.clone(),
                 type_parameter_count: declaration.type_parameters.len(),
                 variants,
+                alias_type: declaration.underlying_type,
             },
         );
     }
@@ -299,6 +303,90 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
         imports: module.imports.clone(),
         function_map,
         type_map,
+    }
+}
+
+fn build_lookups(modules: &[ModuleBuild]) -> Vec<ModuleLookup> {
+    modules.iter().map(build_lookup).collect()
+}
+
+fn resolve_aliases(
+    modules: &mut [ModuleBuild],
+    types: &mut TypeTable,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let alias_count = modules
+        .iter()
+        .flat_map(|module| &module.types)
+        .filter(|declaration| declaration.kind == crate::TypeDeclKind::Alias)
+        .count();
+    let mut lookups = build_lookups(modules);
+    for _ in 0..=alias_count {
+        let mut progress = false;
+        for module in modules.iter_mut() {
+            let module_path = module.source_path.clone();
+            let module_id = module.id;
+            for declaration in &mut module.types {
+                if declaration.kind != crate::TypeDeclKind::Alias
+                    || declaration.underlying_type.is_some()
+                {
+                    continue;
+                }
+                let Some(node) = declaration.underlying_type_node.clone() else {
+                    continue;
+                };
+                let mut scratch = Vec::new();
+                if let Some(ty) = lower::resolve_type_ref(
+                    &module_path,
+                    module_id,
+                    &lookups,
+                    types,
+                    &node,
+                    &BTreeMap::<String, crate::Type>::new(),
+                    &mut scratch,
+                ) {
+                    declaration.underlying_type = Some(ty);
+                    progress = true;
+                }
+            }
+        }
+        if !progress {
+            break;
+        }
+        lookups = build_lookups(modules);
+    }
+    for module in modules.iter() {
+        let module_path = module.source_path.clone();
+        let module_id = module.id;
+        for declaration in &module.types {
+            if declaration.kind != crate::TypeDeclKind::Alias
+                || declaration.underlying_type.is_some()
+            {
+                continue;
+            }
+            let Some(node) = &declaration.underlying_type_node else {
+                continue;
+            };
+            let mut scratch = Vec::new();
+            let resolved = lower::resolve_type_ref(
+                &module_path,
+                module_id,
+                &lookups,
+                types,
+                node,
+                &BTreeMap::<String, crate::Type>::new(),
+                &mut scratch,
+            );
+            if resolved.is_none() && scratch.is_empty() {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    "type alias is cyclic or unresolved",
+                    Some(declaration.name_span.clone()),
+                ));
+            } else {
+                diagnostics.extend(scratch);
+            }
+        }
     }
 }
 

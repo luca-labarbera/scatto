@@ -814,6 +814,17 @@ impl<'a, 'd> Resolver<'a, 'd> {
         if parts.segments.len() == 1
             && let Some(info) = current.type_map.get(&parts.segments[0].text)
         {
+            if info.kind == crate::TypeDeclKind::Alias {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E0003,
+                    format!(
+                        "type alias `{}` is transparent and cannot be constructed",
+                        parts.text()
+                    ),
+                    Some(parts.span.clone()),
+                ));
+                return None;
+            }
             return Some(info.id);
         }
         if parts.segments.len() == 2 {
@@ -827,6 +838,17 @@ impl<'a, 'd> Resolver<'a, 'd> {
                     .get(member)
                     .cloned();
                 if let Some(info) = info {
+                    if info.kind == crate::TypeDeclKind::Alias {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E0003,
+                            format!(
+                                "type alias `{}` is transparent and cannot be constructed",
+                                parts.text()
+                            ),
+                            Some(parts.span.clone()),
+                        ));
+                        return None;
+                    }
                     self.used_imports.insert(alias.clone());
                     self.check_type_visibility(module_id, &info, parts.span.clone());
                     return Some(info.id);

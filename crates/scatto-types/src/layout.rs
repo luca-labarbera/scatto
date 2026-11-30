@@ -148,6 +148,18 @@ fn nominal_layout(
                 depth + 1,
             )
         }
+        TypeDeclKind::Alias => {
+            let underlying = source.underlying_type?;
+            type_layout(
+                underlying,
+                types,
+                declarations,
+                state,
+                diagnostics,
+                root_span,
+                depth + 1,
+            )
+        }
     })();
     if let Some(layout) = layout {
         state.states.insert(ty, 2);
