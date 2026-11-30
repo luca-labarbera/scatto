@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 mod http;
+mod scheduler;
 mod task;
 mod worker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
