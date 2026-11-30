@@ -195,6 +195,10 @@ impl WorkStealingQueues {
         self.queued.contains(&handle)
     }
 
+    pub(crate) fn local_handles(&self, worker: WorkerId) -> Option<&VecDeque<TaskHandle>> {
+        self.locals.get(&worker)
+    }
+
     pub(crate) fn total_len(&self) -> usize {
         self.queued.len()
     }
@@ -253,28 +257,6 @@ impl WorkStealingQueues {
         let handle = self.injector.pop_front()?;
         self.queued.remove(&handle);
         Some(handle)
-    }
-
-    pub(crate) fn admit_to_injector(&mut self, handle: TaskHandle) -> Result<(), QueueError> {
-        if handle <= 0 {
-            return Err(QueueError::InvalidHandle(handle));
-        }
-        if self.queued.contains(&handle) {
-            return Err(QueueError::DuplicateHandle(handle));
-        }
-        if self.queued.len() >= self.total_capacity {
-            return Err(QueueError::TotalCapacityExceeded {
-                capacity: self.total_capacity,
-            });
-        }
-        if self.injector.len() >= self.injector_capacity {
-            return Err(QueueError::CapacityExceeded {
-                injector_capacity: self.injector_capacity,
-            });
-        }
-        self.injector.push_back(handle);
-        self.queued.insert(handle);
-        Ok(())
     }
 
     /// Steals at most one oldest handle from the first non-empty victim.
@@ -391,6 +373,37 @@ impl WorkStealingQueues {
             self.queued.remove(handle);
         }
         Some(handles)
+    }
+
+    /// Atomically transfers a departing worker's local handles to the injector.
+    ///
+    /// Capacity is checked before either queue is changed. On failure, both
+    /// queue ownership and worker registration remain exactly as they were.
+    pub(crate) fn transfer_worker_to_injector(
+        &mut self,
+        worker: WorkerId,
+    ) -> Result<(), QueueError> {
+        let local_len = self
+            .locals
+            .get(&worker)
+            .ok_or(QueueError::UnknownWorker(worker))?
+            .len();
+        let available = self.injector_capacity.saturating_sub(self.injector.len());
+        if local_len > available {
+            return Err(QueueError::CapacityExceeded {
+                injector_capacity: self.injector_capacity,
+            });
+        }
+
+        let mut local = self
+            .locals
+            .remove(&worker)
+            .ok_or(QueueError::UnknownWorker(worker))?;
+        while let Some(handle) = local.pop_front() {
+            self.injector.push_back(handle);
+        }
+        self.debug_assert_unique();
+        Ok(())
     }
 
     pub(crate) fn lengths(&self, worker: WorkerId) -> Option<QueueLengths> {
@@ -519,6 +532,58 @@ mod tests {
         );
         assert_eq!(queues.owner_take(1), Some(1));
         assert_eq!(queues.injector_take(), Some(2));
+        queues.debug_assert_unique();
+    }
+
+    #[test]
+    fn worker_transfer_rejects_saturated_injector_without_partial_mutation() {
+        let mut queues = WorkStealingQueues::new(1, 1).expect("queues");
+        queues.register_worker(1).unwrap();
+        queues.register_worker(2).unwrap();
+        assert_eq!(queues.admit_for(1, 10), Ok(Admission::Local));
+        assert_eq!(queues.admit_for(1, 11), Ok(Admission::Injector));
+
+        assert_eq!(
+            queues.transfer_worker_to_injector(1),
+            Err(QueueError::CapacityExceeded {
+                injector_capacity: 1
+            })
+        );
+        assert!(queues.contains_worker(1));
+        assert_eq!(
+            queues
+                .local_handles(1)
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![10]
+        );
+        assert_eq!(
+            queues.lengths(1),
+            Some(QueueLengths {
+                local: 1,
+                injector: 1
+            })
+        );
+        assert!(queues.contains(10));
+        assert!(queues.contains(11));
+        queues.debug_assert_unique();
+    }
+
+    #[test]
+    fn worker_transfer_moves_all_local_handles_and_unregisters_queue() {
+        let mut queues = WorkStealingQueues::new(2, 2).expect("queues");
+        queues.register_worker(1).unwrap();
+        queues.register_worker(2).unwrap();
+        assert_eq!(queues.admit_for(1, 10), Ok(Admission::Local));
+        assert_eq!(queues.admit_for(1, 11), Ok(Admission::Local));
+
+        assert_eq!(queues.transfer_worker_to_injector(1), Ok(()));
+        assert!(!queues.contains_worker(1));
+        assert_eq!(queues.total_len(), 2);
+        assert_eq!(queues.injector_take(), Some(10));
+        assert_eq!(queues.injector_take(), Some(11));
         queues.debug_assert_unique();
     }
 

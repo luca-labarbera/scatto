@@ -935,6 +935,11 @@ impl TestWorkerGuard {
 #[cfg(test)]
 impl Drop for TestWorkerGuard {
     fn drop(&mut self) {
+        if !crate::task::unregister_test_worker(self.id) {
+            crate::runtime_failure(
+                "scatto runtime: test worker exit rejected because task ownership could not be transferred\n",
+            );
+        }
         unregister_current_worker();
         MANAGED_ACCESS.with(|access| access.set(false));
         NATIVE_ACTIVE.with(|active| active.set(false));
