@@ -44,9 +44,13 @@ entry/type/size checks, and smoke-tested in an environment with no Cargo, Rust
 or runtime override. The release workflow runs only for version tags and manual
 dispatches; it uploads private unsigned artifacts and does not publish them.
 Hosted run `46258877158` at `a4c4a78` completed successfully for both supported
-hosts, including packaging, extracted smoke tests and upload. Signing, SBOM
-generation, the complete dependency notice bundle and publication remain open
-approval gates.
+hosts, including packaging, extracted smoke tests and upload. ADR 0089 adds a
+deterministic SPDX 2.3 JSON SBOM to both archives and release output. Cargo
+license values that are missing or not SPDX expressions remain `NOASSERTION`
+with their raw values listed; no license conclusion is made. Complete
+third-party notice verification and publication remain open. Sigstore keyless
+attestation is not enabled because this private repository has no GitHub
+Enterprise Cloud entitlement; archives remain explicitly unsigned.
 
 ## Compatibility
 

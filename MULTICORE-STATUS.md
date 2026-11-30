@@ -64,7 +64,7 @@ N-greater-than-1 path exists.
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
 | P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, the public structured `std.task.timeout` surface under ADR 0060 / ABI `0.20.0`, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup, terminal resume rejection, `join2`, `try_join2` and timeout. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Composite resource cleanup remains open; the P2 worker registry/STW reference exists, but K=2 is test-only and production N>1 is not enabled. |
-| P2 | IN PROGRESS (P2a/P2b/P2c integrated) | Registry/STW reference is integrated: stable worker IDs, published roots, stop epochs, serialized collector, watchdog and coalesced concurrent requests. P2c requires a coalesced request to observe a real epoch advance or fail closed. Production still permits one managed worker; K=2 is test-only. The global allocation mutex remains the P2 reference; worker-local allocation is P6, and real source-level T-P05/T-P06/T-P13 remain open. |
+| P2 | IN PROGRESS (P2a/P2b/P2c integrated) | Registry/STW reference is integrated: stable worker IDs, published roots, stop epochs, serialized collector, watchdog and coalesced concurrent requests. Commit `20f310c` adds three-OS-worker P2c epoch-progress and abort-without-sweep tests (100 fixed-seed repetitions each); K=3 is test-only. Production still permits one managed worker. The global allocation mutex remains the P2 reference; worker-local allocation is P6, and source-level T-P04/T-P05/T-P06/T-P13 remain open. |
 | P3 | IN PROGRESS (P3a/P3b integrated; P3c staged) | P3a queue primitives/benchmark and P3b test-only TaskTable wiring/park gate are integrated. P3c adds a test-only worker loop with two real OS threads, per-worker active stacks, timer wake, cancellation, GC rendezvous and actual test-worker exit transfer coverage. Production still uses FIFO with one managed worker; N>1 stays disabled. Repeated P-B0/P-B6, remaining P2 source-level cases and production worker-pool gates remain open. |
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
 | P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
@@ -893,10 +893,13 @@ No ABI change and no production worker-count change.
   failed, 19 ignored; multicore model 27/27; full workspace `--all-targets`,
   formatter and Clippy `-D warnings` passed.
 
-Still open: a three-worker executable case for a coalesced caller observing a
-stuck collector abort, because the current test-only registry limit is two
-workers. The deterministic helper covers the decision itself; the full race
-remains P3 evidence.
+Resolved by `20f310c` on 2026-12-01: K=3 is enabled only inside the new
+test-scoped limit guard; production remains N=1. The successful case runs 100
+fixed-seed rendezvous iterations and checks epoch advance plus roots from all
+three workers. The abort case runs 100 iterations and checks unchanged epoch,
+live-byte count and unrooted probe bytes, intact roots, and cleared stop state.
+Focused tests passed 2/2; the full runtime library passed 178/178 with 22
+ignored. Source-level T-P04/T-P05/T-P06/T-P13 remain open.
 
 ## P3b TaskTable queue wiring and park gate (PR #4)
 

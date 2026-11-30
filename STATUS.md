@@ -12,9 +12,9 @@ verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 stdio semantic/agent-action tools under ADR 0064/0065. The provisional X2.3
 slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
-total; X2.2 and X2.3 are still in progress. M4.5
-packaging is verified by the first green
-hosted release-workflow run. M5.1 distinct types, transparent aliases and
+total; X2.2 and X2.3 are still in progress. M4.5 packaging is verified by the
+first green hosted release-workflow run; its SPDX SBOM is locally verified
+under ADR 0089/D125. M5.1 distinct types, transparent aliases and
 integer refinements are implemented on `main` through `c8305b3`, under ADR
 0071/0084/0085/0087/0088. D108/D121/D122 remain OPEN
 pending owner review; D123, D124 and D018 are locked, so the documented M5.1
@@ -3544,8 +3544,46 @@ The first hosted release run, `46258877158` at commit `a4c4a78`, completed
 successfully in 5m25s. Both `Package aarch64-apple-darwin` and
 `Package x86_64-unknown-linux-gnu` passed every step: release tests, optimized
 toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
-and unsigned artifact upload. Public signing/SBOM/notices/publication remain
-open.
+and unsigned artifact upload.
+
+ADR 0089/D125 adds SPDX JSON generation in commit `95e9c75` (local, not
+push-verified). The SBOM is included in both archives and the output
+directory, hashed in manifest schema 2, and validated against the pinned SPDX
+2.3.1 schema. It uses `NOASSERTION` for missing/non-SPDX Cargo license values,
+lists raw unresolved values and makes no license conclusions. This slice has
+not yet run in hosted release CI. Local verification:
+
+```text
+./scripts/cargo fmt -p scatto-release -- --check
+exit 0
+
+./scripts/cargo test -p scatto-release --locked --offline
+7 passed, 0 failed, 1 ignored
+
+./scripts/cargo test -p scatto-release --locked --offline -- --ignored
+1 passed; real workspace inventory: 273 packages, 11 NOASSERTION
+
+./scripts/cargo clippy -p scatto-release --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked --offline
+exit 0; scatto --version --json reported ABI 0.24.0, target aarch64-apple-darwin
+
+CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-sbom-a --source-commit 048fa60ab2130e2f3b5151d353e379656e25acb1
+CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-sbom-b --source-commit 048fa60ab2130e2f3b5151d353e379656e25acb1
+identical output hashes across the two directories; source commit 048fa60ab2130e2f3b5151d353e379656e25acb1
+SPDX SHA-256 both runs: 557aa2d3bb009a91f87efcae38ee54c82baaf62a2662d07aeb2ea21f613237aa
+toolchain SHA-256 both runs: d168ade01397304e2d718fc576b55667df89742db7cff88582e76d64e87e4768
+target-kit SHA-256 both runs: 05e300c479cdcad2917012028666ad4166d340da698a24a2c6b0d41383e2fdd5
+
+target/release/scatto-release smoke --archive .cache/m45-sbom-a/scatto-0.1.0-aarch64-apple-darwin.tar.gz --work-dir .cache/m45-sbom-smoke
+status=ok; extracted check/build/run/doctor/version smoke passed
+```
+
+Sigstore attestation is not enabled: the repository is private and the owner
+confirmed there is no GitHub Enterprise Cloud plan. Archives remain unsigned.
+Complete third-party notice/license verification and public publication
+remain open.
 
 ## M4.3b Request options and custom headers
 
@@ -3574,6 +3612,32 @@ Linux x86_64 verification used archive SHA-256
 `f75eb86`: formatter and Clippy were clean; the complete workspace suite was
 green with the test-support network adapter and server adapter; `native_http`
 passed 6/6 and `native_http_server` passed 4/4.
+
+## M4.3 advanced-net adapter spike
+
+Owner approved the high-level policy on 2026-12-01: safe defaults must not
+remove capabilities; users may explicitly configure HTTPS redirect origins,
+cookie/session behavior, bounded cancellable pull streaming, and bounded
+connection pooling with explicit shutdown. Exact source signatures, resource
+bounds and the redirect credential policy still need a locked M4.3c contract
+before compiler/API exposure.
+
+The test-only adapter spike landed locally in `5dc6275` and `1897801`. It
+proves that the pinned `ureq` transport rejects HTTPS-to-HTTP downgrade,
+enforces `max_redirects`, strips Authorization and Cookie across a cross-origin
+redirect while retaining ordinary headers, and keeps no cookie jar across
+independent requests. A keep-alive local TLS server observes two accepted
+connections for two sequential calls: the current implementation creates an
+Agent per request and does not pool. There is no per-origin redirect allowlist
+yet; cross-origin HTTPS redirects are currently followed. The explicit
+`RedirectAuthHeaders::Never` setting now pins credential stripping in both
+production and test builders.
+
+Verification on macOS arm64: `./scripts/cargo fmt -p scatto-net -- --check`,
+`./scripts/cargo test -p scatto-net --locked --offline` (10 unit + 3 validation
+tests), and `./scripts/cargo clippy -p scatto-net --all-targets --locked
+--offline -- -D warnings` all passed. No source API, runtime ABI or compiler
+change was made by the spike.
 
 ## M4.4 Local HTTP server: bounded serving and packaging
 
@@ -4152,8 +4216,9 @@ it declares the broader `Network` effect), the CLI resolves the adapter beside
 the compiler or from `SCATTO_NET_ADAPTER_ARCHIVE`, and a network program without
 the adapter fails with `MissingNetworkAdapter`. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
-`46258877158` on both supported hosts; public signing, SBOM, notices and
-publication remain gated. X1.1 is verified
+`46258877158` on both supported hosts; SPDX SBOM generation is locally verified
+under ADR 0089/D125, while signing (private repo without GHEC), complete
+third-party notice verification and publication remain gated. X1.1 is verified
 under ADR 0047. The X1.2 deterministic public documentation core is verified
 under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
 while doctests, external-link checks, doc diff and richer metadata remain
