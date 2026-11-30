@@ -508,6 +508,30 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["explain"],
+        keywords: &[
+            "explain",
+            "diagnostic",
+            "error",
+            "code",
+            "repair",
+            "meaning",
+            "message",
+            "spiega",
+            "diagnostica",
+            "errore",
+            "codice",
+            "riparazione",
+        ],
+        aliases: &[
+            "explain a diagnostic code",
+            "show an error meaning and repair",
+            "spiega un codice diagnostico",
+            "mostra significato e riparazione di un errore",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["schema"],
         keywords: &[
             "schema",

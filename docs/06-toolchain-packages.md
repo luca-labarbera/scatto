@@ -120,8 +120,17 @@ the same live Clap registry and static side-effect catalog as `cli search`;
 command. The schema-v1 output lists the actual usage, every non-hidden argument,
 the catalog side-effect class and availability for one command. Unknown
 commands exit 2 and produce no JSON. The output is validated against
-`schemas/extensions/cli-schema.schema.json`. `explain`, `skills` and `ask`
-remain open for X2.2.
+`schemas/extensions/cli-schema.schema.json`.
+
+X2.2 also adds read-only `scatto explain CODE [--json]` under ADR 0069. `CODE`
+is exactly five ASCII bytes: uppercase `E` followed by four digits. The command
+looks up the single diagnostic registry owned by `scatto-diagnostics`; the
+schema-v1 output contains only the exact documented code, condition and expected
+repair. Malformed and unknown codes exit 2 on stderr with no JSON, while output
+is deterministic and never opens a project, executes code, contacts the network
+or writes an index. The output is validated against
+`schemas/extensions/explain.schema.json`. `skills` export and `ask` remain open
+for X2.2.
 
 M5.2 adds read-only `context`, `inspect`, `references` and `impact` semantic
 commands under ADR 0063. Each command checks one project snapshot, supports an
@@ -175,7 +184,8 @@ without deleting unrelated files. Output is byte-identical for repeated
 generation and contains relative source links rather than checkout paths.
 
 Doctest execution, API diffing, deprecation/platform metadata, tested-example
-extraction and `scatto explain` integration are not implemented. ADR 0050 adds
+extraction and documentation-to-diagnostic explanation integration are not
+implemented. ADR 0050 adds
 the narrow `scatto doc --check [--json]
 [--strict]` slice: it counts public functions, structs, enums, public fields
 and enum variants with nonempty attached docs and validates local Markdown

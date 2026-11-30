@@ -97,8 +97,8 @@ full acceptance criteria and safety boundaries live in
 | X1.1 | M3.6 | VERIFIED | `scatto audit` schema/rule v1 with offline lock, registry archive-hash/structure, read-only cache and filesystem permission-root checks; explicit incomplete advisory/license/native/effect/network/secret coverage under ADR 0047. |
 | X1.2 | M3.6+ | VERIFIED (core) | Deterministic public API docs and local search index from checked HIR under ADR 0048; Markdown/HTML/schema-v1 JSON, public filtering, effects/resources, relative source links and atomic writes. ADR 0050 adds advisory/strict missing-doc checking and local Markdown link/image validation with project-root containment. Doctests, external-link checks, doc diff and richer metadata remain deferred. |
 | X2.1 | M5.2 | PLANNED | Unified local search with revision and availability. |
-| X2.2 | M5.2 | IN PROGRESS | `scatto schema COMMAND... [--json]` is implemented from the live Clap registry with schema v1, actual arguments, availability and catalog side-effect classes. `explain`, `skills` export and retrieval-only `ask` remain open. |
-| X2.3 | M5.2 | IN PROGRESS | The M5.2 read-only semantic tools include the six under ADR 0064 and two agent-action tools under ADR 0065; search, explain, ask and schema tools remain for their own tickets. |
+| X2.2 | M5.2 | IN PROGRESS | `scatto schema COMMAND... [--json]` is implemented from the live Clap registry with schema v1, actual arguments, availability and catalog side-effect classes. `scatto explain CODE [--json]` resolves exact stable diagnostic metadata from the shared diagnostics registry under ADR 0069. `skills` export and retrieval-only `ask` remain open. |
+| X2.3 | M5.2 | IN PROGRESS | The M5.2 read-only semantic tools include the six under ADR 0064 and two agent-action tools under ADR 0065; MCP search, explain, ask and schema tools remain for their own tickets. |
 | X2.4 | M5.4 | PLANNED | Opt-in model-assisted ask and A2 evaluation. |
 | X3.1 | M3.4 + M4.5 | PLANNED | Cosigned native adapter descriptors and copied buffers. |
 | X3.2 | M5.5 + M6.2 | PLANNED | SQLite schema/query binding with prepared statements. |

@@ -11,7 +11,7 @@ These X/B ticket IDs supplement existing M tickets, not replacement numbering. L
 | X1.1 | M3.6 | Local audit lock/hash/permission checks, offline coverage report; malicious archive fixtures and no network |
 | X1.2 | M3.6+ | Documentation generator from semantic DB, deterministic public API index; doctests only when explicitly invoked |
 | X2.1 | M5.2 | Unified search, docs/API/recipe/symbol scope, exact revision and availability filter; 60 held-out/development queries and no fake API |
-| X2.2 | M5.2 | `scatto schema` is implemented from the live registry (schema v1); explain diagnostic registry, skills export and ask template answers remain open; citation integrity, no-match decline, no source changes |
+| X2.2 | M5.2 | `scatto schema` is implemented from the live registry (schema v1); `scatto explain CODE [--json]` is implemented from the shared diagnostic registry (schema v1); skills export and ask template answers remain open; citation integrity, no-match decline, no source changes |
 | X2.3 | M5.2 | Extend MCP read-only tools, JSON schemas, CLI parity, stale revisions, request limits |
 | X2.4 | M5.4 | Optional model-assisted ask and A2 evaluation only after opt-in model policy; no mandatory embeddings/provider |
 | X3.1 | M3.4+M4.5 | Native ABI adapter probe and approved C/Rust descriptors, safe copied buffers and opaque resources; negative ABI tests |

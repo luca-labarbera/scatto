@@ -6,109 +6,144 @@ use serde::ser::Serializer;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DiagnosticCode {
-    E0001,
-    E0002,
-    E0003,
-    E0004,
-    E1001,
-    E1002,
-    E1003,
-    E1004,
-    E2001,
-    E2002,
-    E2003,
-    E2004,
-    E2005,
-    E2006,
-    E2007,
-    E2008,
-    E2010,
-    E2011,
-    E2012,
-    E2013,
-    E2014,
-    E2015,
-    E2016,
-    E2017,
-    E2018,
-    E2020,
-    E2021,
-    E2031,
-    E3001,
-    E3002,
-    E4001,
-    E4002,
-    E4003,
-    E5001,
-    E5002,
-    E5003,
-    E6001,
-    E6002,
-    E6003,
-    E6004,
-    E7001,
-    E8001,
-    E8002,
-    E8003,
-    E8004,
-    E8005,
-    E9001,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagnosticSpec {
+    pub code: DiagnosticCode,
+    pub condition: &'static str,
+    pub expected_repair: &'static str,
 }
 
-impl DiagnosticCode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::E0001 => "E0001",
-            Self::E0002 => "E0002",
-            Self::E0003 => "E0003",
-            Self::E0004 => "E0004",
-            Self::E1001 => "E1001",
-            Self::E1002 => "E1002",
-            Self::E1003 => "E1003",
-            Self::E1004 => "E1004",
-            Self::E2001 => "E2001",
-            Self::E2002 => "E2002",
-            Self::E2003 => "E2003",
-            Self::E2004 => "E2004",
-            Self::E2005 => "E2005",
-            Self::E2006 => "E2006",
-            Self::E2007 => "E2007",
-            Self::E2008 => "E2008",
-            Self::E2010 => "E2010",
-            Self::E2011 => "E2011",
-            Self::E2012 => "E2012",
-            Self::E2013 => "E2013",
-            Self::E2014 => "E2014",
-            Self::E2015 => "E2015",
-            Self::E2016 => "E2016",
-            Self::E2017 => "E2017",
-            Self::E2018 => "E2018",
-            Self::E2020 => "E2020",
-            Self::E2021 => "E2021",
-            Self::E2031 => "E2031",
-            Self::E3001 => "E3001",
-            Self::E3002 => "E3002",
-            Self::E4001 => "E4001",
-            Self::E4002 => "E4002",
-            Self::E4003 => "E4003",
-            Self::E5001 => "E5001",
-            Self::E5002 => "E5002",
-            Self::E5003 => "E5003",
-            Self::E6001 => "E6001",
-            Self::E6002 => "E6002",
-            Self::E6003 => "E6003",
-            Self::E6004 => "E6004",
-            Self::E7001 => "E7001",
-            Self::E8001 => "E8001",
-            Self::E8002 => "E8002",
-            Self::E8003 => "E8003",
-            Self::E8004 => "E8004",
-            Self::E8005 => "E8005",
-            Self::E9001 => "E9001",
+macro_rules! diagnostic_registry {
+    ($($variant:ident => ($condition:literal, $repair:literal $(,)?),)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum DiagnosticCode {
+            $($variant,)*
         }
-    }
+
+        pub const DIAGNOSTIC_REGISTRY: &[DiagnosticSpec] = &[
+            $(DiagnosticSpec {
+                code: DiagnosticCode::$variant,
+                condition: $condition,
+                expected_repair: $repair,
+            },)*
+        ];
+
+        impl DiagnosticCode {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant),)*
+                }
+            }
+
+            pub fn from_code(code: &str) -> Option<Self> {
+                DIAGNOSTIC_REGISTRY
+                    .iter()
+                    .find(|spec| spec.code.as_str() == code)
+                    .map(|spec| spec.code)
+            }
+
+            pub fn spec(self) -> Option<&'static DiagnosticSpec> {
+                DIAGNOSTIC_REGISTRY
+                    .iter()
+                    .find(|spec| spec.code == self)
+            }
+        }
+    };
+}
+
+diagnostic_registry! {
+    E0001 => ("invalid UTF-8/token", "replace invalid input"),
+    E0002 => ("parse error", "insert expected token"),
+    E0003 => (
+        "unsupported staged feature",
+        "remove or enable supported compiler phase",
+    ),
+    E0004 => ("analysis resource limit", "simplify input"),
+    E1001 => ("unresolved name", "import/declare"),
+    E1002 => ("duplicate declaration/shadow", "rename"),
+    E1003 => ("private access", "use public API"),
+    E1004 => ("module cycle", "split shared module"),
+    E2001 => ("type mismatch", "explicit conversion or correct value"),
+    E2002 => ("type inference ambiguous", "annotate"),
+    E2003 => ("non-Bool condition", "compare explicitly"),
+    E2004 => (
+        "invalid numeric literal/conversion",
+        "correct type/value",
+    ),
+    E2005 => ("invalid field/variant", "inspect declaration"),
+    E2006 => ("wrong argument count", "inspect signature"),
+    E2007 => ("illegal recursive layout", "use supported indirection"),
+    E2008 => ("immutable assignment", "let mut or refactor"),
+    E2010 => ("nonexhaustive match", "add missing patterns"),
+    E2011 => ("unreachable pattern", "remove/reorder"),
+    E2012 => ("missing return", "return on all paths"),
+    E2013 => ("unused local/import", "use or explicit ignore"),
+    E2014 => ("discarded value/result", "handle or bind"),
+    E2015 => ("unreachable statement", "remove"),
+    E2016 => ("illegal break/continue", "move inside loop"),
+    E2017 => ("`?` error type mismatch", "explicitly map error"),
+    E2018 => ("invalid pattern", "fix pattern"),
+    E2020 => ("generic limit", "refactor instantiation"),
+    E2021 => ("unsatisfied capability", "constrain type"),
+    E2031 => ("unproven refinement", "checked construction"),
+    E3001 => ("undeclared effect", "change contract or refactor"),
+    E3002 => (
+        "permission denied",
+        "explicitly configure allowed operation",
+    ),
+    E4001 => (
+        "resource copied/used after consume",
+        "move ownership",
+    ),
+    E4002 => (
+        "resource not discharged",
+        "use/close on all paths",
+    ),
+    E4003 => (
+        "invalid resource escape",
+        "return explicitly or close",
+    ),
+    E5001 => ("typed hole", "implement required expression"),
+    E5002 => ("task lost/not joined", "await or use scope"),
+    E5003 => (
+        "`await` outside async function",
+        "make the enclosing function `async fn`",
+    ),
+    E6001 => ("missing/invalid package", "resolve explicitly"),
+    E6002 => ("lock mismatch/hash failure", "update or restore"),
+    E6003 => (
+        "missing/invalid executable entry",
+        "define one parameterless `fn main() -> Unit` in `src/main.sctt`",
+    ),
+    E6004 => (
+        "invalid test function",
+        "use a parameterless `test_*() -> Unit` function in `tests/`",
+    ),
+    E7001 => ("unsafe migration gap", "review source semantics"),
+    E8001 => (
+        "value is not transferable to another managed worker",
+        "use a transferable value or keep it on the current worker",
+    ),
+    E8002 => (
+        "value cannot be shared across managed workers",
+        "remove the shared capture or use an approved shared value",
+    ),
+    E8003 => (
+        "non-migratable value is live across a suspension point",
+        "shorten the lifetime or use a reviewed suspension-safe adapter",
+    ),
+    E8004 => (
+        "parallel callback has an invalid effect or shape",
+        "use a noncapturing pure callback with the required arity",
+    ),
+    E8005 => (
+        "function-value or closure form is unsupported at this stage",
+        "use a named function or the documented replacement",
+    ),
+    E9001 => (
+        "internal compiler failure",
+        "report reproducible fixture",
+    ),
 }
 
 impl fmt::Display for DiagnosticCode {
@@ -518,5 +553,47 @@ mod tests {
 
         assert_eq!(names, ["E8001", "E8002", "E8003", "E8004", "E8005"]);
         assert_ne!(DiagnosticCode::E5003, DiagnosticCode::E8001);
+    }
+
+    #[test]
+    fn registry_matches_the_normative_diagnostic_table_exactly() {
+        let documentation = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/02-types-and-checks.md"),
+        )
+        .unwrap();
+        let start = documentation
+            .find("## Diagnostic registry (initial codes reserved)")
+            .expect("diagnostic registry section must exist");
+        let documented = documentation[start..]
+            .lines()
+            .skip_while(|line| !line.starts_with("| E"))
+            .take_while(|line| line.starts_with("| E"))
+            .map(|line| {
+                let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
+                assert_eq!(columns.len(), 5, "malformed registry row: {line}");
+                (columns[1], columns[2], columns[3])
+            })
+            .collect::<Vec<_>>();
+        let runtime = DIAGNOSTIC_REGISTRY
+            .iter()
+            .map(|spec| (spec.code.as_str(), spec.condition, spec.expected_repair))
+            .collect::<Vec<_>>();
+
+        assert_eq!(runtime, documented);
+    }
+
+    #[test]
+    fn registry_parses_only_registered_codes() {
+        assert_eq!(
+            DiagnosticCode::from_code("E2017"),
+            Some(DiagnosticCode::E2017)
+        );
+        assert_eq!(
+            DiagnosticCode::E2017.spec().map(|spec| spec.condition),
+            Some("`?` error type mismatch")
+        );
+        assert_eq!(DiagnosticCode::from_code("e2017"), None);
+        assert_eq!(DiagnosticCode::from_code("E9999"), None);
     }
 }

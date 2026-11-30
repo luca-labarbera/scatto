@@ -3333,6 +3333,122 @@ fn command_schema_rejects_unknown_commands() {
 }
 
 #[test]
+fn explain_reports_stable_diagnostic_metadata_and_schema() {
+    let human = scatto(&["explain", "E0001"]);
+    assert_eq!(human.status.code(), Some(0));
+    assert!(human.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        "E0001\ncondition: invalid UTF-8/token\nexpected repair: replace invalid input\n"
+    );
+
+    let output = scatto(&["explain", "E6003", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/explain.schema.json",
+        &report,
+        "diagnostic explanation",
+    );
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["code"], "E6003");
+    assert_eq!(report["condition"], "missing/invalid executable entry");
+    assert_eq!(
+        report["expected_repair"],
+        "define one parameterless `fn main() -> Unit` in `src/main.sctt`"
+    );
+
+    let repeated = scatto(&["explain", "E6003", "--json"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(output.stdout, repeated.stdout);
+
+    let schema_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/extensions/explain.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(schema_path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut invalid = report;
+    invalid["unexpected"] = Value::Bool(true);
+    assert!(!validator.is_valid(&invalid));
+}
+
+#[test]
+fn explain_rejects_malformed_and_unknown_codes_without_json() {
+    for code in [
+        "E9999",
+        "e0001",
+        "E000",
+        "E00001",
+        "X0001",
+        "E00A1",
+        "\u{e9}0001",
+    ] {
+        let output = scatto(&["explain", code, "--json"]);
+        assert_eq!(output.status.code(), Some(2), "code {code:?}");
+        assert!(output.stdout.is_empty(), "code {code:?}");
+        assert!(!output.stderr.is_empty(), "code {code:?}");
+    }
+
+    let unknown = scatto(&["explain", "E9999"]);
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("unknown diagnostic code"),
+        "{}",
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+
+    for args in [vec!["explain"], vec!["explain", "E0001", "--unknown"]] {
+        let output = scatto(&args);
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+        assert!(output.stdout.is_empty(), "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+    }
+
+    let oversized = format!("E{}", "0".repeat(8_192));
+    let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["explain"])
+        .arg(oversized)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.len() < 512);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains('0'));
+}
+
+#[test]
+fn explain_runs_without_a_project_and_writes_nothing() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = target_root().join("tmp").join(format!(
+        "cli-explain-read-only-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["explain", "E2017", "--json"])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        fs::read_dir(&directory).unwrap().count(),
+        0,
+        "explain must not create project or index files"
+    );
+    fs::remove_dir(directory).unwrap();
+}
+
+#[test]
 fn cli_search_ranks_commands_deterministically_and_reports_no_match() {
     let tests = scatto(&["cli", "search", "run only affected tests", "--json"]);
     assert_eq!(tests.status.code(), Some(0));

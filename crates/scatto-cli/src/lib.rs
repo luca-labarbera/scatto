@@ -2,6 +2,7 @@ mod audit;
 mod discovery;
 mod doc;
 mod doctor;
+mod explain;
 mod mcp;
 mod metadata;
 mod semantic;
@@ -43,6 +44,7 @@ const ARG_PROGRAM_ARGS: &str = "args";
 const ARG_VERBOSE: &str = "verbose";
 const ARG_QUERY: &str = "query";
 const ARG_COMMAND: &str = "command";
+const ARG_CODE: &str = "code";
 const ARG_LIMIT: &str = "limit";
 const ARG_OFFLINE: &str = "offline";
 const ARG_LOCKED: &str = "locked";
@@ -63,6 +65,7 @@ const ARG_AFFECTED: &str = "affected";
 const ARG_CHANGED: &str = "changed";
 const ARG_PLAN: &str = "plan";
 const COMMAND_CHECK: &str = "check";
+const COMMAND_EXPLAIN: &str = "explain";
 const COMMAND_INSPECT_HOLE: &str = "inspect-hole";
 const COMMAND_CONTEXT: &str = "context";
 const COMMAND_INSPECT: &str = "inspect";
@@ -131,6 +134,22 @@ pub fn command() -> Command {
                 )
                 .arg(offline_flag())
                 .arg(locked_flag()),
+        )
+        .subcommand(
+            Command::new(COMMAND_EXPLAIN)
+                .about("Explain one stable diagnostic code without checking a project")
+                .arg(
+                    Arg::new(ARG_CODE)
+                        .value_name("CODE")
+                        .required(true)
+                        .help("Stable diagnostic code in E followed by four digits form"),
+                )
+                .arg(
+                    Arg::new(ARG_JSON)
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help("Write the schema-v1 diagnostic explanation to stdout"),
+                ),
         )
         .subcommand(
             Command::new(COMMAND_INSPECT_HOLE)
@@ -702,6 +721,12 @@ where
 
     match matches.subcommand() {
         Some((COMMAND_CHECK, matches)) => run_check(matches, stdout, stderr),
+        Some((COMMAND_EXPLAIN, matches)) => explain::run(
+            matches.get_one::<String>(ARG_CODE).map(String::as_str),
+            matches.get_flag(ARG_JSON),
+            stdout,
+            stderr,
+        ),
         Some((COMMAND_INSPECT_HOLE, matches)) => run_inspect_hole(matches, stdout, stderr),
         Some((COMMAND_CONTEXT, matches)) => run_context(matches, stdout, stderr),
         Some((COMMAND_INSPECT, matches)) => run_inspect(matches, stdout, stderr),

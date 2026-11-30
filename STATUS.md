@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-11-29.
+Last updated: 2026-11-30.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
@@ -1876,6 +1876,65 @@ exit 0
 exit 0; CLI library 9, CLI integration 44, runtime 33 plus 6 ignored
 ```
 
+## X2.2 Diagnostic code explanations
+
+Status: implemented and verified against provisional ADR 0069.
+
+- Implementation slice: read-only `scatto explain CODE [--json]`.
+- Registry: one macro declaration in `scatto-diagnostics` generates the
+  exhaustive code enum, exact code lookup and the 47-entry condition/repair
+  registry. A test parses `docs/02-types-and-checks.md` and requires exact order
+  and text equality.
+- Contract: `CODE` is exactly five ASCII bytes, uppercase `E` plus four digits.
+  Schema-v1 JSON contains only `schema_version`, `code`, `condition` and
+  `expected_repair`; human output is written to stdout.
+- Errors: malformed or unknown codes, missing codes and invalid flags exit 2 on
+  stderr with no JSON. A missing registry entry after lookup is an internal
+  error.
+- Safety: no project open/check, source execution, network access, report read,
+  index build or filesystem write. Output is deterministic.
+- Limits: symbol explanations and `--last` saved-report lookup remain deferred
+  because their source and staleness contracts are outside this slice.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Authoritative registry | All 47 runtime entries exactly match the normative table | pass |
+| Positive CLI | Human `E0001` and JSON `E6003` contain the documented metadata | pass |
+| Schema | Real JSON validates against `schemas/extensions/explain.schema.json`; an extra property is rejected | pass |
+| Determinism | Two equal JSON invocations are byte-identical | pass |
+| Bounded input | Five-byte canonical code accepted; lowercase, short, long, non-ASCII and wrong-prefix forms exit 2 | pass |
+| Unknown code | `E9999` exits 2 with stderr and empty stdout | pass |
+| Read-only | An empty working directory remains empty and no project is required | pass |
+| Discovery | The live command catalog includes `explain` with `read_only` effects | pass |
+| Workspace | fmt, Clippy with `-D warnings` and all-target tests pass | pass |
+
+Commands and actual outcomes:
+
+```text
+cargo test -p scatto-diagnostics --locked
+7 passed, 0 failed
+
+cargo test -p scatto-cli --test cli explain --locked
+3 passed, 0 failed
+
+cargo test -p scatto-cli --lib discovery --locked
+3 passed, 0 failed
+
+cargo test -p scatto-cli --test cli command_schema --locked
+2 passed, 0 failed
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+cargo test --workspace --all-targets --locked
+exit 0; CLI library 13, CLI integration 87, all workspace targets passed
+```
+
 ## X1.1 Offline local audit
 
 Status: VERIFIED against provisional ADR 0047 in commit `0e2304e`.
@@ -1971,9 +2030,9 @@ Status: VERIFIED for the implemented generator slice against provisional ADR
   rejected and files are written atomically.
 - Errors: invalid source/type checks return the standard diagnostic report and
   no documentation files; invalid CLI input exits 2.
-- Deferred: `doc --check`, `doc --test`/doctest execution, `doc diff`,
-  deprecation/platform metadata, tested-example extraction and `scatto explain`
-  integration have no source contract and are not advertised.
+- Deferred: `doc --test`/doctest execution, `doc diff`, deprecation/platform
+  metadata, tested-example extraction and documentation-to-diagnostic
+  explanation integration have no source contract and are not advertised.
 
 Acceptance evidence:
 
@@ -3555,9 +3614,11 @@ explicit-path affected-test planning and eight stdio MCP tools under ADR
 X2.2 now includes the read-only `scatto schema COMMAND... [--json]` slice,
 implemented from the live Clap registry and the existing side-effect catalog.
 It emits schema v1 with usage, actual arguments, availability and side effects;
-unknown commands exit 2. The output is covered by CLI tests and
-`schemas/extensions/cli-schema.schema.json`. `explain`, `skills` and `ask`
-remain open.
+unknown commands exit 2. The read-only `scatto explain CODE [--json]` slice
+resolves exact code, condition and expected repair from the shared diagnostic
+registry under ADR 0069; malformed and unknown codes exit 2. Both outputs are
+covered by CLI tests and their checked-in schema-v1 contracts. `skills` export
+and retrieval-only `ask` remain open.
 
 P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
 stop epochs, a serialized STW collector with watchdog and coalesced concurrent

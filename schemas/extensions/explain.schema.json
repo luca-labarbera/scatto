@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto diagnostic explanation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "code",
+    "condition",
+    "expected_repair"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^E[0-9]{4}$"
+    },
+    "condition": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "expected_repair": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  }
+}
