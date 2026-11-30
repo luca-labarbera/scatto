@@ -91,6 +91,15 @@ static REGISTRY: OnceLock<WorkerRegistry> = OnceLock::new();
 static STOP_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COLLECTOR_LOCK: Mutex<()> = Mutex::new(());
 
+pub(crate) fn gc_stop_requested() -> bool {
+    STOP_REQUESTED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn set_gc_stop_requested_for_test(requested: bool) {
+    STOP_REQUESTED.store(requested, Ordering::Release);
+}
+
 #[cfg(test)]
 const MAX_MANAGED_WORKERS: usize = 2;
 #[cfg(not(test))]
@@ -761,6 +770,9 @@ pub(crate) fn begin_gc(timeout: Duration) -> Result<GcSnapshot, StwError> {
     registry().changed.notify_all();
 
     let deadline = Instant::now() + timeout;
+    drop(state);
+    crate::task::notify_scheduler_wakeup();
+    let mut state = registry_lock();
     loop {
         let waiting = awaiting_workers(&state, registration.id);
         if waiting.is_empty() {
@@ -842,6 +854,10 @@ pub(crate) fn root_snapshot() -> Vec<RootEntry> {
 
 pub(crate) fn current_task() -> Option<i64> {
     with_worker(|worker| worker.tasks.last().copied())
+}
+
+pub(crate) fn current_worker_id() -> Option<WorkerId> {
+    with_worker(|worker| worker.id)
 }
 
 pub(crate) fn leave_task(handle: i64) -> bool {
