@@ -1583,7 +1583,7 @@ fn array_layout(descriptor: &ObjectDescriptor) -> (usize, usize, usize, usize) {
     (data_offset, element_size, element_align, stride)
 }
 
-fn map_layout(descriptor: &ObjectDescriptor) -> (usize, usize, usize, u32) {
+fn map_layout(descriptor: &ObjectDescriptor) -> MapLayout {
     if descriptor.kind != OBJECT_KIND_MAP {
         runtime_failure("scatto runtime: map descriptor kind mismatch\n");
     }
@@ -1614,7 +1614,13 @@ fn map_layout(descriptor: &ObjectDescriptor) -> (usize, usize, usize, u32) {
         .unwrap_or_else(|| runtime_failure("scatto runtime: map entry stride overflow\n"));
     let entries_offset = align_up(MAP_HEADER_SIZE, entry_align)
         .unwrap_or_else(|| runtime_failure("scatto runtime: map entries offset overflow\n"));
-    (entries_offset, value_offset, entry_stride, key_kind)
+    (
+        entries_offset,
+        value_offset,
+        entry_stride,
+        key_kind,
+        value_size,
+    )
 }
 
 fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
@@ -1861,9 +1867,8 @@ fn scan_map_object(
     }
     let layout = map_layout(descriptor);
     let header = map_geometry_with_layout(payload, payload_size, layout);
-    let (_, value_offset, _, key_kind) = layout;
+    let (_, value_offset, _, key_kind, value_size) = layout;
     let child_offset = read_descriptor_u32(descriptor.root_blob, 24) as usize;
-    let (value_size, _) = container_child(descriptor.root_blob, child_offset);
     let entries_end = header
         .length
         .checked_mul(header.entry_stride)
@@ -2721,20 +2726,21 @@ fn table_capacity_for(length: usize) -> usize {
     capacity
 }
 
-type MapLayout = (usize, usize, usize, u32);
+type MapLayout = (usize, usize, usize, u32, usize);
 
 fn map_geometry_with_layout(payload: usize, payload_size: usize, layout: MapLayout) -> MapHeader {
     if payload_size < MAP_HEADER_SIZE {
         runtime_failure("scatto runtime: truncated map object\n");
     }
     let header = unsafe { ptr::read_unaligned(payload as *const MapHeader) };
-    let (entries_offset, _, stride, _) = layout;
+    let (entries_offset, _, stride, _, _) = layout;
     if header.entries_offset != entries_offset || header.entry_stride != stride {
         runtime_failure("scatto runtime: map layout does not match its descriptor\n");
     }
     header
 }
 
+#[cfg(test)]
 fn map_geometry(payload: usize, payload_size: usize, descriptor: &ObjectDescriptor) -> MapHeader {
     map_geometry_with_layout(payload, payload_size, map_layout(descriptor))
 }
@@ -2985,7 +2991,7 @@ fn allocate_map_with_capacity(
     length: usize,
     entry_capacity: usize,
 ) -> usize {
-    let (entries_offset, _, stride, _) = map_layout(descriptor);
+    let (entries_offset, _, stride, _, _) = map_layout(descriptor);
     let entry_capacity = entry_capacity.max(length);
     let capacity = table_capacity_for(entry_capacity);
     let entries_end = entry_capacity
@@ -3049,10 +3055,17 @@ fn map_entry_capacity(header: &MapHeader) -> usize {
         .table_offset
         .checked_sub(header.entries_offset)
         .unwrap_or_else(|| runtime_failure("scatto runtime: map table precedes entries\n"));
-    if !span.is_multiple_of(header.entry_stride) {
-        runtime_failure("scatto runtime: map entry region is not stride-aligned\n");
+    if header.entry_stride.is_power_of_two() {
+        if span & (header.entry_stride - 1) != 0 {
+            runtime_failure("scatto runtime: map entry region is not stride-aligned\n");
+        }
+        span >> header.entry_stride.trailing_zeros()
+    } else {
+        if !span.is_multiple_of(header.entry_stride) {
+            runtime_failure("scatto runtime: map entry region is not stride-aligned\n");
+        }
+        span / header.entry_stride
     }
-    span / header.entry_stride
 }
 
 /// Next entry capacity when a uniquely-owned map must grow.
@@ -3149,13 +3162,8 @@ fn map_find_slot(
     }
 }
 
-fn map_rebuild_table(
-    payload: usize,
-    payload_size: usize,
-    descriptor: &ObjectDescriptor,
-    header: MapHeader,
-) {
-    let (_, _, stride, key_kind) = map_layout(descriptor);
+fn map_rebuild_table(payload: usize, payload_size: usize, layout: MapLayout, header: MapHeader) {
+    let (_, _, stride, key_kind, _) = layout;
     if header.entry_stride != stride {
         runtime_failure("scatto runtime: map entry stride mismatch\n");
     }
@@ -3269,6 +3277,7 @@ fn append_map_entry_in_place(
 fn grow_unique_map(
     source: usize,
     descriptor: &ObjectDescriptor,
+    layout: MapLayout,
     header: &MapHeader,
     entry_capacity: usize,
     key: usize,
@@ -3276,33 +3285,56 @@ fn grow_unique_map(
     value_offset: usize,
     value_size: usize,
 ) -> *mut u8 {
+    if header.length > entry_capacity {
+        runtime_failure("scatto runtime: map length exceeds entry capacity before growth\n");
+    }
+    let copy_bytes = header
+        .length
+        .checked_mul(header.entry_stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map copy size overflow\n"));
+    let source_entries_end = header
+        .entries_offset
+        .checked_add(copy_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: source map entries overflow\n"));
+    if source_entries_end > header.table_offset {
+        runtime_failure("scatto runtime: source map entries exceed the table boundary\n");
+    }
     let destination =
         allocate_map_with_capacity(descriptor, header.length, next_map_capacity(entry_capacity));
     let destination_view = object_view(destination);
-    let new_header = map_geometry(destination, destination_view.payload_size, descriptor);
-    for index in 0..header.length {
-        let old_entry = source
-            .checked_add(map_entry_offset(header, index))
-            .unwrap_or_else(|| runtime_failure("scatto runtime: old map entry overflow\n"));
-        let new_entry = destination
-            .checked_add(map_entry_offset(&new_header, index))
-            .unwrap_or_else(|| runtime_failure("scatto runtime: new map entry overflow\n"));
-        let old_key = unsafe { ptr::read_unaligned(old_entry as *const usize) };
+    let new_header = map_geometry_with_layout(destination, destination_view.payload_size, layout);
+    let destination_entries_end = new_header
+        .entries_offset
+        .checked_add(copy_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: destination map entries overflow\n"));
+    if new_header.entries_offset != header.entries_offset
+        || new_header.entry_stride != header.entry_stride
+        || destination_entries_end > new_header.table_offset
+        || destination_entries_end > destination_view.payload_size
+    {
+        runtime_failure("scatto runtime: grown map entry region is invalid\n");
+    }
+    if copy_bytes != 0 {
+        let source_entries = source
+            .checked_add(header.entries_offset)
+            .unwrap_or_else(|| {
+                runtime_failure("scatto runtime: source map entries address overflow\n")
+            });
+        let destination_entries = destination
+            .checked_add(new_header.entries_offset)
+            .unwrap_or_else(|| {
+                runtime_failure("scatto runtime: destination map entries address overflow\n")
+            });
+        // SAFETY: the source remains rooted by the caller across allocation,
+        // the collector is non-moving, and both ranges are validated live Map
+        // entry regions from distinct allocations. The byte copy preserves
+        // entry padding and managed handles for the descriptor-guided scanner.
         unsafe {
-            ptr::write_unaligned(new_entry as *mut usize, old_key);
-        }
-        if value_size != 0 {
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    old_entry.checked_add(value_offset).unwrap_or_else(|| {
-                        runtime_failure("scatto runtime: old map value overflow\n")
-                    }) as *const u8,
-                    new_entry.checked_add(value_offset).unwrap_or_else(|| {
-                        runtime_failure("scatto runtime: new map value overflow\n")
-                    }) as *mut u8,
-                    value_size,
-                );
-            }
+            ptr::copy_nonoverlapping(
+                source_entries as *const u8,
+                destination_entries as *mut u8,
+                copy_bytes,
+            );
         }
     }
     append_map_entry_in_place(
@@ -3315,13 +3347,8 @@ fn grow_unique_map(
         value_size,
         None,
     );
-    let rebuilt = map_geometry(destination, destination_view.payload_size, descriptor);
-    map_rebuild_table(
-        destination,
-        destination_view.payload_size,
-        descriptor,
-        rebuilt,
-    );
+    let rebuilt = map_geometry_with_layout(destination, destination_view.payload_size, layout);
+    map_rebuild_table(destination, destination_view.payload_size, layout, rebuilt);
     destination as *mut u8
 }
 
@@ -3356,7 +3383,7 @@ pub unsafe extern "C" fn scatto_rt_map_get(
     let descriptor = view.descriptor;
     let layout = map_layout(descriptor);
     let header = map_geometry_with_layout(payload, view.payload_size, layout);
-    let (_, value_offset, _, descriptor_kind) = layout;
+    let (_, value_offset, _, descriptor_kind, _) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
@@ -3406,14 +3433,10 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
     let payload_size = source_view.payload_size;
     let layout = map_layout(descriptor);
     let old_header = map_geometry_with_layout(source, payload_size, layout);
-    let (_, value_offset, _, descriptor_kind) = layout;
+    let (_, value_offset, _, descriptor_kind, value_size) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
-    let (value_size, _) = container_child(
-        descriptor.root_blob,
-        read_descriptor_u32(descriptor.root_blob, 24) as usize,
-    );
     if value_size != 0 && element.is_null() {
         runtime_failure("scatto runtime: null map value\n");
     }
@@ -3486,7 +3509,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
     map_rebuild_table(
         destination,
         destination_view.payload_size,
-        descriptor,
+        layout,
         new_header,
     );
     destination as *mut u8
@@ -3522,14 +3545,10 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
     let payload_size = source_view.payload_size;
     let layout = map_layout(descriptor);
     let header = map_geometry_with_layout(source, payload_size, layout);
-    let (_, value_offset, _, descriptor_kind) = layout;
+    let (_, value_offset, _, descriptor_kind, value_size) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
-    let (value_size, _) = container_child(
-        descriptor.root_blob,
-        read_descriptor_u32(descriptor.root_blob, 24) as usize,
-    );
     if value_size == 0 || element.is_null() {
         runtime_failure("scatto runtime: invalid unique map value\n");
     }
@@ -3561,6 +3580,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
                 grow_unique_map(
                     source,
                     descriptor,
+                    layout,
                     &header,
                     entry_capacity,
                     normalized_key,
@@ -5944,7 +5964,7 @@ mod tests {
             &*(&map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor)
         };
         let map = allocate_map(map_object_descriptor, 1);
-        let (entries_offset, _, entry_stride, _) = map_layout(map_object_descriptor);
+        let (entries_offset, _, entry_stride, _, _) = map_layout(map_object_descriptor);
         let key = unsafe { ptr::read_unaligned((map + entries_offset) as *const usize) };
         let value = unsafe {
             ptr::read_unaligned(
@@ -6028,6 +6048,23 @@ mod tests {
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn map_entry_capacity_handles_power_of_two_and_arbitrary_strides() {
+        // The 24-byte entry header makes 24 the smallest valid stride; 32 is
+        // a representative power-of-two stride for an Int value.
+        for stride in [24, 32] {
+            let header = MapHeader {
+                length: 0,
+                table_capacity: 4,
+                table_offset: MAP_HEADER_SIZE + stride * 10,
+                seed: 0,
+                entry_stride: stride,
+                entries_offset: MAP_HEADER_SIZE,
+            };
+            assert_eq!(map_entry_capacity(&header), 10);
+        }
     }
 
     #[test]
@@ -6348,7 +6385,12 @@ mod tests {
             }
         }
         let view = object_view(map);
-        map_rebuild_table(map, view.payload_size, object_descriptor, header);
+        map_rebuild_table(
+            map,
+            view.payload_size,
+            map_layout(object_descriptor),
+            header,
+        );
 
         let first = unsafe { scatto_rt_map_get(map as *const u8, KEY_KIND_I64, first_key) };
         let second = unsafe { scatto_rt_map_get(map as *const u8, KEY_KIND_I64, second_key) };
@@ -6416,6 +6458,63 @@ mod tests {
         let stored = unsafe { scatto_rt_map_get(map, KEY_KIND_STRING, stored_key) };
         assert_eq!(unsafe { ptr::read_unaligned(stored as *const i64) }, 7);
         scatto_rt_gc_stress(0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn unique_map_growth_bulk_copy_preserves_managed_keys_under_gc_stress() {
+        const COUNT: usize = 20;
+
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut roots = [0usize; COUNT + 1];
+        let mut entries = [RootEntry {
+            address: 0,
+            descriptor: 0,
+        }; COUNT + 1];
+        for (index, entry) in entries.iter_mut().enumerate() {
+            *entry = RootEntry {
+                address: &mut roots[index] as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            };
+        }
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        scatto_rt_gc_stress(1);
+
+        for (index, root) in roots[1..].iter_mut().enumerate() {
+            let key = format!("bulk-key-{index}");
+            *root = unsafe { scatto_rt_string_new(key.as_ptr(), key.len()) } as usize;
+        }
+
+        roots[0] = unsafe { scatto_rt_map_empty(descriptor_ptr) } as usize;
+        for index in 0..COUNT {
+            let mut value = index as i64 * 13;
+            roots[0] = unsafe {
+                scatto_rt_map_insert_unique(
+                    roots[0] as *const u8,
+                    descriptor_ptr,
+                    KEY_KIND_STRING,
+                    roots[index + 1],
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+        let map = roots[0] as *const u8;
+        for index in 0..COUNT {
+            let address = unsafe { scatto_rt_map_get(map, KEY_KIND_STRING, roots[index + 1]) };
+            assert!(!address.is_null(), "missing managed key {index}");
+            assert_eq!(
+                unsafe { ptr::read_unaligned(address as *const i64) },
+                index as i64 * 13
+            );
+        }
+
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);

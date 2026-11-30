@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alternating Map comparison for the GC-epoch object-view cache."""
+"""Alternating runtime comparisons for Map workloads."""
 
 import argparse
 import hashlib
@@ -61,6 +61,7 @@ def main() -> None:
     parser.add_argument("--baseline-commit", required=True)
     parser.add_argument("--prior-commit", required=True)
     parser.add_argument("--candidate-commit", required=True)
+    parser.add_argument("--optimization", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=10)
     parser.add_argument("--warmup-rounds", type=int, default=3)
@@ -142,8 +143,9 @@ def main() -> None:
         go_version = "unknown"
 
     result = {
-        "schema": "scatto.map-growth.object-view-cache.v1",
+        "schema": "scatto.map-growth.runtime-ab.v1",
         "comparison": {
+            "optimization": args.optimization,
             "baseline_commit": args.baseline_commit,
             "prior_commit": args.prior_commit,
             "candidate_commit": args.candidate_commit,
