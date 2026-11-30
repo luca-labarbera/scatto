@@ -4248,3 +4248,27 @@ used archive SHA-256
 `bc820fc73552bc1699f4156d7d4417440da7ae0dbf0d1bdbc739fea7d0b16221`
 and ran `release_map_update_keeps_unique_and_aliased_values_correct` against
 the native runtime.
+
+## R2 resize-copy follow-up
+
+Unique Map growth copies the occupied entries as one checked byte range after
+validating capacity, stride and table bounds. The table still rebuilds from
+the copied keys. A regression inserts 20 managed String keys through two
+growth boundaries with GC stress enabled, then collects and verifies all
+lookups. Map runtime tests and workspace checks are recorded alongside the
+change.
+
+On the M4 Pro, the bulk-copy runtime improved paired median wall time over the
+layout-only runtime by 7.22% at 4,000 keys, 7.45% at 16,000 and 5.19% at
+4,000 × 8 (30 alternating pairs). The power-of-two stride specialization
+measured separately at 8.98%, 7.28% and 7.98% over the bulk-copy runtime (20
+pairs); stride 24 remains on the division fallback. Raw evidence:
+`benches/raw/map-growth-bulk-copy-ab.json` and
+`benches/raw/map-capacity-power-two-ab.json`. Rust remains faster in these
+workloads, so the results stay workload-specific.
+
+With both optimizations enabled, a 20-pair comparison against the layout-only
+runtime improved paired medians 8.53% at 4,000 keys, 7.95% at 16,000 and
+8.28% at 4,000 keys × 8. The combined build remained about 6%, 16% and 27%
+slower than Rust respectively. Raw data is in
+`benches/raw/map-growth-final-ab.json`.
