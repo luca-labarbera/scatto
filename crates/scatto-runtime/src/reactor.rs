@@ -9,8 +9,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
 
 /// Maximum completions held before the reactor must retry.
 pub const MAX_COMPLETIONS: usize = 4096;
@@ -40,7 +39,6 @@ pub enum PostError {
 pub struct ReactorInbox {
     queue: Mutex<VecDeque<Completion>>,
     pending: AtomicBool,
-    available: Condvar,
 }
 
 /// Process-global inbox shared by the managed runtime and the network adapter.
@@ -54,7 +52,6 @@ impl Default for ReactorInbox {
         Self {
             queue: Mutex::new(VecDeque::new()),
             pending: AtomicBool::new(false),
-            available: Condvar::new(),
         }
     }
 }
@@ -64,7 +61,6 @@ impl ReactorInbox {
         Self {
             queue: Mutex::new(VecDeque::new()),
             pending: AtomicBool::new(false),
-            available: Condvar::new(),
         }
     }
 
@@ -85,7 +81,6 @@ impl ReactorInbox {
         }
         queue.push_back(completion);
         self.pending.store(true, Ordering::Release);
-        self.available.notify_all();
         Ok(())
     }
 
@@ -119,19 +114,6 @@ impl ReactorInbox {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    /// Waits until a completion is posted or the bounded timeout expires.
-    ///
-    /// This is used by the top-level await loop, not by a managed task poll.
-    pub(crate) fn wait_for_post(&self, timeout: Duration) {
-        let queue = self.lock();
-        if queue.is_empty() {
-            let _ = self
-                .available
-                .wait_timeout(queue, timeout)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
     }
 }
 

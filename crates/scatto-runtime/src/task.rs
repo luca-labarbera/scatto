@@ -6,11 +6,15 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::reactor::{Completion, GLOBAL_INBOX, MAX_COMPLETIONS, PostError};
+use crate::scheduler::{ParkGate, ParkOutcome, WorkStealingQueues};
+use crate::worker::WorkerId;
 use crate::{RootEntry, runtime_failure};
 
 const MAX_TASKS: usize = 65_536;
 const MAX_TASK_PAYLOAD: usize = 1_048_576;
 const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
+const IDLE_PARK_FALLBACK: Duration = Duration::from_millis(100);
+const STEAL_PROBES: usize = 2;
 #[cfg_attr(not(test), allow(dead_code))]
 const MAX_TIMERS: usize = MAX_TASKS;
 
@@ -143,6 +147,7 @@ impl Drop for AlignedPayload {
 struct TaskRecord {
     generation: u32,
     state: TaskState,
+    dispatch_owner: Option<WorkerId>,
     poll: usize,
     payload: AlignedPayload,
     payload_size: usize,
@@ -300,6 +305,7 @@ enum TimerWakeError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompletionOutcome {
     Applied,
+    Deferred,
     Stale,
     AlreadyTerminal,
     InvalidHandle,
@@ -308,8 +314,13 @@ enum CompletionOutcome {
 struct TaskTable {
     slots: Vec<Option<Box<TaskRecord>>>,
     generations: Vec<u32>,
-    active: Vec<i64>,
+    active: BTreeMap<WorkerId, Vec<i64>>,
     runnable: VecDeque<i64>,
+    deferred_reactor_completions: VecDeque<Completion>,
+    stealing: Option<WorkStealingQueues>,
+    steal_cursor: usize,
+    current_worker: WorkerId,
+    activity_generation: u64,
     queue_capacity: usize,
     queue_high_water: usize,
     timers: BTreeMap<(Instant, u64), TimerEntry>,
@@ -324,8 +335,13 @@ impl TaskTable {
         Self {
             slots: Vec::new(),
             generations: Vec::new(),
-            active: Vec::new(),
+            active: BTreeMap::new(),
             runnable: VecDeque::new(),
+            deferred_reactor_completions: VecDeque::new(),
+            stealing: None,
+            steal_cursor: 0,
+            current_worker: 1,
+            activity_generation: 0,
             queue_capacity: MAX_TASKS,
             queue_high_water: 0,
             timers: BTreeMap::new(),
@@ -340,6 +356,128 @@ impl TaskTable {
         let mut table = Self::new();
         table.queue_capacity = capacity;
         table
+    }
+
+    #[cfg(test)]
+    fn with_work_stealing(local_capacity: usize) -> Self {
+        let total_capacity = local_capacity * 2;
+        let mut queues =
+            WorkStealingQueues::with_total_capacity(local_capacity, local_capacity, total_capacity)
+                .expect("non-zero scheduler capacities");
+        queues.register_worker(1).expect("owner worker");
+        let mut table = Self::new();
+        table.stealing = Some(queues);
+        table.queue_capacity = total_capacity;
+        table
+    }
+
+    fn runnable_len(&self) -> usize {
+        self.stealing
+            .as_ref()
+            .map_or_else(|| self.runnable.len(), WorkStealingQueues::total_len)
+    }
+
+    fn runnable_is_empty(&self) -> bool {
+        self.runnable_len() == 0
+    }
+
+    fn mark_activity(&mut self) {
+        self.activity_generation = self.activity_generation.wrapping_add(1);
+    }
+
+    fn ensure_worker_queue(&mut self, worker: WorkerId) {
+        let Some(queues) = &mut self.stealing else {
+            return;
+        };
+        if !queues.contains_worker(worker)
+            && let Err(error) = queues.register_worker(worker)
+        {
+            runtime_failure(&format!(
+                "scatto runtime: scheduler worker registration failed: {error:?}\n"
+            ));
+        }
+    }
+
+    fn push_runnable(&mut self, handle: i64) {
+        let worker = self.current_worker;
+        if let Some(queues) = &mut self.stealing {
+            if queues.admit_for(worker, handle).is_err() {
+                runtime_failure("scatto runtime: scheduler queue admission failed\n");
+            }
+        } else {
+            self.runnable.push_back(handle);
+        }
+        let len = self.runnable_len();
+        self.queue_high_water = self.queue_high_water.max(len);
+        self.mark_activity();
+    }
+
+    fn pop_runnable(&mut self) -> Option<i64> {
+        if let Some(queues) = &mut self.stealing {
+            let worker = self.current_worker;
+            if let Some(handle) = queues.owner_take(worker) {
+                return Some(handle);
+            }
+            if let Some(handle) = queues.injector_take() {
+                return Some(handle);
+            }
+            let probes = queues.steal_probe_limit(worker).min(STEAL_PROBES);
+            match queues.steal_round_robin(worker, probes, &mut self.steal_cursor) {
+                Ok(handle) => handle,
+                Err(error) => runtime_failure(&format!(
+                    "scatto runtime: scheduler steal failed: {error:?}\n"
+                )),
+            }
+        } else {
+            self.runnable.pop_front()
+        }
+    }
+
+    fn remove_runnable(&mut self, handle: i64) {
+        if let Some(queues) = &mut self.stealing {
+            if queues.remove(handle).is_none() {
+                runtime_failure("scatto runtime: missing scheduler queue entry\n");
+            }
+            self.mark_activity();
+            return;
+        }
+        let Some(index) = self.runnable.iter().position(|queued| *queued == handle) else {
+            runtime_failure("scatto runtime: missing runnable queue entry\n");
+        };
+        self.runnable.remove(index);
+        self.mark_activity();
+    }
+
+    fn active_contains(&self, handle: i64) -> bool {
+        self.active.values().any(|stack| stack.contains(&handle))
+    }
+
+    fn active_top(&self, worker: WorkerId) -> Option<i64> {
+        self.active
+            .get(&worker)
+            .and_then(|stack| stack.last().copied())
+    }
+
+    fn push_active(&mut self, worker: WorkerId, handle: i64) -> bool {
+        if self.active_contains(handle) {
+            return false;
+        }
+        self.active.entry(worker).or_default().push(handle);
+        true
+    }
+
+    fn pop_active(&mut self, worker: WorkerId, handle: i64) -> bool {
+        let Some(stack) = self.active.get_mut(&worker) else {
+            return false;
+        };
+        if stack.last().copied() != Some(handle) {
+            return false;
+        }
+        stack.pop();
+        if stack.is_empty() {
+            self.active.remove(&worker);
+        }
+        true
     }
 
     fn insert(&mut self, mut record: TaskRecord) -> Option<i64> {
@@ -382,7 +520,7 @@ impl TaskTable {
             }
             _ => return ScheduleResult::InvalidState,
         }
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return ScheduleResult::QueueFull;
         }
 
@@ -392,8 +530,7 @@ impl TaskTable {
         record.state = TaskState::Runnable;
         record.queued = true;
         record.notified = false;
-        self.runnable.push_back(handle);
-        self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+        self.push_runnable(handle);
         ScheduleResult::Enqueued
     }
 
@@ -426,7 +563,7 @@ impl TaskTable {
                 ScheduleResult::Coalesced
             }
             TaskState::Waiting => {
-                if self.active.contains(&handle) {
+                if self.active_contains(handle) {
                     let Some(record) = self.slots[index].as_deref_mut() else {
                         return ScheduleResult::InvalidState;
                     };
@@ -435,7 +572,7 @@ impl TaskTable {
                     self.clear_timer(handle);
                     return ScheduleResult::Coalesced;
                 }
-                if self.runnable.len() >= self.queue_capacity {
+                if self.runnable_len() >= self.queue_capacity {
                     return ScheduleResult::QueueFull;
                 }
                 let Some(record) = self.slots[index].as_deref_mut() else {
@@ -445,8 +582,7 @@ impl TaskTable {
                 record.queued = true;
                 record.notified = false;
                 self.clear_timer(handle);
-                self.runnable.push_back(handle);
-                self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+                self.push_runnable(handle);
                 ScheduleResult::Enqueued
             }
         }
@@ -479,13 +615,39 @@ impl TaskTable {
             TaskState::Complete | TaskState::Cancelled => CompletionOutcome::AlreadyTerminal,
             TaskState::New => CompletionOutcome::Stale,
             TaskState::Runnable | TaskState::Running | TaskState::Waiting => {
+                match self.publish_wake(handle) {
+                    ScheduleResult::QueueFull => return CompletionOutcome::Deferred,
+                    ScheduleResult::Enqueued | ScheduleResult::Coalesced => {}
+                    ScheduleResult::AlreadyTerminal => return CompletionOutcome::AlreadyTerminal,
+                    ScheduleResult::InvalidHandle | ScheduleResult::InvalidState => {
+                        return CompletionOutcome::Stale;
+                    }
+                }
                 if let Some(record) = self.slots[index].as_deref_mut() {
                     record.reactor_status = Some(status);
                 }
-                let _ = self.publish_wake(handle);
                 CompletionOutcome::Applied
             }
         }
+    }
+
+    fn drain_deferred_reactor_completions(&mut self) -> i32 {
+        let mut applied = 0;
+        while let Some(completion) = self.deferred_reactor_completions.front().copied() {
+            match self.apply_reactor_completion(
+                completion.handle,
+                completion.generation,
+                completion.status,
+            ) {
+                CompletionOutcome::Deferred => break,
+                CompletionOutcome::Applied => applied += 1,
+                CompletionOutcome::Stale
+                | CompletionOutcome::AlreadyTerminal
+                | CompletionOutcome::InvalidHandle => {}
+            }
+            self.deferred_reactor_completions.pop_front();
+        }
+        applied
     }
 
     fn requeue_yield(&mut self, handle: i64) -> ScheduleResult {
@@ -498,10 +660,13 @@ impl TaskTable {
         if record.generation != generation {
             return ScheduleResult::InvalidHandle;
         }
-        if record.state != TaskState::Running || record.queued {
+        if record.state != TaskState::Running
+            || record.queued
+            || record.dispatch_owner != Some(self.current_worker)
+        {
             return ScheduleResult::InvalidState;
         }
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return ScheduleResult::QueueFull;
         }
 
@@ -511,10 +676,10 @@ impl TaskTable {
         // Yield is runnable, not Waiting: the waiter edge and any retained
         // terminal result stay exactly as they were.
         record.state = TaskState::Runnable;
+        record.dispatch_owner = None;
         record.queued = true;
         record.notified = false;
-        self.runnable.push_back(handle);
-        self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+        self.push_runnable(handle);
         ScheduleResult::Enqueued
     }
 
@@ -552,6 +717,7 @@ impl TaskTable {
                 kind: TimerKind::Wake,
             },
         );
+        self.mark_activity();
         if replaced {
             TimerResult::Replaced
         } else {
@@ -596,6 +762,7 @@ impl TaskTable {
                 kind: TimerKind::Deadline,
             },
         );
+        self.mark_activity();
         if replaced {
             TimerResult::Replaced
         } else {
@@ -609,6 +776,7 @@ impl TaskTable {
             .and_then(|record| record.timer.take());
         if let Some(timer) = timer {
             self.timers.remove(&timer);
+            self.mark_activity();
         }
     }
 
@@ -619,6 +787,7 @@ impl TaskTable {
             .and_then(|record| record.deadline.take());
         if let Some(deadline) = deadline {
             self.timers.remove(&deadline);
+            self.mark_activity();
         }
     }
 
@@ -629,6 +798,7 @@ impl TaskTable {
                 break;
             }
             self.timers.remove(&key);
+            self.mark_activity();
             let result = match entry.kind {
                 TimerKind::Wake => self.publish_wake(entry.handle),
                 TimerKind::Deadline => {
@@ -717,7 +887,7 @@ impl TaskTable {
         // waiting on it would deadlock rather than form a resumable edge. The
         // `waiting_on` walk below cannot see that relationship because the
         // nested poll sets `Waiting` without recording an edge.
-        if self.active.contains(&child) {
+        if self.active_contains(child) {
             return Err(WaiterError::Cycle);
         }
         let Some((parent_index, parent_generation)) = Self::slot(parent) else {
@@ -772,7 +942,7 @@ impl TaskTable {
 
         let enqueue = child_record.state == TaskState::New;
         if enqueue {
-            if self.runnable.len() >= self.queue_capacity {
+            if self.runnable_len() >= self.queue_capacity {
                 return Err(WaiterError::QueueFull);
             }
             if self.enqueue_first(child) != ScheduleResult::Enqueued {
@@ -806,6 +976,7 @@ impl TaskTable {
                 return Err(WaiterError::InvalidChild);
             };
             record.state = TaskState::Complete;
+            record.dispatch_owner = None;
             return Ok(None);
         };
         let Some((parent_index, parent_generation)) = Self::slot(parent) else {
@@ -824,7 +995,7 @@ impl TaskTable {
         // would be marked `Complete` with both edges cleared, and a full
         // runnable queue would then leave the parent `Waiting` forever with no
         // edge to re-create the wake.
-        if self.runnable.len() >= self.queue_capacity {
+        if self.runnable_len() >= self.queue_capacity {
             return Err(WaiterError::QueueFull);
         }
 
@@ -832,6 +1003,7 @@ impl TaskTable {
             return Err(WaiterError::InvalidChild);
         };
         record.state = TaskState::Complete;
+        record.dispatch_owner = None;
         record.result_binding = None;
         record.waiter = None;
         let Some(parent_record) = self.slots[parent_index].as_deref_mut() else {
@@ -985,7 +1157,7 @@ impl TaskTable {
         if record.generation != generation {
             return CancelResult::Invalid;
         }
-        if record.state == TaskState::Running || self.active.contains(&handle) {
+        if record.state == TaskState::Running || self.active_contains(handle) {
             if let Some(record) = self.record_mut(handle) {
                 record.cancel_requested = true;
             }
@@ -1007,7 +1179,7 @@ impl TaskTable {
             let Some(record) = self.record(candidate) else {
                 return CancelResult::Invalid;
             };
-            if record.state == TaskState::Running || self.active.contains(&candidate) {
+            if record.state == TaskState::Running || self.active_contains(candidate) {
                 return CancelResult::Running;
             }
             if matches!(record.state, TaskState::Complete | TaskState::Cancelled) {
@@ -1027,31 +1199,89 @@ impl TaskTable {
         for candidate in chain {
             if let Some(record) = self.record_mut(candidate) {
                 record.state = TaskState::Cancelled;
+                record.dispatch_owner = None;
             }
             self.remove(candidate);
         }
+        self.mark_activity();
         CancelResult::Cancelled
     }
 
     fn dequeue_next(&mut self) -> Option<i64> {
-        let handle = self.runnable.pop_front()?;
+        let worker = self.current_worker;
+        let handle = self.pop_runnable()?;
         let Some(record) = self.record_mut(handle) else {
             runtime_failure("scatto runtime: missing queued task\n");
         };
-        if !record.queued || record.state != TaskState::Runnable {
+        if !record.queued || record.state != TaskState::Runnable || record.dispatch_owner.is_some()
+        {
             runtime_failure("scatto runtime: invalid queued task state\n");
         }
         record.queued = false;
         record.state = TaskState::Running;
+        record.dispatch_owner = Some(worker);
         record.poll_count = record.poll_count.saturating_add(1);
         Some(handle)
     }
 
-    fn remove_queued(&mut self, handle: i64) {
-        let Some(index) = self.runnable.iter().position(|queued| *queued == handle) else {
-            runtime_failure("scatto runtime: missing runnable queue entry\n");
+    fn claim_dispatch(&self, worker: WorkerId, handle: i64) -> bool {
+        self.record(handle).is_some_and(|record| {
+            record.state == TaskState::Running
+                && record.dispatch_owner == Some(worker)
+                && !record.queued
+        })
+    }
+
+    #[cfg(test)]
+    fn active_stack(&self, worker: WorkerId) -> Option<&[i64]> {
+        self.active.get(&worker).map(Vec::as_slice)
+    }
+
+    #[cfg(test)]
+    fn unregister_worker(&mut self, worker: WorkerId) -> bool {
+        if self
+            .active
+            .get(&worker)
+            .is_some_and(|stack| !stack.is_empty())
+        {
+            return false;
+        }
+        let Some(queues) = &self.stealing else {
+            return true;
         };
-        self.runnable.remove(index);
+        let Some(handles) = queues.local_handles(worker) else {
+            return false;
+        };
+        if handles.iter().any(|handle| {
+            !self.record(*handle).is_some_and(|record| {
+                record.state == TaskState::Runnable
+                    && record.queued
+                    && record.dispatch_owner.is_none()
+            })
+        }) {
+            return false;
+        }
+
+        let Some(queues) = &mut self.stealing else {
+            return true;
+        };
+        if queues.transfer_worker_to_injector(worker).is_err() {
+            return false;
+        }
+        self.active.remove(&worker);
+        self.mark_activity();
+        true
+    }
+
+    #[cfg(test)]
+    fn insert_active_for_test(&mut self, worker: WorkerId, handle: i64) {
+        if !self.push_active(worker, handle) {
+            runtime_failure("scatto runtime: duplicate active test task\n");
+        }
+    }
+
+    fn remove_queued(&mut self, handle: i64) {
+        self.remove_runnable(handle);
     }
 
     fn slot(handle: i64) -> Option<(usize, u32)> {
@@ -1103,6 +1333,10 @@ impl TaskTable {
         record.cancel_requested = true;
         self.timers.remove(&deadline);
         Some(true)
+    }
+
+    fn next_timer_deadline(&self) -> Option<Instant> {
+        self.timers.keys().next().map(|key| key.0)
     }
 
     fn wait_deadline(&self, root: i64) -> Option<Instant> {
@@ -1159,7 +1393,7 @@ impl TaskTable {
             return None;
         }
         self.record(child).and_then(|child_record| {
-            (child_record.waiter.is_none() && !self.active.contains(&child)).then_some(child)
+            (child_record.waiter.is_none() && !self.active_contains(child)).then_some(child)
         })
     }
 
@@ -1186,8 +1420,8 @@ impl TaskTable {
             self.timers.remove(&timer);
         }
         if let Some(parent) = record.waiter {
-            let parent_is_active = self.active.contains(&parent);
-            let can_enqueue = self.runnable.len() < self.queue_capacity;
+            let parent_is_active = self.active_contains(parent);
+            let can_enqueue = self.runnable_len() < self.queue_capacity;
             let mut wake_parent = false;
             if let Some(parent_record) = self.record_mut(parent)
                 && parent_record.waiting_on == Some(handle)
@@ -1206,8 +1440,7 @@ impl TaskTable {
                 }
             }
             if wake_parent {
-                self.runnable.push_back(parent);
-                self.queue_high_water = self.queue_high_water.max(self.runnable.len());
+                self.push_runnable(parent);
             }
         }
         if let Some(child) = record.waiting_on
@@ -1230,18 +1463,31 @@ impl TaskTable {
 }
 
 static TASKS: Mutex<TaskTable> = Mutex::new(TaskTable::new());
+static PARK_GATE: ParkGate = ParkGate::new();
+
+#[derive(Clone, Copy)]
+struct IdleParkRequest {
+    generation: u64,
+    deadline: Option<Instant>,
+}
 
 fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     crate::worker::claim_managed_thread();
     crate::worker::safepoint();
-    let (result, cleanups) = {
-        let mut guard: MutexGuard<'static, TaskTable> = TASKS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = operation(&mut guard);
-        let cleanups = std::mem::take(&mut guard.pending_server_cleanups);
-        (result, cleanups)
-    };
+    let worker = crate::worker::current_worker_id().unwrap_or(1);
+    let mut guard: MutexGuard<'static, TaskTable> = TASKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.current_worker = worker;
+    guard.ensure_worker_queue(worker);
+    let before = guard.activity_generation;
+    let result = operation(&mut guard);
+    let cleanups = std::mem::take(&mut guard.pending_server_cleanups);
+    let changed = guard.activity_generation != before;
+    drop(guard);
+    if changed {
+        PARK_GATE.notify();
+    }
     for context in cleanups {
         crate::http_server::cleanup_task_context(context);
     }
@@ -1267,6 +1513,83 @@ pub(crate) fn clear_http_server_context(handle: i64) {
     });
 }
 
+pub(crate) fn notify_scheduler_wakeup() {
+    PARK_GATE.notify();
+}
+
+/// Removes a test worker from task scheduling before its OS thread exits.
+///
+/// A failed transfer leaves the worker registered and its local queue intact;
+/// the worker guard treats that as a fatal shutdown invariant violation.
+#[cfg(test)]
+pub(crate) fn unregister_test_worker(worker: WorkerId) -> bool {
+    with_tasks(|tasks| tasks.unregister_worker(worker))
+}
+
+fn idle_park_request(tasks: &TaskTable) -> Option<IdleParkRequest> {
+    // Snapshot the generation before checking the predicates. Any event after
+    // the checks increments it; an event before the checks is observed below.
+    let generation = PARK_GATE.generation();
+    if crate::worker::gc_stop_requested()
+        || !tasks.runnable_is_empty()
+        || !tasks.deferred_reactor_completions.is_empty()
+        || GLOBAL_INBOX.has_pending()
+    {
+        return None;
+    }
+    Some(IdleParkRequest {
+        generation,
+        deadline: tasks.next_timer_deadline(),
+    })
+}
+
+fn park_worker_until_event(request: IdleParkRequest) -> ParkOutcome {
+    let deadline = request.deadline;
+    let timeout = deadline
+        .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or(IDLE_PARK_FALLBACK);
+    PARK_GATE.park_until(request.generation, timeout)
+}
+
+#[cfg(test)]
+fn install_test_work_stealing(
+    workers: &[WorkerId],
+    local_capacity: usize,
+) -> Result<(), crate::scheduler::QueueError> {
+    with_tasks(|tasks| {
+        if tasks.live != 0 || !tasks.runnable_is_empty() || !tasks.timers.is_empty() {
+            runtime_failure("scatto runtime: scheduler installed over live tasks\n");
+        }
+        let total_capacity = local_capacity
+            .checked_mul(2)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: scheduler capacity overflow\n"));
+        let mut queues =
+            WorkStealingQueues::with_total_capacity(local_capacity, local_capacity, total_capacity)
+                .unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: invalid test scheduler capacity\n")
+                });
+        for worker in workers {
+            queues.register_worker(*worker)?;
+        }
+        tasks.stealing = Some(queues);
+        tasks.queue_capacity = total_capacity;
+        tasks.steal_cursor = 0;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+fn clear_test_work_stealing() {
+    with_tasks(|tasks| {
+        if tasks.live != 0 || !tasks.runnable_is_empty() || !tasks.timers.is_empty() {
+            runtime_failure("scatto runtime: clearing scheduler with live tasks\n");
+        }
+        tasks.stealing = None;
+        tasks.queue_capacity = MAX_TASKS;
+        tasks.steal_cursor = 0;
+    });
+}
+
 #[unsafe(no_mangle)]
 /// Posts one reactor completion from any thread without touching the task table.
 ///
@@ -1279,7 +1602,10 @@ pub extern "C" fn scatto_rt_reactor_post(handle: i64, generation: u32, status: u
         generation,
         status,
     }) {
-        Ok(()) => 0,
+        Ok(()) => {
+            notify_scheduler_wakeup();
+            0
+        }
         Err(PostError::Full) => 1,
         Err(PostError::InvalidTarget) => 2,
     }
@@ -1290,24 +1616,17 @@ pub extern "C" fn scatto_rt_reactor_post(handle: i64, generation: u32, status: u
 /// generation check; stale, terminal and unknown-target completions are
 /// discarded. Returns the number of completions applied.
 pub extern "C" fn scatto_rt_reactor_drain() -> i32 {
-    let mut completions = Vec::new();
-    GLOBAL_INBOX.drain(MAX_COMPLETIONS, &mut completions);
-    if completions.is_empty() {
-        return 0;
-    }
     with_tasks(|tasks| {
-        let mut applied = 0i32;
-        for completion in &completions {
-            if tasks.apply_reactor_completion(
-                completion.handle,
-                completion.generation,
-                completion.status,
-            ) == CompletionOutcome::Applied
-            {
-                applied += 1;
-            }
+        if tasks.deferred_reactor_completions.is_empty() {
+            let mut completions = Vec::new();
+            GLOBAL_INBOX.drain(MAX_COMPLETIONS, &mut completions);
+            tasks.deferred_reactor_completions.extend(completions);
         }
-        applied
+        if tasks.deferred_reactor_completions.is_empty() {
+            0
+        } else {
+            tasks.drain_deferred_reactor_completions()
+        }
     })
 }
 
@@ -1421,6 +1740,7 @@ pub(crate) unsafe fn task_new_with_context(
             .insert(TaskRecord {
                 generation: 1,
                 state: TaskState::New,
+                dispatch_owner: None,
                 poll,
                 payload,
                 payload_size,
@@ -1624,7 +1944,9 @@ pub extern "C" fn scatto_rt_task_checkpoint() -> i32 {
 /// request's binding token fixes the result offset and size at first dispatch;
 /// every resumed poll must present the identical request.
 unsafe fn poll_running(handle: i64, request: &PollRequest) -> PollOutcome {
-    unsafe { poll_running_with_parent(handle, request, true) }
+    let worker = crate::worker::current_worker_id()
+        .unwrap_or_else(|| runtime_failure("scatto runtime: poll without a managed worker\n"));
+    unsafe { poll_running_for(worker, handle, request, true) }
 }
 
 unsafe fn poll_running_with_parent(
@@ -1632,13 +1954,24 @@ unsafe fn poll_running_with_parent(
     request: &PollRequest,
     link_parent: bool,
 ) -> PollOutcome {
+    let worker = crate::worker::current_worker_id()
+        .unwrap_or_else(|| runtime_failure("scatto runtime: poll without a managed worker\n"));
+    unsafe { poll_running_for(worker, handle, request, link_parent) }
+}
+
+unsafe fn poll_running_for(
+    worker: WorkerId,
+    handle: i64,
+    request: &PollRequest,
+    link_parent: bool,
+) -> PollOutcome {
     let prepared = with_tasks(|tasks| {
+        if !tasks.claim_dispatch(worker, handle) {
+            return Err(PollOutcome::Invalid);
+        }
         let Some(record) = tasks.record_mut(handle) else {
             return Err(PollOutcome::Invalid);
         };
-        if record.state != TaskState::Running {
-            return Err(PollOutcome::Invalid);
-        }
         if request.copy_result {
             let Some(binding) = request.binding else {
                 tasks.remove(handle);
@@ -1665,19 +1998,21 @@ unsafe fn poll_running_with_parent(
 
     let poll = with_tasks(|tasks| {
         if link_parent
-            && let Some(parent) = tasks.active.last().copied()
+            && let Some(parent) = tasks.active_top(worker)
             && tasks.attach_waiter(parent, handle).is_err()
         {
             return Err(PollOutcome::Failure);
         }
-        let Some(record) = tasks.record_mut(handle) else {
+        if !tasks.claim_dispatch(worker, handle) {
+            return Err(PollOutcome::Invalid);
+        }
+        let Some(record) = tasks.record(handle) else {
             return Err(PollOutcome::Invalid);
         };
-        if record.state != TaskState::Running {
-            return Err(PollOutcome::Terminal);
-        }
         let poll = (record.poll, record.payload.as_ptr());
-        tasks.active.push(handle);
+        if !tasks.push_active(worker, handle) {
+            return Err(PollOutcome::Failure);
+        }
         Ok(poll)
     });
     let (poll, payload) = match poll {
@@ -1699,7 +2034,7 @@ unsafe fn poll_running_with_parent(
     }
 
     let (outcome, remove) = with_tasks(|tasks| {
-        if tasks.active.pop() != Some(handle) {
+        if !tasks.pop_active(worker, handle) {
             runtime_failure("scatto runtime: lost polling task frame\n");
         }
         match status {
@@ -1749,6 +2084,7 @@ unsafe fn poll_running_with_parent(
                     }
                 }
                 record.state = TaskState::Complete;
+                record.dispatch_owner = None;
                 // Complete is retained only for a structured waiter. Without
                 // one, no later operation can consume this record.
                 (PollOutcome::Ready, true)
@@ -1759,6 +2095,7 @@ unsafe fn poll_running_with_parent(
                         return (PollOutcome::Invalid, true);
                     };
                     record.state = TaskState::Waiting;
+                    record.dispatch_owner = None;
                     let notified = record.notified;
                     record.notified = false;
                     notified
@@ -1791,6 +2128,7 @@ unsafe fn poll_running_with_parent(
                     return (PollOutcome::Failure, true);
                 }
                 record.state = TaskState::Cancelled;
+                record.dispatch_owner = None;
                 (PollOutcome::Cancelled, true)
             }
             _ => (PollOutcome::Failure, true),
@@ -1819,8 +2157,8 @@ pub unsafe extern "C" fn scatto_rt_task_await(
 ) -> i32 {
     enum AwaitStep {
         Dispatch(i64),
-        Wait(Duration),
-        WaitReactor,
+        Park(IdleParkRequest),
+        Retry,
     }
 
     let mut polls = 0usize;
@@ -1848,19 +2186,24 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                     return Err((PollOutcome::Terminal, false));
                 }
                 (TaskState::Waiting, _) => {
-                    if tasks.runnable.is_empty() {
-                        match tasks.wait_deadline(handle) {
-                            Some(deadline) if deadline <= now => {
-                                return Err((PollOutcome::Failure, true));
-                            }
-                            Some(deadline) => {
-                                return Ok(AwaitStep::Wait(deadline - now));
-                            }
-                            None if tasks.expects_reactor_completion(handle) => {
-                                return Ok(AwaitStep::WaitReactor);
-                            }
-                            None => return Err((PollOutcome::Failure, true)),
+                    if tasks.runnable_is_empty() {
+                        let deadline = tasks.next_timer_deadline();
+                        if deadline.is_none() && !tasks.expects_reactor_completion(handle) {
+                            return Err((PollOutcome::Failure, true));
                         }
+                        return Ok(match idle_park_request(tasks) {
+                            Some(mut request) => {
+                                request.deadline = match (request.deadline, deadline) {
+                                    (Some(left), Some(right)) => Some(left.min(right)),
+                                    (Some(deadline), None) | (None, Some(deadline)) => {
+                                        Some(deadline)
+                                    }
+                                    (None, None) => None,
+                                };
+                                AwaitStep::Park(request)
+                            }
+                            None => AwaitStep::Retry,
+                        });
                     }
                 }
                 (TaskState::New, false) => match tasks.enqueue_first(handle) {
@@ -1892,15 +2235,11 @@ pub unsafe extern "C" fn scatto_rt_task_await(
             Ok(AwaitStep::Dispatch(next))
         });
         let next = match step {
-            Ok(AwaitStep::Wait(duration)) => {
-                std::thread::sleep(duration);
+            Ok(AwaitStep::Park(request)) => {
+                let _ = park_worker_until_event(request);
                 continue;
             }
-            Ok(AwaitStep::WaitReactor) => {
-                polls = polls.saturating_add(1);
-                GLOBAL_INBOX.wait_for_post(Duration::from_millis(100));
-                continue;
-            }
+            Ok(AwaitStep::Retry) => continue,
             Ok(AwaitStep::Dispatch(next)) => next,
             Err((outcome, remove)) => {
                 if remove {
@@ -2099,8 +2438,7 @@ fn start_join_tasks(tasks: &mut TaskTable, handles: &[i64]) -> Result<(), i32> {
         }
     }
     if tasks
-        .runnable
-        .len()
+        .runnable_len()
         .checked_add(new_count)
         .is_none_or(|total| total > tasks.queue_capacity)
     {
@@ -2519,8 +2857,469 @@ pub(crate) fn cancellation_requested(handle: i64) -> Option<bool> {
 mod tests {
     use super::*;
     use crate::tests::test_lock;
-    use std::sync::atomic::{AtomicI32, AtomicI64, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+    use std::sync::mpsc;
+    use std::thread::ThreadId;
     use std::time::{Duration, Instant};
+
+    struct WorkStealingTestGuard;
+
+    impl Drop for WorkStealingTestGuard {
+        fn drop(&mut self) {
+            clear_test_work_stealing();
+            PARK_GATE.notify();
+        }
+    }
+
+    fn wait_for(condition: impl Fn() -> bool, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        condition()
+    }
+
+    fn run_test_worker_loop(stop: &AtomicBool, done: impl Fn() -> bool) -> usize {
+        let internal_request = PollRequest::internal();
+        let mut polls = 0usize;
+        while !stop.load(Ordering::Acquire) && !done() {
+            let _ = scatto_rt_reactor_drain();
+            let (next, park_request) = with_tasks(|tasks| {
+                if tasks.deliver_due_timers(Instant::now()).is_err() {
+                    runtime_failure("scatto runtime: worker-loop timer delivery failed\n");
+                }
+                match tasks.dequeue_next() {
+                    Some(handle) => (Some(handle), None),
+                    None => (None, idle_park_request(tasks)),
+                }
+            });
+            if let Some(handle) = next {
+                polls = polls.saturating_add(1);
+                let _ = unsafe { poll_running(handle, &internal_request) };
+            } else if let Some(request) = park_request {
+                let _ = park_worker_until_event(request);
+            }
+        }
+        polls
+    }
+
+    fn stop_test_worker(stop: &Arc<AtomicBool>, handle: std::thread::JoinHandle<usize>) -> usize {
+        stop.store(true, Ordering::Release);
+        PARK_GATE.notify();
+        handle.join().expect("worker loop")
+    }
+
+    #[derive(Default)]
+    struct BarrierFixture {
+        arrived: AtomicUsize,
+        polls: AtomicUsize,
+        completed: AtomicUsize,
+        overlap: AtomicBool,
+        timed_out: AtomicBool,
+        active_ownership_ok: AtomicBool,
+        threads: Mutex<Vec<ThreadId>>,
+        workers: Mutex<Vec<WorkerId>>,
+    }
+
+    impl BarrierFixture {
+        fn new() -> Self {
+            Self {
+                active_ownership_ok: AtomicBool::new(true),
+                ..Self::default()
+            }
+        }
+
+        fn arrive(&self) {
+            self.polls.fetch_add(1, Ordering::SeqCst);
+            let worker = crate::worker::current_worker_id().expect("managed worker");
+            let handle = crate::worker::current_task().expect("active task");
+            let active_ok = with_tasks(|tasks| {
+                tasks
+                    .active_stack(worker)
+                    .and_then(|stack| stack.last().copied())
+                    == Some(handle)
+            });
+            if !active_ok {
+                self.active_ownership_ok.store(false, Ordering::SeqCst);
+            }
+            self.workers.lock().unwrap().push(worker);
+            self.threads
+                .lock()
+                .unwrap()
+                .push(std::thread::current().id());
+
+            self.arrived.fetch_add(1, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while self.arrived.load(Ordering::SeqCst) < 2 {
+                if Instant::now() >= deadline {
+                    self.timed_out.store(true, Ordering::SeqCst);
+                    return;
+                }
+                std::hint::spin_loop();
+            }
+            self.overlap.store(true, Ordering::SeqCst);
+            self.completed.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    struct BarrierPayload {
+        fixture: *const BarrierFixture,
+    }
+
+    unsafe extern "C" fn barrier_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live barrier fixture into
+        // this task's aligned payload for the duration of the test.
+        let payload = unsafe { &*frame.cast::<BarrierPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        fixture.arrive();
+        TASK_STATUS_READY
+    }
+
+    struct CountPoll {
+        polls: AtomicUsize,
+        workers: Mutex<Vec<WorkerId>>,
+    }
+
+    struct CountPayload {
+        fixture: *const CountPoll,
+    }
+
+    unsafe extern "C" fn count_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live count fixture into
+        // this task's aligned payload for the duration of the test.
+        let payload = unsafe { &*frame.cast::<CountPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        fixture.polls.fetch_add(1, Ordering::SeqCst);
+        fixture
+            .workers
+            .lock()
+            .unwrap()
+            .push(crate::worker::current_worker_id().expect("managed worker"));
+        TASK_STATUS_READY
+    }
+
+    struct TimerFixture {
+        polls: AtomicUsize,
+        started: Mutex<Option<Instant>>,
+        completed_after: Mutex<Option<Duration>>,
+    }
+
+    struct TimerPayload {
+        fixture: *const TimerFixture,
+    }
+
+    unsafe extern "C" fn timer_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live timer fixture into
+        // this task's aligned payload for the duration of the test.
+        let payload = unsafe { &*frame.cast::<TimerPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        if fixture.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            *fixture.started.lock().unwrap() = Some(Instant::now());
+            assert_eq!(
+                arm_current_timer(Duration::from_millis(30)),
+                TimerResult::Armed
+            );
+            return TASK_STATUS_PENDING;
+        }
+        let started = fixture.started.lock().unwrap().expect("timer start");
+        *fixture.completed_after.lock().unwrap() = Some(started.elapsed());
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn long_timer_poll(_frame: *mut u8) -> i32 {
+        assert_eq!(
+            arm_current_timer(Duration::from_secs(30)),
+            TimerResult::Armed
+        );
+        TASK_STATUS_PENDING
+    }
+
+    struct CancelFixture {
+        started: AtomicBool,
+        completed: AtomicBool,
+        checkpoint_result: std::sync::atomic::AtomicI32,
+    }
+
+    struct CancelPayload {
+        fixture: *const CancelFixture,
+    }
+
+    unsafe extern "C" fn cancellable_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live cancellation fixture
+        // into this task's aligned payload for the duration of the test.
+        let payload = unsafe { &*frame.cast::<CancelPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        fixture.started.store(true, Ordering::SeqCst);
+        loop {
+            match scatto_rt_task_checkpoint() {
+                TASK_CHECKPOINT_CONTINUE => std::hint::spin_loop(),
+                TASK_CHECKPOINT_YIELD => return TASK_STATUS_YIELD,
+                TASK_CHECKPOINT_CANCELLED => {
+                    fixture
+                        .checkpoint_result
+                        .store(TASK_CHECKPOINT_CANCELLED, Ordering::SeqCst);
+                    fixture.completed.store(true, Ordering::SeqCst);
+                    return TASK_STATUS_CANCELLED;
+                }
+                other => {
+                    fixture.checkpoint_result.store(other, Ordering::SeqCst);
+                    fixture.completed.store(true, Ordering::SeqCst);
+                    return TASK_STATUS_FAILURE;
+                }
+            }
+        }
+    }
+
+    struct GcFixture {
+        started: AtomicBool,
+        completed: AtomicBool,
+        entered_epoch: std::sync::atomic::AtomicU64,
+        observed_epoch: std::sync::atomic::AtomicU64,
+    }
+
+    struct GcPayload {
+        fixture: *const GcFixture,
+    }
+
+    unsafe extern "C" fn gc_waiting_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live GC fixture into this
+        // task's aligned payload for the duration of the test.
+        let payload = unsafe { &*frame.cast::<GcPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        let entered = crate::current_gc_epoch();
+        fixture.entered_epoch.store(entered, Ordering::SeqCst);
+        fixture.started.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while crate::current_gc_epoch() == entered {
+            if Instant::now() >= deadline {
+                return TASK_STATUS_FAILURE;
+            }
+            crate::worker::observe_gc_epoch();
+            std::hint::spin_loop();
+        }
+        fixture
+            .observed_epoch
+            .store(crate::current_gc_epoch(), Ordering::SeqCst);
+        fixture.completed.store(true, Ordering::SeqCst);
+        TASK_STATUS_READY
+    }
+
+    struct BatchBenchCounter {
+        polls: AtomicUsize,
+        main_worker: WorkerId,
+        helper_worker: WorkerId,
+        main_seen: AtomicBool,
+        helper_seen: AtomicBool,
+    }
+
+    struct BatchBenchPayload {
+        counter: *const BatchBenchCounter,
+    }
+
+    unsafe extern "C" fn benchmark_batch_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the pointer to a live benchmark counter into
+        // this task's aligned payload; the counter outlives every worker join.
+        let payload = unsafe { &*frame.cast::<BatchBenchPayload>() };
+        let counter = unsafe { &*payload.counter };
+        counter.polls.fetch_add(1, Ordering::SeqCst);
+        let worker = crate::worker::current_worker_id().expect("benchmark managed worker");
+        if worker == counter.main_worker {
+            counter.main_seen.store(true, Ordering::SeqCst);
+        }
+        if worker == counter.helper_worker {
+            counter.helper_seen.store(true, Ordering::SeqCst);
+        }
+        TASK_STATUS_READY
+    }
+
+    #[derive(Clone, Copy)]
+    enum MixedKind {
+        Timer,
+        Cpu,
+        Cancelled,
+    }
+
+    struct MixedBenchFixture {
+        timer_polls: Mutex<Vec<usize>>,
+        timer_started: Mutex<Vec<Option<Instant>>>,
+        timer_latency_ns: Mutex<Vec<u64>>,
+        timers_completed: AtomicUsize,
+        cpu_remaining: AtomicUsize,
+        cpu_completed: AtomicUsize,
+        cpu_polls: AtomicUsize,
+        cancel_handle: AtomicI64,
+        cancel_result: AtomicI32,
+        cancel_started: AtomicBool,
+        cancel_completed: AtomicBool,
+        cancel_requested_at: Mutex<Option<Instant>>,
+        cancel_latency_ns: Mutex<Option<u64>>,
+    }
+
+    struct MixedPayload {
+        fixture: *const MixedBenchFixture,
+        kind: MixedKind,
+        index: usize,
+    }
+
+    unsafe extern "C" fn mixed_bench_poll(frame: *mut u8) -> i32 {
+        // SAFETY: task_new copied the complete mixed-workload payload into a
+        // live aligned task allocation; its fixture outlives every poll.
+        let payload = unsafe { &*frame.cast::<MixedPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        match payload.kind {
+            MixedKind::Timer => {
+                let poll = {
+                    let mut polls = fixture.timer_polls.lock().unwrap();
+                    let poll = polls[payload.index];
+                    polls[payload.index] = poll.saturating_add(1);
+                    poll
+                };
+                if poll == 0 {
+                    fixture.timer_started.lock().unwrap()[payload.index] = Some(Instant::now());
+                    assert_eq!(
+                        arm_current_timer(Duration::from_millis(25)),
+                        TimerResult::Armed
+                    );
+                    return TASK_STATUS_PENDING;
+                }
+                let started =
+                    fixture.timer_started.lock().unwrap()[payload.index].expect("timer start");
+                fixture.timer_latency_ns.lock().unwrap()[payload.index] =
+                    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                fixture.timers_completed.fetch_add(1, Ordering::SeqCst);
+                if payload.index == 0 {
+                    *fixture.cancel_requested_at.lock().unwrap() = Some(Instant::now());
+                    let status =
+                        scatto_rt_task_cancel(fixture.cancel_handle.load(Ordering::SeqCst));
+                    fixture.cancel_result.store(status, Ordering::SeqCst);
+                    if status == 0 {
+                        *fixture.cancel_latency_ns.lock().unwrap() = Some(0);
+                        fixture.cancel_completed.store(true, Ordering::SeqCst);
+                    }
+                }
+                TASK_STATUS_READY
+            }
+            MixedKind::Cpu => {
+                fixture.cpu_polls.fetch_add(1, Ordering::SeqCst);
+                for _ in 0..128 {
+                    if fixture
+                        .cpu_remaining
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+                            remaining.checked_sub(1)
+                        })
+                        .is_err()
+                    {
+                        fixture.cpu_completed.fetch_add(1, Ordering::SeqCst);
+                        return TASK_STATUS_READY;
+                    }
+                    match scatto_rt_task_checkpoint() {
+                        TASK_CHECKPOINT_CONTINUE => {}
+                        TASK_CHECKPOINT_YIELD => return TASK_STATUS_YIELD,
+                        TASK_CHECKPOINT_CANCELLED => return TASK_STATUS_CANCELLED,
+                        _ => return TASK_STATUS_FAILURE,
+                    }
+                }
+                TASK_STATUS_YIELD
+            }
+            MixedKind::Cancelled => {
+                fixture.cancel_started.store(true, Ordering::SeqCst);
+                loop {
+                    match scatto_rt_task_checkpoint() {
+                        TASK_CHECKPOINT_CONTINUE => std::hint::spin_loop(),
+                        TASK_CHECKPOINT_YIELD => return TASK_STATUS_YIELD,
+                        TASK_CHECKPOINT_CANCELLED => {
+                            let requested = fixture.cancel_requested_at.lock().unwrap();
+                            if let Some(requested) = *requested {
+                                *fixture.cancel_latency_ns.lock().unwrap() = Some(
+                                    u64::try_from(requested.elapsed().as_nanos())
+                                        .unwrap_or(u64::MAX),
+                                );
+                            }
+                            fixture.cancel_completed.store(true, Ordering::SeqCst);
+                            return TASK_STATUS_CANCELLED;
+                        }
+                        _ => return TASK_STATUS_FAILURE,
+                    }
+                }
+            }
+        }
+    }
+
+    fn new_pointer_task(poll: usize, fixture: *const u8) -> i64 {
+        let payload = fixture as usize;
+        let bytes = payload.to_ne_bytes();
+        // SAFETY: the byte slice is valid for this call and task_new copies it
+        // before returning; zero root metadata covers a non-managed pointer.
+        let handle = unsafe {
+            scatto_rt_task_new(
+                poll,
+                bytes.as_ptr(),
+                bytes.len(),
+                std::mem::align_of::<usize>(),
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        handle
+    }
+
+    fn new_mixed_task(fixture: *const MixedBenchFixture, kind: MixedKind, index: usize) -> i64 {
+        let payload = MixedPayload {
+            fixture,
+            kind,
+            index,
+        };
+        let payload_bytes = unsafe {
+            // SAFETY: MixedPayload is plain data and the returned byte slice
+            // covers exactly the initialized bytes of this stack value.
+            std::slice::from_raw_parts(
+                (&payload as *const MixedPayload).cast::<u8>(),
+                std::mem::size_of::<MixedPayload>(),
+            )
+        };
+        // SAFETY: the payload bytes and alignment describe MixedPayload, and
+        // zero root metadata covers the raw fixture pointer it contains.
+        let handle = unsafe {
+            scatto_rt_task_new(
+                mixed_bench_poll as *const () as usize,
+                payload_bytes.as_ptr(),
+                payload_bytes.len(),
+                std::mem::align_of::<MixedPayload>(),
+                0,
+            )
+        };
+        assert_ne!(handle, 0);
+        handle
+    }
+
+    fn percentile(values: &mut [u64], percentile: usize) -> u64 {
+        values.sort_unstable();
+        let index = values.len().saturating_sub(1).saturating_mul(percentile) / 100;
+        values[index]
+    }
+
+    fn spawn_test_worker(
+        stop: Arc<AtomicBool>,
+    ) -> (
+        mpsc::Receiver<WorkerId>,
+        std::thread::JoinHandle<usize>,
+        mpsc::Sender<()>,
+    ) {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (start_tx, start_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let worker = crate::worker::begin_test_worker_thread().expect("helper worker");
+            ready_tx.send(worker.id()).expect("report helper worker");
+            start_rx.recv().expect("start helper worker");
+            run_test_worker_loop(&stop, || false)
+        });
+        (ready_rx, handle, start_tx)
+    }
 
     static RUNNING_HANDLE: AtomicI64 = AtomicI64::new(0);
     static BUDGET_YIELDS: AtomicUsize = AtomicUsize::new(0);
@@ -2635,6 +3434,7 @@ mod tests {
             .insert(TaskRecord {
                 generation: 1,
                 state: TaskState::New,
+                dispatch_owner: None,
                 poll: 1,
                 payload,
                 payload_size: 0,
@@ -2666,6 +3466,7 @@ mod tests {
             .insert(TaskRecord {
                 generation: 1,
                 state: TaskState::New,
+                dispatch_owner: None,
                 poll: 1,
                 payload,
                 payload_size: bytes.len(),
@@ -2699,6 +3500,7 @@ mod tests {
             .insert(TaskRecord {
                 generation: 1,
                 state: TaskState::New,
+                dispatch_owner: None,
                 poll: 1,
                 payload,
                 payload_size: bytes.len(),
@@ -2759,6 +3561,32 @@ mod tests {
             table.apply_reactor_completion(0, generation, 8),
             CompletionOutcome::InvalidHandle
         );
+    }
+
+    #[test]
+    fn reactor_completion_is_retained_until_runnable_capacity_opens() {
+        let mut table = TaskTable::with_queue_capacity(1);
+        let waiting = insert_queue_task(&mut table);
+        let queued = insert_queue_task(&mut table);
+        let generation = (waiting as u64 >> 32) as u32;
+        table.record_mut(waiting).unwrap().state = TaskState::Waiting;
+        assert_eq!(table.enqueue_first(queued), ScheduleResult::Enqueued);
+
+        table.deferred_reactor_completions.push_back(Completion {
+            handle: waiting,
+            generation,
+            status: 7,
+        });
+        assert_eq!(table.drain_deferred_reactor_completions(), 0);
+        assert_eq!(table.deferred_reactor_completions.len(), 1);
+        assert_eq!(table.record(waiting).unwrap().state, TaskState::Waiting);
+        assert_eq!(table.record(waiting).unwrap().reactor_status, None);
+
+        assert_eq!(table.dequeue_next(), Some(queued));
+        assert_eq!(table.drain_deferred_reactor_completions(), 1);
+        assert!(table.deferred_reactor_completions.is_empty());
+        assert_eq!(table.record(waiting).unwrap().state, TaskState::Runnable);
+        assert_eq!(table.record(waiting).unwrap().reactor_status, Some(7));
     }
 
     fn insert_await_chain(depth: usize) -> (TaskTable, Vec<i64>) {
@@ -3662,6 +4490,703 @@ mod tests {
     }
 
     #[test]
+    fn task_table_uses_local_work_first_and_injector_fallback() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(2);
+        let first = insert_queue_task(&mut table);
+        let second = insert_queue_task(&mut table);
+        let third = insert_queue_task(&mut table);
+
+        assert_eq!(table.enqueue_first(first), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(second), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(third), ScheduleResult::Enqueued);
+        assert_eq!(table.publish_wake(first), ScheduleResult::Coalesced);
+        assert_eq!(table.runnable_len(), 3);
+        assert_eq!(table.queue_high_water, 3);
+
+        assert_eq!(table.dequeue_next(), Some(second));
+        assert_eq!(table.dequeue_next(), Some(first));
+        assert_eq!(table.dequeue_next(), Some(third));
+        assert_eq!(table.dequeue_next(), None);
+        assert_eq!(table.runnable_len(), 0);
+    }
+
+    #[test]
+    fn task_table_work_stealing_mode_preserves_total_capacity() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(1);
+        let first = insert_queue_task(&mut table);
+        let second = insert_queue_task(&mut table);
+        let third = insert_queue_task(&mut table);
+
+        assert_eq!(table.enqueue_first(first), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(second), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(third), ScheduleResult::QueueFull);
+        assert_eq!(table.runnable_len(), 2);
+        assert_eq!(table.dequeue_next(), Some(first));
+        assert_eq!(table.dequeue_next(), Some(second));
+        assert_eq!(table.dequeue_next(), None);
+    }
+
+    #[test]
+    fn worker_unregistration_transfers_runnable_ownership_but_rejects_active_frames() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(2);
+        let active = insert_queue_task(&mut table);
+        let runnable = insert_queue_task(&mut table);
+        table.record_mut(active).expect("active task").state = TaskState::Running;
+        table
+            .record_mut(active)
+            .expect("active task")
+            .dispatch_owner = Some(1);
+        table.insert_active_for_test(1, active);
+        assert!(!table.unregister_worker(1));
+        assert!(
+            table
+                .stealing
+                .as_ref()
+                .expect("work-stealing queues")
+                .contains_worker(1)
+        );
+
+        table.active.clear();
+        table.record_mut(active).expect("active task").state = TaskState::Complete;
+        table
+            .record_mut(active)
+            .expect("active task")
+            .dispatch_owner = None;
+        assert_eq!(table.enqueue_first(runnable), ScheduleResult::Enqueued);
+        assert!(table.unregister_worker(1));
+        assert_eq!(table.runnable_len(), 1);
+        assert!(table.record(runnable).expect("runnable task").queued);
+
+        table.current_worker = 2;
+        table.ensure_worker_queue(2);
+        assert_eq!(table.dequeue_next(), Some(runnable));
+        assert_eq!(table.dequeue_next(), None);
+    }
+
+    #[test]
+    fn worker_unregistration_saturation_keeps_all_ownership_unchanged() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(1);
+        table.current_worker = 1;
+        let departing = insert_queue_task(&mut table);
+        let injector = insert_queue_task(&mut table);
+        assert_eq!(table.enqueue_first(departing), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(injector), ScheduleResult::Enqueued);
+
+        assert!(!table.unregister_worker(1));
+        let queues = table.stealing.as_ref().expect("work-stealing queues");
+        assert!(queues.contains_worker(1));
+        assert_eq!(
+            queues
+                .local_handles(1)
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![departing]
+        );
+        assert_eq!(queues.total_len(), 2);
+        for handle in [departing, injector] {
+            let record = table.record(handle).expect("task record");
+            assert_eq!(record.state, TaskState::Runnable);
+            assert!(record.queued);
+            assert_eq!(record.dispatch_owner, None);
+        }
+    }
+
+    #[test]
+    fn test_worker_os_thread_exit_transfers_queued_tasks() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (start_tx, start_rx) = mpsc::channel();
+        let (task_tx, task_rx) = mpsc::channel();
+        let helper = std::thread::spawn(move || {
+            let _worker = crate::worker::begin_test_worker_thread().expect("helper worker");
+            let worker_id = crate::worker::current_worker_id().expect("helper identity");
+            ready_tx.send(worker_id).expect("report helper worker");
+            start_rx.recv().expect("start helper worker");
+            let task = with_tasks(|tasks| {
+                let task = insert_queue_task(tasks);
+                assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued);
+                task
+            });
+            task_tx.send(task).expect("report queued task");
+        });
+        let helper_worker = ready_rx.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 2)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start_tx.send(()).expect("start helper worker");
+        let task = task_rx.recv().expect("helper task");
+        helper.join().expect("helper exits cleanly");
+
+        with_tasks(|tasks| {
+            assert!(
+                !tasks
+                    .stealing
+                    .as_ref()
+                    .expect("work-stealing queues")
+                    .contains_worker(helper_worker)
+            );
+            assert_eq!(tasks.dequeue_next(), Some(task));
+            assert_eq!(tasks.dequeue_next(), None, "task has one queue owner");
+            let record = tasks.record(task).expect("transferred task");
+            assert_eq!(record.state, TaskState::Running);
+            assert!(!record.queued);
+            assert_eq!(record.dispatch_owner, Some(main_worker));
+            let record = tasks.record_mut(task).expect("task cleanup");
+            record.state = TaskState::Complete;
+            record.dispatch_owner = None;
+            assert!(tasks.remove(task).is_some());
+        });
+    }
+
+    #[test]
+    fn two_os_workers_execute_managed_tasks_concurrently_with_exact_ownership() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 8)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+
+        let fixture = Box::new(BarrierFixture::new());
+        let first = new_pointer_task(
+            barrier_poll as *const () as usize,
+            (&*fixture as *const BarrierFixture).cast(),
+        );
+        let second = new_pointer_task(
+            barrier_poll as *const () as usize,
+            (&*fixture as *const BarrierFixture).cast(),
+        );
+        with_tasks(|tasks| {
+            assert_eq!(tasks.enqueue_first(first), ScheduleResult::Enqueued);
+            assert_eq!(tasks.enqueue_first(second), ScheduleResult::Enqueued);
+        });
+        start.send(()).expect("start helper worker");
+
+        let main_polls =
+            run_test_worker_loop(&stop, || fixture.completed.load(Ordering::Acquire) == 2);
+        let helper_polls = stop_test_worker(&stop, helper);
+        let workers = fixture.workers.lock().unwrap().clone();
+        let threads = fixture.threads.lock().unwrap().clone();
+
+        assert!(fixture.overlap.load(Ordering::SeqCst));
+        assert!(!fixture.timed_out.load(Ordering::SeqCst));
+        assert!(fixture.active_ownership_ok.load(Ordering::SeqCst));
+        assert_eq!(fixture.polls.load(Ordering::SeqCst), 2);
+        assert_eq!(fixture.completed.load(Ordering::SeqCst), 2);
+        assert_eq!(workers.len(), 2);
+        assert_ne!(workers[0], workers[1]);
+        assert_eq!(threads.len(), 2);
+        assert_ne!(threads[0], threads[1]);
+        assert!(main_polls + helper_polls >= 2);
+        assert_eq!(task_state(first), None);
+        assert_eq!(task_state(second), None);
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn an_idle_worker_park_is_woken_without_losing_the_enqueue() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 64)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start.send(()).expect("start helper worker");
+        assert!(
+            wait_for(|| PARK_GATE.parked_waiters() > 0, Duration::from_secs(1)),
+            "helper worker did not enter the predicate park"
+        );
+
+        let fixture = Box::new(CountPoll {
+            polls: AtomicUsize::new(0),
+            workers: Mutex::new(Vec::new()),
+        });
+        let task = new_pointer_task(
+            count_poll as *const () as usize,
+            (&*fixture as *const CountPoll).cast(),
+        );
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        assert!(wait_for(
+            || fixture.polls.load(Ordering::Acquire) == 1,
+            Duration::from_secs(2)
+        ));
+        let _ = stop_test_worker(&stop, helper);
+
+        assert_eq!(fixture.polls.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.workers.lock().unwrap().as_slice(), &[helper_worker]);
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn enqueue_after_idle_snapshot_wakes_without_fallback_delay() {
+        let _guard = test_lock();
+        let request = with_tasks(|tasks| {
+            assert!(tasks.runnable_is_empty());
+            idle_park_request(tasks).expect("idle park request")
+        });
+        with_tasks(|tasks| tasks.push_runnable(123));
+
+        assert_eq!(park_worker_until_event(request), ParkOutcome::Woke);
+        with_tasks(|tasks| tasks.remove_queued(123));
+    }
+
+    #[test]
+    fn idle_park_refuses_snapshot_when_gc_is_already_requested() {
+        let _guard = test_lock();
+        let tasks = TASKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(tasks.runnable_is_empty());
+        crate::worker::set_gc_stop_requested_for_test(true);
+        let request = idle_park_request(&tasks);
+        crate::worker::set_gc_stop_requested_for_test(false);
+        assert!(request.is_none());
+    }
+
+    #[test]
+    fn seeded_worker_park_wake_cycles_dispatch_each_task_exactly_once() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 64)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start.send(()).expect("start helper worker");
+
+        let mut fixtures = Vec::with_capacity(100);
+        let mut handles = Vec::with_capacity(100);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..100 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let fixture = Box::new(CountPoll {
+                polls: AtomicUsize::new(0),
+                workers: Mutex::new(Vec::new()),
+            });
+            let task = new_pointer_task(
+                count_poll as *const () as usize,
+                (&*fixture as *const CountPoll).cast(),
+            );
+            with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+            handles.push(task);
+            fixtures.push(fixture);
+            if seed & 1 == 0 {
+                std::thread::yield_now();
+            }
+        }
+
+        assert!(wait_for(
+            || fixtures
+                .iter()
+                .all(|fixture| fixture.polls.load(Ordering::Acquire) == 1),
+            Duration::from_secs(5)
+        ));
+        let _ = stop_test_worker(&stop, helper);
+
+        for (fixture, handle) in fixtures.iter().zip(handles) {
+            assert_eq!(fixture.polls.load(Ordering::SeqCst), 1);
+            assert_eq!(fixture.workers.lock().unwrap().as_slice(), &[helper_worker]);
+            assert_eq!(task_state(handle), None);
+        }
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn worker_loop_parks_until_the_global_timer_and_resumes_once() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start.send(()).expect("start helper worker");
+
+        let fixture = Box::new(TimerFixture {
+            polls: AtomicUsize::new(0),
+            started: Mutex::new(None),
+            completed_after: Mutex::new(None),
+        });
+        let task = new_pointer_task(
+            timer_poll as *const () as usize,
+            (&*fixture as *const TimerFixture).cast(),
+        );
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        assert!(wait_for(
+            || fixture.completed_after.lock().unwrap().is_some(),
+            Duration::from_secs(2)
+        ));
+        let _ = stop_test_worker(&stop, helper);
+
+        assert_eq!(fixture.polls.load(Ordering::SeqCst), 2);
+        assert!(
+            fixture
+                .completed_after
+                .lock()
+                .unwrap()
+                .expect("completion time")
+                >= Duration::from_millis(20)
+        );
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_running_worker_task_at_one_checkpoint() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start.send(()).expect("start helper worker");
+
+        let fixture = Box::new(CancelFixture {
+            started: AtomicBool::new(false),
+            completed: AtomicBool::new(false),
+            checkpoint_result: AtomicI32::new(-1),
+        });
+        let task = new_pointer_task(
+            cancellable_poll as *const () as usize,
+            (&*fixture as *const CancelFixture).cast(),
+        );
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        assert!(wait_for(
+            || fixture.started.load(Ordering::Acquire),
+            Duration::from_secs(2)
+        ));
+        assert_eq!(scatto_rt_task_cancel(task), 2);
+        assert!(wait_for(
+            || fixture.completed.load(Ordering::Acquire),
+            Duration::from_secs(2)
+        ));
+        let _ = stop_test_worker(&stop, helper);
+
+        assert_eq!(
+            fixture.checkpoint_result.load(Ordering::SeqCst),
+            TASK_CHECKPOINT_CANCELLED
+        );
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn active_worker_completes_a_real_gc_rendezvous_and_resumes() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start.send(()).expect("start helper worker");
+
+        let fixture = Box::new(GcFixture {
+            started: AtomicBool::new(false),
+            completed: AtomicBool::new(false),
+            entered_epoch: std::sync::atomic::AtomicU64::new(0),
+            observed_epoch: std::sync::atomic::AtomicU64::new(0),
+        });
+        let task = new_pointer_task(
+            gc_waiting_poll as *const () as usize,
+            (&*fixture as *const GcFixture).cast(),
+        );
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        assert!(wait_for(
+            || fixture.started.load(Ordering::Acquire),
+            Duration::from_secs(2)
+        ));
+
+        let before = crate::current_gc_epoch();
+        crate::scatto_rt_gc_collect();
+        assert!(wait_for(
+            || fixture.completed.load(Ordering::Acquire),
+            Duration::from_secs(2)
+        ));
+        let _ = stop_test_worker(&stop, helper);
+
+        let after = crate::current_gc_epoch();
+        assert!(after > before);
+        assert_eq!(
+            fixture.observed_epoch.load(Ordering::SeqCst),
+            fixture.entered_epoch.load(Ordering::SeqCst) + 1
+        );
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn gc_wakes_an_idle_worker_parked_on_a_distant_timer() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+
+        let task = new_pointer_task(long_timer_poll as *const () as usize, std::ptr::null());
+        with_tasks(|tasks| assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued));
+        start.send(()).expect("start helper worker");
+        assert!(wait_for(
+            || PARK_GATE.parked_waiters() > 0,
+            Duration::from_secs(2)
+        ));
+
+        let result = crate::worker::begin_gc(Duration::from_millis(250));
+        let completed = result.is_ok();
+        if let Ok(snapshot) = result {
+            crate::worker::finish_gc(snapshot);
+        }
+        let _ = stop_test_worker(&stop, helper);
+        with_tasks(|tasks| {
+            tasks.remove(task);
+        });
+
+        assert!(completed, "GC rendezvous did not wake the parked worker");
+        assert_eq!(task_state(task), None);
+    }
+
+    #[test]
+    #[ignore = "release-only P3 worker-loop dispatch benchmark; N=2 is test-only"]
+    fn p3_worker_loop_dispatch_benchmark() {
+        let _guard = test_lock();
+        let max_tasks = std::env::var("SCATTO_P3_BENCH_MAX")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(10_000)
+            .clamp(1_000, 100_000);
+        let sizes = [1_000usize, 10_000, 100_000]
+            .into_iter()
+            .filter(|size| *size <= max_tasks)
+            .collect::<Vec<_>>();
+
+        for _ in 0..100 {
+            let payload = [0_u8; 8];
+            let handle = unsafe {
+                scatto_rt_task_new(
+                    benchmark_ready as *const () as usize,
+                    payload.as_ptr(),
+                    payload.len(),
+                    8,
+                    0,
+                )
+            };
+            assert_ne!(handle, 0);
+            let mut output = 0_i64;
+            assert_eq!(
+                unsafe {
+                    scatto_rt_task_await(
+                        handle,
+                        (&mut output as *mut i64).cast(),
+                        0,
+                        std::mem::size_of::<i64>(),
+                    )
+                },
+                TASK_STATUS_READY
+            );
+        }
+
+        for size in &sizes {
+            let started = Instant::now();
+            for _ in 0..*size {
+                let payload = [0_u8; 8];
+                let handle = unsafe {
+                    scatto_rt_task_new(
+                        benchmark_ready as *const () as usize,
+                        payload.as_ptr(),
+                        payload.len(),
+                        8,
+                        0,
+                    )
+                };
+                assert_ne!(handle, 0);
+                let mut output = 0_i64;
+                assert_eq!(
+                    unsafe {
+                        scatto_rt_task_await(
+                            handle,
+                            (&mut output as *mut i64).cast(),
+                            0,
+                            std::mem::size_of::<i64>(),
+                        )
+                    },
+                    TASK_STATUS_READY
+                );
+            }
+            let elapsed = started.elapsed();
+            println!(
+                "p-b0,n=1,tasks={},elapsed_ns={},ns_per_task={}",
+                size,
+                elapsed.as_nanos(),
+                elapsed.as_nanos() / *size as u128
+            );
+        }
+
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        for size in sizes {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+            let helper_worker = ready.recv().expect("helper worker identity");
+            install_test_work_stealing(&[main_worker, helper_worker], size)
+                .expect("install work-stealing queues");
+            let scheduler = WorkStealingTestGuard;
+            let counter = Box::new(BatchBenchCounter {
+                polls: AtomicUsize::new(0),
+                main_worker,
+                helper_worker,
+                main_seen: AtomicBool::new(false),
+                helper_seen: AtomicBool::new(false),
+            });
+            let started = Instant::now();
+            let mut handles = Vec::with_capacity(size);
+            for _ in 0..size {
+                handles.push(new_pointer_task(
+                    benchmark_batch_poll as *const () as usize,
+                    (&*counter as *const BatchBenchCounter).cast(),
+                ));
+            }
+            with_tasks(|tasks| {
+                for handle in &handles {
+                    assert_eq!(tasks.enqueue_first(*handle), ScheduleResult::Enqueued);
+                }
+            });
+            start.send(()).expect("start helper worker");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let main_polls = run_test_worker_loop(&stop, || {
+                counter.polls.load(Ordering::Acquire) >= size || Instant::now() >= deadline
+            });
+            let helper_polls = stop_test_worker(&stop, helper);
+            let elapsed = started.elapsed();
+            assert_eq!(counter.polls.load(Ordering::SeqCst), size);
+            assert!(counter.main_seen.load(Ordering::SeqCst));
+            assert!(counter.helper_seen.load(Ordering::SeqCst));
+            assert!(with_tasks(|tasks| tasks.active.is_empty()));
+            println!(
+                "p-b0,n=2,tasks={},elapsed_ns={},ns_per_task={},polls={},main_polls={},helper_polls={}",
+                size,
+                elapsed.as_nanos(),
+                elapsed.as_nanos() / size as u128,
+                counter.polls.load(Ordering::SeqCst),
+                main_polls,
+                helper_polls
+            );
+            drop(scheduler);
+        }
+    }
+
+    #[test]
+    #[ignore = "release-only P3 mixed CPU/timer/cancellation benchmark; N=2 is test-only"]
+    fn p3_mixed_cpu_timer_cancellation_benchmark() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let helper_worker = ready.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 64)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+
+        const TIMERS: usize = 32;
+        const CPU_TASKS: usize = 4;
+        const CPU_STEPS: usize = 200_000;
+        let fixture = Box::new(MixedBenchFixture {
+            timer_polls: Mutex::new(vec![0; TIMERS]),
+            timer_started: Mutex::new(vec![None; TIMERS]),
+            timer_latency_ns: Mutex::new(vec![0; TIMERS]),
+            timers_completed: AtomicUsize::new(0),
+            cpu_remaining: AtomicUsize::new(CPU_STEPS),
+            cpu_completed: AtomicUsize::new(0),
+            cpu_polls: AtomicUsize::new(0),
+            cancel_handle: AtomicI64::new(0),
+            cancel_result: AtomicI32::new(-1),
+            cancel_started: AtomicBool::new(false),
+            cancel_completed: AtomicBool::new(false),
+            cancel_requested_at: Mutex::new(None),
+            cancel_latency_ns: Mutex::new(None),
+        });
+
+        let cancel = new_mixed_task(&*fixture, MixedKind::Cancelled, 0);
+        fixture.cancel_handle.store(cancel, Ordering::SeqCst);
+        let mut handles = vec![cancel];
+        for index in 0..CPU_TASKS {
+            handles.push(new_mixed_task(&*fixture, MixedKind::Cpu, index));
+        }
+        for index in 0..TIMERS {
+            handles.push(new_mixed_task(&*fixture, MixedKind::Timer, index));
+        }
+        with_tasks(|tasks| {
+            for handle in &handles {
+                assert_eq!(tasks.enqueue_first(*handle), ScheduleResult::Enqueued);
+            }
+        });
+        start.send(()).expect("start helper worker");
+
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(10);
+        let main_polls = run_test_worker_loop(&stop, || {
+            (fixture.timers_completed.load(Ordering::Acquire) == TIMERS
+                && fixture.cpu_completed.load(Ordering::Acquire) == CPU_TASKS
+                && fixture.cancel_completed.load(Ordering::Acquire))
+                || Instant::now() >= deadline
+        });
+        let elapsed = started.elapsed();
+        let helper_polls = stop_test_worker(&stop, helper);
+
+        assert!(fixture.cancel_started.load(Ordering::SeqCst));
+        assert!(fixture.cancel_completed.load(Ordering::SeqCst));
+        assert!(matches!(
+            fixture.cancel_result.load(Ordering::SeqCst),
+            0 | 2
+        ));
+        assert_eq!(fixture.timers_completed.load(Ordering::SeqCst), TIMERS);
+        assert_eq!(fixture.cpu_completed.load(Ordering::SeqCst), CPU_TASKS);
+        let mut latencies = fixture.timer_latency_ns.lock().unwrap().clone();
+        let p50 = percentile(&mut latencies, 50);
+        let p95 = percentile(&mut latencies, 95);
+        let cancel_latency = fixture
+            .cancel_latency_ns
+            .lock()
+            .unwrap()
+            .expect("cancellation latency");
+        println!(
+            "p-b6,n=2,timers={},cpu_tasks={},cpu_steps={},elapsed_ns={},timer_p50_ns={},timer_p95_ns={},cancellation_ns={},cancel_result={},main_polls={},helper_polls={},cpu_polls={}",
+            TIMERS,
+            CPU_TASKS,
+            CPU_STEPS,
+            elapsed.as_nanos(),
+            p50,
+            p95,
+            cancel_latency,
+            fixture.cancel_result.load(Ordering::SeqCst),
+            main_polls,
+            helper_polls,
+            fixture.cpu_polls.load(Ordering::SeqCst)
+        );
+        assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
     fn runnable_queue_capacity_failure_has_no_partial_state() {
         let _guard = test_lock();
         let mut table = TaskTable::with_queue_capacity(2);
@@ -3983,7 +5508,7 @@ mod tests {
         let ancestor = insert_queue_task(&mut table);
         table.record_mut(parent).expect("parent").state = TaskState::Running;
         table.record_mut(ancestor).expect("ancestor").state = TaskState::Running;
-        table.active.push(ancestor);
+        table.insert_active_for_test(1, ancestor);
 
         assert_eq!(
             table.attach_waiter(parent, ancestor),

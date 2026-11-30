@@ -4247,6 +4247,110 @@ fn unified_search_limit_and_query_bytes_are_bounded() {
 }
 
 #[test]
+fn unified_search_passes_the_60_query_relevance_gate() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        split: String,
+        query: String,
+        expected_id: String,
+        expected_kind: String,
+    }
+
+    let project = TempProject::new("search-relevance-gate");
+    project.source(
+        "/// Parse configuration text and return settings.\npub fn parse_config(_input: String) -> Int { return 1 }\n\
+         /// Serialize packet bytes to wire format.\npub fn encode_packet(_input: Int) -> Int { return 2 }\n\
+         /// Decode wire bytes into packet fields.\npub fn decode_packet(_input: Int) -> Int { return 3 }\n\
+         /// Calculate exponential backoff wait time.\npub fn retry_delay(_input: Int) -> Int { return 4 }\n\
+         /// Validate a hostname before connecting.\npub fn validate_hostname(_input: Int) -> Int { return 5 }\n\
+         /// Hash a password with salt.\npub fn hash_password(_input: Int) -> Int { return 6 }\n\
+         /// Compare semantic version components.\npub fn compare_versions(_input: Int) -> Int { return 7 }\n\
+         /// Retry an operation after temporary failure.\npub fn retry_operation(_input: Int) -> Int { return 8 }\n\
+         /// Convert timestamp to UTC date.\npub fn utc_timestamp(_input: Int) -> Int { return 9 }\n\
+         /// Parse request headers.\npub fn parse_headers(_input: Int) -> Int { return 10 }\n\
+         /// Redact secret token from logs.\npub fn redact_token(_input: Int) -> Int { return 11 }\n\
+         /// Truncate message to safe display width.\npub fn truncate_message(_input: Int) -> Int { return 12 }\n\
+         /// Normalize a filesystem path.\npub fn normalize_path(_input: Int) -> Int { return 13 }\n\
+         /// Cache eviction mode and expiration policy.\npub type CachePolicy = distinct Int\n\
+         /// Queue policy for bounded concurrent work.\npub type QueuePolicy = distinct Int\n\
+         fn main() -> Unit {}\n",
+    );
+
+    let cases: Vec<Case> = serde_json::from_str(include_str!("fixtures/search-relevance-60.json"))
+        .expect("60-query relevance fixture is valid JSON");
+    assert_eq!(cases.len(), 60);
+    let development = cases
+        .iter()
+        .filter(|case| case.split == "development")
+        .count();
+    let heldout = cases.iter().filter(|case| case.split == "heldout").count();
+    assert_eq!((development, heldout), (15, 45));
+
+    let mut correct = 0;
+    let mut heldout_correct = 0;
+    let mut heldout_total = 0;
+    let mut group_counts = std::collections::BTreeMap::<String, (usize, usize)>::new();
+    let mut failures = Vec::new();
+    for case in &cases {
+        let group = format!("{}/{}", case.split, case.expected_kind);
+        let counts = group_counts.entry(group).or_default();
+        counts.1 += 1;
+        let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+            .args(["search", &case.query, "--json", "--limit", "50"])
+            .current_dir(&project.root)
+            .output()
+            .expect("scatto search starts");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "query {:?}: {}",
+            case.query,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).expect("search JSON parses");
+        validate_unified_search_schema(&report);
+        let top = report["results"].as_array().unwrap().first();
+        let matched = top.is_some_and(|item| {
+            item["id"] == case.expected_id && item["kind"] == case.expected_kind
+        });
+        if matched {
+            correct += 1;
+            counts.0 += 1;
+            if case.split == "heldout" {
+                heldout_correct += 1;
+            }
+        } else {
+            failures.push(format!(
+                "{} query {:?}: expected {} [{}], got {}",
+                case.split,
+                case.query,
+                case.expected_id,
+                case.expected_kind,
+                top.map(|item| format!("{} [{}]", item["id"], item["kind"]))
+                    .unwrap_or_else(|| "no result".to_owned())
+            ));
+        }
+        if case.split == "heldout" {
+            heldout_total += 1;
+        }
+    }
+
+    assert!(
+        correct >= 54
+            && heldout_correct >= 41
+            && group_counts
+                .iter()
+                .filter(|(group, _)| group.starts_with("heldout/"))
+                .all(|(_, (matched, total))| matched * 100 >= total * 80),
+        "relevance gate requires >=90% overall, >=90% heldout, and >=80% for each heldout source kind; got {correct}/60 overall, {heldout_correct}/{heldout_total} heldout, groups {group_counts:?}. Failures:\n{}",
+        failures.join("\n")
+    );
+    println!(
+        "relevance counts: overall {correct}/60, heldout {heldout_correct}/{heldout_total}, groups {group_counts:?}"
+    );
+}
+
+#[test]
 fn ask_lists_verified_command_matches_with_a_schema_follow_up() {
     let output = scatto(&["ask", "grant filesystem access"]);
     assert_eq!(

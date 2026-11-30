@@ -37,6 +37,7 @@ pub(crate) enum RegistryError {
 pub(crate) enum StwError {
     NotManaged,
     Coalesced,
+    CoalescedWithoutProgress,
     Watchdog { epoch: u64, waiting: Vec<WorkerId> },
 }
 
@@ -89,6 +90,15 @@ struct WorkerRegistry {
 static REGISTRY: OnceLock<WorkerRegistry> = OnceLock::new();
 static STOP_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COLLECTOR_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn gc_stop_requested() -> bool {
+    STOP_REQUESTED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn set_gc_stop_requested_for_test(requested: bool) {
+    STOP_REQUESTED.store(requested, Ordering::Release);
+}
 
 #[cfg(test)]
 const MAX_MANAGED_WORKERS: usize = 2;
@@ -760,6 +770,9 @@ pub(crate) fn begin_gc(timeout: Duration) -> Result<GcSnapshot, StwError> {
     registry().changed.notify_all();
 
     let deadline = Instant::now() + timeout;
+    drop(state);
+    crate::task::notify_scheduler_wakeup();
+    let mut state = registry_lock();
     loop {
         let waiting = awaiting_workers(&state, registration.id);
         if waiting.is_empty() {
@@ -843,6 +856,10 @@ pub(crate) fn current_task() -> Option<i64> {
     with_worker(|worker| worker.tasks.last().copied())
 }
 
+pub(crate) fn current_worker_id() -> Option<WorkerId> {
+    with_worker(|worker| worker.id)
+}
+
 pub(crate) fn leave_task(handle: i64) -> bool {
     with_worker(|worker| worker.leave_task(handle))
 }
@@ -918,6 +935,11 @@ impl TestWorkerGuard {
 #[cfg(test)]
 impl Drop for TestWorkerGuard {
     fn drop(&mut self) {
+        if !crate::task::unregister_test_worker(self.id) {
+            crate::runtime_failure(
+                "scatto runtime: test worker exit rejected because task ownership could not be transferred\n",
+            );
+        }
         unregister_current_worker();
         MANAGED_ACCESS.with(|access| access.set(false));
         NATIVE_ACTIVE.with(|active| active.set(false));

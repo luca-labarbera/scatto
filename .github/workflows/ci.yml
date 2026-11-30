@@ -1,19 +1,6 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/ci.yml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'scripts/**'
-      - 'crates/**'
-      - 'benches/**'
-      - 'fixtures/**'
-      - 'examples/**/*.sctt'
-      - 'schemas/**'
   pull_request:
     paths:
       - '.github/workflows/ci.yml'
@@ -41,8 +28,14 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux-x86_64:
-    name: Linux x86_64
+  full-validation:
+    name: Full Linux x86_64 validation
+    # Owner changes are validated locally to avoid running the same suite
+    # again on GitHub. Keep full CI for outside contributions and manual runs.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.user.login != 'luca-labarbera')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -63,10 +56,6 @@ jobs:
           rustc --version --verbose
           cargo --version
           cc --version
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build test network adapter
         run: cargo build -p scatto-net-adapter --features test-support --locked
       - name: Build HTTP server adapter

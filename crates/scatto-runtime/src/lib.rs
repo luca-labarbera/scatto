@@ -1611,9 +1611,12 @@ pub(crate) fn current_gc_epoch() -> u64 {
 pub(crate) fn collect_garbage_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<(), worker::StwError> {
+    let epoch_before = current_gc_epoch();
     let snapshot = match worker::begin_gc(timeout) {
         Ok(snapshot) => snapshot,
-        Err(worker::StwError::Coalesced) => return Ok(()),
+        Err(worker::StwError::Coalesced) => {
+            return coalesced_collection_result(epoch_before);
+        }
         Err(error) => return Err(error),
     };
     debug_assert!(snapshot.epoch > 0);
@@ -1621,6 +1624,14 @@ pub(crate) fn collect_garbage_with_timeout(
     with_heap(|heap| collect_with_roots(heap, &snapshot.roots));
     worker::finish_gc(snapshot);
     Ok(())
+}
+
+fn coalesced_collection_result(epoch_before: u64) -> Result<(), worker::StwError> {
+    if current_gc_epoch() == epoch_before {
+        Err(worker::StwError::CoalescedWithoutProgress)
+    } else {
+        Ok(())
+    }
 }
 
 fn collect_garbage() -> Result<(), worker::StwError> {
@@ -2234,6 +2245,9 @@ fn alloc_raw(descriptor: usize, payload_size: usize) -> usize {
                 }
                 worker::StwError::Coalesced => {
                     "scatto runtime: coalesced collection escaped the entry point\n"
+                }
+                worker::StwError::CoalescedWithoutProgress => {
+                    "scatto runtime: coalesced GC request made no progress\n"
                 }
                 worker::StwError::Watchdog { .. } => {
                     "scatto runtime: GC rendezvous watchdog expired\n"
@@ -3146,6 +3160,9 @@ pub extern "C" fn scatto_rt_gc_collect() {
             worker::StwError::Coalesced => {
                 "scatto runtime: coalesced collection escaped the entry point\n"
             }
+            worker::StwError::CoalescedWithoutProgress => {
+                "scatto runtime: coalesced GC request made no progress\n"
+            }
             worker::StwError::Watchdog { .. } => "scatto runtime: GC rendezvous watchdog expired\n",
         })
     });
@@ -3493,6 +3510,53 @@ mod tests {
         handle.join().unwrap();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn p2_coalesced_collection_requires_epoch_progress() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+
+        let epoch_before = current_gc_epoch();
+        assert_eq!(
+            coalesced_collection_result(epoch_before),
+            Err(worker::StwError::CoalescedWithoutProgress)
+        );
+
+        scatto_rt_gc_collect();
+        assert_eq!(coalesced_collection_result(epoch_before), Ok(()));
+    }
+
+    #[test]
+    fn p2_coalesced_request_succeeds_after_worker_collection() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let epoch_before = current_gc_epoch();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            ready_tx.send(()).unwrap();
+            done_tx
+                .send(collect_garbage_with_timeout(
+                    std::time::Duration::from_millis(500),
+                ))
+                .unwrap();
+        });
+
+        ready_rx.recv().unwrap();
+        while !worker::stop_requested() {
+            std::thread::yield_now();
+        }
+        let result = collect_garbage_with_timeout(std::time::Duration::from_millis(500));
+        assert_eq!(result, Ok(()));
+        assert!(current_gc_epoch() > epoch_before);
+        assert_eq!(done_rx.recv().unwrap(), Ok(()));
+        handle.join().unwrap();
     }
 
     #[repr(C)]

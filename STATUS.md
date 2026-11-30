@@ -21,9 +21,11 @@ so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
 owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
-v1 contract and a real optional bind/stop loopback adapter; slice 2 source API,
-static `run` serving, reply/stop propagation and cleanup are implemented in
-commit `30645af` but M4.4 overall remains in progress.
+v1 contract and a real optional bind/stop loopback adapter; source API, static
+`run` serving, bounded 400/408/413/431 handling, queue saturation, handler
+deadline and optional adapter packaging are implemented, but M4.4 overall
+remains in progress pending disconnect-during-handler and idle poll/wake
+evidence.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -35,9 +37,10 @@ limits. M4.1 adds lazy `Task<T>`, async/await checking, a generation-safe task
 runtime, precise pending roots, nested/aggregate native execution and an async
 process root. The first compiler-generated Pending/resume path is implemented
 under ADR 0042; ADR 0060 adds `await`-only `std.task.join2`,
-`try_join2` and `timeout`; arbitrary scope syntax, reactor I/O, a real
-concurrent GC rendezvous and N>1 remain open; N=1 checkpoint safepoint
-observation is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
+`try_join2` and `timeout`; arbitrary scope syntax and reactor I/O remain open.
+The P2 worker registry/STW reference and test-only multi-worker GC rendezvous
+are integrated; production remains N=1. N=1 checkpoint safepoint observation
+is added under ADR 0049. ADR 0051 and ABI `0.18.0` add cooperative
 running cancellation at eligible loop checkpoints; ADR 0052 adds internal
 monotonic cancellation deadlines without an ABI change; ADR 0053 adds fail-closed
 native transition quiescence for the current blocking filesystem and entropy
@@ -61,10 +64,12 @@ transition for blocking filesystem and entropy adapters; ADR 0054 adds ordered
 direct-resource cleanup at cancellation/deadline checkpoints. ADR 0060 and ABI
 `0.20.0` complete the two-child join/try_join2/timeout surface, including
 first-cause priority and sibling cancellation with terminal cleanup. Arbitrary
-scope admission, reactor I/O, composite resource cleanup, a multi-worker
-registry and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
-GC-epoch observation at checkpoints without an ABI change; a real multi-worker
-rendezvous remains open.
+scope admission, reactor I/O and composite resource cleanup remain open. The
+P2 worker registry/STW reference and coalesced-GC progress guard are integrated,
+but K=2 is test-only and production remains N=1. Real source-level
+T-P05/T-P06/T-P13 cases, a three-worker coalesced-abort case and production
+N>1 remain open. ADR 0049 adds N=1 GC-epoch observation at checkpoints without
+an ABI change.
 
 ## M0.1 Bootstrap
 
@@ -2449,9 +2454,13 @@ exit 0
 The isolated worktree reused the installed 1.97.1 toolchain from the main
 checkout's cache; no toolchain was installed into this worktree.
 
-The 60-query held-out/development relevance evaluation, installed dependency
-indexes and verified task recipes remain open; no benchmark or full X2.1
-completion is claimed.
+The bounded 60-query relevance gate now passes its acceptance thresholds on the
+authored current-source corpus: 58/60 overall and 43/45 held-out, with at least
+14/15 for each held-out source kind. Two misses remain documented in
+`benches/x2.1-search-relevance.md`; the corpus is a small authored sample, not an
+independent user-query study. Installed dependency indexes, verified task
+recipes and broader search-source coverage remain open, so X2.1 is still in
+progress.
 
 ## M3.5 Pure POSIX path subset
 
@@ -3537,14 +3546,14 @@ toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
 
-## M4.4 Local HTTP server: slice 2 candidate
+## M4.4 Local HTTP server: bounded serving and packaging
 
 Status: M4.4 remains IN PROGRESS. Slice 1 is complete; commits `30645af` and
-`9836618` contain the source API, static server dispatch and bounded native
-hardening. ADR 0082/D119 is owner-accepted. Runtime ABI is `0.23.0`; the
-optional server adapter remains ABI `1`.
+the M4.4 hardening commit contain the source API, static server dispatch and
+bounded native hardening. ADR 0082/D119 is owner-accepted. Runtime ABI is
+`0.23.0`; the optional server adapter remains ABI `1`.
 
-Implemented in commit `30645af`:
+Implemented across `30645af` and the M4.4 hardening commit:
 
 1. Compiler-recognised `std.http_server` nominal values, constructors,
    accessors, affine `Server`, static named async dispatch and the structured
@@ -3583,7 +3592,7 @@ macOS: cargo test -p scatto-http-server -p scatto-http-server-adapter --locked
 10 + 8 passed, 0 failed
 
 cargo test -p scatto-runtime --lib --locked -- --test-threads=1
-147 passed, 0 failed, 19 ignored
+170 passed, 0 failed, 22 ignored
 
 SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=target/release/libscatto_http_server_adapter.a \
   cargo test -p scatto-conformance --test native_http_server --locked
