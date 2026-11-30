@@ -1,9 +1,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-#[cfg(test)]
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -101,9 +101,40 @@ pub(crate) fn set_gc_stop_requested_for_test(requested: bool) {
 }
 
 #[cfg(test)]
-const MAX_MANAGED_WORKERS: usize = 2;
+static MAX_MANAGED_WORKERS: AtomicUsize = AtomicUsize::new(2);
 #[cfg(not(test))]
 const MAX_MANAGED_WORKERS: usize = 1;
+
+fn managed_worker_limit() -> usize {
+    #[cfg(test)]
+    {
+        MAX_MANAGED_WORKERS.load(Ordering::SeqCst)
+    }
+    #[cfg(not(test))]
+    {
+        MAX_MANAGED_WORKERS
+    }
+}
+
+#[cfg(test)]
+#[must_use = "the worker limit is restored when the guard drops"]
+pub(crate) struct ManagedWorkerLimitGuard {
+    previous: usize,
+}
+
+#[cfg(test)]
+#[must_use = "the worker limit is restored when the guard drops"]
+pub(crate) fn raise_test_managed_worker_limit(limit: usize) -> ManagedWorkerLimitGuard {
+    let previous = MAX_MANAGED_WORKERS.swap(limit, Ordering::SeqCst);
+    ManagedWorkerLimitGuard { previous }
+}
+
+#[cfg(test)]
+impl Drop for ManagedWorkerLimitGuard {
+    fn drop(&mut self) {
+        MAX_MANAGED_WORKERS.store(self.previous, Ordering::SeqCst);
+    }
+}
 
 #[cfg(test)]
 const GC_WATCHDOG: Duration = Duration::from_millis(100);
@@ -156,7 +187,7 @@ fn register_current_worker() -> Result<WorkerRegistration, RegistryError> {
             roots: record.roots.clone(),
         });
     }
-    if state.workers.len() >= MAX_MANAGED_WORKERS {
+    if state.workers.len() >= managed_worker_limit() {
         return Err(RegistryError::Limit);
     }
 
@@ -1154,6 +1185,295 @@ mod tests {
         handle.join().unwrap();
         assert_eq!(registered_worker_count(), 1);
         assert!(!stop_requested());
+    }
+
+    /// Fixed-seed generator for the P2c three-worker interleavings. The
+    /// sequence is deterministic; thread scheduling is still controlled by the
+    /// OS, so the jitter only widens the set of observed park orders.
+    struct P2cRng(u64);
+
+    impl P2cRng {
+        fn new(seed: u64) -> Self {
+            Self(seed | 1)
+        }
+
+        fn jitter(&mut self, bound: u64) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) % bound) as u32
+        }
+    }
+
+    const P2C_SEED: u64 = 0x5CA7_702C_2026;
+
+    /// Keeps the managed pointer in a stable heap slot so the published root
+    /// entry stays valid even when the wrapper moves on the stack.
+    struct P2cRoot {
+        value: Box<usize>,
+        entry: RootEntry,
+    }
+
+    impl P2cRoot {
+        fn new(bytes: &[u8]) -> Self {
+            let mut value =
+                Box::new(
+                    unsafe { crate::scatto_rt_string_new(bytes.as_ptr(), bytes.len()) } as usize,
+                );
+            let entry = RootEntry {
+                address: &mut *value as *mut usize as usize,
+                descriptor: &crate::POINTER_ROOT_DESCRIPTOR as *const _ as usize,
+            };
+            Self { value, entry }
+        }
+
+        fn pointer(&self) -> usize {
+            *self.value
+        }
+
+        fn push(&mut self) {
+            // SAFETY: the heap-backed slot and entry outlive the matching pop.
+            unsafe { crate::scatto_rt_roots_push(&mut self.entry, 1) };
+        }
+    }
+
+    #[test]
+    fn p2c_three_workers_coalesced_collection_observes_epoch_advance() {
+        const REPETITIONS: usize = 100;
+        const COLLECTOR_BYTES: &[u8] = b"p2c-collector-root";
+        const COALESCED_BYTES: &[u8] = b"p2c-coalesced-root";
+        const MAIN_BYTES: &[u8] = b"p2c-main-root";
+
+        let _guard = test_lock();
+        let _limit = raise_test_managed_worker_limit(3);
+        claim_managed_thread();
+        crate::scatto_rt_gc_stress(0);
+        crate::scatto_rt_gc_collect();
+
+        let mut rng = P2cRng::new(P2C_SEED);
+        for iteration in 0..REPETITIONS {
+            let epoch_before = crate::current_gc_epoch();
+            let barrier = Arc::new(std::sync::Barrier::new(3));
+
+            // W1 becomes the active collector.
+            let collector_barrier = barrier.clone();
+            let (collector_ready_tx, collector_ready_rx) = std::sync::mpsc::channel();
+            let (collector_start_tx, collector_start_rx) = std::sync::mpsc::channel();
+            let (collector_release_tx, collector_release_rx) = std::sync::mpsc::channel();
+            let (collector_result_tx, collector_result_rx) = std::sync::mpsc::channel();
+            let collector = thread::spawn(move || {
+                let _worker_guard = begin_test_worker_thread().expect("collector worker");
+                let mut root = P2cRoot::new(COLLECTOR_BYTES);
+                root.push();
+                collector_ready_tx.send(root.pointer()).unwrap();
+                collector_barrier.wait();
+                collector_start_rx.recv().unwrap();
+                let result = crate::collect_garbage_with_timeout(Duration::from_millis(500));
+                collector_result_tx.send(result).unwrap();
+                collector_release_rx.recv().unwrap();
+                crate::scatto_rt_roots_pop();
+            });
+
+            // W2 coalesces behind W1 and only completes after an epoch advance.
+            let coalesced_barrier = barrier.clone();
+            let (coalesced_ready_tx, coalesced_ready_rx) = std::sync::mpsc::channel();
+            let (coalesced_release_tx, coalesced_release_rx) = std::sync::mpsc::channel();
+            let (coalesced_result_tx, coalesced_result_rx) = std::sync::mpsc::channel();
+            let jitter = rng.jitter(4);
+            let coalesced = thread::spawn(move || {
+                let _worker_guard = begin_test_worker_thread().expect("coalesced worker");
+                let mut root = P2cRoot::new(COALESCED_BYTES);
+                root.push();
+                coalesced_ready_tx.send(root.pointer()).unwrap();
+                coalesced_barrier.wait();
+                for _ in 0..jitter {
+                    thread::yield_now();
+                }
+                while !stop_requested() {
+                    std::hint::spin_loop();
+                }
+                let result = crate::collect_garbage_with_timeout(Duration::from_millis(500));
+                coalesced_result_tx.send(result).unwrap();
+                coalesced_release_rx.recv().unwrap();
+                crate::scatto_rt_roots_pop();
+            });
+
+            // W0 is the main test thread and also coalesces.
+            let mut main_root = P2cRoot::new(MAIN_BYTES);
+            main_root.push();
+            let main_text = main_root.pointer();
+
+            let collector_text = collector_ready_rx.recv().unwrap();
+            let coalesced_text = coalesced_ready_rx.recv().unwrap();
+            barrier.wait();
+
+            collector_start_tx.send(()).unwrap();
+            let main_jitter = rng.jitter(4);
+            for _ in 0..main_jitter {
+                thread::yield_now();
+            }
+            while !stop_requested() {
+                std::hint::spin_loop();
+            }
+            let main_result = crate::collect_garbage_with_timeout(Duration::from_millis(500));
+
+            let collector_result = collector_result_rx.recv().unwrap();
+            let coalesced_result = coalesced_result_rx.recv().unwrap();
+            assert_eq!(
+                main_result,
+                Ok(()),
+                "iteration {iteration}: coalesced main request must succeed"
+            );
+            assert_eq!(
+                collector_result,
+                Ok(()),
+                "iteration {iteration}: collector must complete"
+            );
+            assert_eq!(
+                coalesced_result,
+                Ok(()),
+                "iteration {iteration}: coalesced worker request must succeed"
+            );
+            assert!(
+                crate::current_gc_epoch() > epoch_before,
+                "iteration {iteration}: coalesced callers must observe a real epoch advance"
+            );
+            assert_eq!(crate::object_bytes(main_text), MAIN_BYTES);
+            assert_eq!(crate::object_bytes(collector_text), COLLECTOR_BYTES);
+            assert_eq!(crate::object_bytes(coalesced_text), COALESCED_BYTES);
+
+            collector_release_tx.send(()).unwrap();
+            coalesced_release_tx.send(()).unwrap();
+            collector.join().unwrap();
+            coalesced.join().unwrap();
+            assert_eq!(
+                registered_worker_count(),
+                1,
+                "iteration {iteration}: worker exit must not leak registrations"
+            );
+            crate::scatto_rt_roots_pop();
+        }
+    }
+
+    #[test]
+    fn p2c_three_worker_coalesced_caller_fails_closed_when_collector_aborts() {
+        const REPETITIONS: usize = 100;
+        const WATCHDOG: Duration = Duration::from_millis(30);
+        const COLLECTOR_BYTES: &[u8] = b"p2c-abort-collector-root";
+        const STUCK_BYTES: &[u8] = b"p2c-abort-stuck-root";
+        const MAIN_BYTES: &[u8] = b"p2c-abort-main-root";
+        const PROBE_BYTES: &[u8] = b"p2c-abort-unrooted-probe";
+
+        let _guard = test_lock();
+        let _limit = raise_test_managed_worker_limit(3);
+        claim_managed_thread();
+        crate::scatto_rt_gc_stress(0);
+        crate::scatto_rt_gc_collect();
+
+        let mut rng = P2cRng::new(P2C_SEED ^ 0xA11);
+        for iteration in 0..REPETITIONS {
+            // The probe stays unrooted: a partial sweep would reclaim it.
+            let probe =
+                unsafe { crate::scatto_rt_string_new(PROBE_BYTES.as_ptr(), PROBE_BYTES.len()) }
+                    as usize;
+            let probe_bytes = crate::object_bytes(probe).to_vec();
+            let live_before = crate::scatto_rt_gc_live_bytes();
+            let epoch_before = crate::current_gc_epoch();
+            let barrier = Arc::new(std::sync::Barrier::new(3));
+
+            // W1 starts the collection but one registered worker never parks.
+            let collector_barrier = barrier.clone();
+            let (collector_ready_tx, collector_ready_rx) = std::sync::mpsc::channel();
+            let (collector_start_tx, collector_start_rx) = std::sync::mpsc::channel();
+            let (collector_release_tx, collector_release_rx) = std::sync::mpsc::channel();
+            let (collector_result_tx, collector_result_rx) = std::sync::mpsc::channel();
+            let collector = thread::spawn(move || {
+                let _worker_guard = begin_test_worker_thread().expect("collector worker");
+                let mut root = P2cRoot::new(COLLECTOR_BYTES);
+                root.push();
+                collector_ready_tx.send(root.pointer()).unwrap();
+                collector_barrier.wait();
+                collector_start_rx.recv().unwrap();
+                let result = crate::collect_garbage_with_timeout(WATCHDOG);
+                collector_result_tx.send(result).unwrap();
+                collector_release_rx.recv().unwrap();
+                crate::scatto_rt_roots_pop();
+            });
+
+            // W2 stays `Managed` for the whole epoch by never touching a
+            // safepoint, so the rendezvous cannot complete.
+            let stuck_barrier = barrier.clone();
+            let (stuck_ready_tx, stuck_ready_rx) = std::sync::mpsc::channel();
+            let (stuck_release_tx, stuck_release_rx) = std::sync::mpsc::channel();
+            let stuck = thread::spawn(move || {
+                let _worker_guard = begin_test_worker_thread().expect("stuck worker");
+                let mut root = P2cRoot::new(STUCK_BYTES);
+                root.push();
+                stuck_ready_tx.send(root.pointer()).unwrap();
+                stuck_barrier.wait();
+                while stuck_release_rx.try_recv().is_err() {
+                    thread::yield_now();
+                }
+                crate::scatto_rt_roots_pop();
+            });
+
+            // W0 is the main test thread and coalesces behind W1, then must
+            // fail closed because the aborted epoch never advanced.
+            let mut main_root = P2cRoot::new(MAIN_BYTES);
+            main_root.push();
+            let main_text = main_root.pointer();
+
+            let collector_text = collector_ready_rx.recv().unwrap();
+            let stuck_text = stuck_ready_rx.recv().unwrap();
+            barrier.wait();
+
+            collector_start_tx.send(()).unwrap();
+            let main_jitter = rng.jitter(4);
+            for _ in 0..main_jitter {
+                thread::yield_now();
+            }
+            while !stop_requested() {
+                std::hint::spin_loop();
+            }
+            let main_result = crate::collect_garbage_with_timeout(WATCHDOG);
+
+            let collector_result = collector_result_rx.recv().unwrap();
+            assert!(
+                matches!(collector_result, Err(StwError::Watchdog { .. })),
+                "iteration {iteration}: collector must abort on the stuck worker, got {collector_result:?}"
+            );
+            assert_eq!(
+                main_result,
+                Err(StwError::CoalescedWithoutProgress),
+                "iteration {iteration}: coalesced caller must not fake progress"
+            );
+            assert_eq!(
+                crate::current_gc_epoch(),
+                epoch_before,
+                "iteration {iteration}: aborted rendezvous must not publish an epoch"
+            );
+            assert!(
+                !stop_requested(),
+                "iteration {iteration}: watchdog abort must clear the stop request"
+            );
+            assert_eq!(
+                crate::scatto_rt_gc_live_bytes(),
+                live_before,
+                "iteration {iteration}: aborted rendezvous must not sweep"
+            );
+            assert_eq!(crate::object_bytes(probe), probe_bytes.as_slice());
+            assert_eq!(crate::object_bytes(main_text), MAIN_BYTES);
+            assert_eq!(crate::object_bytes(collector_text), COLLECTOR_BYTES);
+            assert_eq!(crate::object_bytes(stuck_text), STUCK_BYTES);
+
+            stuck_release_tx.send(()).unwrap();
+            collector_release_tx.send(()).unwrap();
+            collector.join().unwrap();
+            stuck.join().unwrap();
+            crate::scatto_rt_roots_pop();
+            crate::scatto_rt_gc_collect();
+        }
     }
 
     #[test]
