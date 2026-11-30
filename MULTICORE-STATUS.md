@@ -865,6 +865,9 @@ reference queue, no worker pool is started, and production remains at N=1.
 - Runtime library: 140 passed, 0 failed, 19 ignored. The multicore model passes
   27/27. Full workspace `--all-targets`, formatter check and Clippy with
   `-D warnings` passed on the branch.
+- Release microbenchmark on Apple M4 Pro: median 9.393 ns local push/pop,
+  10.784 ns injector push/take and 20.734 ns per successful one-probe steal.
+  The command and raw output are in `benches/raw/p3a-work-stealing.md`.
 
 Open next: connect the queues to `TaskTable` under its existing lock, implement
 predicate park/unpark with the injector and earliest timer, and add P-B0/P-B6
