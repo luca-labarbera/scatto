@@ -1,9 +1,8 @@
 # HTTP server adapter ABI v1
 
-Status: implementation contract for M4.4 slice 1 under accepted ADR 0082
-(D119). This document fixes the layout and wire values that the ADR left for
-slice 1. It does not expose a Scatto source API and does not add a base-runtime
-symbol.
+Status: implementation contract for M4.4 under accepted ADR 0082 (D119). This
+document fixes the adapter layout and wire values; the source API and runtime
+entry points are added by the M4.4 source slice.
 
 ## Function table
 
@@ -202,9 +201,18 @@ stop, cancellation of queued work, copied completion buffers and deterministic
 limit/bind/protocol outcomes. Its tests connect to the bound listener and
 rebind after stop.
 
-`next` and `reply` are declared in the ABI but are not implemented in this
-slice; submitting either returns `invalid` without a completion. The slice also
-does not yet add source-level `std.http_server`, a base-runtime server symbol or
-build selection. The base runtime ABI remains `0.22.0` until those entry points
-land. `scatto-build` resolves and validates the optional server archive beside
-the compiler, independently from `libscatto_net_adapter.a`.
+The current integration implements `next` and `reply` as well as bind/stop. The
+adapter keeps the listener on one native reactor thread, accepts idle
+connections with a cooperative cancellation check, copies each completion
+payload and reports cancellation/log/protocol failures with the documented
+statuses. `scatto-build` resolves and validates the optional server archive
+beside the compiler, independently from `libscatto_net_adapter.a`.
+
+Runtime ABI `0.23.0` exposes the compiler-recognised `std.http_server` value and
+task entry points, including the structured `run` driver. Source handlers are
+normal async Scatto functions with static named dispatch; the managed driver
+maintains the single active child, roots request/response values across
+allocation, propagates reply and stop errors and releases the listener through
+the adapter's terminal completion. Bounded I/O edge cases, package extraction
+smoke and the full two-target conformance remain required before M4.4 can be
+called complete.

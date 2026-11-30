@@ -1916,6 +1916,7 @@ dependencies = [
 name = "scatto-http-server"
 version = "0.1.0"
 dependencies = [
+ "httparse",
  "scatto-abi",
 ]
 
@@ -1958,6 +1959,7 @@ dependencies = [
 name = "scatto-mir"
 version = "0.1.0"
 dependencies = [
+ "scatto-abi",
  "scatto-hir",
  "scatto-types",
 ]

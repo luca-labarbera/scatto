@@ -196,6 +196,10 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::HttpGet { result, .. }
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }
+                | Inst::HttpServerValue { result, .. }
+                | Inst::HttpServerStartTask { result, .. }
+                | Inst::HttpServerStopTask { result, .. }
+                | Inst::HttpServerRunTask { result, .. }
                 | Inst::ConsolePrintInt { result, .. }
                 | Inst::ConsolePrintString { result, .. }
                 | Inst::TextCharCount { result, .. }

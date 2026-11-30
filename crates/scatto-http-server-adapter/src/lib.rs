@@ -57,6 +57,8 @@ impl Inner {
 
 enum JobPayload {
     Bind(ServerConfig, Vec<Route>),
+    Next,
+    Reply(u64, scatto_http_server::Response),
     Stop,
 }
 
@@ -159,6 +161,46 @@ fn run_job(job: Job, inner: &Arc<Mutex<Inner>>) {
                 }
             }
         }
+        JobPayload::Next => {
+            let mut stored = {
+                let mut state = lock(inner);
+                state.servers.remove(&job.server_id)
+            };
+            let Some(stored_server) = stored.as_mut() else {
+                finish(&job, inner, abi::HTTP_SERVER_COMPLETION_IO, &[]);
+                return;
+            };
+            match stored_server
+                .server
+                .next_with_cancel(|| lock(&job.control).cancel)
+            {
+                Ok(request) => {
+                    let data = scatto_http_server::encode_next_result(&request);
+                    reinsert_server(inner, job.server_id, stored.take());
+                    finish(&job, inner, abi::HTTP_SERVER_COMPLETION_OK, &data);
+                }
+                Err(error) => {
+                    reinsert_server(inner, job.server_id, stored.take());
+                    finish(&job, inner, error.completion_status(), &[]);
+                }
+            }
+        }
+        JobPayload::Reply(exchange_id, response) => {
+            let mut stored = {
+                let mut state = lock(inner);
+                state.servers.remove(&job.server_id)
+            };
+            let Some(stored_server) = stored.as_mut() else {
+                finish(&job, inner, abi::HTTP_SERVER_COMPLETION_IO, &[]);
+                return;
+            };
+            let result = stored_server.server.reply(*exchange_id, response);
+            reinsert_server(inner, job.server_id, stored.take());
+            match result {
+                Ok(()) => finish(&job, inner, abi::HTTP_SERVER_COMPLETION_OK, &[]),
+                Err(error) => finish(&job, inner, error.completion_status(), &[]),
+            }
+        }
         JobPayload::Stop => {
             let result = {
                 let mut state = lock(inner);
@@ -179,6 +221,13 @@ fn run_job(job: Job, inner: &Arc<Mutex<Inner>>) {
                 Err(status) => finish(&job, inner, status, &[]),
             }
         }
+    }
+}
+
+fn reinsert_server(inner: &Arc<Mutex<Inner>>, server_id: u64, server: Option<StoredServer>) {
+    if let Some(server) = server {
+        let mut state = lock(inner);
+        state.servers.entry(server_id).or_insert(server);
     }
 }
 
@@ -258,6 +307,14 @@ pub unsafe extern "C" fn scatto_http_server_adapter_submit(
     let payload = match kind {
         abi::HTTP_SERVER_OP_BIND => match scatto_http_server::parse_bind_wire(&wire) {
             Ok((config, routes)) => JobPayload::Bind(config, routes),
+            Err(_) => return abi::HTTP_SERVER_SUBMIT_INVALID,
+        },
+        abi::HTTP_SERVER_OP_NEXT => match scatto_http_server::parse_next_wire(&wire) {
+            Ok(()) => JobPayload::Next,
+            Err(_) => return abi::HTTP_SERVER_SUBMIT_INVALID,
+        },
+        abi::HTTP_SERVER_OP_REPLY => match scatto_http_server::parse_reply_wire(&wire) {
+            Ok((exchange_id, response)) => JobPayload::Reply(exchange_id, response),
             Err(_) => return abi::HTTP_SERVER_SUBMIT_INVALID,
         },
         abi::HTTP_SERVER_OP_STOP => {
@@ -606,26 +663,71 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_next_and_reply_are_rejected_without_completion() {
+    fn next_is_cancellable_and_malformed_reply_is_rejected() {
         let _guard = TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_sender, receiver) = channel();
-        for (index, kind) in [abi::HTTP_SERVER_OP_NEXT, abi::HTTP_SERVER_OP_REPLY]
-            .into_iter()
-            .enumerate()
-        {
-            let wire = abi::HttpServerWireHeader {
-                kind,
-                payload_len: 0,
-            }
-            .encode();
-            assert_eq!(
-                submit(kind, 50 + index as u64, 7, 600, &wire),
-                abi::HTTP_SERVER_SUBMIT_INVALID
-            );
+        let port = free_port();
+        let bind = scatto_http_server::encode_bind_request(
+            &config(port),
+            &[Route {
+                method: abi::HTTP_SERVER_METHOD_GET,
+                path: "/health".to_owned(),
+                id: 7,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_BIND, 49, 1, 100, &bind),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .status,
+            abi::HTTP_SERVER_COMPLETION_OK
+        );
+
+        let next = abi::HttpServerWireHeader {
+            kind: abi::HTTP_SERVER_OP_NEXT,
+            payload_len: 0,
         }
-        assert!(receiver.recv_timeout(Duration::from_millis(100)).is_err());
+        .encode();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_NEXT, 50, 1, 100, &next),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        let malformed_reply = abi::HttpServerWireHeader {
+            kind: abi::HTTP_SERVER_OP_REPLY,
+            payload_len: 0,
+        }
+        .encode();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_REPLY, 51, 1, 100, &malformed_reply),
+            abi::HTTP_SERVER_SUBMIT_INVALID
+        );
+        scatto_http_server_adapter_cancel(50, 1);
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .status,
+            abi::HTTP_SERVER_COMPLETION_CANCELLED
+        );
+        let stop = scatto_http_server::encode_stop_request();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_STOP, 52, 1, 100, &stop),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .status,
+            abi::HTTP_SERVER_COMPLETION_OK
+        );
     }
 
     #[test]

@@ -167,6 +167,10 @@ struct TaskRecord {
     // Native adapter state released when the task record is removed, even if a
     // cancellation or timeout means the generated poll never runs again.
     native_context: Option<u64>,
+    // Adapter-owned work may complete without a timer. The synchronous await
+    // driver must wait on the reactor inbox instead of treating it as lost wake.
+    awaiting_external: bool,
+    http_server_context: Option<crate::http_server::TaskContext>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +316,7 @@ struct TaskTable {
     #[cfg_attr(not(test), allow(dead_code))]
     next_timer_sequence: u64,
     live: usize,
+    pending_server_cleanups: Vec<crate::http_server::TaskContext>,
 }
 
 impl TaskTable {
@@ -326,6 +331,7 @@ impl TaskTable {
             timers: BTreeMap::new(),
             next_timer_sequence: 0,
             live: 0,
+            pending_server_cleanups: Vec::new(),
         }
     }
 
@@ -1111,6 +1117,9 @@ impl TaskTable {
             if record.native_context.is_some() {
                 return true;
             }
+            if record.awaiting_external {
+                return true;
+            }
             current = record.waiting_on;
         }
         false
@@ -1147,6 +1156,9 @@ impl TaskTable {
         }
         if let Some(context) = record.native_context {
             crate::http::release_request(context);
+        }
+        if let Some(context) = record.http_server_context.take() {
+            self.pending_server_cleanups.push(context);
         }
         if record.queued {
             self.remove_queued(handle);
@@ -1206,10 +1218,37 @@ static TASKS: Mutex<TaskTable> = Mutex::new(TaskTable::new());
 fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     crate::worker::claim_managed_thread();
     crate::worker::safepoint();
-    let mut guard: MutexGuard<'static, TaskTable> = TASKS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    operation(&mut guard)
+    let (result, cleanups) = {
+        let mut guard: MutexGuard<'static, TaskTable> = TASKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = operation(&mut guard);
+        let cleanups = std::mem::take(&mut guard.pending_server_cleanups);
+        (result, cleanups)
+    };
+    for context in cleanups {
+        crate::http_server::cleanup_task_context(context);
+    }
+    result
+}
+
+pub(crate) fn set_http_server_context(handle: i64, context: crate::http_server::TaskContext) {
+    with_tasks(|tasks| {
+        if let Some(record) = tasks.record_mut(handle) {
+            record.http_server_context = Some(context);
+        }
+    });
+}
+
+pub(crate) fn clear_http_server_context(handle: i64) {
+    if handle == 0 {
+        return;
+    }
+    with_tasks(|tasks| {
+        if let Some(record) = tasks.record_mut(handle) {
+            record.http_server_context = None;
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -1318,6 +1357,7 @@ pub unsafe extern "C" fn scatto_rt_task_new(
             payload_align,
             root_descriptor,
             None,
+            false,
         )
     }
 }
@@ -1334,6 +1374,7 @@ pub(crate) unsafe fn task_new_with_context(
     payload_align: usize,
     root_descriptor: usize,
     native_context: Option<u64>,
+    awaiting_external: bool,
 ) -> i64 {
     crate::worker::claim_managed_thread();
     if poll == 0 || payload_size > MAX_TASK_PAYLOAD {
@@ -1369,6 +1410,8 @@ pub(crate) unsafe fn task_new_with_context(
                 poll_count: 0,
                 reactor_status: None,
                 native_context,
+                awaiting_external,
+                http_server_context: None,
             })
             .unwrap_or(0)
     })
@@ -1826,6 +1869,7 @@ pub unsafe extern "C" fn scatto_rt_task_await(
                 continue;
             }
             Ok(AwaitStep::WaitReactor) => {
+                polls = polls.saturating_add(1);
                 GLOBAL_INBOX.wait_for_post(Duration::from_millis(100));
                 continue;
             }
@@ -2580,6 +2624,8 @@ mod tests {
                 poll_count: 0,
                 reactor_status: None,
                 native_context: None,
+                awaiting_external: false,
+                http_server_context: None,
             })
             .expect("test task slot")
     }
@@ -2609,6 +2655,8 @@ mod tests {
                 poll_count: 0,
                 reactor_status: None,
                 native_context: None,
+                awaiting_external: false,
+                http_server_context: None,
             })
             .expect("test value task slot")
     }
@@ -2640,6 +2688,8 @@ mod tests {
                 poll_count: 0,
                 reactor_status: None,
                 native_context: None,
+                awaiting_external: false,
+                http_server_context: None,
             })
             .expect("test frame task slot")
     }

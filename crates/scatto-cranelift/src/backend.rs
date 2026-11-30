@@ -197,7 +197,12 @@ struct RuntimeIds {
     http_get_task: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
+    http_server_value: FuncId,
+    http_server_start_task: FuncId,
+    http_server_stop_task: FuncId,
+    http_server_run_task: FuncId,
     http_adapter_submit: FuncId,
+    http_server_adapter_submit: FuncId,
 }
 
 struct RuntimeRefs {
@@ -254,7 +259,12 @@ struct RuntimeRefs {
     http_get_task: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
+    http_server_value: FuncRef,
+    http_server_start_task: FuncRef,
+    http_server_stop_task: FuncRef,
+    http_server_run_task: FuncRef,
     http_adapter_submit: FuncRef,
+    http_server_adapter_submit: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -544,8 +554,18 @@ fn define_async_poll(
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
+            http_server_value: module
+                .declare_func_in_func(runtime_ids.http_server_value, builder.func),
+            http_server_start_task: module
+                .declare_func_in_func(runtime_ids.http_server_start_task, builder.func),
+            http_server_stop_task: module
+                .declare_func_in_func(runtime_ids.http_server_stop_task, builder.func),
+            http_server_run_task: module
+                .declare_func_in_func(runtime_ids.http_server_run_task, builder.func),
             http_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
+            http_server_adapter_submit: module
+                .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -1127,7 +1147,11 @@ fn prepare_function_roots(
     for block in &function.blocks {
         for instruction in &block.instructions {
             let payload = match instruction {
-                Inst::HttpGet { payload, .. } | Inst::HttpBody { payload, .. } => Some(*payload),
+                Inst::HttpGet { payload, .. }
+                | Inst::HttpBody { payload, .. }
+                | Inst::HttpServerStartTask { payload, .. }
+                | Inst::HttpServerStopTask { payload, .. }
+                | Inst::HttpServerRunTask { payload, .. } => Some(*payload),
                 _ => None,
             };
             let Some(payload) = payload else {
@@ -1142,6 +1166,46 @@ fn prepare_function_roots(
             descriptors
                 .entry(payload)
                 .or_insert_with(|| module.declare_data_in_func(*data, builder.func));
+        }
+    }
+    if function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction, Inst::HttpServerRunTask { .. }))
+    {
+        for ty in [Type::ServerRequestResult, Type::ServerActionResult] {
+            if !contains_managed(program, layouts, ty)? {
+                continue;
+            }
+            let data = root_descriptors.ids.get(&ty).ok_or_else(|| {
+                CodegenError::Internal("http server driver root descriptor is missing".to_owned())
+            })?;
+            descriptors
+                .entry(ty)
+                .or_insert_with(|| module.declare_data_in_func(*data, builder.func));
+        }
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            if let Inst::HttpServerRunTask {
+                next_payload,
+                reply_payload,
+                ..
+            } = instruction
+            {
+                for ty in [*next_payload, *reply_payload] {
+                    if !contains_managed(program, layouts, ty)? {
+                        continue;
+                    }
+                    let data = root_descriptors.ids.get(&ty).ok_or_else(|| {
+                        CodegenError::Internal(
+                            "http server driver payload descriptor is missing".to_owned(),
+                        )
+                    })?;
+                    descriptors
+                        .entry(ty)
+                        .or_insert_with(|| module.declare_data_in_func(*data, builder.func));
+                }
+            }
         }
     }
     Ok(FunctionRoots {
@@ -1279,10 +1343,44 @@ fn collect_function_root_types(
         for instruction in &block.instructions {
             if let Inst::TaskCreate { payload, .. }
             | Inst::HttpGet { payload, .. }
-            | Inst::HttpBody { payload, .. } = instruction
+            | Inst::HttpBody { payload, .. }
+            | Inst::HttpServerStartTask { payload, .. }
+            | Inst::HttpServerStopTask { payload, .. }
+            | Inst::HttpServerRunTask { payload, .. } = instruction
                 && contains_managed(program, layouts, *payload)?
             {
                 types.insert(*payload, ());
+            }
+        }
+    }
+    if function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction, Inst::HttpServerRunTask { .. }))
+    {
+        for ty in [
+            Type::ServerRequestResult,
+            Type::ServerUnitResult,
+            Type::ServerActionResult,
+            Type::ServerResponseResult,
+        ] {
+            if contains_managed(program, layouts, ty)? {
+                types.insert(ty, ());
+            }
+        }
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            if let Inst::HttpServerRunTask {
+                next_payload,
+                reply_payload,
+                ..
+            } = instruction
+            {
+                for ty in [*next_payload, *reply_payload] {
+                    if contains_managed(program, layouts, ty)? {
+                        types.insert(ty, ());
+                    }
+                }
             }
         }
     }
@@ -1330,6 +1428,8 @@ fn instruction_result_type(
                 Constant::Bool(_) => Type::Bool,
                 Constant::Integer { ty, .. } | Constant::Float { ty, .. } => ty,
                 Constant::HttpError(_) => Type::HttpError,
+                Constant::ServerMethod(_) => Type::ServerMethod,
+                Constant::ServerError(_) => Type::ServerError,
             },
         ),
         Inst::StringLiteral { result, .. } => (*result, Type::String),
@@ -1608,6 +1708,34 @@ fn instruction_result_type(
             (*result, ty)
         }
         Inst::HttpClose { result, .. } => (*result, Type::Unit),
+        Inst::HttpServerValue { result, op, .. } => (*result, op.result_type()),
+        Inst::HttpServerStartTask { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ServerHandleResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http_server.start Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpServerStopTask { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ServerUnitResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http_server.stop Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpServerRunTask { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ServerUnitResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http_server.run Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
     };
     Ok(Some(result))
 }
@@ -1619,7 +1747,16 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
-        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header)
+        | TypeKind::Opaque(
+            OpaqueKind::RequestOptions
+            | OpaqueKind::Header
+            | OpaqueKind::ServerOptions
+            | OpaqueKind::ServerRoute
+            | OpaqueKind::ServerHeader
+            | OpaqueKind::ServerResponse
+            | OpaqueKind::ServerRequest
+            | OpaqueKind::ServerAction,
+        )
         | TypeKind::JsonError => Ok(true),
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
@@ -1658,7 +1795,9 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
-        | TypeKind::Opaque(OpaqueKind::HttpError)
+        | TypeKind::Opaque(
+            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+        )
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
     }
@@ -1692,12 +1831,19 @@ fn root_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
-        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header) => {
-            Ok(RootDescriptorNode::Pointer {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        | TypeKind::Opaque(
+            OpaqueKind::RequestOptions
+            | OpaqueKind::Header
+            | OpaqueKind::ServerOptions
+            | OpaqueKind::ServerRoute
+            | OpaqueKind::ServerHeader
+            | OpaqueKind::ServerResponse
+            | OpaqueKind::ServerRequest
+            | OpaqueKind::ServerAction,
+        ) => Ok(RootDescriptorNode::Pointer {
+            size: layout.size(),
+            align: layout.align(),
+        }),
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -1789,7 +1935,9 @@ fn root_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::PathError
         | TypeKind::TaskError
-        | TypeKind::Opaque(OpaqueKind::HttpError)
+        | TypeKind::Opaque(
+            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+        )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -1881,12 +2029,19 @@ fn layout_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
-        | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header) => {
-            Ok(RootDescriptorNode::Pointer {
-                size: layout.size(),
-                align: layout.align(),
-            })
-        }
+        | TypeKind::Opaque(
+            OpaqueKind::RequestOptions
+            | OpaqueKind::Header
+            | OpaqueKind::ServerOptions
+            | OpaqueKind::ServerRoute
+            | OpaqueKind::ServerHeader
+            | OpaqueKind::ServerResponse
+            | OpaqueKind::ServerRequest
+            | OpaqueKind::ServerAction,
+        ) => Ok(RootDescriptorNode::Pointer {
+            size: layout.size(),
+            align: layout.align(),
+        }),
         TypeKind::JsonValue => Ok(RootDescriptorNode::Struct {
             size: layout.size(),
             align: layout.align(),
@@ -1983,7 +2138,9 @@ fn layout_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::PathError
         | TypeKind::TaskError
-        | TypeKind::Opaque(OpaqueKind::HttpError)
+        | TypeKind::Opaque(
+            OpaqueKind::HttpError | OpaqueKind::ServerMethod | OpaqueKind::ServerError,
+        )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
             align: layout.align(),
@@ -2227,8 +2384,18 @@ fn define_mir_function(
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
+            http_server_value: module
+                .declare_func_in_func(runtime_ids.http_server_value, builder.func),
+            http_server_start_task: module
+                .declare_func_in_func(runtime_ids.http_server_start_task, builder.func),
+            http_server_stop_task: module
+                .declare_func_in_func(runtime_ids.http_server_stop_task, builder.func),
+            http_server_run_task: module
+                .declare_func_in_func(runtime_ids.http_server_run_task, builder.func),
             http_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
+            http_server_adapter_submit: module
+                .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2587,6 +2754,14 @@ impl FunctionEmitter<'_, '_> {
                     Constant::HttpError(tag) => (
                         MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
                         Type::HttpError,
+                    ),
+                    Constant::ServerMethod(tag) => (
+                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
+                        Type::ServerMethod,
+                    ),
+                    Constant::ServerError(tag) => (
+                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
+                        Type::ServerError,
                     ),
                 };
                 self.define(*result, value, ty)
@@ -3141,6 +3316,216 @@ impl FunctionEmitter<'_, '_> {
                 self.emit_unconditional_trap(TrapCode::InternalUnreachable);
                 self.builder.switch_to_block(ok);
                 self.define(*result, MachineValue::Unit, Type::Unit)
+            }
+            Inst::HttpServerValue {
+                result,
+                op,
+                arguments,
+            } => {
+                let result_type = op.result_type();
+                let slot = self.text_result_slot(result_type)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let mut values = Vec::with_capacity(9);
+                for argument in arguments {
+                    values.push(self.scalar(*argument)?);
+                }
+                while values.len() < 9 {
+                    values.push(self.builder.ins().iconst(types::I64, 0));
+                }
+                let opcode = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(op.as_u32()));
+                let mut call_arguments = Vec::with_capacity(11);
+                call_arguments.push(opcode);
+                call_arguments.extend(values);
+                call_arguments.push(output);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.http_server_value, &call_arguments);
+                if matches!(self.program.types.kind(result_type), TypeKind::Result(_, _)) {
+                    let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                    self.define(*result, MachineValue::Aggregate(value), result_type)
+                } else {
+                    let value = self
+                        .builder
+                        .ins()
+                        .stack_load(types::I64, types::I64, slot, 0);
+                    self.define(*result, MachineValue::Scalar(value), result_type)
+                }
+            }
+            Inst::HttpServerStartTask {
+                result,
+                options,
+                routes,
+                payload,
+            } => {
+                let options = self.scalar(*options)?;
+                let routes = self.scalar(*routes)?;
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let submit = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_server_adapter_submit);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_server_start_task,
+                    &[options, routes, descriptor, submit],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ServerHandleResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http_server.start Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpServerStopTask {
+                result,
+                server,
+                payload,
+            } => {
+                let server = self.scalar(*server)?;
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let submit = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_server_adapter_submit);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_server_stop_task,
+                    &[server, descriptor, submit],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ServerUnitResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http_server.stop Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpServerRunTask {
+                result,
+                server,
+                handler,
+                payload: _,
+                next_payload,
+                reply_payload,
+            } => {
+                let handler_function = self
+                    .program
+                    .functions
+                    .get(handler.as_u32() as usize)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http_server.run handler is missing".to_owned())
+                    })?;
+                let frame = handler_function.async_frame.as_ref().ok_or_else(|| {
+                    CodegenError::Internal("http_server.run handler has no async frame".to_owned())
+                })?;
+                let route_offset = frame
+                    .fields
+                    .iter()
+                    .find_map(|field| match field.kind {
+                        scatto_mir::AsyncFrameFieldKind::Parameter { local }
+                            if Some(local) == handler_function.params.first().copied() =>
+                        {
+                            Some(field.offset)
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "http_server.run handler route offset is missing".to_owned(),
+                        )
+                    })?;
+                let request_offset = frame
+                    .fields
+                    .iter()
+                    .find_map(|field| match field.kind {
+                        scatto_mir::AsyncFrameFieldKind::Parameter { local }
+                            if Some(local) == handler_function.params.get(1).copied() =>
+                        {
+                            Some(field.offset)
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "http_server.run handler request offset is missing".to_owned(),
+                        )
+                    })?;
+                let poll = *self.poll_refs.get(handler).ok_or_else(|| {
+                    CodegenError::Internal("http_server.run handler poll is missing".to_owned())
+                })?;
+                let poll = self.builder.ins().func_addr(types::I64, poll);
+                let descriptor = self.frame_globals.get(handler).copied().ok_or_else(|| {
+                    CodegenError::Internal(
+                        "http_server.run handler frame descriptor is missing".to_owned(),
+                    )
+                })?;
+                let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
+                let next_descriptor = self.http_payload_descriptor(*next_payload)?;
+                let reply_descriptor = self.http_payload_descriptor(*reply_payload)?;
+                let result_layout =
+                    self.layouts
+                        .layout(Type::ServerActionResult)
+                        .ok_or_else(|| {
+                            CodegenError::Internal(
+                                "http_server.run handler result has no layout".to_owned(),
+                            )
+                        })?;
+                let server = self.scalar(*server)?;
+                let payload_size = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(frame.size)?);
+                let payload_align = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(frame.align)?);
+                let route_offset = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(route_offset)?);
+                let request_offset = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(request_offset)?);
+                let result_size = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, usize_to_i64(result_layout.size())?);
+                let submit = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_server_adapter_submit);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_server_run_task,
+                    &[
+                        server,
+                        poll,
+                        descriptor,
+                        payload_size,
+                        payload_align,
+                        route_offset,
+                        request_offset,
+                        result_size,
+                        next_descriptor,
+                        reply_descriptor,
+                        submit,
+                    ],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ServerUnitResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http_server.run Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
             }
             Inst::Call {
                 result,
@@ -5924,6 +6309,58 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I32),
         )?,
+        http_server_value: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SERVER_VALUE_SYMBOL,
+            call_conv,
+            &[
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
+        http_server_start_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SERVER_START_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_server_stop_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SERVER_STOP_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_server_run_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SERVER_RUN_TASK_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I64),
+        )?,
         http_adapter_submit: import(
             module,
             scatto_abi::NET_ADAPTER_SUBMIT_SYMBOL,
@@ -5934,6 +6371,22 @@ fn declare_runtime_imports(
                 types::I64,
                 types::I64,
                 types::I32,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
+        http_server_adapter_submit: import(
+            module,
+            scatto_abi::http_server::HTTP_SERVER_ADAPTER_SUBMIT_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I32,
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
                 types::I64,
                 types::I64,
             ],

@@ -2493,6 +2493,54 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::HttpError))
             }
+            Constructor::ServerMethod(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "ServerMethod does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::ServerMethod))
+            }
+            Constructor::ServerError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "ServerError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::ServerError))
+            }
+            Constructor::ServerAction(_) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "ServerAction does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let argument_types =
+                    self.check_arguments(arguments, Some(Type::ServerResponse), reachable);
+                if argument_types.len() != 1 {
+                    self.constructor_arity(1, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                self.expect_type(
+                    argument_types[0].ty,
+                    Ty::Known(Type::ServerResponse),
+                    &argument_types[0].span,
+                    "ServerAction payload",
+                );
+                self.finish_constructor(constructor, argument_types, Ty::Known(Type::ServerAction))
+            }
             Constructor::JsonError(_) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -3057,6 +3105,15 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     span,
                 );
             }
+            if intrinsic.is_http_server_task() {
+                return self.check_http_server_intrinsic_await(
+                    *intrinsic,
+                    type_arguments,
+                    arguments,
+                    reachable,
+                    span,
+                );
+            }
         }
         let operand = self.check_expression(operand, reachable);
         let payload = operand
@@ -3244,6 +3301,162 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
         // Argument checking runs first so a `Response` consumed by this call is
         // moved before the live-resource-across-await rule runs.
+        let call = self.check_concrete_call(
+            CallTarget::Builtin(intrinsic),
+            intrinsic.parameter_types(),
+            result_type,
+            true,
+            intrinsic.effects(),
+            intrinsic.parameter_modes(),
+            None,
+            arguments,
+            reachable,
+            span,
+        );
+        if reachable {
+            self.reject_resources_across_await(span);
+        }
+        let task_type = self.types.task(result_type);
+        ExprKindDraft::Await {
+            operand: Box::new(ExprDraft {
+                kind: call,
+                ty: Ty::Known(task_type),
+                span: span.clone(),
+            }),
+            ty: Ty::Known(result_type),
+        }
+    }
+
+    fn check_http_server_run(
+        &mut self,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                "http_server.run does not accept type arguments",
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        if arguments.len() != 2 {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                "http_server.run expects a server and a named async handler",
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        let call = self.check_concrete_call(
+            CallTarget::Builtin(BuiltinFunction::HttpServerRun),
+            &[Type::Server],
+            Type::ServerUnitResult,
+            true,
+            &[],
+            &[ParameterMode::Consume],
+            None,
+            &arguments[..1],
+            reachable,
+            span,
+        );
+        let server = match call {
+            ExprKindDraft::Call { arguments, .. } => {
+                arguments.into_iter().next().unwrap_or_else(|| ExprDraft {
+                    kind: ExprKindDraft::Invalid,
+                    ty: Ty::Error,
+                    span: span.clone(),
+                })
+            }
+            _ => return ExprKindDraft::Invalid,
+        };
+        let handler = match &arguments[1].kind {
+            HirExprKind::Path(ValueRef::Function(handler)) => *handler,
+            _ => {
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::E8005,
+                    "http_server.run requires a visible named async function",
+                    Some(arguments[1].span.clone()),
+                ));
+                return ExprKindDraft::Invalid;
+            }
+        };
+        let Some(signature) = self.context.signatures.get(&handler).cloned() else {
+            self.internal_error("http_server.run handler has no signature", span);
+            return ExprKindDraft::Invalid;
+        };
+        if !signature.is_async
+            || !signature.type_parameters.is_empty()
+            || signature.parameter_types != [Type::Int, Type::ServerRequest]
+            || signature.return_type != Type::ServerActionResult
+        {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "http_server.run handler must be `async fn(Int, ServerRequest) -> Result<ServerAction, ServerError>`",
+                Some(arguments[1].span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        self.check_call_effects(&[Effect::Network, Effect::Task], None, reachable, span);
+        self.check_call_effects(
+            &signature.effects,
+            Some(&signature.name_span),
+            reachable,
+            span,
+        );
+        if reachable {
+            self.reject_resources_across_await(span);
+        }
+        let task_type = self.types.task(Type::ServerUnitResult);
+        ExprKindDraft::Await {
+            operand: Box::new(ExprDraft {
+                kind: ExprKindDraft::ServerRun {
+                    server: Box::new(server),
+                    handler,
+                    ty: Ty::Known(task_type),
+                },
+                ty: Ty::Known(task_type),
+                span: span.clone(),
+            }),
+            ty: Ty::Known(Type::ServerUnitResult),
+        }
+    }
+
+    fn check_http_server_intrinsic_await(
+        &mut self,
+        intrinsic: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let Some(result_type) = intrinsic.http_server_awaited_result() else {
+            self.internal_error(
+                "http_server await handling requires a Task-returning intrinsic",
+                span,
+            );
+            return ExprKindDraft::Invalid;
+        };
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("{} does not accept type arguments", intrinsic.name()),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        if !self.is_async {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5003,
+                "`await` is only allowed inside an async function",
+                Some(span.clone()),
+            ));
+        }
+        if intrinsic == BuiltinFunction::HttpServerRun {
+            return self.check_http_server_run(type_arguments, arguments, reachable, span);
+        }
         let call = self.check_concrete_call(
             CallTarget::Builtin(intrinsic),
             intrinsic.parameter_types(),
@@ -3706,6 +3919,39 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::ServerMethod(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::ServerMethod)
+                ) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+            Constructor::ServerError(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::ServerError)
+                ) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
+            Constructor::ServerAction(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::ServerAction)
+                ) {
+                    Some(vec![Type::ServerResponse])
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::JsonError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::JsonError) {
                     Some(vec![Type::String])
@@ -3845,7 +4091,15 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
             | TypeKind::Task(_)
-            | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header)
+            | TypeKind::Opaque(
+                OpaqueKind::RequestOptions
+                | OpaqueKind::Header
+                | OpaqueKind::ServerOptions
+                | OpaqueKind::ServerRoute
+                | OpaqueKind::ServerHeader
+                | OpaqueKind::ServerResponse
+                | OpaqueKind::ServerRequest,
+            )
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
@@ -4092,6 +4346,107 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 rest,
                 budget,
             ),
+            TypeKind::Opaque(OpaqueKind::ServerMethod) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Get),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Post),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Put),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Patch),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Delete),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Head),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Options),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Opaque(OpaqueKind::ServerError) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::InvalidOptions),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::InvalidRoute),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::DuplicateRoute),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::InvalidResponse),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Denied),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Bind),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Timeout),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Cancelled),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Io),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::ServerError(scatto_hir::ServerErrorVariant::Protocol),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Opaque(OpaqueKind::ServerAction) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::ServerAction(scatto_hir::ServerActionVariant::Reply),
+                        vec![Type::ServerResponse],
+                    ),
+                    (
+                        Constructor::ServerAction(scatto_hir::ServerActionVariant::Stop),
+                        vec![Type::ServerResponse],
+                    ),
+                ],
+                rest,
+                budget,
+            ),
             TypeKind::Tuple(elements) => {
                 let mut expanded = Vec::new();
                 for row in rows {
@@ -4239,7 +4594,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 BuiltinFunction::TaskJoin2
                     | BuiltinFunction::TaskTryJoin2
                     | BuiltinFunction::TaskTimeout
-            ) || intrinsic.is_http_task())
+            ) || intrinsic.is_http_task()
+                || intrinsic.is_http_server_task())
         {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2001,
@@ -5271,7 +5627,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | ExprKindDraft::Await { ty, .. }
             | ExprKindDraft::Try { ty, .. }
             | ExprKindDraft::Match { ty, .. }
-            | ExprKindDraft::TaskIntrinsic { ty, .. } => *ty,
+            | ExprKindDraft::TaskIntrinsic { ty, .. }
+            | ExprKindDraft::ServerRun { ty, .. } => *ty,
             ExprKindDraft::Call { return_type, .. } => *return_type,
             ExprKindDraft::Unary(UnaryOp::Negate, operand) => operand.ty,
             ExprKindDraft::Unary(UnaryOp::Not, _) => Ty::Bool,
@@ -6198,6 +6555,11 @@ enum ExprKindDraft {
         arguments: Vec<ExprDraft>,
         ty: Ty,
     },
+    ServerRun {
+        server: Box<ExprDraft>,
+        handler: FunctionId,
+        ty: Ty,
+    },
     Call {
         target: CallTarget,
         arguments: Vec<ExprDraft>,
@@ -6493,6 +6855,12 @@ impl ExprDraft {
                     .into_iter()
                     .map(ExprDraft::into_public)
                     .collect::<Result<_, _>>()?,
+            },
+            ExprKindDraft::ServerRun {
+                server, handler, ..
+            } => CheckedExprKind::ServerRun {
+                server: Box::new(server.into_public()?),
+                handler,
             },
             ExprKindDraft::Call {
                 target, arguments, ..

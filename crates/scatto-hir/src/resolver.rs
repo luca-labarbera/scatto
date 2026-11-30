@@ -13,8 +13,8 @@ use crate::{
     FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
     HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant, JsonErrorVariant,
     LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter,
-    PathErrorVariant, RandomErrorVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
-    ValueRef, Visibility,
+    PathErrorVariant, RandomErrorVariant, ServerActionVariant, ServerErrorVariant,
+    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -894,6 +894,21 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::HttpError(variant));
+            }
+            if first == "ServerMethod"
+                && let Some(variant) = ServerMethodVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::ServerMethod(variant));
+            }
+            if first == "ServerAction"
+                && let Some(variant) = ServerActionVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::ServerAction(variant));
+            }
+            if first == "ServerError"
+                && let Some(variant) = ServerErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::ServerError(variant));
             }
             if first == "PathError"
                 && let Some(variant) = PathErrorVariant::from_name(&parts.segments[1].text)

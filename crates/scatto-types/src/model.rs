@@ -200,6 +200,10 @@ pub enum CheckedExprKind {
         target: Constructor,
         arguments: Vec<CheckedExpr>,
     },
+    ServerRun {
+        server: Box<CheckedExpr>,
+        handler: FunctionId,
+    },
     Call {
         target: CallTarget,
         arguments: Vec<CheckedExpr>,

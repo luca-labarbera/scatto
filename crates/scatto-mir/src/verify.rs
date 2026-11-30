@@ -6,8 +6,9 @@ use scatto_hir::{HirTypeDecl, NominalTypeId, OpaqueKind, Type, TypeDeclKind, Typ
 
 use crate::layout::Layouts;
 use crate::model::{
-    ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, HttpBodyMode, Inst,
-    LocalId, NumericOp, Program, TaskCombinator, Terminator, UnaryOp, ValueId,
+    ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, HttpBodyMode,
+    HttpServerValueOp, Inst, LocalId, NumericOp, Program, TaskCombinator, Terminator, UnaryOp,
+    ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1195,6 +1196,213 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)
         }
+        Inst::HttpServerValue {
+            result,
+            op,
+            arguments,
+        } => {
+            if arguments.len() != op.arity() {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server value operation has the wrong argument count",
+                ));
+            }
+            for argument in arguments {
+                let _ = value_type(function, block, *argument, values)?;
+            }
+            if (*op == HttpServerValueOp::ActionReply || *op == HttpServerValueOp::ActionStop)
+                && value_type(function, block, arguments[0], values)? != Type::ServerResponse
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "server action payload must be ServerResponse",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                op.result_type(),
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpServerStartTask {
+            result,
+            options,
+            routes,
+            payload,
+        } => {
+            if value_type(function, block, *options, values)? != Type::ServerOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.start options must be ServerOptions",
+                ));
+            }
+            if value_type(function, block, *routes, values)? != Type::ServerRouteArray {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.start routes must be Array<ServerRoute>",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http_server.start payload has no layout",
+                )
+            })?;
+            if fields != [Type::ServerHandleResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.start payload has an invalid layout",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ServerHandleResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http_server.start result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpServerStopTask {
+            result,
+            server,
+            payload,
+        } => {
+            if value_type(function, block, *server, values)? != Type::Server {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.stop argument must be Server",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http_server.stop payload has no layout",
+                )
+            })?;
+            if fields != [Type::ServerUnitResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.stop payload has an invalid layout",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ServerUnitResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http_server.stop result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpServerRunTask {
+            result,
+            server,
+            handler,
+            payload,
+            next_payload,
+            reply_payload,
+        } => {
+            if value_type(function, block, *server, values)? != Type::Server {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run argument must be Server",
+                ));
+            }
+            let Some(handler) = program
+                .functions
+                .get(handler.as_u32() as usize)
+                .filter(|function| function.id == *handler)
+            else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run handler is missing",
+                ));
+            };
+            if !handler.is_async
+                || handler.signature.parameters != [Type::Int, Type::ServerRequest]
+                || handler.signature.return_type != Type::ServerActionResult
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run handler has an invalid signature",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http_server.run payload has no layout",
+                )
+            })?;
+            if fields != [Type::ServerUnitResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run payload has an invalid layout",
+                ));
+            }
+            let next_fields = layouts.fields(*next_payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http_server.run next payload has no layout",
+                )
+            })?;
+            if next_fields != [Type::ServerRequestResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run next payload has an invalid layout",
+                ));
+            }
+            let reply_fields = layouts.fields(*reply_payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http_server.run reply payload has no layout",
+                )
+            })?;
+            if reply_fields != [Type::ServerUnitResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http_server.run reply payload has an invalid layout",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ServerUnitResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http_server.run result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
         Inst::ConsolePrintInt { result, argument } => {
             let argument_type = value_type(function, block, *argument, values)?;
             if argument_type != Type::Int {
@@ -2113,6 +2321,28 @@ fn constant_type(
                     function,
                     Some(block),
                     format!("HttpError constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
+        Constant::ServerMethod(tag) => {
+            if tag <= 6 {
+                Ok(Type::ServerMethod)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("ServerMethod constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
+        Constant::ServerError(tag) => {
+            if tag <= 10 {
+                Ok(Type::ServerError)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("ServerError constant tag {tag} is outside the closed tag set"),
                 ))
             }
         }

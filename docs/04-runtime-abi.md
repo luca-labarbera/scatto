@@ -465,7 +465,7 @@ Adapter ABI `2` adds `scatto_net_adapter_submit`; adapter-owned symbols remain
 outside `ALL_RUNTIME_SYMBOLS`. The runtime has no link-time reference to the
 adapter or TLS.
 
-## M4.4 HTTP server adapter ABI 1 (slice 1)
+## M4.4 HTTP server adapter ABI 1
 
 ADR 0082 reserves a separate opt-in TLS-free
 `libscatto_http_server_adapter.a` with independent adapter ABI `1`. The fixed
@@ -474,11 +474,14 @@ next and reply layouts, limits and indexed `network_listen` policy are
 specified in `27-http-server-abi-v1.md` and checked by `scatto-abi` golden
 layout tests.
 
-Slice 1 adds no `scatto_rt_http_server_*` entry point and no source-level
-`std.http_server` API, so runtime ABI remains `0.22.0`. The optional
-`scatto-http-server-adapter` static library now implements ABI `1` bind/stop on
-a real fixed IPv4 loopback listener with a bounded queue and generation checks;
-`next` and `reply` remain unavailable until the next slice. The server adapter
+Runtime ABI `0.23.0` adds the compiler-recognised `std.http_server` value and
+task entry points, including the structured `run` driver. The runtime validates
+the indexed `network_listen` grant before submitting a bind, keeps server
+operations generation-checked, roots temporary managed values across
+allocations and retains the listener until the adapter acknowledges stop. The
+optional `scatto-http-server-adapter` static library implements ABI `1`
+bind/next/reply/stop on a real fixed IPv4 loopback listener with a bounded
+queue, cancellable idle accept and copied completion data. The server adapter
 symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly as the client adapter
 symbols are.
 

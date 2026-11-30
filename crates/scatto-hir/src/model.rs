@@ -160,6 +160,9 @@ pub enum Constructor {
     OptionNone,
     ResultOk,
     ResultErr,
+    ServerMethod(ServerMethodVariant),
+    ServerError(ServerErrorVariant),
+    ServerAction(ServerActionVariant),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -420,6 +423,157 @@ pub enum HttpErrorVariant {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ServerMethodVariant {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+    Options,
+}
+
+impl ServerMethodVariant {
+    pub const ALL: [Self; 7] = [
+        Self::Get,
+        Self::Post,
+        Self::Put,
+        Self::Patch,
+        Self::Delete,
+        Self::Head,
+        Self::Options,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Get => 0,
+            Self::Post => 1,
+            Self::Put => 2,
+            Self::Patch => 3,
+            Self::Delete => 4,
+            Self::Head => 5,
+            Self::Options => 6,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Get" => Some(Self::Get),
+            "Post" => Some(Self::Post),
+            "Put" => Some(Self::Put),
+            "Patch" => Some(Self::Patch),
+            "Delete" => Some(Self::Delete),
+            "Head" => Some(Self::Head),
+            "Options" => Some(Self::Options),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ServerActionVariant {
+    Reply,
+    Stop,
+}
+
+impl ServerActionVariant {
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Reply => 0,
+            Self::Stop => 1,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Reply" => Some(Self::Reply),
+            "Stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ServerErrorVariant {
+    InvalidOptions,
+    InvalidRoute,
+    DuplicateRoute,
+    InvalidResponse,
+    Denied,
+    Bind,
+    Limit,
+    Timeout,
+    Cancelled,
+    Io,
+    Protocol,
+}
+
+impl ServerErrorVariant {
+    pub const ALL: [Self; 11] = [
+        Self::InvalidOptions,
+        Self::InvalidRoute,
+        Self::DuplicateRoute,
+        Self::InvalidResponse,
+        Self::Denied,
+        Self::Bind,
+        Self::Limit,
+        Self::Timeout,
+        Self::Cancelled,
+        Self::Io,
+        Self::Protocol,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InvalidOptions => 0,
+            Self::InvalidRoute => 1,
+            Self::DuplicateRoute => 2,
+            Self::InvalidResponse => 3,
+            Self::Denied => 4,
+            Self::Bind => 5,
+            Self::Limit => 6,
+            Self::Timeout => 7,
+            Self::Cancelled => 8,
+            Self::Io => 9,
+            Self::Protocol => 10,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InvalidOptions => "InvalidOptions",
+            Self::InvalidRoute => "InvalidRoute",
+            Self::DuplicateRoute => "DuplicateRoute",
+            Self::InvalidResponse => "InvalidResponse",
+            Self::Denied => "Denied",
+            Self::Bind => "Bind",
+            Self::Limit => "Limit",
+            Self::Timeout => "Timeout",
+            Self::Cancelled => "Cancelled",
+            Self::Io => "Io",
+            Self::Protocol => "Protocol",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InvalidOptions" => Some(Self::InvalidOptions),
+            "InvalidRoute" => Some(Self::InvalidRoute),
+            "DuplicateRoute" => Some(Self::DuplicateRoute),
+            "InvalidResponse" => Some(Self::InvalidResponse),
+            "Denied" => Some(Self::Denied),
+            "Bind" => Some(Self::Bind),
+            "Limit" => Some(Self::Limit),
+            "Timeout" => Some(Self::Timeout),
+            "Cancelled" => Some(Self::Cancelled),
+            "Io" => Some(Self::Io),
+            "Protocol" => Some(Self::Protocol),
+            _ => None,
+        }
+    }
+}
+
 impl HttpErrorVariant {
     pub const ALL: [Self; 10] = [
         Self::InvalidUrl,
@@ -533,6 +687,7 @@ pub enum BuiltinModule {
     StdTask,
     StdTest,
     StdHttp,
+    StdHttpServer,
 }
 
 impl BuiltinModule {
@@ -552,6 +707,7 @@ impl BuiltinModule {
             Self::StdTask => "std.task",
             Self::StdTest => "std.test",
             Self::StdHttp => "std.http",
+            Self::StdHttpServer => "std.http_server",
         }
     }
 
@@ -571,6 +727,7 @@ impl BuiltinModule {
             "std.task" => Some(Self::StdTask),
             "std.test" => Some(Self::StdTest),
             "std.http" => Some(Self::StdHttp),
+            "std.http_server" => Some(Self::StdHttpServer),
             _ => None,
         }
     }
@@ -635,6 +792,22 @@ pub enum BuiltinFunction {
     HttpBodyBytes,
     HttpBodyText,
     HttpClose,
+    HttpServerDefaults,
+    HttpServerOptions,
+    HttpServerRoute,
+    HttpServerHeader,
+    HttpServerResponse,
+    HttpServerMethod,
+    HttpServerPath,
+    HttpServerQuery,
+    HttpServerHeaders,
+    HttpServerBody,
+    HttpServerHeaderName,
+    HttpServerHeaderValue,
+    HttpServerHeaderValues,
+    HttpServerStart,
+    HttpServerRun,
+    HttpServerStop,
 }
 
 impl BuiltinFunction {
@@ -690,6 +863,22 @@ impl BuiltinFunction {
         Self::HttpBodyBytes,
         Self::HttpBodyText,
         Self::HttpClose,
+        Self::HttpServerDefaults,
+        Self::HttpServerOptions,
+        Self::HttpServerRoute,
+        Self::HttpServerHeader,
+        Self::HttpServerResponse,
+        Self::HttpServerMethod,
+        Self::HttpServerPath,
+        Self::HttpServerQuery,
+        Self::HttpServerHeaders,
+        Self::HttpServerBody,
+        Self::HttpServerHeaderName,
+        Self::HttpServerHeaderValue,
+        Self::HttpServerHeaderValues,
+        Self::HttpServerStart,
+        Self::HttpServerRun,
+        Self::HttpServerStop,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -743,6 +932,22 @@ impl BuiltinFunction {
             Self::HttpBodyBytes => "body_bytes",
             Self::HttpBodyText => "body_text",
             Self::HttpClose => "close",
+            Self::HttpServerDefaults => "defaults",
+            Self::HttpServerOptions => "options",
+            Self::HttpServerRoute => "route",
+            Self::HttpServerHeader => "header",
+            Self::HttpServerResponse => "response",
+            Self::HttpServerMethod => "method",
+            Self::HttpServerPath => "path",
+            Self::HttpServerQuery => "query",
+            Self::HttpServerHeaders => "headers",
+            Self::HttpServerBody => "body",
+            Self::HttpServerHeaderName => "header_name",
+            Self::HttpServerHeaderValue => "header_value",
+            Self::HttpServerHeaderValues => "header_values",
+            Self::HttpServerStart => "start",
+            Self::HttpServerRun => "run",
+            Self::HttpServerStop => "stop",
         }
     }
 
@@ -791,6 +996,22 @@ impl BuiltinFunction {
             | Self::HttpBodyBytes
             | Self::HttpBodyText
             | Self::HttpClose => BuiltinModule::StdHttp,
+            Self::HttpServerDefaults
+            | Self::HttpServerOptions
+            | Self::HttpServerRoute
+            | Self::HttpServerHeader
+            | Self::HttpServerResponse
+            | Self::HttpServerMethod
+            | Self::HttpServerPath
+            | Self::HttpServerQuery
+            | Self::HttpServerHeaders
+            | Self::HttpServerBody
+            | Self::HttpServerHeaderName
+            | Self::HttpServerHeaderValue
+            | Self::HttpServerHeaderValues
+            | Self::HttpServerStart
+            | Self::HttpServerRun
+            | Self::HttpServerStop => BuiltinModule::StdHttpServer,
         }
     }
 
@@ -841,6 +1062,30 @@ impl BuiltinFunction {
             Self::HttpDefaults => &[],
             Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
             Self::HttpClose => &[Type::Response],
+            Self::HttpServerDefaults => &[Type::Int],
+            Self::HttpServerOptions => &[
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+                Type::Int,
+            ],
+            Self::HttpServerRoute => &[Type::ServerMethod, Type::String, Type::Int],
+            Self::HttpServerHeader => &[Type::String, Type::String],
+            Self::HttpServerResponse => &[Type::Int, Type::ServerHeaderArray, Type::Bytes],
+            Self::HttpServerMethod => &[Type::ServerRequest],
+            Self::HttpServerPath | Self::HttpServerQuery => &[Type::ServerRequest],
+            Self::HttpServerHeaders => &[Type::ServerRequest],
+            Self::HttpServerBody => &[Type::ServerRequest],
+            Self::HttpServerHeaderName | Self::HttpServerHeaderValue => &[Type::ServerHeader],
+            Self::HttpServerHeaderValues => &[Type::ServerRequest, Type::String],
+            Self::HttpServerStart => &[Type::ServerOptions, Type::ServerRouteArray],
+            Self::HttpServerRun => &[Type::Server, Type::Error],
+            Self::HttpServerStop => &[Type::Server],
         }
     }
 
@@ -887,6 +1132,17 @@ impl BuiltinFunction {
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
             Self::HttpDefaults => Type::RequestOptions,
             Self::HttpClose => Type::Unit,
+            Self::HttpServerDefaults | Self::HttpServerOptions => Type::ServerOptionsResult,
+            Self::HttpServerRoute => Type::ServerRouteResult,
+            Self::HttpServerHeader => Type::ServerHeaderResult,
+            Self::HttpServerResponse => Type::ServerResponseResult,
+            Self::HttpServerMethod => Type::ServerMethod,
+            Self::HttpServerPath | Self::HttpServerQuery => Type::String,
+            Self::HttpServerHeaders => Type::ServerHeaderArray,
+            Self::HttpServerBody => Type::Bytes,
+            Self::HttpServerHeaderName | Self::HttpServerHeaderValue => Type::String,
+            Self::HttpServerHeaderValues => Type::StringArray,
+            Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop => Type::Error,
         }
     }
 
@@ -938,6 +1194,22 @@ impl BuiltinFunction {
             }
             Self::HttpDefaults => &[],
             Self::HttpClose => &[Effect::Network],
+            Self::HttpServerDefaults
+            | Self::HttpServerOptions
+            | Self::HttpServerRoute
+            | Self::HttpServerHeader
+            | Self::HttpServerResponse
+            | Self::HttpServerMethod
+            | Self::HttpServerPath
+            | Self::HttpServerQuery
+            | Self::HttpServerHeaders
+            | Self::HttpServerBody
+            | Self::HttpServerHeaderName
+            | Self::HttpServerHeaderValue
+            | Self::HttpServerHeaderValues => &[],
+            Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop => {
+                &[Effect::Network, Effect::Task]
+            }
         }
     }
 
@@ -953,6 +1225,7 @@ impl BuiltinFunction {
                 &[ParameterMode::Consume, ParameterMode::Value]
             }
             Self::HttpClose => &[ParameterMode::Consume],
+            Self::HttpServerRun | Self::HttpServerStop => &[ParameterMode::Consume],
             _ => &[],
         }
     }
@@ -1010,6 +1283,22 @@ impl BuiltinFunction {
             (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
             (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
             (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),
+            (BuiltinModule::StdHttpServer, "defaults") => Some(Self::HttpServerDefaults),
+            (BuiltinModule::StdHttpServer, "options") => Some(Self::HttpServerOptions),
+            (BuiltinModule::StdHttpServer, "route") => Some(Self::HttpServerRoute),
+            (BuiltinModule::StdHttpServer, "header") => Some(Self::HttpServerHeader),
+            (BuiltinModule::StdHttpServer, "response") => Some(Self::HttpServerResponse),
+            (BuiltinModule::StdHttpServer, "method") => Some(Self::HttpServerMethod),
+            (BuiltinModule::StdHttpServer, "path") => Some(Self::HttpServerPath),
+            (BuiltinModule::StdHttpServer, "query") => Some(Self::HttpServerQuery),
+            (BuiltinModule::StdHttpServer, "headers") => Some(Self::HttpServerHeaders),
+            (BuiltinModule::StdHttpServer, "body") => Some(Self::HttpServerBody),
+            (BuiltinModule::StdHttpServer, "header_name") => Some(Self::HttpServerHeaderName),
+            (BuiltinModule::StdHttpServer, "header_value") => Some(Self::HttpServerHeaderValue),
+            (BuiltinModule::StdHttpServer, "header_values") => Some(Self::HttpServerHeaderValues),
+            (BuiltinModule::StdHttpServer, "start") => Some(Self::HttpServerStart),
+            (BuiltinModule::StdHttpServer, "run") => Some(Self::HttpServerRun),
+            (BuiltinModule::StdHttpServer, "stop") => Some(Self::HttpServerStop),
             _ => None,
         }
     }
@@ -1030,6 +1319,23 @@ impl BuiltinFunction {
             Self::HttpGet => Some(Type::ResponseHttpResult),
             Self::HttpBodyBytes => Some(Type::BytesHttpResult),
             Self::HttpBodyText => Some(Type::StringHttpResult),
+            _ => None,
+        }
+    }
+
+    /// The three Task-returning `std.http_server` intrinsics.
+    pub const fn is_http_server_task(self) -> bool {
+        matches!(
+            self,
+            Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop
+        )
+    }
+
+    /// The awaited payload type of a Task-returning server intrinsic.
+    pub const fn http_server_awaited_result(self) -> Option<Type> {
+        match self {
+            Self::HttpServerStart => Some(Type::ServerHandleResult),
+            Self::HttpServerRun | Self::HttpServerStop => Some(Type::ServerUnitResult),
             _ => None,
         }
     }

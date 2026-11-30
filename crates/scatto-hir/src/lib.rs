@@ -15,8 +15,9 @@ pub use model::{
     HirImport, HirMatchArm, HirModule, HirPattern, HirPatternKind, HirStmt, HirTypeDecl,
     HirVariant, HoleId, HttpErrorVariant, IndexErrorVariant, JsonErrorVariant, LocalBinding,
     LocalId, LocalKind, ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter,
-    ParameterMode, ParsedModuleSource, PathErrorVariant, RandomErrorVariant, TaskErrorVariant,
-    TextErrorVariant, TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
+    ParameterMode, ParsedModuleSource, PathErrorVariant, RandomErrorVariant, ServerActionVariant,
+    ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TypeDeclKind,
+    TypeParameter, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};

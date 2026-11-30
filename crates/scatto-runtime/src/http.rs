@@ -424,6 +424,7 @@ pub unsafe extern "C" fn scatto_rt_http_get_task(
             8,
             root_descriptor,
             Some(id),
+            true,
         )
     };
     if task == 0 {
@@ -523,6 +524,7 @@ pub extern "C" fn scatto_rt_http_body_task(
             8,
             root_descriptor,
             Some(id),
+            true,
         )
     };
     if task == 0 {

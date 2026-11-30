@@ -1,6 +1,6 @@
 pub mod http_server;
 
-pub const ABI_VERSION: &str = "0.22.0";
+pub const ABI_VERSION: &str = "0.23.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -67,6 +67,11 @@ pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
 pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
 pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
 pub const RUNTIME_HTTP_COMPLETE_SYMBOL: &str = "scatto_rt_http_complete";
+pub const RUNTIME_HTTP_SERVER_VALUE_SYMBOL: &str = "scatto_rt_http_server_value";
+pub const RUNTIME_HTTP_SERVER_START_TASK_SYMBOL: &str = "scatto_rt_http_server_start_task";
+pub const RUNTIME_HTTP_SERVER_STOP_TASK_SYMBOL: &str = "scatto_rt_http_server_stop_task";
+pub const RUNTIME_HTTP_SERVER_RUN_TASK_SYMBOL: &str = "scatto_rt_http_server_run_task";
+pub const RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL: &str = "scatto_rt_http_server_complete";
 pub const RUNTIME_JSON_PARSE_SYMBOL: &str = "scatto_rt_json_parse";
 pub const RUNTIME_JSON_STRINGIFY_SYMBOL: &str = "scatto_rt_json_stringify";
 pub const RUNTIME_JSON_FIELD_SYMBOL: &str = "scatto_rt_json_field";
@@ -215,7 +220,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.22.0`.
+/// Complete native runtime entry-point inventory for ABI `0.23.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -246,6 +251,11 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_COMPLETE_SYMBOL,
     RUNTIME_HTTP_DEFAULTS_SYMBOL,
     RUNTIME_HTTP_GET_TASK_SYMBOL,
+    RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL,
+    RUNTIME_HTTP_SERVER_START_TASK_SYMBOL,
+    RUNTIME_HTTP_SERVER_STOP_TASK_SYMBOL,
+    RUNTIME_HTTP_SERVER_RUN_TASK_SYMBOL,
+    RUNTIME_HTTP_SERVER_VALUE_SYMBOL,
     RUNTIME_INT_ADD_SYMBOL,
     RUNTIME_INT_DIV_SYMBOL,
     RUNTIME_INT_MUL_SYMBOL,

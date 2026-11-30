@@ -12,9 +12,9 @@ use scatto_types::{
 };
 
 use crate::model::{
-    BinaryOp, Block, BlockId, Constant, Function, FunctionId, HttpBodyMode, Inst, Local, LocalId,
-    LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, UnaryOp,
-    ValueId,
+    BinaryOp, Block, BlockId, Constant, Function, FunctionId, HttpBodyMode, HttpServerValueOp,
+    Inst, Local, LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator,
+    TrapCode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -707,6 +707,41 @@ impl<'a> FunctionLowerer<'a> {
                     })?;
                     return Ok(result);
                 }
+                if matches!(
+                    target,
+                    Constructor::ServerMethod(_) | Constructor::ServerError(_)
+                ) {
+                    let result = self.new_value();
+                    let value = match target {
+                        Constructor::ServerMethod(variant) => {
+                            Constant::ServerMethod(variant.index())
+                        }
+                        Constructor::ServerError(variant) => Constant::ServerError(variant.index()),
+                        _ => unreachable!(),
+                    };
+                    self.emit_value(Inst::Const { result, value })?;
+                    return Ok(result);
+                }
+                if let Constructor::ServerAction(variant) = target {
+                    let [argument] = arguments.as_slice() else {
+                        return Err(self.invalid(
+                            "server action requires exactly one response",
+                            Some(expression.span.clone()),
+                        ));
+                    };
+                    let response = self.lower_expression(argument)?;
+                    let result = self.new_value();
+                    self.emit_value(Inst::HttpServerValue {
+                        result,
+                        op: if *variant == scatto_hir::ServerActionVariant::Reply {
+                            HttpServerValueOp::ActionReply
+                        } else {
+                            HttpServerValueOp::ActionStop
+                        },
+                        arguments: vec![response],
+                    })?;
+                    return Ok(result);
+                }
                 let fields = arguments
                     .iter()
                     .map(|argument| self.lower_expression(argument))
@@ -723,6 +758,27 @@ impl<'a> FunctionLowerer<'a> {
                 intrinsic,
                 arguments,
             } => self.lower_task_intrinsic(*intrinsic, arguments, expression.ty, &expression.span),
+            CheckedExprKind::ServerRun { server, handler } => {
+                let server = self.lower_expression(server)?;
+                let handler = self.function_ids.get(handler).copied().ok_or_else(|| {
+                    self.invalid(
+                        "http_server.run handler is missing from MIR",
+                        Some(expression.span.clone()),
+                    )
+                })?;
+                let payload = self.http_task_payload(Type::ServerUnitResult);
+                let next_payload = self.http_task_payload(Type::ServerRequestResult);
+                let reply_payload = self.http_task_payload(Type::ServerUnitResult);
+                let result = self.new_value();
+                self.emit_value(Inst::HttpServerRunTask {
+                    result,
+                    server,
+                    handler,
+                    payload,
+                    next_payload,
+                    reply_payload,
+                })
+            }
             CheckedExprKind::Await(operand) => {
                 let task_ty = self.await_task_type(operand).ok_or_else(|| {
                     self.invalid(
@@ -1364,6 +1420,83 @@ impl<'a> FunctionLowerer<'a> {
                             response: *response,
                         })
                     }
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::HttpServerDefaults
+                        | BuiltinFunction::HttpServerOptions
+                        | BuiltinFunction::HttpServerRoute
+                        | BuiltinFunction::HttpServerHeader
+                        | BuiltinFunction::HttpServerResponse
+                        | BuiltinFunction::HttpServerMethod
+                        | BuiltinFunction::HttpServerPath
+                        | BuiltinFunction::HttpServerQuery
+                        | BuiltinFunction::HttpServerHeaders
+                        | BuiltinFunction::HttpServerBody
+                        | BuiltinFunction::HttpServerHeaderName
+                        | BuiltinFunction::HttpServerHeaderValue
+                        | BuiltinFunction::HttpServerHeaderValues),
+                    ) => {
+                        let op = match builtin {
+                            BuiltinFunction::HttpServerDefaults => HttpServerValueOp::Defaults,
+                            BuiltinFunction::HttpServerOptions => HttpServerValueOp::Options,
+                            BuiltinFunction::HttpServerRoute => HttpServerValueOp::Route,
+                            BuiltinFunction::HttpServerHeader => HttpServerValueOp::Header,
+                            BuiltinFunction::HttpServerResponse => HttpServerValueOp::Response,
+                            BuiltinFunction::HttpServerMethod => HttpServerValueOp::Method,
+                            BuiltinFunction::HttpServerPath => HttpServerValueOp::Path,
+                            BuiltinFunction::HttpServerQuery => HttpServerValueOp::Query,
+                            BuiltinFunction::HttpServerHeaders => HttpServerValueOp::Headers,
+                            BuiltinFunction::HttpServerBody => HttpServerValueOp::Body,
+                            BuiltinFunction::HttpServerHeaderName => HttpServerValueOp::HeaderName,
+                            BuiltinFunction::HttpServerHeaderValue => {
+                                HttpServerValueOp::HeaderValue
+                            }
+                            BuiltinFunction::HttpServerHeaderValues => {
+                                HttpServerValueOp::HeaderValues
+                            }
+                            _ => unreachable!("matched server value builtin"),
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpServerValue {
+                            result,
+                            op,
+                            arguments: values,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpServerStart) => {
+                        let [options, routes] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http_server.start requires options and routes",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let payload = self.http_task_payload(Type::ServerHandleResult);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpServerStartTask {
+                            result,
+                            options: *options,
+                            routes: *routes,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpServerStop) => {
+                        let [server] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http_server.stop requires one server",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let payload = self.http_task_payload(Type::ServerUnitResult);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpServerStopTask {
+                            result,
+                            server: *server,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpServerRun) => Err(self.invalid(
+                        "http_server.run static dispatch is not implemented yet",
+                        Some(expression.span.clone()),
+                    )),
                     CallTarget::Constructor(_) => Err(self.invalid(
                         "constructor call was not lowered as a constructor expression",
                         Some(expression.span.clone()),
@@ -2029,6 +2162,10 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpGet { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }
+            | Inst::HttpServerValue { result, .. }
+            | Inst::HttpServerStartTask { result, .. }
+            | Inst::HttpServerStopTask { result, .. }
+            | Inst::HttpServerRunTask { result, .. }
             | Inst::ConsolePrintInt { result, .. }
             | Inst::ConsolePrintString { result, .. }
             | Inst::TextCharCount { result, .. }
@@ -2169,6 +2306,9 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
+        Constructor::ServerMethod(variant) => variant.index(),
+        Constructor::ServerError(variant) => variant.index(),
+        Constructor::ServerAction(variant) => variant.index(),
         Constructor::PathError(variant) => variant.index(),
         Constructor::TaskError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,
@@ -2195,6 +2335,7 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::TaskIntrinsic { .. }
+        | CheckedExprKind::ServerRun { .. }
         | CheckedExprKind::Try(_)
         | CheckedExprKind::Match { .. } => true,
         CheckedExprKind::Await(_) => true,

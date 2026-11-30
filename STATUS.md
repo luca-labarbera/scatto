@@ -4,7 +4,7 @@ Last updated: 2026-11-30.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
-verified with `std.path` under the current ABI `0.22.0`. M0-M2.5, M3.5, M3.6,
+verified with `std.path` under the current ABI `0.23.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
 verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
@@ -21,8 +21,9 @@ so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
 owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
-v1 contract and a real optional bind/stop loopback adapter; M4.4 overall remains
-in progress.
+v1 contract and a real optional bind/stop loopback adapter; slice 2 source API,
+static `run` serving, reply/stop propagation and cleanup are implemented in the
+current working tree but M4.4 overall remains in progress.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -2375,6 +2376,12 @@ exit 0; CLI integration 70 passed
 
 cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
+
+cargo test --workspace --all-targets --locked
+all suites passed
+
+target/release/scatto --version --json
+{"abi":"0.23.0","compiler":"0.1.0","edition":"2026","schema":1,"std":"0.1.0","target":"aarch64-apple-darwin"}
 ```
 
 GitHub Actions Linux x86_64 run `46176568062` completed with success for
@@ -3527,47 +3534,55 @@ toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
 
-## M4.4 Local HTTP server: slice 1 complete
+## M4.4 Local HTTP server: slice 2 candidate
 
-Status: slice 1 COMPLETE; M4.4 remains IN PROGRESS. ADR 0082/D119 is
-owner-accepted. Slice 1 has two committed layers:
+Status: M4.4 remains IN PROGRESS. Slice 1 is complete and committed; the current
+working tree contains the source API, static server dispatch and the first
+hardening pass for slice 2. ADR 0082/D119 is owner-accepted. Runtime ABI is
+`0.23.0`; the optional server adapter remains ABI `1`.
 
-1. The separate `network_listen` manifest/CLI permission and runner handoff
-   accept only canonical `127.0.0.1:PORT` endpoints with a fixed port in
-   1024..=65535. The manifest request and operator grant are both required.
-2. The optional `scatto-http-server-adapter` static library implements server
-   adapter ABI `1` bind/stop over a real IPv4 loopback listener, with a bounded
-   operation queue, generation-checked stop, queued cancellation, copied
-   completion payloads and deterministic bind/limit/protocol outcomes.
+Implemented in the working tree:
 
-`next` and `reply` are declared but return `invalid` at submission in this
-slice. Source-level `std.http_server`, runtime server symbols and build
-selection of the server archive are not yet exposed; base runtime ABI remains
-`0.22.0`.
+1. Compiler-recognised `std.http_server` nominal values, constructors,
+   accessors, affine `Server`, static named async dispatch and the structured
+   `run` driver.
+2. Source-level `start`/`stop` and real `next`/`reply` operations over the
+   optional adapter. A local source program serves GET/POST, body echo,
+   404/405, duplicate headers, explicit 501 for unknown methods and a final
+   `ServerAction.Stop` response on `127.0.0.1`.
+3. Runtime `network_listen` exact-tuple enforcement before bind. Missing,
+   malformed, mismatched and direct-process policies fail without binding.
+4. Cooperative cancellation of an idle `next` accept, terminal reply/stop
+   result propagation, bounded reactor wake failure, server-operation cleanup
+   when a task is removed, and temporary managed-value rooting under
+   `SCATTO_GC_STRESS=1`.
+5. Server adapter reject/stop generation checks and copied completion buffers;
+   the base runtime still has no link-time reference to the server archive.
 
 Verification on macOS arm64 27.3 with Rust 1.97.1:
 
 ```text
-cargo test -p scatto-http-server -p scatto-http-server-adapter
-10 passed, 0 failed
+cargo test -p scatto-http-server -p scatto-http-server-adapter --locked
+6 + 7 passed, 0 failed
 
-cargo test -p scatto-build --lib
-38 passed, 0 failed
+cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+147 passed, 0 failed, 19 ignored
 
-cargo clippy -p scatto-build -p scatto-http-server -p scatto-http-server-adapter \
-  --all-targets --locked -- -D warnings
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=target/release/libscatto_http_server_adapter.a \
+  cargo test -p scatto-conformance --test native_http_server --locked
+3 passed, 0 failed
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
-
-cargo build -p scatto-http-server-adapter --release --locked
-target/release/libscatto_http_server_adapter.a
-7.1 MiB, sha256 733d642c56fec5402353a9c8dfe936b90ac520e07bac893614214b5b216bdc94
-exported: scatto_http_server_adapter_abi, _submit, _cancel
 ```
 
-The loopback tests connect to the bound socket, verify that stop closes it and
-that the same fixed port can be bound again. Port-in-use, stale-generation and
-malformed-wire cases are negative tests; no completion is emitted for rejected
-submissions.
+The native conformance test links the real optional adapter and validates
+GET/POST, body echo, duplicate `X-Multi` headers, 404, 405, 501, `Stop`, a
+reply-write failure reported as an error, and denial without the exact
+`network_listen` tuple. All three native cases run the server child with
+`SCATTO_GC_STRESS=1`. Remaining before VERIFIED: bounded malformed/slow I/O and
+saturation cases, package extraction smoke, Linux x86_64 conformance, archive
+selection metadata tests and the final documentation/status commit.
 
 ## M5.1 Distinct types: initial Int-only slice
 
@@ -3581,7 +3596,8 @@ to `Int`, and no implicit conversion exists between `Int` and a distinct type
 or between distinct types. Distinct `Int` retains its nominal identity while
 using the I64 scalar layout and existing Map-key hash/equality representation.
 MIR wrap/unwrap operations are verifier-checked; code generation forwards the
-scalar without a runtime wrapper. Runtime ABI remains `0.22.0`.
+scalar without a runtime wrapper. That slice did not change the runtime ABI
+(`0.22.0` at the time); M4.4 subsequently bumps it to `0.23.0`.
 
 Negative coverage checks staged aliases, generic/refinement forms and
 non-`Int` underlyings with E0003 spans; constructor mismatches use E2001,

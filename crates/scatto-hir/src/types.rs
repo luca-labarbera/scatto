@@ -61,6 +61,25 @@ impl Type {
     pub const BytesHttpResult: Self = Self(47);
     pub const StringHttpResult: Self = Self(48);
     pub const HeaderArray: Self = Self(49);
+    pub const ServerOptions: Self = Self(50);
+    pub const ServerRoute: Self = Self(51);
+    pub const ServerHeader: Self = Self(52);
+    pub const ServerResponse: Self = Self(53);
+    pub const ServerRequest: Self = Self(54);
+    pub const ServerMethod: Self = Self(55);
+    pub const ServerError: Self = Self(56);
+    pub const ServerAction: Self = Self(57);
+    pub const Server: Self = Self(58);
+    pub const ServerOptionsResult: Self = Self(59);
+    pub const ServerRouteResult: Self = Self(60);
+    pub const ServerHeaderResult: Self = Self(61);
+    pub const ServerResponseResult: Self = Self(62);
+    pub const ServerUnitResult: Self = Self(63);
+    pub const ServerRequestResult: Self = Self(64);
+    pub const ServerHandleResult: Self = Self(65);
+    pub const ServerActionResult: Self = Self(66);
+    pub const ServerRouteArray: Self = Self(67);
+    pub const ServerHeaderArray: Self = Self(68);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -159,6 +178,7 @@ pub enum TypeKind {
 pub enum ResourceKind {
     ReadFile,
     Response,
+    Server,
 }
 
 /// Opaque http values without a general source constructor.
@@ -173,6 +193,14 @@ pub enum OpaqueKind {
     RequestOptions,
     Header,
     HttpError,
+    ServerOptions,
+    ServerRoute,
+    ServerHeader,
+    ServerResponse,
+    ServerRequest,
+    ServerMethod,
+    ServerError,
+    ServerAction,
 }
 
 impl TypeKind {
@@ -361,6 +389,67 @@ impl Default for TypeTable {
                 TypeKind::Result(Type::String, Type::HttpError),
             ),
             (Type::HeaderArray, TypeKind::Array(Type::Header)),
+            (
+                Type::ServerOptions,
+                TypeKind::Opaque(OpaqueKind::ServerOptions),
+            ),
+            (Type::ServerRoute, TypeKind::Opaque(OpaqueKind::ServerRoute)),
+            (
+                Type::ServerHeader,
+                TypeKind::Opaque(OpaqueKind::ServerHeader),
+            ),
+            (
+                Type::ServerResponse,
+                TypeKind::Opaque(OpaqueKind::ServerResponse),
+            ),
+            (
+                Type::ServerRequest,
+                TypeKind::Opaque(OpaqueKind::ServerRequest),
+            ),
+            (
+                Type::ServerMethod,
+                TypeKind::Opaque(OpaqueKind::ServerMethod),
+            ),
+            (Type::ServerError, TypeKind::Opaque(OpaqueKind::ServerError)),
+            (
+                Type::ServerAction,
+                TypeKind::Opaque(OpaqueKind::ServerAction),
+            ),
+            (Type::Server, TypeKind::Resource(ResourceKind::Server)),
+            (
+                Type::ServerOptionsResult,
+                TypeKind::Result(Type::ServerOptions, Type::ServerError),
+            ),
+            (
+                Type::ServerRouteResult,
+                TypeKind::Result(Type::ServerRoute, Type::ServerError),
+            ),
+            (
+                Type::ServerHeaderResult,
+                TypeKind::Result(Type::ServerHeader, Type::ServerError),
+            ),
+            (
+                Type::ServerResponseResult,
+                TypeKind::Result(Type::ServerResponse, Type::ServerError),
+            ),
+            (
+                Type::ServerUnitResult,
+                TypeKind::Result(Type::Unit, Type::ServerError),
+            ),
+            (
+                Type::ServerRequestResult,
+                TypeKind::Result(Type::ServerRequest, Type::ServerError),
+            ),
+            (
+                Type::ServerHandleResult,
+                TypeKind::Result(Type::Server, Type::ServerError),
+            ),
+            (
+                Type::ServerActionResult,
+                TypeKind::Result(Type::ServerAction, Type::ServerError),
+            ),
+            (Type::ServerRouteArray, TypeKind::Array(Type::ServerRoute)),
+            (Type::ServerHeaderArray, TypeKind::Array(Type::ServerHeader)),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -696,6 +785,7 @@ impl TypeTable {
             TypeKind::IndexError => "IndexError".to_owned(),
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
+            TypeKind::Resource(ResourceKind::Server) => "Server".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::RandomError => "RandomError".to_owned(),
@@ -706,6 +796,14 @@ impl TypeTable {
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),
             TypeKind::Opaque(OpaqueKind::RequestOptions) => "RequestOptions".to_owned(),
             TypeKind::Opaque(OpaqueKind::Header) => "Header".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerOptions) => "ServerOptions".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerRoute) => "ServerRoute".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerHeader) => "ServerHeader".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerResponse) => "ServerResponse".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerRequest) => "ServerRequest".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerMethod) => "ServerMethod".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerError) => "ServerError".to_owned(),
+            TypeKind::Opaque(OpaqueKind::ServerAction) => "ServerAction".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

@@ -13,6 +13,7 @@ pub enum LinkInputKind {
     Object,
     RuntimeArchive,
     AdapterArchive,
+    HttpServerAdapterArchive,
 }
 
 impl fmt::Display for LinkInputKind {
@@ -21,6 +22,7 @@ impl fmt::Display for LinkInputKind {
             Self::Object => formatter.write_str("object"),
             Self::RuntimeArchive => formatter.write_str("runtime archive"),
             Self::AdapterArchive => formatter.write_str("network adapter archive"),
+            Self::HttpServerAdapterArchive => formatter.write_str("HTTP server adapter archive"),
         }
     }
 }
@@ -145,6 +147,19 @@ impl SystemLinker {
         adapter_archive: Option<&Path>,
         output: &Path,
     ) -> Result<(), LinkError> {
+        self.link_objects_with_adapters(objects, runtime_archive, adapter_archive, None, output)
+    }
+
+    /// Links ordered objects, the base runtime and independent optional client
+    /// and HTTP server archives.
+    pub fn link_objects_with_adapters(
+        &self,
+        objects: &[&Path],
+        runtime_archive: &Path,
+        adapter_archive: Option<&Path>,
+        http_server_archive: Option<&Path>,
+        output: &Path,
+    ) -> Result<(), LinkError> {
         if objects.is_empty() {
             return Err(LinkError::EmptyObjects);
         }
@@ -154,6 +169,9 @@ impl SystemLinker {
         require_file(LinkInputKind::RuntimeArchive, runtime_archive)?;
         if let Some(adapter_archive) = adapter_archive {
             require_file(LinkInputKind::AdapterArchive, adapter_archive)?;
+        }
+        if let Some(http_server_archive) = http_server_archive {
+            require_file(LinkInputKind::HttpServerAdapterArchive, http_server_archive)?;
         }
 
         let parent = output
@@ -178,6 +196,7 @@ impl SystemLinker {
             objects,
             runtime_archive,
             adapter_archive,
+            http_server_archive,
             &temporary_output,
         );
         let result = command.output().map_err(|source| LinkError::CannotStart {
@@ -210,6 +229,7 @@ fn configure_linker_command(
     objects: &[&Path],
     runtime_archive: &Path,
     adapter_archive: Option<&Path>,
+    http_server_archive: Option<&Path>,
     output: &Path,
 ) {
     #[cfg(target_os = "macos")]
@@ -225,6 +245,9 @@ fn configure_linker_command(
 
     if let Some(adapter_archive) = adapter_archive {
         command.arg(adapter_archive);
+    }
+    if let Some(http_server_archive) = http_server_archive {
+        command.arg(http_server_archive);
     }
 
     #[cfg(target_os = "linux")]
@@ -387,7 +410,7 @@ mod tests {
         let output = Path::new("program");
 
         let mut without = Command::new("cc");
-        configure_linker_command(&mut without, &[object], runtime, None, output);
+        configure_linker_command(&mut without, &[object], runtime, None, None, output);
         let arguments = link_arguments(&without);
         assert!(
             arguments
@@ -401,7 +424,7 @@ mod tests {
         );
 
         let mut with = Command::new("cc");
-        configure_linker_command(&mut with, &[object], runtime, Some(adapter), output);
+        configure_linker_command(&mut with, &[object], runtime, Some(adapter), None, output);
         let arguments = link_arguments(&with);
         let runtime_index = arguments
             .iter()

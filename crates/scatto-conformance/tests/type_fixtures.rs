@@ -212,6 +212,13 @@ fn dump_expr(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        CheckedExprKind::ServerRun { server, handler } => format!(
+            "server_run({}, handler={})",
+            dump_expr(program, function, server),
+            program
+                .function(*handler)
+                .map_or("<missing>", |function| function.name.as_str())
+        ),
         CheckedExprKind::Try(operand) => {
             format!("try {}", dump_expr(program, function, operand))
         }

@@ -1198,6 +1198,15 @@ fn builtin_type(name: &str) -> Option<Type> {
         "Header" => Some(Type::Header),
         "Response" => Some(Type::Response),
         "HttpError" => Some(Type::HttpError),
+        "ServerOptions" => Some(Type::ServerOptions),
+        "ServerRoute" => Some(Type::ServerRoute),
+        "ServerHeader" => Some(Type::ServerHeader),
+        "ServerResponse" => Some(Type::ServerResponse),
+        "ServerRequest" => Some(Type::ServerRequest),
+        "ServerMethod" => Some(Type::ServerMethod),
+        "ServerError" => Some(Type::ServerError),
+        "ServerAction" => Some(Type::ServerAction),
+        "Server" => Some(Type::Server),
         _ => None,
     }
 }

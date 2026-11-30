@@ -135,6 +135,15 @@ impl Layouts {
             Type::TextError,
             Type::StringTextResult,
             Type::IndexError,
+            Type::ServerOptions,
+            Type::ServerRoute,
+            Type::ServerHeader,
+            Type::ServerResponse,
+            Type::ServerRequest,
+            Type::ServerMethod,
+            Type::ServerError,
+            Type::ServerAction,
+            Type::Server,
         ]);
         for declaration in layouts.declarations.values() {
             if !declaration.type_parameters.is_empty() {
@@ -158,13 +167,33 @@ impl Layouts {
                     match instruction {
                         crate::Inst::TaskCreate { payload, .. }
                         | crate::Inst::HttpGet { payload, .. }
-                        | crate::Inst::HttpBody { payload, .. } => {
+                        | crate::Inst::HttpBody { payload, .. }
+                        | crate::Inst::HttpServerStartTask { payload, .. }
+                        | crate::Inst::HttpServerStopTask { payload, .. } => {
                             roots.insert(*payload);
+                        }
+                        crate::Inst::HttpServerRunTask {
+                            payload,
+                            next_payload,
+                            reply_payload,
+                            ..
+                        } => {
+                            roots.insert(*payload);
+                            roots.insert(*next_payload);
+                            roots.insert(*reply_payload);
                         }
                         crate::Inst::HttpDefaults { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }
                         _ => {}
+                    }
+                    if matches!(instruction, crate::Inst::HttpServerRunTask { .. }) {
+                        roots.extend([
+                            crate::Type::ServerRequestResult,
+                            crate::Type::ServerUnitResult,
+                            crate::Type::ServerActionResult,
+                            crate::Type::ServerResponseResult,
+                        ]);
                     }
                 }
             }

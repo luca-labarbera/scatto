@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.22.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.23.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -82,6 +82,11 @@ options setter that the API contract does not define.
 | `scatto_rt_http_body_task` | T/H | A | create/read | Network, Task | M4.3a: consumes one response and creates a lazy body task |
 | `scatto_rt_http_close` | F | N | none | Network | M4.3a: consumes a Response table handle; no managed heap access |
 | `scatto_rt_http_complete` | T | A | publish | internal | M4.3a: adapter reactor callback; copies the body and posts a generation-checked completion |
+| `scatto_rt_http_server_value` | H | C+A | create/read | pure | M4.4: bounded value validation and rooted managed allocation |
+| `scatto_rt_http_server_start_task` | T/H | A | create | Network, Task | M4.4: policy-checked bind task; adapter submit copied before return |
+| `scatto_rt_http_server_stop_task` | T/H | A | create | Network, Task | M4.4: generation-checked stop task; listener cleanup owned by adapter |
+| `scatto_rt_http_server_run_task` | T/H | R | root/create | Network, Task | M4.4: sequential structured driver; handler and child cleanup are owned by the task table |
+| `scatto_rt_http_server_complete` | T | A | publish | internal | M4.4: adapter callback; copies native data and posts a generation-checked completion |
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
@@ -131,7 +136,7 @@ pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
 
-## Optional HTTP server adapter (ABI 1, slice 1)
+## Optional HTTP server adapter (ABI 1)
 
 These symbols belong to the independent, opt-in
 `libscatto_http_server_adapter.a`; they are not part of
@@ -144,6 +149,7 @@ from a native thread into generated Scatto code.
 | `scatto_http_server_adapter_submit` | P | N | none | internal | bounded queue and copied native input; no GC access |
 | `scatto_http_server_adapter_cancel` | P | N | none | internal | generation-checked op table; no GC access |
 
-The adapter owns one native reactor thread and a bounded queue. Slice 1
-implements bind and stop only. `next` and `reply` submit as `invalid` until
-their managed runtime path lands. See `docs/27-http-server-abi-v1.md`.
+The adapter owns one native reactor thread and a bounded queue. It implements
+bind, next, reply and stop; idle `next` accepts observe cooperative
+cancellation. The managed runtime path and source API are documented in
+`docs/27-http-server-abi-v1.md` and `STATUS.md`.

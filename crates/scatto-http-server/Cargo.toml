@@ -7,4 +7,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
+httparse.workspace = true
 scatto-abi.workspace = true

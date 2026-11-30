@@ -9,7 +9,7 @@ use std::process::Command;
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use scatto_effects::{Capability, Effect};
-use scatto_hir::{BuiltinFunction, CallTarget, FunctionId};
+use scatto_hir::{BuiltinFunction, BuiltinModule, CallTarget, FunctionId};
 use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedProgram, CheckedStmt,
     ElseBranch,
@@ -168,7 +168,38 @@ pub(crate) fn function_policy_diagnostics(
             "manifest request is missing",
         ));
     }
+    let uses_http_client =
+        function_reaches_builtin_module(program, function.id, BuiltinModule::StdHttp);
+    let uses_http_server =
+        function_reaches_builtin_module(program, function.id, BuiltinModule::StdHttpServer);
     for effect in &function.actual_effects {
+        if matches!(effect, Effect::Network) && uses_http_server {
+            let capability = Capability::NetworkListen;
+            if !manifest.permissions().requested(capability) {
+                diagnostics.push(policy_error(
+                    &function.name_span,
+                    format!(
+                        "function `{}` uses std.http_server but the manifest does not request `network_listen`",
+                        function.name
+                    ),
+                    "[permissions] network_listen with at least one 127.0.0.1:PORT value".to_owned(),
+                    "manifest request is missing",
+                ));
+            } else if !policy.grants(capability) {
+                diagnostics.push(policy_error(
+                    &function.name_span,
+                    format!(
+                        "function `{}` uses std.http_server but the operator did not grant `network_listen`",
+                        function.name
+                    ),
+                    "scatto run --allow network_listen".to_owned(),
+                    "operator grant is missing",
+                ));
+            }
+            if !uses_http_client {
+                continue;
+            }
+        }
         if let Some(capability) = effect.capability() {
             if !manifest.permissions().requested(capability) {
                 diagnostics.push(policy_error(
@@ -220,6 +251,143 @@ pub(crate) fn function_policy_diagnostics(
         }
     }
     diagnostics
+}
+
+fn function_reaches_builtin_module(
+    program: &CheckedProgram,
+    root: FunctionId,
+    module: BuiltinModule,
+) -> bool {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(function) = pending.pop() {
+        if !seen.insert(function) {
+            continue;
+        }
+        let Some(function) = program.function(function) else {
+            continue;
+        };
+        let mut callees = Vec::new();
+        if scan_block_for_module(&function.body, module, &mut callees) {
+            return true;
+        }
+        pending.extend(callees);
+    }
+    false
+}
+
+fn scan_block_for_module(
+    block: &CheckedBlock,
+    module: BuiltinModule,
+    callees: &mut Vec<FunctionId>,
+) -> bool {
+    block
+        .statements
+        .iter()
+        .any(|statement| scan_statement_for_module(statement, module, callees))
+}
+
+fn scan_statement_for_module(
+    statement: &CheckedStmt,
+    module: BuiltinModule,
+    callees: &mut Vec<FunctionId>,
+) -> bool {
+    match statement {
+        CheckedStmt::Using { value, .. }
+        | CheckedStmt::Let { value, .. }
+        | CheckedStmt::Assign { value, .. }
+        | CheckedStmt::Return {
+            value: Some(value), ..
+        }
+        | CheckedStmt::Expr { expr: value, .. } => {
+            scan_expression_for_module(value, module, callees)
+        }
+        CheckedStmt::Return { value: None, .. }
+        | CheckedStmt::Break { .. }
+        | CheckedStmt::Continue { .. } => false,
+        CheckedStmt::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            scan_expression_for_module(condition, module, callees)
+                || scan_block_for_module(then_block, module, callees)
+                || else_branch.as_ref().is_some_and(|branch| match branch {
+                    ElseBranch::Block(block) => scan_block_for_module(block, module, callees),
+                    ElseBranch::If(statement) => {
+                        scan_statement_for_module(statement, module, callees)
+                    }
+                })
+        }
+        CheckedStmt::While {
+            condition, body, ..
+        } => {
+            scan_expression_for_module(condition, module, callees)
+                || scan_block_for_module(body, module, callees)
+        }
+    }
+}
+
+fn scan_expression_for_module(
+    expression: &CheckedExpr,
+    module: BuiltinModule,
+    callees: &mut Vec<FunctionId>,
+) -> bool {
+    match &expression.kind {
+        CheckedExprKind::Call { target, arguments } => {
+            if let CallTarget::Function(function) = target {
+                callees.push(*function);
+            }
+            matches!(
+                target,
+                CallTarget::Builtin(function) if function.module() == module
+            ) || arguments
+                .iter()
+                .any(|argument| scan_expression_for_module(argument, module, callees))
+        }
+        CheckedExprKind::TaskIntrinsic {
+            intrinsic,
+            arguments,
+        } => {
+            intrinsic.module() == module
+                || arguments
+                    .iter()
+                    .any(|argument| scan_expression_for_module(argument, module, callees))
+        }
+        CheckedExprKind::Group(inner)
+        | CheckedExprKind::Await(inner)
+        | CheckedExprKind::Try(inner)
+        | CheckedExprKind::Field { base: inner, .. }
+        | CheckedExprKind::TupleField { base: inner, .. }
+        | CheckedExprKind::DistinctValue { base: inner }
+        | CheckedExprKind::Unary(_, inner) => scan_expression_for_module(inner, module, callees),
+        CheckedExprKind::Tuple(elements) => elements
+            .iter()
+            .any(|element| scan_expression_for_module(element, module, callees)),
+        CheckedExprKind::Struct { fields, .. } => fields
+            .iter()
+            .any(|field| scan_expression_for_module(&field.value, module, callees)),
+        CheckedExprKind::Constructor { arguments, .. } => arguments
+            .iter()
+            .any(|argument| scan_expression_for_module(argument, module, callees)),
+        CheckedExprKind::ServerRun { server, handler } => {
+            callees.push(*handler);
+            module == BuiltinModule::StdHttpServer
+                || scan_expression_for_module(server, module, callees)
+        }
+        CheckedExprKind::Match { scrutinee, arms } => {
+            scan_expression_for_module(scrutinee, module, callees)
+                || arms
+                    .iter()
+                    .any(|arm| scan_expression_for_module(&arm.value, module, callees))
+        }
+        CheckedExprKind::Binary(_, left, right) => {
+            scan_expression_for_module(left, module, callees)
+                || scan_expression_for_module(right, module, callees)
+        }
+        _ => false,
+    }
 }
 
 fn function_reaches_env_args(program: &CheckedProgram, root: FunctionId) -> bool {
@@ -315,6 +483,10 @@ fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> b
         CheckedExprKind::TaskIntrinsic { arguments, .. } => arguments
             .iter()
             .any(|argument| scan_expression(argument, callees)),
+        CheckedExprKind::ServerRun { server, handler } => {
+            callees.push(*handler);
+            scan_expression(server, callees)
+        }
         CheckedExprKind::Match { scrutinee, arms } => {
             scan_expression(scrutinee, callees)
                 || arms.iter().any(|arm| scan_expression(&arm.value, callees))

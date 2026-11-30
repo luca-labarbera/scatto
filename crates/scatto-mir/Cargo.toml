@@ -7,5 +7,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
+scatto-abi.workspace = true
 scatto-hir.workspace = true
 scatto-types.workspace = true

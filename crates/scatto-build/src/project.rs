@@ -33,78 +33,106 @@ use crate::{BuildError, Manifest, RunPolicy};
 /// program that merely declares the broader `Network` effect still links no
 /// TLS adapter.
 fn program_requires_network(program: &CheckedProgram) -> bool {
+    program_uses_builtin_module(program, BuiltinModule::StdHttp)
+}
+
+fn program_requires_http_server(program: &CheckedProgram) -> bool {
+    program_uses_builtin_module(program, BuiltinModule::StdHttpServer)
+}
+
+fn program_uses_builtin_module(program: &CheckedProgram, module: BuiltinModule) -> bool {
     program
         .modules
         .iter()
         .flat_map(|module| module.functions.iter())
-        .any(|function| block_uses_http(&function.body))
+        .any(|function| block_uses_builtin_module(&function.body, module))
 }
 
-fn block_uses_http(block: &CheckedBlock) -> bool {
-    block.statements.iter().any(statement_uses_http)
+fn block_uses_builtin_module(block: &CheckedBlock, module: BuiltinModule) -> bool {
+    block
+        .statements
+        .iter()
+        .any(|statement| statement_uses_builtin_module(statement, module))
 }
 
-fn statement_uses_http(statement: &CheckedStmt) -> bool {
+fn statement_uses_builtin_module(statement: &CheckedStmt, module: BuiltinModule) -> bool {
     match statement {
         CheckedStmt::Using { value, .. }
         | CheckedStmt::Let { value, .. }
-        | CheckedStmt::Assign { value, .. } => expression_uses_http(value),
-        CheckedStmt::Return { value, .. } => value.as_ref().is_some_and(expression_uses_http),
+        | CheckedStmt::Assign { value, .. } => expression_uses_builtin_module(value, module),
+        CheckedStmt::Return { value, .. } => value
+            .as_ref()
+            .is_some_and(|value| expression_uses_builtin_module(value, module)),
         CheckedStmt::If {
             condition,
             then_block,
             else_branch,
             ..
         } => {
-            expression_uses_http(condition)
-                || block_uses_http(then_block)
+            expression_uses_builtin_module(condition, module)
+                || block_uses_builtin_module(then_block, module)
                 || else_branch.as_ref().is_some_and(|branch| match branch {
-                    ElseBranch::Block(block) => block_uses_http(block),
-                    ElseBranch::If(statement) => statement_uses_http(statement),
+                    ElseBranch::Block(block) => block_uses_builtin_module(block, module),
+                    ElseBranch::If(statement) => statement_uses_builtin_module(statement, module),
                 })
         }
         CheckedStmt::While {
             condition, body, ..
-        } => expression_uses_http(condition) || block_uses_http(body),
-        CheckedStmt::Expr { expr, .. } => expression_uses_http(expr),
+        } => {
+            expression_uses_builtin_module(condition, module)
+                || block_uses_builtin_module(body, module)
+        }
+        CheckedStmt::Expr { expr, .. } => expression_uses_builtin_module(expr, module),
         CheckedStmt::Break { .. } | CheckedStmt::Continue { .. } => false,
     }
 }
 
-fn expression_uses_http(expression: &CheckedExpr) -> bool {
+fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModule) -> bool {
     match &expression.kind {
         CheckedExprKind::Call { target, arguments } => {
             matches!(
                 target,
-                CallTarget::Builtin(function) if function.module() == BuiltinModule::StdHttp
-            ) || arguments.iter().any(expression_uses_http)
+                CallTarget::Builtin(function) if function.module() == module
+            ) || arguments
+                .iter()
+                .any(|argument| expression_uses_builtin_module(argument, module))
         }
         CheckedExprKind::TaskIntrinsic {
             intrinsic,
             arguments,
         } => {
-            intrinsic.module() == BuiltinModule::StdHttp
-                || arguments.iter().any(expression_uses_http)
+            intrinsic.module() == module
+                || arguments
+                    .iter()
+                    .any(|argument| expression_uses_builtin_module(argument, module))
         }
         CheckedExprKind::Group(inner)
         | CheckedExprKind::Await(inner)
         | CheckedExprKind::Try(inner)
         | CheckedExprKind::Field { base: inner, .. }
         | CheckedExprKind::TupleField { base: inner, .. }
-        | CheckedExprKind::Unary(_, inner) => expression_uses_http(inner),
-        CheckedExprKind::Tuple(elements) => elements.iter().any(expression_uses_http),
+        | CheckedExprKind::Unary(_, inner) => expression_uses_builtin_module(inner, module),
+        CheckedExprKind::Tuple(elements) => elements
+            .iter()
+            .any(|element| expression_uses_builtin_module(element, module)),
         CheckedExprKind::Struct { fields, .. } => fields
             .iter()
-            .any(|field| expression_uses_http(&field.value)),
-        CheckedExprKind::Constructor { arguments, .. } => {
-            arguments.iter().any(expression_uses_http)
+            .any(|field| expression_uses_builtin_module(&field.value, module)),
+        CheckedExprKind::Constructor { arguments, .. } => arguments
+            .iter()
+            .any(|argument| expression_uses_builtin_module(argument, module)),
+        CheckedExprKind::ServerRun { server, .. } => {
+            module == BuiltinModule::StdHttpServer || expression_uses_builtin_module(server, module)
         }
         CheckedExprKind::Match { scrutinee, arms } => {
-            expression_uses_http(scrutinee)
-                || arms.iter().any(|arm| expression_uses_http(&arm.value))
+            expression_uses_builtin_module(scrutinee, module)
+                || arms
+                    .iter()
+                    .any(|arm| expression_uses_builtin_module(&arm.value, module))
         }
         CheckedExprKind::Binary(_, left, right) => {
-            expression_uses_http(left) || expression_uses_http(right)
+            expression_uses_builtin_module(left, module)
+                || expression_uses_builtin_module(right, module)
         }
         _ => false,
     }
@@ -124,6 +152,18 @@ fn select_adapter_archive(
     configured
         .map(Some)
         .ok_or(BuildError::MissingNetworkAdapter)
+}
+
+fn select_http_server_archive(
+    requires_server: bool,
+    configured: Option<PathBuf>,
+) -> Result<Option<PathBuf>, BuildError> {
+    if !requires_server {
+        return Ok(None);
+    }
+    configured
+        .map(Some)
+        .ok_or(BuildError::MissingHttpServerAdapter)
 }
 
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
@@ -148,6 +188,8 @@ pub struct BuildOptions {
     /// Optional network adapter archive, linked only when the program uses the
     /// `Network` effect (ADR 0067, packaging option 2).
     pub adapter_archive: Option<PathBuf>,
+    /// Optional HTTP server adapter, linked only for `std.http_server`.
+    pub http_server_adapter_archive: Option<PathBuf>,
     pub cache_root: Option<PathBuf>,
 }
 
@@ -158,12 +200,18 @@ impl BuildOptions {
             linker: linker.into(),
             runtime_archive: runtime_archive.into(),
             adapter_archive: None,
+            http_server_adapter_archive: None,
             cache_root: None,
         }
     }
 
     pub fn with_adapter_archive(mut self, archive: impl Into<PathBuf>) -> Self {
         self.adapter_archive = Some(archive.into());
+        self
+    }
+
+    pub fn with_http_server_adapter_archive(mut self, archive: impl Into<PathBuf>) -> Self {
+        self.http_server_adapter_archive = Some(archive.into());
         self
     }
 
@@ -566,11 +614,16 @@ impl Project {
             program_requires_network(&checked_program),
             options.adapter_archive.clone(),
         )?;
+        let http_server_archive = select_http_server_archive(
+            program_requires_http_server(&checked_program),
+            options.http_server_adapter_archive.clone(),
+        )?;
         let link_started = Instant::now();
-        let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter(
+        let link_result = SystemLinker::new(&options.linker).link_objects_with_adapters(
             &[&object_path],
             &options.runtime_archive,
             adapter_archive.as_deref(),
+            http_server_archive.as_deref(),
             &artifact,
         );
         let _ = fs::remove_file(&object_path);
@@ -708,6 +761,16 @@ fn build_cache_key(
         &options.runtime_archive,
         "hash runtime archive for cache identity",
     )?;
+    let adapter_hash = options
+        .adapter_archive
+        .as_deref()
+        .map(|path| hash_file(path, "hash network adapter for cache identity"))
+        .transpose()?;
+    let http_server_adapter_hash = options
+        .http_server_adapter_archive
+        .as_deref()
+        .map(|path| hash_file(path, "hash HTTP server adapter for cache identity"))
+        .transpose()?;
     let linker = linker_identity(&options.linker)?;
 
     let mut hasher = KeyHasher::new();
@@ -721,6 +784,13 @@ fn build_cache_key(
     hasher.field(revision.as_bytes());
     hasher.field(compiler_hash.as_bytes());
     hasher.field(runtime_hash.as_bytes());
+    hasher.field(adapter_hash.as_deref().unwrap_or("missing").as_bytes());
+    hasher.field(
+        http_server_adapter_hash
+            .as_deref()
+            .unwrap_or("missing")
+            .as_bytes(),
+    );
     hasher.field(linker.as_bytes());
     hasher.field(interfaces.public_surface_hash.as_bytes());
     hasher.field(interfaces.private_code_hash.as_bytes());

@@ -149,6 +149,8 @@ pub enum Constant {
     Integer { value: i128, ty: Type },
     Float { bits: u64, ty: Type },
     HttpError(u32),
+    ServerMethod(u32),
+    ServerError(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +194,81 @@ pub enum TaskCombinator {
 pub enum HttpBodyMode {
     Bytes,
     Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpServerValueOp {
+    Defaults,
+    Options,
+    Route,
+    Header,
+    Response,
+    Method,
+    Path,
+    Query,
+    Headers,
+    Body,
+    HeaderName,
+    HeaderValue,
+    HeaderValues,
+    ActionReply,
+    ActionStop,
+}
+
+impl HttpServerValueOp {
+    pub const fn as_u32(self) -> u32 {
+        match self {
+            Self::Defaults => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_DEFAULTS,
+            Self::Options => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_OPTIONS,
+            Self::Route => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_ROUTE,
+            Self::Header => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_HEADER,
+            Self::Response => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_RESPONSE,
+            Self::Method => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_METHOD,
+            Self::Path => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_PATH,
+            Self::Query => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_QUERY,
+            Self::Headers => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_HEADERS,
+            Self::Body => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_BODY,
+            Self::HeaderName => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_HEADER_NAME,
+            Self::HeaderValue => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_HEADER_VALUE,
+            Self::HeaderValues => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_HEADER_VALUES,
+            Self::ActionReply => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_ACTION_REPLY,
+            Self::ActionStop => scatto_abi::http_server::HTTP_SERVER_VALUE_OP_ACTION_STOP,
+        }
+    }
+
+    pub const fn arity(self) -> usize {
+        match self {
+            Self::Defaults => 1,
+            Self::Options => 9,
+            Self::Route => 3,
+            Self::Header => 2,
+            Self::Response => 3,
+            Self::Method
+            | Self::Path
+            | Self::Query
+            | Self::Headers
+            | Self::Body
+            | Self::HeaderName
+            | Self::HeaderValue => 1,
+            Self::HeaderValues => 2,
+            Self::ActionReply | Self::ActionStop => 1,
+        }
+    }
+
+    pub const fn result_type(self) -> Type {
+        match self {
+            Self::Defaults | Self::Options => Type::ServerOptionsResult,
+            Self::Route => Type::ServerRouteResult,
+            Self::Header => Type::ServerHeaderResult,
+            Self::Response => Type::ServerResponseResult,
+            Self::Method => Type::ServerMethod,
+            Self::Path | Self::Query | Self::HeaderName | Self::HeaderValue => Type::String,
+            Self::Headers => Type::ServerHeaderArray,
+            Self::Body => Type::Bytes,
+            Self::HeaderValues => Type::StringArray,
+            Self::ActionReply | Self::ActionStop => Type::ServerAction,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +377,30 @@ pub enum Inst {
     HttpClose {
         result: ValueId,
         response: ValueId,
+    },
+    HttpServerValue {
+        result: ValueId,
+        op: HttpServerValueOp,
+        arguments: Vec<ValueId>,
+    },
+    HttpServerStartTask {
+        result: ValueId,
+        options: ValueId,
+        routes: ValueId,
+        payload: Type,
+    },
+    HttpServerStopTask {
+        result: ValueId,
+        server: ValueId,
+        payload: Type,
+    },
+    HttpServerRunTask {
+        result: ValueId,
+        server: ValueId,
+        handler: FunctionId,
+        payload: Type,
+        next_payload: Type,
+        reply_payload: Type,
     },
     ConsolePrintInt {
         result: ValueId,
