@@ -57,6 +57,15 @@ fn main() -> ExitCode {
                         .long("source-commit")
                         .value_name("SHA")
                         .required(true),
+                )
+                .arg(
+                    Arg::new("sbom-created")
+                        .long("sbom-created")
+                        .value_name("TIMESTAMP")
+                        .help(
+                            "Pin the SPDX creationInfo.created value (YYYY-MM-DDTHH:MM:SSZ); \
+                             defaults to SOURCE_DATE_EPOCH or the source commit time",
+                        ),
                 ),
         )
         .subcommand(
@@ -103,6 +112,7 @@ fn main() -> ExitCode {
                 .get_one::<String>("source-commit")
                 .expect("required source commit")
                 .clone(),
+            sbom_created: values.get_one::<String>("sbom-created").cloned(),
         })
         .and_then(|outcome| {
             serde_json::to_string_pretty(&outcome)

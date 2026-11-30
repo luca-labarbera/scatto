@@ -1,0 +1,1090 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ReleaseError;
+
+pub(crate) const SBOM_FILE_NAME: &str = "SBOM.spdx.json";
+pub(crate) const SBOM_FORMAT: &str = "SPDX-2.3";
+
+const DOCUMENT_SPDXID: &str = "SPDXRef-DOCUMENT";
+const BUNDLE_SPDXID: &str = "SPDXRef-Package-scatto-bundle";
+const NOASSERTION: &str = "NOASSERTION";
+const DATA_LICENSE: &str = "CC0-1.0";
+const SCATTO_LICENSE: &str = "MIT OR Apache-2.0";
+const MAX_METADATA_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The release roots whose dependency closure describes the packaged toolchain.
+const TOOLCHAIN_ROOTS: [&str; 2] = ["scatto-cli", "scatto-runtime"];
+
+#[derive(Debug)]
+pub(crate) struct GeneratedSbom {
+    pub bytes: Vec<u8>,
+    pub packages: usize,
+    pub license_noassertion: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoMetadata {
+    packages: Vec<CargoPackage>,
+    resolve: CargoResolve,
+    workspace_root: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoPackage {
+    id: String,
+    name: String,
+    version: String,
+    license: Option<String>,
+    source: Option<String>,
+    manifest_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoResolve {
+    nodes: Vec<CargoNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoNode {
+    id: String,
+    deps: Vec<CargoNodeDep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoNodeDep {
+    pkg: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoLock {
+    #[serde(default)]
+    package: Vec<CargoLockPackage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoLockPackage {
+    name: String,
+    version: String,
+    checksum: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxDocument {
+    #[serde(rename = "spdxVersion")]
+    spdx_version: &'static str,
+    #[serde(rename = "dataLicense")]
+    data_license: &'static str,
+    #[serde(rename = "SPDXID")]
+    spdxid: &'static str,
+    name: String,
+    #[serde(rename = "documentNamespace")]
+    document_namespace: String,
+    #[serde(rename = "creationInfo")]
+    creation_info: SpdxCreationInfo,
+    #[serde(rename = "documentDescribes")]
+    document_describes: Vec<&'static str>,
+    packages: Vec<SpdxPackage>,
+    relationships: Vec<SpdxRelationship>,
+    comment: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxCreationInfo {
+    created: String,
+    creators: Vec<String>,
+    comment: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxPackage {
+    #[serde(rename = "SPDXID")]
+    spdxid: String,
+    name: String,
+    #[serde(rename = "versionInfo", skip_serializing_if = "Option::is_none")]
+    version_info: Option<String>,
+    supplier: &'static str,
+    #[serde(rename = "downloadLocation")]
+    download_location: String,
+    #[serde(rename = "filesAnalyzed")]
+    files_analyzed: bool,
+    #[serde(rename = "licenseConcluded")]
+    license_concluded: &'static str,
+    #[serde(rename = "licenseDeclared")]
+    license_declared: String,
+    #[serde(rename = "copyrightText")]
+    copyright_text: &'static str,
+    #[serde(rename = "primaryPackagePurpose")]
+    primary_package_purpose: &'static str,
+    #[serde(rename = "sourceInfo", skip_serializing_if = "Option::is_none")]
+    source_info: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    checksums: Vec<SpdxChecksum>,
+    #[serde(rename = "externalRefs", skip_serializing_if = "Vec::is_empty")]
+    external_refs: Vec<SpdxExternalRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxChecksum {
+    algorithm: &'static str,
+    #[serde(rename = "checksumValue")]
+    checksum_value: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxExternalRef {
+    #[serde(rename = "referenceCategory")]
+    reference_category: &'static str,
+    #[serde(rename = "referenceType")]
+    reference_type: &'static str,
+    #[serde(rename = "referenceLocator")]
+    reference_locator: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SpdxRelationship {
+    #[serde(rename = "spdxElementId")]
+    spdx_element_id: String,
+    #[serde(rename = "relationshipType")]
+    relationship_type: String,
+    #[serde(rename = "relatedSpdxElement")]
+    related_spdx_element: String,
+}
+
+pub(crate) fn resolve_created(
+    explicit: Option<&str>,
+    source_root: &Path,
+    source_commit: &str,
+) -> Result<String, ReleaseError> {
+    if let Some(value) = explicit {
+        validate_created(value)?;
+        return Ok(value.to_owned());
+    }
+    if let Some(value) = env::var_os("SOURCE_DATE_EPOCH") {
+        let value = value
+            .to_str()
+            .ok_or_else(|| ReleaseError::new("SOURCE_DATE_EPOCH is not valid UTF-8"))?;
+        let seconds = value.parse::<u64>().map_err(|_| {
+            ReleaseError::new(format!(
+                "SOURCE_DATE_EPOCH must be a Unix timestamp in seconds, found `{value}`"
+            ))
+        })?;
+        return Ok(utc_from_unix_seconds(seconds));
+    }
+    let seconds = git_commit_seconds(source_root, source_commit)?;
+    Ok(utc_from_unix_seconds(seconds))
+}
+
+pub(crate) fn generate(
+    source_root: &Path,
+    target: &str,
+    product_version: &str,
+    source_commit: &str,
+    created: &str,
+    adapter_packages: &[&str],
+) -> Result<GeneratedSbom, ReleaseError> {
+    validate_created(created)?;
+    let metadata = read_metadata(source_root, target)?;
+    let lock = read_lockfile(source_root)?;
+    build(
+        &metadata,
+        &lock,
+        target,
+        product_version,
+        source_commit,
+        created,
+        adapter_packages,
+    )
+}
+
+fn read_metadata(source_root: &Path, target: &str) -> Result<CargoMetadata, ReleaseError> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--filter-platform",
+            target,
+        ])
+        .current_dir(source_root)
+        .output()
+        .map_err(|error| ReleaseError::io("execute cargo metadata", source_root, error))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let excerpt = stderr.trim().chars().take(2_000).collect::<String>();
+        return Err(ReleaseError::new(format!(
+            "cargo metadata failed with {}: {excerpt}",
+            output.status
+        )));
+    }
+    if output.stdout.len() as u64 > MAX_METADATA_BYTES {
+        return Err(ReleaseError::new(format!(
+            "cargo metadata output exceeds {MAX_METADATA_BYTES} bytes"
+        )));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        ReleaseError::new(format!("cargo metadata returned invalid JSON: {error}"))
+    })
+}
+
+fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
+    let path = source_root.join("Cargo.lock");
+    let contents = fs::read_to_string(&path)
+        .map_err(|error| ReleaseError::io("read Cargo lockfile", &path, error))?;
+    toml::from_str(&contents)
+        .map_err(|error| ReleaseError::new(format!("parse Cargo.lock {}: {error}", path.display())))
+}
+
+fn build(
+    metadata: &CargoMetadata,
+    lock: &CargoLock,
+    target: &str,
+    product_version: &str,
+    source_commit: &str,
+    created: &str,
+    adapter_packages: &[&str],
+) -> Result<GeneratedSbom, ReleaseError> {
+    let checksums = lock_checksums(lock)?;
+    let mut ordered = metadata.packages.iter().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        (
+            left.name.as_str(),
+            left.version.as_str(),
+            left.source.as_deref().unwrap_or(""),
+            left.id.as_str(),
+        )
+            .cmp(&(
+                right.name.as_str(),
+                right.version.as_str(),
+                right.source.as_deref().unwrap_or(""),
+                right.id.as_str(),
+            ))
+    });
+
+    let mut used_ids = BTreeSet::new();
+    let mut ids_by_package = BTreeMap::new();
+    let mut packages = Vec::with_capacity(ordered.len() + 1);
+    let mut license_noassertion = Vec::new();
+    packages.push(bundle_package(target, product_version, source_commit));
+
+    for package in ordered {
+        let id = spdx_id_for(package, &mut used_ids)?;
+        ids_by_package.insert(package.id.clone(), id.clone());
+        let (license_declared, comment) = declared_license(package, &mut license_noassertion);
+        let (download_location, source_info) = download_location(package, metadata);
+        let mut package_checksums = Vec::new();
+        if let Some(value) = checksums.get(&(package.name.clone(), package.version.clone())) {
+            package_checksums.push(SpdxChecksum {
+                algorithm: "SHA256",
+                checksum_value: value.clone(),
+            });
+        }
+        let mut external_refs = Vec::new();
+        if package
+            .source
+            .as_deref()
+            .is_some_and(|source| source.starts_with("registry+"))
+        {
+            external_refs.push(SpdxExternalRef {
+                reference_category: "PACKAGE-MANAGER",
+                reference_type: "purl",
+                reference_locator: format!(
+                    "pkg:cargo/{}@{}",
+                    purl_escape(&package.name),
+                    purl_escape(&package.version)
+                ),
+            });
+        }
+        packages.push(SpdxPackage {
+            spdxid: id,
+            name: package.name.clone(),
+            version_info: Some(package.version.clone()),
+            supplier: NOASSERTION,
+            download_location,
+            files_analyzed: false,
+            license_concluded: NOASSERTION,
+            license_declared,
+            copyright_text: NOASSERTION,
+            primary_package_purpose: "LIBRARY",
+            source_info,
+            checksums: package_checksums,
+            external_refs,
+            comment,
+        });
+    }
+
+    license_noassertion.sort();
+    license_noassertion.dedup();
+
+    let mut root_ids = Vec::new();
+    for name in TOOLCHAIN_ROOTS.iter().chain(adapter_packages.iter()) {
+        root_ids.push(root_package_id(metadata, &ids_by_package, name)?);
+    }
+
+    let mut edges = BTreeSet::new();
+    edges.insert((
+        DOCUMENT_SPDXID.to_owned(),
+        "DESCRIBES".to_owned(),
+        BUNDLE_SPDXID.to_owned(),
+    ));
+    for root in &root_ids {
+        edges.insert((
+            BUNDLE_SPDXID.to_owned(),
+            "DEPENDS_ON".to_owned(),
+            root.clone(),
+        ));
+    }
+    for node in &metadata.resolve.nodes {
+        let from = ids_by_package.get(&node.id).ok_or_else(|| {
+            ReleaseError::new(format!(
+                "Cargo metadata node {} has no package record",
+                node.id
+            ))
+        })?;
+        for dep in &node.deps {
+            let to = ids_by_package.get(&dep.pkg).ok_or_else(|| {
+                ReleaseError::new(format!(
+                    "Cargo metadata dependency {} has no package record",
+                    dep.pkg
+                ))
+            })?;
+            edges.insert((from.clone(), "DEPENDS_ON".to_owned(), to.clone()));
+        }
+    }
+    let relationships = edges
+        .into_iter()
+        .map(|(from, kind, to)| SpdxRelationship {
+            spdx_element_id: from,
+            relationship_type: kind,
+            related_spdx_element: to,
+        })
+        .collect::<Vec<_>>();
+
+    let document = SpdxDocument {
+        spdx_version: SBOM_FORMAT,
+        data_license: DATA_LICENSE,
+        spdxid: DOCUMENT_SPDXID,
+        name: format!("scatto-{product_version}-{target}"),
+        document_namespace: format!(
+            "urn:scatto:spdx:scatto-{product_version}-{target}-{source_commit}"
+        ),
+        creation_info: SpdxCreationInfo {
+            created: created.to_owned(),
+            creators: vec![format!(
+                "Tool: scatto-release {}",
+                env!("CARGO_PKG_VERSION")
+            )],
+            comment: "creationInfo.created is pinned from --sbom-created, SOURCE_DATE_EPOCH, \
+                      or the source commit time so release archives stay byte-reproducible."
+                .to_owned(),
+        },
+        document_describes: vec![BUNDLE_SPDXID],
+        packages,
+        relationships,
+        comment: format!(
+            "Generated by scatto-release {} from Cargo.lock and `cargo metadata \
+             --locked --filter-platform {target}` for source commit {source_commit}. \
+             It covers the full locked dependency inventory of the workspace and does \
+             not list archive file contents. licenseDeclared reproduces Cargo metadata \
+             declarations only; missing or non-SPDX declarations are NOASSERTION. \
+             licenseConcluded and copyrightText are NOASSERTION, so this document does \
+             not conclude license terms or verify third-party notice completeness. \
+             Public publication stays blocked until a separate notice/license \
+             completeness gate approves this inventory.",
+            env!("CARGO_PKG_VERSION")
+        ),
+    };
+    let mut bytes = serde_json::to_vec_pretty(&document)
+        .map_err(|error| ReleaseError::new(format!("serialize SPDX document: {error}")))?;
+    bytes.push(b'\n');
+    Ok(GeneratedSbom {
+        bytes,
+        packages: document.packages.len(),
+        license_noassertion,
+    })
+}
+
+fn bundle_package(target: &str, product_version: &str, source_commit: &str) -> SpdxPackage {
+    SpdxPackage {
+        spdxid: BUNDLE_SPDXID.to_owned(),
+        name: "scatto".to_owned(),
+        version_info: Some(product_version.to_owned()),
+        supplier: NOASSERTION,
+        download_location: NOASSERTION.to_owned(),
+        files_analyzed: false,
+        license_concluded: NOASSERTION,
+        license_declared: SCATTO_LICENSE.to_owned(),
+        copyright_text: NOASSERTION,
+        primary_package_purpose: "APPLICATION",
+        source_info: Some(format!(
+            "Scatto host toolchain release bundle for {target} built from source commit {source_commit}"
+        )),
+        checksums: Vec::new(),
+        external_refs: Vec::new(),
+        comment: None,
+    }
+}
+
+fn lock_checksums(lock: &CargoLock) -> Result<BTreeMap<(String, String), String>, ReleaseError> {
+    let mut checksums = BTreeMap::new();
+    for package in &lock.package {
+        let Some(checksum) = &package.checksum else {
+            continue;
+        };
+        let key = (package.name.clone(), package.version.clone());
+        use std::collections::btree_map::Entry;
+        match checksums.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(checksum.clone());
+            }
+            Entry::Occupied(entry) if entry.get() == checksum => {}
+            Entry::Occupied(entry) => {
+                return Err(ReleaseError::new(format!(
+                    "Cargo.lock has conflicting checksums for {}@{}: {} and {}",
+                    package.name,
+                    package.version,
+                    entry.get(),
+                    checksum
+                )));
+            }
+        }
+    }
+    Ok(checksums)
+}
+
+fn spdx_id_for(
+    package: &CargoPackage,
+    used: &mut BTreeSet<String>,
+) -> Result<String, ReleaseError> {
+    let base = format!(
+        "SPDXRef-Package-{}-{}",
+        sanitize_id(&package.name),
+        sanitize_id(&package.version)
+    );
+    if used.insert(base.clone()) {
+        return Ok(base);
+    }
+    let identity = format!(
+        "{}\u{0}{}\u{0}{}",
+        package.name,
+        package.version,
+        package.source.as_deref().unwrap_or("")
+    );
+    let digest = crate::sha256(identity.as_bytes());
+    let disambiguated = format!("{base}-{}", &digest[..8]);
+    if !used.insert(disambiguated.clone()) {
+        return Err(ReleaseError::new(format!(
+            "duplicate SPDX package identity {}@{}",
+            package.name, package.version
+        )));
+    }
+    Ok(disambiguated)
+}
+
+fn sanitize_id(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() || character == '.' || character == '-' {
+            output.push(character);
+        } else {
+            output.push('-');
+        }
+    }
+    if output.is_empty() {
+        output.push_str("unknown");
+    }
+    output
+}
+
+fn declared_license(
+    package: &CargoPackage,
+    license_noassertion: &mut Vec<String>,
+) -> (String, Option<String>) {
+    let declared = package
+        .license
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match declared {
+        Some(value) if is_spdx_expression(value) => (value.to_owned(), None),
+        Some(value) => {
+            license_noassertion.push(format!("{}@{}: {value}", package.name, package.version));
+            (
+                NOASSERTION.to_owned(),
+                Some(format!(
+                    "Cargo declares license `{value}`, which is not a valid SPDX license \
+                     expression; licenseDeclared is NOASSERTION and no license is inferred."
+                )),
+            )
+        }
+        None => {
+            license_noassertion.push(format!("{}@{}: <missing>", package.name, package.version));
+            (
+                NOASSERTION.to_owned(),
+                Some(
+                    "Cargo metadata has no license field; licenseDeclared is NOASSERTION \
+                     and no license is inferred."
+                        .to_owned(),
+                ),
+            )
+        }
+    }
+}
+
+fn download_location(package: &CargoPackage, metadata: &CargoMetadata) -> (String, Option<String>) {
+    match package.source.as_deref() {
+        None => {
+            let relative = Path::new(&package.manifest_path)
+                .strip_prefix(&metadata.workspace_root)
+                .ok()
+                .and_then(|path| path.parent())
+                .map(|path| {
+                    path.to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/")
+                })
+                .filter(|path| !path.is_empty());
+            let source_info = relative.map(|path| format!("Cargo workspace member at {path}"));
+            (NOASSERTION.to_owned(), source_info)
+        }
+        Some(source) if source.starts_with("registry+") => {
+            let registry = &source["registry+".len()..];
+            let location = if registry.contains("crates.io-index") {
+                format!(
+                    "https://crates.io/api/v1/crates/{}/{}/download",
+                    package.name, package.version
+                )
+            } else {
+                NOASSERTION.to_owned()
+            };
+            (location, Some(format!("Cargo registry {registry}")))
+        }
+        Some(source) => (source.to_owned(), Some(format!("Cargo source {source}"))),
+    }
+}
+
+fn root_package_id(
+    metadata: &CargoMetadata,
+    ids: &BTreeMap<String, String>,
+    name: &str,
+) -> Result<String, ReleaseError> {
+    let matches = metadata
+        .packages
+        .iter()
+        .filter(|package| package.name == name && package.source.is_none())
+        .collect::<Vec<_>>();
+    match matches.as_slice() {
+        [package] => ids.get(&package.id).cloned().ok_or_else(|| {
+            ReleaseError::new(format!("release root package {name} has no SPDX identity"))
+        }),
+        [] => Err(ReleaseError::new(format!(
+            "release root package {name} is missing from Cargo metadata"
+        ))),
+        _ => Err(ReleaseError::new(format!(
+            "release root package {name} is ambiguous in Cargo metadata"
+        ))),
+    }
+}
+
+fn purl_escape(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'~') {
+            output.push(byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(output, "%{byte:02X}");
+        }
+    }
+    output
+}
+
+pub(crate) fn validate_created(value: &str) -> Result<(), ReleaseError> {
+    let bytes = value.as_bytes();
+    let digits = |start: usize, end: usize| {
+        bytes
+            .get(start..end)
+            .is_some_and(|slice| slice.iter().all(u8::is_ascii_digit))
+    };
+    let shape = bytes.len() == 20
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && bytes[16] == b':'
+        && bytes[19] == b'Z';
+    if !shape
+        || !digits(0, 4)
+        || !digits(5, 7)
+        || !digits(8, 10)
+        || !digits(11, 13)
+        || !digits(14, 16)
+        || !digits(17, 19)
+    {
+        return Err(ReleaseError::new(format!(
+            "SPDX created timestamp must be UTC `YYYY-MM-DDTHH:MM:SSZ`, found `{value}`"
+        )));
+    }
+    let number = |start: usize, end: usize| {
+        value[start..end]
+            .parse::<u32>()
+            .expect("validated decimal digits")
+    };
+    let (month, day, hour, minute, second) = (
+        number(5, 7),
+        number(8, 10),
+        number(11, 13),
+        number(14, 16),
+        number(17, 19),
+    );
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(ReleaseError::new(format!(
+            "SPDX created timestamp is out of range: `{value}`"
+        )));
+    }
+    Ok(())
+}
+
+fn git_commit_seconds(source_root: &Path, source_commit: &str) -> Result<u64, ReleaseError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(source_root)
+        .args(["log", "-1", "--format=%ct", source_commit])
+        .output()
+        .map_err(|error| {
+            ReleaseError::new(format!(
+                "SPDX created timestamp is unavailable: pass --sbom-created, set \
+                 SOURCE_DATE_EPOCH, or provide git ({error})"
+            ))
+        })?;
+    if !output.status.success() {
+        return Err(ReleaseError::new(format!(
+            "SPDX created timestamp is unavailable: source commit {source_commit} is not \
+             resolvable in {}. Pass --sbom-created or set SOURCE_DATE_EPOCH",
+            source_root.display()
+        )));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| {
+            ReleaseError::new("git returned a non-numeric commit timestamp; pass --sbom-created")
+        })
+}
+
+fn utc_from_unix_seconds(seconds: u64) -> String {
+    let days = (seconds / 86_400) as i64;
+    let remainder = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        remainder / 3_600,
+        (remainder % 3_600) / 60,
+        remainder % 60
+    )
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let shifted = days_since_epoch + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn is_spdx_expression(value: &str) -> bool {
+    let tokens = match tokenize_license(value) {
+        Some(tokens) => tokens,
+        None => return false,
+    };
+    let mut parser = LicenseParser {
+        tokens,
+        position: 0,
+    };
+    if !parser.expression() {
+        return false;
+    }
+    parser.position == parser.tokens.len()
+}
+
+#[derive(Debug, PartialEq)]
+enum LicenseToken {
+    Word(String),
+    Open,
+    Close,
+}
+
+fn tokenize_license(value: &str) -> Option<Vec<LicenseToken>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for character in value.chars() {
+        match character {
+            '(' | ')' => {
+                if !current.is_empty() {
+                    tokens.push(LicenseToken::Word(std::mem::take(&mut current)));
+                }
+                tokens.push(if character == '(' {
+                    LicenseToken::Open
+                } else {
+                    LicenseToken::Close
+                });
+            }
+            character if character.is_whitespace() => {
+                if !current.is_empty() {
+                    tokens.push(LicenseToken::Word(std::mem::take(&mut current)));
+                }
+            }
+            character => current.push(character),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(LicenseToken::Word(current));
+    }
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens)
+    }
+}
+
+struct LicenseParser {
+    tokens: Vec<LicenseToken>,
+    position: usize,
+}
+
+impl LicenseParser {
+    fn expression(&mut self) -> bool {
+        if !self.term() {
+            return false;
+        }
+        loop {
+            match self.peek() {
+                Some(LicenseToken::Word(operator)) if operator == "AND" || operator == "OR" => {
+                    self.position += 1;
+                    if !self.term() {
+                        return false;
+                    }
+                }
+                _ => return true,
+            }
+        }
+    }
+
+    fn term(&mut self) -> bool {
+        match self.peek() {
+            Some(LicenseToken::Open) => {
+                self.position += 1;
+                if !self.expression() {
+                    return false;
+                }
+                if self.peek() != Some(&LicenseToken::Close) {
+                    return false;
+                }
+                self.position += 1;
+                true
+            }
+            Some(LicenseToken::Word(_)) => {
+                if !self.word() {
+                    return false;
+                }
+                let with = matches!(
+                    self.peek(),
+                    Some(LicenseToken::Word(operator)) if operator == "WITH"
+                );
+                if with {
+                    self.position += 1;
+                    return self.word();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn word(&mut self) -> bool {
+        let Some(LicenseToken::Word(word)) = self.peek() else {
+            return false;
+        };
+        if matches!(word.as_str(), "AND" | "OR" | "WITH") || word.is_empty() {
+            return false;
+        }
+        if !word.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '+' | ':')
+        }) {
+            return false;
+        }
+        self.position += 1;
+        true
+    }
+
+    fn peek(&self) -> Option<&LicenseToken> {
+        self.tokens.get(self.position)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spdx_expressions_are_parsed_strictly() {
+        for valid in [
+            "MIT",
+            "MIT OR Apache-2.0",
+            "Apache-2.0 WITH LLVM-exception",
+            "(MIT OR Apache-2.0) AND Unicode-3.0",
+            "MIT OR Apache-2.0 OR (BSD-3-Clause AND ISC)",
+            "LicenseRef-Scattered",
+            "DocumentRef-spdx:LicenseRef-Custom",
+        ] {
+            assert!(is_spdx_expression(valid), "{valid} should be valid");
+        }
+        for invalid in [
+            "",
+            "MIT/Apache-2.0",
+            "Apache-2.0 / MIT",
+            "MIT OR",
+            "AND MIT",
+            "(MIT OR Apache-2.0",
+            "MIT WITH",
+            "MIT Apache-2.0",
+        ] {
+            assert!(!is_spdx_expression(invalid), "{invalid} should be invalid");
+        }
+    }
+
+    #[test]
+    fn timestamps_are_strict_and_are_derived_in_utc() {
+        assert!(validate_created("2026-11-29T12:34:56Z").is_ok());
+        assert!(validate_created("2026-11-29 12:34:56").is_err());
+        assert!(validate_created("2026-13-01T00:00:00Z").is_err());
+        assert_eq!(utc_from_unix_seconds(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_from_unix_seconds(1_767_225_600), "2026-01-01T00:00:00Z");
+    }
+
+    fn fixture_metadata() -> CargoMetadata {
+        CargoMetadata {
+            packages: vec![
+                CargoPackage {
+                    id: "path+file:///workspace/scatto-cli#0.1.0".to_owned(),
+                    name: "scatto-cli".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    license: Some("MIT OR Apache-2.0".to_owned()),
+                    source: None,
+                    manifest_path: "/workspace/scatto-cli/Cargo.toml".to_owned(),
+                },
+                CargoPackage {
+                    id: "path+file:///workspace/scatto-runtime#0.1.0".to_owned(),
+                    name: "scatto-runtime".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    license: None,
+                    source: None,
+                    manifest_path: "/workspace/scatto-runtime/Cargo.toml".to_owned(),
+                },
+                CargoPackage {
+                    id: "registry+https://github.com/rust-lang/crates.io-index#bitflags@1.3.2"
+                        .to_owned(),
+                    name: "bitflags".to_owned(),
+                    version: "1.3.2".to_owned(),
+                    license: Some("MIT/Apache-2.0".to_owned()),
+                    source: Some(
+                        "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
+                    ),
+                    manifest_path: "/cargo/bitflags-1.3.2/Cargo.toml".to_owned(),
+                },
+            ],
+            resolve: CargoResolve {
+                nodes: vec![
+                    CargoNode {
+                        id: "path+file:///workspace/scatto-cli#0.1.0".to_owned(),
+                        deps: vec![CargoNodeDep {
+                            pkg: "registry+https://github.com/rust-lang/crates.io-index#bitflags@1.3.2"
+                                .to_owned(),
+                        }],
+                    },
+                    CargoNode {
+                        id: "path+file:///workspace/scatto-runtime#0.1.0".to_owned(),
+                        deps: Vec::new(),
+                    },
+                    CargoNode {
+                        id: "registry+https://github.com/rust-lang/crates.io-index#bitflags@1.3.2"
+                            .to_owned(),
+                        deps: Vec::new(),
+                    },
+                ],
+            },
+            workspace_root: "/workspace".to_owned(),
+        }
+    }
+
+    fn fixture_lock() -> CargoLock {
+        CargoLock {
+            package: vec![CargoLockPackage {
+                name: "bitflags".to_owned(),
+                version: "1.3.2".to_owned(),
+                checksum: Some("a".repeat(64)),
+            }],
+        }
+    }
+
+    fn fixture_document() -> GeneratedSbom {
+        build(
+            &fixture_metadata(),
+            &fixture_lock(),
+            "aarch64-apple-darwin",
+            "0.1.0",
+            &"b".repeat(40),
+            "2026-11-29T00:00:00Z",
+            &[],
+        )
+        .expect("build fixture document")
+    }
+
+    #[test]
+    fn document_is_deterministic_and_records_unknown_licenses() {
+        let first = fixture_document();
+        let second = fixture_document();
+        assert_eq!(first.bytes, second.bytes);
+        assert_eq!(first.packages, 4);
+        assert_eq!(
+            first.license_noassertion,
+            vec![
+                "bitflags@1.3.2: MIT/Apache-2.0".to_owned(),
+                "scatto-runtime@0.1.0: <missing>".to_owned()
+            ]
+        );
+        let document: serde_json::Value = serde_json::from_slice(&first.bytes).expect("SPDX JSON");
+        assert_eq!(document["spdxVersion"], "SPDX-2.3");
+        assert_eq!(document["dataLicense"], "CC0-1.0");
+        let packages = document["packages"].as_array().expect("packages");
+        let bitflags = packages
+            .iter()
+            .find(|package| package["name"] == "bitflags")
+            .expect("bitflags package");
+        assert_eq!(bitflags["licenseDeclared"], "NOASSERTION");
+        assert_eq!(bitflags["licenseConcluded"], "NOASSERTION");
+        assert_eq!(bitflags["checksums"][0]["checksumValue"], "a".repeat(64));
+        assert_eq!(
+            bitflags["externalRefs"][0]["referenceLocator"],
+            "pkg:cargo/bitflags@1.3.2"
+        );
+        assert!(
+            bitflags["comment"]
+                .as_str()
+                .expect("comment")
+                .contains("MIT/Apache-2.0")
+        );
+        let relationships = document["relationships"].as_array().expect("relationships");
+        let mut sorted = relationships.clone();
+        sorted.sort_by(|left, right| {
+            (
+                left["spdxElementId"].as_str(),
+                left["relationshipType"].as_str(),
+                left["relatedSpdxElement"].as_str(),
+            )
+                .cmp(&(
+                    right["spdxElementId"].as_str(),
+                    right["relationshipType"].as_str(),
+                    right["relatedSpdxElement"].as_str(),
+                ))
+        });
+        assert_eq!(relationships, &sorted);
+    }
+
+    #[test]
+    fn document_matches_the_pinned_spdx_2_3_1_schema() {
+        // Official SPDX 2.3.1 JSON schema, fetched from
+        // https://raw.githubusercontent.com/spdx/spdx-spec/support/2.3/schemas/spdx-schema.json
+        // and pinned below by SHA-256.
+        let schema_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spdx-2.3.1-schema.json");
+        let schema_bytes = fs::read(&schema_path).expect("read SPDX schema");
+        assert_eq!(
+            crate::sha256(&schema_bytes),
+            "4126dc29f15e92feec92e9622f4939131ad58b125d6f578aa93e980a6e6f3212",
+            "SPDX schema fixture must stay pinned to the official 2.3.1 schema"
+        );
+        let schema: serde_json::Value = serde_json::from_slice(&schema_bytes).expect("schema JSON");
+        let validator = jsonschema::validator_for(&schema).expect("compile SPDX schema");
+        let document: serde_json::Value =
+            serde_json::from_slice(&fixture_document().bytes).expect("SPDX JSON");
+        let errors = validator
+            .iter_errors(&document)
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>();
+        assert!(
+            errors.is_empty(),
+            "SPDX document does not match the 2.3.1 schema:\n{}",
+            errors.join("\n")
+        );
+    }
+
+    #[test]
+    #[ignore = "reads the real workspace lockfile and cargo metadata"]
+    fn real_workspace_inventory_is_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let generated = generate(
+            &root,
+            crate::host_target(),
+            "0.1.0",
+            &"c".repeat(40),
+            "2026-11-29T00:00:00Z",
+            &["scatto-net-adapter", "scatto-http-server-adapter"],
+        )
+        .expect("generate workspace SBOM");
+        println!(
+            "workspace SBOM: {} packages, {} NOASSERTION licenses",
+            generated.packages,
+            generated.license_noassertion.len()
+        );
+        assert!(generated.packages > 200, "{}", generated.packages);
+        assert!(
+            generated
+                .license_noassertion
+                .iter()
+                .any(|entry| entry.starts_with("bitflags@1.3.2: MIT/Apache-2.0")),
+            "{:?}",
+            generated.license_noassertion
+        );
+        let schema_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spdx-2.3.1-schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_slice(&fs::read(schema_path).expect("read schema"))
+                .expect("schema JSON");
+        let validator = jsonschema::validator_for(&schema).expect("compile schema");
+        let document: serde_json::Value =
+            serde_json::from_slice(&generated.bytes).expect("SPDX JSON");
+        let errors = validator
+            .iter_errors(&document)
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+}

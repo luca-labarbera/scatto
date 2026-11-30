@@ -15,7 +15,9 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const RELEASE_SCHEMA_VERSION: u32 = 1;
+mod sbom;
+
+pub const RELEASE_SCHEMA_VERSION: u32 = 2;
 const MAX_COMPONENT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
@@ -69,6 +71,7 @@ pub struct PackageOptions {
     pub source_root: PathBuf,
     pub output: PathBuf,
     pub source_commit: String,
+    pub sbom_created: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,7 +93,18 @@ pub struct PackageOutcome {
     pub source_commit: String,
     pub compiler: CompilerMetadata,
     pub archives: Vec<ArchiveRecord>,
+    pub sbom: SbomRecord,
     pub manifest: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SbomRecord {
+    pub file: String,
+    pub format: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub packages: usize,
+    pub license_noassertion: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +175,14 @@ struct ArchiveEntry {
     directory: bool,
 }
 
+struct ArchivePayloads<'a> {
+    compiler: &'a [u8],
+    runtime: &'a [u8],
+    net_adapter: Option<&'a [u8]>,
+    http_server_adapter: Option<&'a [u8]>,
+    sbom: &'a [u8],
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct ReleaseManifest {
     schema: u32,
@@ -169,6 +191,7 @@ struct ReleaseManifest {
     source_commit: String,
     compiler: CompilerMetadata,
     archives: Vec<ArchiveRecord>,
+    sbom: SbomRecord,
 }
 
 pub fn host_target() -> &'static str {
@@ -233,28 +256,51 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
     let toolchain_archive = format!("{toolchain_name}.tar.gz");
     let target_kit_archive = format!("{target_kit_name}.tar.gz");
 
-    let toolchain_entries = toolchain_entries(
-        options,
-        &metadata,
-        &toolchain_name,
-        compiler_bytes,
-        runtime_bytes.clone(),
-        net_adapter.as_deref(),
-        http_server_adapter.as_deref(),
+    let created = sbom::resolve_created(
+        options.sbom_created.as_deref(),
+        &options.source_root,
+        &options.source_commit,
     )?;
+    let mut adapter_packages = Vec::new();
+    if net_adapter.is_some() {
+        adapter_packages.push("scatto-net-adapter");
+    }
+    if http_server_adapter.is_some() {
+        adapter_packages.push("scatto-http-server-adapter");
+    }
+    let generated_sbom = sbom::generate(
+        &options.source_root,
+        &target,
+        &version,
+        &options.source_commit,
+        &created,
+        &adapter_packages,
+    )?;
+    let sbom_path = options.output.join(sbom::SBOM_FILE_NAME);
+    write_atomic(&sbom_path, generated_sbom.bytes.clone())?;
+    let sbom = SbomRecord {
+        file: sbom::SBOM_FILE_NAME.to_owned(),
+        format: sbom::SBOM_FORMAT.to_owned(),
+        sha256: sha256(&generated_sbom.bytes),
+        bytes: generated_sbom.bytes.len() as u64,
+        packages: generated_sbom.packages,
+        license_noassertion: generated_sbom.license_noassertion.clone(),
+    };
+
+    let payloads = ArchivePayloads {
+        compiler: &compiler_bytes,
+        runtime: &runtime_bytes,
+        net_adapter: net_adapter.as_deref(),
+        http_server_adapter: http_server_adapter.as_deref(),
+        sbom: &generated_sbom.bytes,
+    };
+    let toolchain_entries = toolchain_entries(options, &metadata, &toolchain_name, &payloads)?;
     let toolchain_path = options.output.join(&toolchain_archive);
     write_archive(&toolchain_path, &toolchain_entries)?;
     let toolchain_hash = sha256_file(&toolchain_path)?;
     write_sha256_sidecar(&options.output, &toolchain_archive, &toolchain_hash)?;
 
-    let target_entries = target_kit_entries(
-        options,
-        &metadata,
-        &target_kit_name,
-        runtime_bytes,
-        net_adapter.as_deref(),
-        http_server_adapter.as_deref(),
-    )?;
+    let target_entries = target_kit_entries(options, &metadata, &target_kit_name, &payloads)?;
     let target_path = options.output.join(&target_kit_archive);
     write_archive(&target_path, &target_entries)?;
     let target_hash = sha256_file(&target_path)?;
@@ -287,6 +333,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         source_commit: options.source_commit.clone(),
         compiler: metadata.clone(),
         archives: archives.clone(),
+        sbom: sbom.clone(),
     };
     let manifest_path = options.output.join("release-manifest.json");
     write_atomic(
@@ -302,6 +349,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         source_commit: options.source_commit.clone(),
         compiler: metadata,
         archives,
+        sbom,
         manifest: manifest_path,
     })
 }
@@ -673,10 +721,7 @@ fn toolchain_entries(
     options: &PackageOptions,
     metadata: &CompilerMetadata,
     root: &str,
-    compiler: Vec<u8>,
-    runtime: Vec<u8>,
-    net_adapter: Option<&[u8]>,
-    http_server_adapter: Option<&[u8]>,
+    payloads: &ArchivePayloads<'_>,
 ) -> Result<Vec<ArchiveEntry>, ReleaseError> {
     let mut entries = Vec::new();
     add_directory(&mut entries, root, "bin");
@@ -684,15 +729,21 @@ fn toolchain_entries(
     add_directory(&mut entries, root, "schemas");
     add_directory(&mut entries, root, "schemas/extensions");
     add_directory(&mut entries, root, "LICENSES");
-    add_bytes(&mut entries, root, "bin/scatto", compiler, 0o755);
+    add_bytes(
+        &mut entries,
+        root,
+        "bin/scatto",
+        payloads.compiler.to_vec(),
+        0o755,
+    );
     add_bytes(
         &mut entries,
         root,
         "bin/libscatto_runtime.a",
-        runtime,
+        payloads.runtime.to_vec(),
         0o644,
     );
-    if let Some(adapter) = net_adapter {
+    if let Some(adapter) = payloads.net_adapter {
         add_bytes(
             &mut entries,
             root,
@@ -701,7 +752,7 @@ fn toolchain_entries(
             0o644,
         );
     }
-    if let Some(adapter) = http_server_adapter {
+    if let Some(adapter) = payloads.http_server_adapter {
         add_bytes(
             &mut entries,
             root,
@@ -764,6 +815,13 @@ fn toolchain_entries(
     )?;
     let readme = release_readme(metadata, root);
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
+    add_bytes(
+        &mut entries,
+        root,
+        sbom::SBOM_FILE_NAME,
+        payloads.sbom.to_vec(),
+        0o644,
+    );
     let components = component_records(root, &entries, "release.json")?;
     let manifest = ToolchainManifest {
         schema: RELEASE_SCHEMA_VERSION,
@@ -794,9 +852,7 @@ fn target_kit_entries(
     options: &PackageOptions,
     metadata: &CompilerMetadata,
     root: &str,
-    runtime: Vec<u8>,
-    net_adapter: Option<&[u8]>,
-    http_server_adapter: Option<&[u8]>,
+    payloads: &ArchivePayloads<'_>,
 ) -> Result<Vec<ArchiveEntry>, ReleaseError> {
     let mut entries = Vec::new();
     add_directory(&mut entries, root, "lib");
@@ -806,10 +862,10 @@ fn target_kit_entries(
         &mut entries,
         root,
         "lib/libscatto_runtime.a",
-        runtime,
+        payloads.runtime.to_vec(),
         0o644,
     );
-    if let Some(adapter) = net_adapter {
+    if let Some(adapter) = payloads.net_adapter {
         add_bytes(
             &mut entries,
             root,
@@ -818,7 +874,7 @@ fn target_kit_entries(
             0o644,
         );
     }
-    if let Some(adapter) = http_server_adapter {
+    if let Some(adapter) = payloads.http_server_adapter {
         add_bytes(
             &mut entries,
             root,
@@ -864,6 +920,13 @@ fn target_kit_entries(
     )?;
     let readme = target_readme(metadata, root);
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
+    add_bytes(
+        &mut entries,
+        root,
+        sbom::SBOM_FILE_NAME,
+        payloads.sbom.to_vec(),
+        0o644,
+    );
     let components = component_records(root, &entries, "release-target.json")?;
     let manifest = TargetKitManifest {
         schema: RELEASE_SCHEMA_VERSION,
@@ -1348,6 +1411,37 @@ mod tests {
         fs::write(root.join("LICENSE-MIT"), "MIT\n").expect("MIT");
         fs::write(root.join("LICENSE-APACHE"), "Apache\n").expect("Apache");
         fs::write(root.join("THIRD_PARTY_NOTICES.md"), "notices\n").expect("notices");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"scatto-cli\", \"scatto-runtime\", \"scatto-net-adapter\", \"scatto-http-server-adapter\"]\nresolver = \"2\"\n",
+        )
+        .expect("fixture workspace");
+        for (name, license) in [
+            ("scatto-cli", Some("MIT OR Apache-2.0")),
+            ("scatto-runtime", None),
+            ("scatto-net-adapter", Some("MIT/Apache-2.0")),
+            ("scatto-http-server-adapter", Some("Apache-2.0")),
+        ] {
+            let member = root.join(name);
+            fs::create_dir_all(member.join("src")).expect("fixture member");
+            let license = license
+                .map(|license| format!("license = \"{license}\"\n"))
+                .unwrap_or_default();
+            fs::write(
+                member.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{license}"
+                ),
+            )
+            .expect("fixture manifest");
+            fs::write(member.join("src/lib.rs"), "").expect("fixture source");
+        }
+        let status = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&root)
+            .status()
+            .expect("run cargo generate-lockfile");
+        assert!(status.success(), "fixture lockfile generation");
         root
     }
 
@@ -1425,9 +1519,31 @@ mod tests {
             source_root,
             output: output.clone(),
             source_commit: "a".repeat(40),
+            sbom_created: Some("2026-11-29T00:00:00Z".to_owned()),
         })
         .expect("package");
         assert_eq!(outcome.archives.len(), 2);
+        assert_eq!(outcome.sbom.file, "SBOM.spdx.json");
+        assert_eq!(outcome.sbom.format, "SPDX-2.3");
+        assert_eq!(outcome.sbom.packages, 5);
+        assert!(
+            outcome
+                .sbom
+                .license_noassertion
+                .iter()
+                .any(|entry| entry.contains("scatto-runtime@0.1.0: <missing>")),
+            "{:?}",
+            outcome.sbom.license_noassertion
+        );
+        assert!(
+            outcome
+                .sbom
+                .license_noassertion
+                .iter()
+                .any(|entry| entry.contains("scatto-net-adapter@0.1.0: MIT/Apache-2.0")),
+            "{:?}",
+            outcome.sbom.license_noassertion
+        );
         assert!(
             outcome
                 .archives
@@ -1435,6 +1551,23 @@ mod tests {
                 .all(|archive| output.join(&archive.file).is_file())
         );
         assert!(output.join("release-manifest.json").is_file());
+        let sbom_bytes = fs::read(output.join("SBOM.spdx.json")).expect("SBOM bytes");
+        assert_eq!(sha256(&sbom_bytes), outcome.sbom.sha256);
+        let sbom: serde_json::Value = serde_json::from_slice(&sbom_bytes).expect("SBOM JSON");
+        assert_eq!(sbom["spdxVersion"], "SPDX-2.3");
+        assert!(
+            sbom["packages"]
+                .as_array()
+                .expect("SBOM packages")
+                .iter()
+                .all(|package| package["licenseConcluded"] == "NOASSERTION")
+        );
+        assert!(
+            sbom["comment"]
+                .as_str()
+                .expect("SBOM comment")
+                .contains("Public publication stays blocked")
+        );
         assert!(
             output
                 .join(format!("{}.sha256", outcome.archives[0].file))
@@ -1447,6 +1580,15 @@ mod tests {
         assert_eq!(manifest["schema"], RELEASE_SCHEMA_VERSION);
         assert_eq!(manifest["source_commit"], "a".repeat(40));
         assert_eq!(manifest["archives"].as_array().expect("archives").len(), 2);
+        assert_eq!(manifest["sbom"]["file"], "SBOM.spdx.json");
+        assert_eq!(manifest["sbom"]["sha256"], outcome.sbom.sha256);
+        assert_eq!(
+            manifest["sbom"]["license_noassertion"]
+                .as_array()
+                .expect("license_noassertion")
+                .len(),
+            2
+        );
         let extract_root = directory.join("extract");
         fs::create_dir_all(&extract_root).expect("create extraction root");
         let extracted = extract_archive(&output.join(&outcome.archives[0].file), &extract_root)
@@ -1463,7 +1605,9 @@ mod tests {
                 .join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME)
                 .is_file()
         );
+        assert!(extracted.join("SBOM.spdx.json").is_file());
         let release = fs::read_to_string(extracted.join("release.json")).expect("release manifest");
+        assert!(release.contains("SBOM.spdx.json"));
         assert!(release.contains(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME));
         assert!(release.contains(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME));
         fs::remove_dir_all(directory).expect("cleanup");
