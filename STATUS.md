@@ -60,10 +60,12 @@ transition for blocking filesystem and entropy adapters; ADR 0054 adds ordered
 direct-resource cleanup at cancellation/deadline checkpoints. ADR 0060 and ABI
 `0.20.0` complete the two-child join/try_join2/timeout surface, including
 first-cause priority and sibling cancellation with terminal cleanup. Arbitrary
-scope admission, reactor I/O, composite resource cleanup, a multi-worker
-registry and a real multi-worker rendezvous remain open. ADR 0049 adds N=1
-GC-epoch observation at checkpoints without an ABI change; a real multi-worker
-rendezvous remains open.
+scope admission, reactor I/O and composite resource cleanup remain open. The
+P2 worker registry/STW reference and coalesced-GC progress guard are integrated,
+but K=2 is test-only and production remains N=1. Real source-level
+T-P05/T-P06/T-P13 cases, a three-worker coalesced-abort case and production
+N>1 remain open. ADR 0049 adds N=1 GC-epoch observation at checkpoints without
+an ABI change.
 
 ## M0.1 Bootstrap
 

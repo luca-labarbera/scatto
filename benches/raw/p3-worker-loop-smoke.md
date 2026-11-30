@@ -2,7 +2,8 @@
 
 Date: 2026-11-30
 
-Base: `2ca2263c35bf0cfce4bcbb5f585f0ce0fd9a6d8b` (`p3b/task-table`, after PR #4 CI passed)
+Base: `3be9e860f6221111fdd27841f101fbabf3085a70` (`main` after PR #4 merged)
+Verified branch tip: `ee7b634` (`fix(p3): preserve capacity error semantics`)
 
 Status: candidate evidence only. The real two-worker loop is compiled with
 `cfg(test)`; production still creates one managed worker and uses the FIFO
@@ -13,10 +14,13 @@ reference queue. This is not an N>1 availability or scaling claim.
 Command:
 
 ```sh
-cargo test -p scatto-runtime --lib --locked --offline -- --test-threads=1
+cargo test -p scatto-runtime --lib --locked -- --test-threads=1
+cargo test --workspace --all-targets --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-Observed: 153 passed, 0 failed, 21 ignored.
+Observed after rebase: 155 passed, 0 failed, 22 ignored.
 
 The new functional cases cover:
 
@@ -40,35 +44,34 @@ P-B0 command:
 ```sh
 cargo test --release -p scatto-runtime --lib \
   task::tests::p3_worker_loop_dispatch_benchmark \
-  --locked --offline -- --ignored --exact --nocapture --test-threads=1
+  --locked -- --ignored --exact --nocapture --test-threads=1
 ```
 
 Observed:
 
 ```text
-p-b0,n=1,tasks=1000,elapsed_ns=178750,ns_per_task=178
-p-b0,n=1,tasks=10000,elapsed_ns=1834000,ns_per_task=183
-p-b0,n=2,tasks=1000,elapsed_ns=545833,ns_per_task=545,polls=1000,main_polls=896,helper_polls=104
-p-b0,n=2,tasks=10000,elapsed_ns=17854292,ns_per_task=1785,polls=10000,main_polls=4149,helper_polls=5851
+p-b0,n=1,tasks=1000,elapsed_ns=195750,ns_per_task=195
+p-b0,n=1,tasks=10000,elapsed_ns=1969458,ns_per_task=196
+p-b0,n=2,tasks=1000,elapsed_ns=101826584,ns_per_task=101826,polls=1000,main_polls=506,helper_polls=494
+p-b0,n=2,tasks=10000,elapsed_ns=20283125,ns_per_task=2028,polls=10000,main_polls=3566,helper_polls=6434
 ```
 
-An immediately preceding run showed a `102086625 ns` N=2/1000 startup
-outlier while N=2/10000 remained `129807458 ns`; the 1000-task row is highly
-sensitive to first-park scheduling and is not suitable for a performance
-conclusion from one sample.
+The N=2/1000 row remains a large first-park/startup outlier. Both workers
+participated and all 1,000 tasks were polled exactly once, but this single-run
+smoke is not suitable for a performance conclusion.
 
 P-B6 command:
 
 ```sh
 cargo test --release -p scatto-runtime --lib \
   task::tests::p3_mixed_cpu_timer_cancellation_benchmark \
-  --locked --offline -- --ignored --exact --nocapture --test-threads=1
+  --locked -- --ignored --exact --nocapture --test-threads=1
 ```
 
 Observed:
 
 ```text
-p-b6,n=2,timers=32,cpu_tasks=4,cpu_steps=200000,elapsed_ns=127204833,timer_p50_ns=25009666,timer_p95_ns=25018958,cancellation_ns=7209,cancel_result=2,main_polls=2037,helper_polls=914,cpu_polls=1566
+p-b6,n=2,timers=32,cpu_tasks=4,cpu_steps=200000,elapsed_ns=125815708,timer_p50_ns=25006041,timer_p95_ns=25021542,cancellation_ns=6542,cancel_result=2,main_polls=2327,helper_polls=1732,cpu_polls=1566
 ```
 
 `SCATTO_P3_BENCH_MAX=100000` enables the prepared 100k P-B0 case. These are
