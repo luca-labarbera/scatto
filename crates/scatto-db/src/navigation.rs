@@ -417,6 +417,24 @@ fn call_target_info(
             constructor_markdown(analysis, constructor),
             constructor_definition(analysis, constructor),
         ),
+        CallTarget::DistinctConstructor(declaration) => {
+            let Some((module, type_declaration)) = analysis.modules.iter().find_map(|module| {
+                module
+                    .types
+                    .iter()
+                    .find(|candidate| candidate.id == declaration)
+                    .map(|candidate| (module, candidate))
+            }) else {
+                return ("distinct constructor".to_owned(), None);
+            };
+            (
+                format!(
+                    "distinct constructor `{}`\n\nConstructs the nominal type from its exact underlying value.",
+                    type_declaration.name
+                ),
+                Some(definition_of(module, &type_declaration.name_span)),
+            )
+        }
     }
 }
 

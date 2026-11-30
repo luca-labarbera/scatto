@@ -76,6 +76,51 @@ fn parse_preserves_every_source_character_and_builds_a_function_tree() {
 }
 
 #[test]
+fn m5_1_distinct_int_declaration_is_parsed_as_a_type_declaration() {
+    let source = "pub type UserId = distinct Int\n";
+    let parsed = parse(source);
+
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert_eq!(parsed.syntax.text().to_string(), source);
+    let declaration = first_descendant(&parsed, SyntaxKind::DISTINCT_TYPE_DECL);
+    assert_eq!(declaration.text().to_string(), source.trim_end());
+    assert!(
+        declaration
+            .children()
+            .any(|node| node.kind() == SyntaxKind::TYPE_REF)
+    );
+}
+
+#[test]
+fn m5_1_distinct_parser_keeps_aliases_generics_and_refinements_staged() {
+    for (source, marker) in [
+        ("type UserId = Int", "type"),
+        ("type UserId<T> = distinct Int", "type"),
+    ] {
+        let parsed = parse(source);
+        assert!(
+            parsed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == DiagnosticCode::E0003
+                    && diagnostic.range == range_of(source, marker)
+            }),
+            "expected staged E0003 at `{marker}`, got {:?}",
+            parsed.diagnostics
+        );
+    }
+
+    let refinement = "type Small = distinct Int where .value > 0";
+    let parsed = parse(refinement);
+    assert!(
+        parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E0003
+                && diagnostic.range == range_of(refinement, "where")
+        }),
+        "expected staged E0003 at `where`, got {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
 fn pratt_parser_applies_documented_precedence_and_associativity() {
     let parsed = parse("fn main() -> Bool {\n    return 1 + 2 * 3 == 7 && !false\n}\n");
     assert!(

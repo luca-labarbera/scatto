@@ -1,0 +1,19 @@
+import std.io
+import std.map as map
+
+pub type UserId = distinct Int
+
+fn main() -> Unit effects [Console] {
+    let user = UserId(42)
+    let empty = map.empty<UserId, Int>()
+    let stored = map.insert(empty, user, user.value)
+    let value = match map.get(stored, UserId(42)) {
+        Some(found) => found,
+        None => 0,
+    }
+    if user == UserId(42) {
+        io.print_int(value)
+    } else {
+        io.print_int(0)
+    }
+}

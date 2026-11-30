@@ -282,6 +282,7 @@ pub fn test_plan(
                 let kind = match declaration.kind {
                     scatto_hir::TypeDeclKind::Struct => "struct",
                     scatto_hir::TypeDeclKind::Enum => "enum",
+                    scatto_hir::TypeDeclKind::Distinct => "distinct",
                 };
                 changed_symbols.insert(format!(
                     "{}::{}::{kind}::{}",

@@ -30,6 +30,8 @@ pub(crate) struct TypeDeclBuild {
     pub(crate) visibility: Visibility,
     pub(crate) type_parameters: Vec<TypeParameterBuild>,
     pub(crate) kind: TypeDeclKind,
+    pub(crate) underlying_type_node: Option<SyntaxNode>,
+    pub(crate) underlying_type: Option<Type>,
     pub(crate) fields: Vec<FieldBuild>,
     pub(crate) variants: Vec<VariantBuild>,
     pub(crate) span: Span,
@@ -152,6 +154,7 @@ pub(crate) fn lower_module(
         let kind = match declaration.kind() {
             SyntaxKind::STRUCT_DECL => TypeDeclKind::Struct,
             SyntaxKind::ENUM_DECL => TypeDeclKind::Enum,
+            SyntaxKind::DISTINCT_TYPE_DECL => TypeDeclKind::Distinct,
             _ => continue,
         };
         lower_type_decl(
@@ -300,6 +303,9 @@ fn lower_type_decl(
 
     let mut fields = Vec::new();
     let mut variants = Vec::new();
+    let underlying_type_node = (kind == TypeDeclKind::Distinct)
+        .then(|| direct_child(declaration_node, SyntaxKind::TYPE_REF))
+        .flatten();
     let mut member_names = BTreeMap::<String, Span>::new();
     match kind {
         TypeDeclKind::Struct => {
@@ -375,6 +381,7 @@ fn lower_type_decl(
                 });
             }
         }
+        TypeDeclKind::Distinct => {}
     }
 
     match kind {
@@ -394,6 +401,7 @@ fn lower_type_decl(
             ));
             variants.truncate(MAX_AGGREGATE_MEMBERS);
         }
+        TypeDeclKind::Distinct => {}
         _ => {}
     }
     for variant in &mut variants {
@@ -413,6 +421,8 @@ fn lower_type_decl(
         visibility,
         type_parameters,
         kind,
+        underlying_type_node,
+        underlying_type: None,
         fields,
         variants,
         span: span_for_node(&module.source_path, declaration_node),
@@ -696,6 +706,41 @@ pub(crate) fn resolve_module_types(
                 }
             }
             module.types[declaration_index].type_parameters = resolved_parameters;
+
+            let underlying_type = if declaration.kind == TypeDeclKind::Distinct {
+                declaration
+                    .underlying_type_node
+                    .as_ref()
+                    .and_then(|node| {
+                        resolve_type_ref(
+                            &module_path,
+                            module_id,
+                            lookups,
+                            types,
+                            node,
+                            &type_parameters,
+                            diagnostics,
+                        )
+                    })
+                    .and_then(|ty| {
+                        if ty == Type::Int {
+                            Some(ty)
+                        } else {
+                            diagnostics.push(Diagnostic::error(
+                                DiagnosticCode::E0003,
+                                "this M5.1 slice supports distinct Int only",
+                                declaration
+                                    .underlying_type_node
+                                    .as_ref()
+                                    .map(|node| span_for_significant_node(&module_path, node)),
+                            ));
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
+            module.types[declaration_index].underlying_type = underlying_type;
 
             let fields = declaration.fields.clone();
             let mut resolved_fields = Vec::with_capacity(fields.len());
@@ -1240,6 +1285,23 @@ pub(crate) fn span_for_node(module_path: &str, node: &SyntaxNode) -> Span {
         usize::from(range.end()),
     )
     .expect("validated module path and Rowan byte range")
+}
+
+fn span_for_significant_node(module_path: &str, node: &SyntaxNode) -> Span {
+    let tokens = node
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.kind().is_trivia())
+        .collect::<Vec<_>>();
+    let start = tokens
+        .first()
+        .map(|token| usize::from(token.text_range().start()))
+        .unwrap_or_else(|| usize::from(node.text_range().start()));
+    let end = tokens
+        .last()
+        .map(|token| usize::from(token.text_range().end()))
+        .unwrap_or_else(|| usize::from(node.text_range().end()));
+    Span::new(module_path, start, end).expect("validated module path and Rowan byte range")
 }
 
 pub(crate) fn span_for_token(module_path: &str, token: &SyntaxToken) -> Span {

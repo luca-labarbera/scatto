@@ -2953,6 +2953,23 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             self.internal_error("field declaration is missing", span);
             return ExprKindDraft::Invalid;
         };
+        if info.kind == scatto_hir::TypeDeclKind::Distinct {
+            if field == "value" {
+                let Some(value_type) = info.underlying_type else {
+                    return ExprKindDraft::Invalid;
+                };
+                return ExprKindDraft::DistinctValue {
+                    base: Box::new(base),
+                    ty: Ty::Known(value_type),
+                };
+            }
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2005,
+                format!("distinct type `{}` has no field `{field}`", info.name),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
         let Some((index, field_info)) = info.field(field) else {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2005,
@@ -4121,9 +4138,27 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 budget,
             ),
             TypeKind::Nominal { declaration, .. } => {
-                let Some(info) = self.context.analysis.type_decl(*declaration) else {
+                let Some(info) = self.context.analysis.type_decl(*declaration).cloned() else {
                     return Ok(false);
                 };
+                if info.kind == scatto_hir::TypeDeclKind::Distinct {
+                    let expanded = rows
+                        .iter()
+                        .filter_map(|row| {
+                            let first = row.first()?;
+                            matches!(
+                                first.kind,
+                                PatternKindDraft::Wildcard | PatternKindDraft::Binding(_)
+                            )
+                            .then(|| row[1..].to_vec())
+                        })
+                        .collect::<Vec<_>>();
+                    return if expanded.is_empty() {
+                        Ok(false)
+                    } else {
+                        self.rows_exhaustive(&expanded, rest, budget)
+                    };
+                }
                 let constructors: Vec<_> = info
                     .variants
                     .iter()
@@ -4234,6 +4269,61 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     reachable,
                     span,
                 )
+            }
+            CallTarget::DistinctConstructor(declaration) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "distinct constructors do not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+                let Some(info) = self.context.analysis.type_decl(*declaration).cloned() else {
+                    self.internal_error("distinct declaration is missing", span);
+                    return ExprKindDraft::Invalid;
+                };
+                if info.kind != scatto_hir::TypeDeclKind::Distinct {
+                    self.internal_error("distinct constructor targets a non-distinct type", span);
+                    return ExprKindDraft::Invalid;
+                }
+                let Some(underlying_type) = info.underlying_type else {
+                    return ExprKindDraft::Invalid;
+                };
+                let checked = arguments
+                    .iter()
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        self.check_expression_expected(
+                            argument,
+                            reachable,
+                            (index == 0).then_some(Ty::Known(underlying_type)),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if checked.len() != 1 {
+                    self.constructor_arity(1, checked.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                self.expect_type(
+                    checked[0].ty,
+                    Ty::Known(underlying_type),
+                    &checked[0].span,
+                    "distinct constructor argument",
+                );
+                let result = self.types.nominal(*declaration, Vec::new());
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(Ty::Known(result), expected, span, "constructor result");
+                }
+                ExprKindDraft::Call {
+                    target: *target,
+                    arguments: checked,
+                    return_type: Ty::Known(result),
+                }
             }
             CallTarget::Function(function) => {
                 let Some(signature) = self.context.signatures.get(function).cloned() else {
@@ -4431,7 +4521,15 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
     }
 
     fn check_hash_key(&mut self, key: Type, span: &Span) {
-        if !self.types.is_hash_capable(key) {
+        let distinct_int = self
+            .types
+            .declaration(key)
+            .and_then(|declaration| self.context.analysis.type_decl(declaration))
+            .is_some_and(|declaration| {
+                declaration.kind == scatto_hir::TypeDeclKind::Distinct
+                    && declaration.underlying_type == Some(Type::Int)
+            });
+        if !self.types.is_hash_capable(key) && !distinct_int {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2021,
                 format!(
@@ -5167,6 +5265,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 Ty::Known(self.types.tuple(elements))
             }
             ExprKindDraft::Field { ty, .. }
+            | ExprKindDraft::DistinctValue { ty, .. }
             | ExprKindDraft::TupleField { ty, .. }
             | ExprKindDraft::Constructor { ty, .. }
             | ExprKindDraft::Await { ty, .. }
@@ -5279,13 +5378,18 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 if info.type_parameters.len() != arguments.len() {
                     return false;
                 }
-                let members = if info.kind == scatto_hir::TypeDeclKind::Struct {
-                    info.fields.iter().map(|field| field.ty).collect::<Vec<_>>()
-                } else {
-                    info.variants
+                let members = match info.kind {
+                    scatto_hir::TypeDeclKind::Struct => {
+                        info.fields.iter().map(|field| field.ty).collect::<Vec<_>>()
+                    }
+                    scatto_hir::TypeDeclKind::Enum => info
+                        .variants
                         .iter()
                         .flat_map(|variant| variant.payload.iter().copied())
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>(),
+                    scatto_hir::TypeDeclKind::Distinct => {
+                        info.underlying_type.into_iter().collect()
+                    }
                 };
                 members.into_iter().all(|member| {
                     let Some(member) = self.nominal_argument_type(ty, member) else {
@@ -6080,6 +6184,10 @@ enum ExprKindDraft {
         index: u32,
         ty: Ty,
     },
+    DistinctValue {
+        base: Box<ExprDraft>,
+        ty: Ty,
+    },
     TupleField {
         base: Box<ExprDraft>,
         index: u32,
@@ -6369,6 +6477,9 @@ impl ExprDraft {
             ExprKindDraft::Field { base, index, .. } => CheckedExprKind::Field {
                 base: Box::new(base.into_public()?),
                 index,
+            },
+            ExprKindDraft::DistinctValue { base, .. } => CheckedExprKind::DistinctValue {
+                base: Box::new(base.into_public()?),
             },
             ExprKindDraft::TupleField { base, index, .. } => CheckedExprKind::TupleField {
                 base: Box::new(base.into_public()?),

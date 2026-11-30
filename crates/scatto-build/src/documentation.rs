@@ -329,7 +329,14 @@ fn public_type(
         ),
         name: declaration.name.clone(),
         kind: type_kind(declaration.kind).to_owned(),
-        signature: render_type_signature(declaration.kind, &declaration.name, &type_parameters),
+        signature: render_type_signature(
+            declaration.kind,
+            &declaration.name,
+            &type_parameters,
+            declaration
+                .underlying_type
+                .map(|ty| analysis.types.name(ty)),
+        ),
         type_parameters,
         private_fields_omitted: declaration.fields.len() - fields.len(),
         fields,
@@ -377,8 +384,20 @@ fn render_function_signature(
     signature
 }
 
-fn render_type_signature(kind: TypeDeclKind, name: &str, type_parameters: &[String]) -> String {
-    let mut signature = format!("pub {} {name}", type_kind(kind));
+fn render_type_signature(
+    kind: TypeDeclKind,
+    name: &str,
+    type_parameters: &[String],
+    underlying_type: Option<String>,
+) -> String {
+    let mut signature = if kind == TypeDeclKind::Distinct {
+        format!(
+            "pub type {name} = distinct {}",
+            underlying_type.unwrap_or_else(|| "<unresolved>".to_owned())
+        )
+    } else {
+        format!("pub {} {name}", type_kind(kind))
+    };
     if !type_parameters.is_empty() {
         signature.push('<');
         signature.push_str(&type_parameters.join(", "));
@@ -395,6 +414,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
     match kind {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
+        TypeDeclKind::Distinct => "distinct",
     }
 }
 

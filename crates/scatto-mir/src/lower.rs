@@ -680,6 +680,21 @@ impl<'a> FunctionLowerer<'a> {
                     index: *index,
                 })
             }
+            CheckedExprKind::DistinctValue { base } => {
+                let declaration = self.types.declaration(base.ty).ok_or_else(|| {
+                    self.invalid(
+                        "distinct value access has a non-nominal base",
+                        Some(expression.span.clone()),
+                    )
+                })?;
+                let value = self.lower_expression(base)?;
+                let result = self.new_value();
+                self.emit_value(Inst::DistinctUnwrap {
+                    result,
+                    declaration,
+                    value,
+                })
+            }
             CheckedExprKind::Constructor { target, arguments } => {
                 if matches!(
                     self.types.kind(expression.ty),
@@ -784,6 +799,20 @@ impl<'a> FunctionLowerer<'a> {
                                 arguments: values,
                             })
                         }
+                    }
+                    CallTarget::DistinctConstructor(declaration) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "distinct constructor must have one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::DistinctWrap {
+                            result,
+                            declaration: *declaration,
+                            value: *value,
+                        })
                     }
                     CallTarget::Builtin(BuiltinFunction::ConsolePrintInt) => {
                         let [argument] = values.as_slice() else {
@@ -1990,6 +2019,8 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::Aggregate { result, .. }
             | Inst::Extract { result, .. }
             | Inst::ExtractVariant { result, .. }
+            | Inst::DistinctWrap { result, .. }
+            | Inst::DistinctUnwrap { result, .. }
             | Inst::Call { result, .. }
             | Inst::TaskCreate { result, .. }
             | Inst::TaskAwait { result, .. }
@@ -2158,9 +2189,9 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Struct { fields, .. } => {
             fields.iter().any(|field| may_change_block(&field.value))
         }
-        CheckedExprKind::Field { base, .. } | CheckedExprKind::TupleField { base, .. } => {
-            may_change_block(base)
-        }
+        CheckedExprKind::Field { base, .. }
+        | CheckedExprKind::DistinctValue { base }
+        | CheckedExprKind::TupleField { base, .. } => may_change_block(base),
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::TaskIntrinsic { .. }

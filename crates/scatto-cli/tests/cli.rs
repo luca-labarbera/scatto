@@ -3970,6 +3970,32 @@ fn release_build_produces_a_runnable_artifact() {
 }
 
 #[test]
+fn m5_1_distinct_int_example_checks_and_runs_natively() {
+    let project = TempProject::new("m5-1-distinct-int");
+    project.source(include_str!("../../../examples/user_id.sctt"));
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(check.stdout.is_empty());
+    assert!(check.stderr.is_empty());
+
+    let run = project.command(&["run"]);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn format_check_and_write_are_project_wide() {
     let project = TempProject::new("format");
     let messy = "import   std.io\nfn main()->Unit effects [Console]{\n io.print_int( 42 )\n}\n";

@@ -168,6 +168,9 @@ fn call_name(analysis: &Analysis, target: CallTarget) -> String {
             format!("builtin {}.{}", function.module().name(), function.name())
         }
         CallTarget::Constructor(constructor) => format!("constructor {constructor:?}"),
+        CallTarget::DistinctConstructor(declaration) => {
+            format!("distinct-constructor {declaration:?}")
+        }
     }
 }
 

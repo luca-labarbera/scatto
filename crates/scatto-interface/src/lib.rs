@@ -178,6 +178,10 @@ fn hash_type_declaration(
             hasher.field(&type_name(analysis, *payload)?);
         }
     }
+    if let Some(underlying) = declaration.underlying_type {
+        hasher.field("underlying-type");
+        hasher.field(&type_name(analysis, underlying)?);
+    }
     Ok(())
 }
 
@@ -201,6 +205,10 @@ fn hash_type_layout(
         for payload in &variant.payload {
             hasher.field(&type_name(analysis, *payload)?);
         }
+    }
+    if let Some(underlying) = declaration.underlying_type {
+        hasher.field("underlying-type");
+        hasher.field(&type_name(analysis, underlying)?);
     }
     Ok(())
 }
@@ -277,6 +285,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
     match kind {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
+        TypeDeclKind::Distinct => "distinct",
     }
 }
 

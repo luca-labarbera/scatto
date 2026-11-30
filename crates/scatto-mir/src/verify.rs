@@ -67,18 +67,35 @@ fn verify_type_declarations(program: &Program) -> Result<(), VerifyError> {
         if declaration.name.is_empty() {
             return Err(program_error("type declaration has an empty name"));
         }
-        let is_struct = declaration.kind == TypeDeclKind::Struct;
-        if is_struct && !declaration.variants.is_empty() {
-            return Err(program_error(format!(
-                "struct `{}` has enum variants",
-                declaration.name
-            )));
-        }
-        if !is_struct && !declaration.fields.is_empty() {
-            return Err(program_error(format!(
-                "enum `{}` has struct fields",
-                declaration.name
-            )));
+        match declaration.kind {
+            TypeDeclKind::Struct => {
+                if !declaration.variants.is_empty() || declaration.underlying_type.is_some() {
+                    return Err(program_error(format!(
+                        "struct `{}` has enum variants or a distinct underlying type",
+                        declaration.name
+                    )));
+                }
+            }
+            TypeDeclKind::Enum => {
+                if !declaration.fields.is_empty() || declaration.underlying_type.is_some() {
+                    return Err(program_error(format!(
+                        "enum `{}` has struct fields or a distinct underlying type",
+                        declaration.name
+                    )));
+                }
+            }
+            TypeDeclKind::Distinct => {
+                if !declaration.fields.is_empty()
+                    || !declaration.variants.is_empty()
+                    || !declaration.type_parameters.is_empty()
+                    || declaration.underlying_type != Some(Type::Int)
+                {
+                    return Err(program_error(format!(
+                        "distinct type `{}` has unsupported declaration metadata",
+                        declaration.name
+                    )));
+                }
+            }
         }
     }
     Ok(())
@@ -658,6 +675,64 @@ fn verify_instruction(
                 )
             })?;
             define_value(function, block, *result, ty, values, seen_values)
+        }
+        Inst::DistinctWrap {
+            result,
+            declaration,
+            value,
+        } => {
+            let info = declaration_info(program, *declaration, function, block)?;
+            if info.kind != TypeDeclKind::Distinct || info.underlying_type != Some(Type::Int) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "distinct wrap targets an invalid declaration",
+                ));
+            }
+            if value_type(function, block, *value, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "distinct wrap input must have the exact underlying type",
+                ));
+            }
+            let distinct = program.types.nominal_type(*declaration).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "distinct type is missing from the type table",
+                )
+            })?;
+            define_value(function, block, *result, distinct, values, seen_values)
+        }
+        Inst::DistinctUnwrap {
+            result,
+            declaration,
+            value,
+        } => {
+            let info = declaration_info(program, *declaration, function, block)?;
+            if info.kind != TypeDeclKind::Distinct || info.underlying_type != Some(Type::Int) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "distinct unwrap targets an invalid declaration",
+                ));
+            }
+            let expected = program.types.nominal_type(*declaration).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "distinct type is missing from the type table",
+                )
+            })?;
+            if value_type(function, block, *value, values)? != expected {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "distinct unwrap input has the wrong nominal type",
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
         }
         Inst::Call {
             result,
@@ -1328,7 +1403,7 @@ fn verify_instruction(
             define_value(function, block, *result, result_type, values, seen_values)
         }
         Inst::MapEmpty { result, key, value } => {
-            if !program.types.is_hash_capable(*key) {
+            if !is_hash_capable(program, *key) {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -1356,7 +1431,7 @@ fn verify_instruction(
                     "map.get key type does not match the map key type",
                 ));
             }
-            if !program.types.is_hash_capable(*key_type) {
+            if !is_hash_capable(program, *key_type) {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -1400,7 +1475,7 @@ fn verify_instruction(
                     "map.insert value type does not match the map value type",
                 ));
             }
-            if !program.types.is_hash_capable(*key_type) {
+            if !is_hash_capable(program, *key_type) {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -2193,6 +2268,11 @@ fn aggregate_field_types(
                             )
                         })
                 }
+                TypeDeclKind::Distinct => Err(function_error(
+                    function,
+                    Some(block),
+                    "distinct types do not support aggregate construction",
+                )),
             }
         }
         _ => Err(function_error(
@@ -2221,7 +2301,7 @@ fn extractable_field_types(
                 return Err(function_error(
                     function,
                     Some(block),
-                    "field extraction requires a struct, not an enum",
+                    "field extraction requires a struct, not an enum or distinct type",
                 ));
             }
             layouts.fields(ty).ok_or_else(|| {
@@ -2423,6 +2503,23 @@ fn require_path_input(
     Ok(())
 }
 
+fn is_hash_capable(program: &Program, ty: Type) -> bool {
+    if program.types.is_hash_capable(ty) {
+        return true;
+    }
+    let Some(id) = program.types.declaration(ty) else {
+        return false;
+    };
+    program
+        .type_declarations
+        .iter()
+        .find(|declaration| declaration.id == id)
+        .is_some_and(|declaration| {
+            declaration.kind == TypeDeclKind::Distinct
+                && declaration.underlying_type == Some(Type::Int)
+        })
+}
+
 fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: usize) -> bool {
     if depth >= 128 {
         return false;
@@ -2482,6 +2579,9 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
                     .iter()
                     .flatten()
                     .all(|payload| is_equality_capable(program, layouts, *payload, depth + 1)),
+                TypeDeclKind::Distinct => declaration.underlying_type.is_some_and(|underlying| {
+                    is_equality_capable(program, layouts, underlying, depth + 1)
+                }),
             }
         }
     }

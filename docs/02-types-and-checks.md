@@ -86,11 +86,30 @@ required semantic checks. Generic code sharing via a uniform boxed
 representation/type descriptor and specialized primitive shapes requires a
 separate benchmark-backed ADR. No claim of zero duplication is made.
 
+## Distinct scalar types (M5.1 partial)
+
+This slice accepts `pub type UserId = distinct Int` only. The declaration is
+nominal: its HIR/MIR identity differs from `Int` and every other distinct type,
+even though layout and machine representation are the same signed 64-bit
+scalar. `UserId(value)` requires exactly one `Int` argument; `.value` is the
+only supported unwrap and is available only on a distinct value. There is no
+implicit conversion in either direction or between distinct types, including
+at function, return, assignment, equality and Map-key boundaries. Distinct
+`Int` keys use the checked I64 hash representation.
+
+The checker reports ordinary mismatches with `E2001`, constructor arity with
+`E2006`, `.value` on a non-distinct value or an unknown distinct field with
+`E2005`, and duplicate/conflicting declarations with `E1002`. Aliases,
+generic distinct declarations, non-`Int` underlying types, refinements,
+predicates, casts and refinement constructors remain staged and use `E0003`;
+they are not silently lowered to the underlying scalar. No `where` predicate
+or generic distinct declaration is part of the M5.1 executable subset.
+
 ## Pattern and flow
 
 Finite constructors (Bool, enum, tuple recursively) use usefulness/exhaustiveness matrix, constructor specialization; infinite literal domains require wildcard/binding; recursively expanded patterns budgeted. Duplicate/subsumed arm error. Each arm bindings distinct and visible only in its expression. Guard support deferred to avoid pretending guarded arms cover all cases. Branch result unification exact, internal Never unifies with any reachable result. CFG blocks have explicit terminators. Every reachable non-Unit function exit returns; detect statements following return/break/continue, constant Bool conditions and unused locals; avoid unsound claims about arbitrary loops. Definite initialization from `let` and explicit CFG; no read before binding. Unused expression results are errors; discarding with `_` only ordinary types. Boundaries validate type/error/effect of foreign adapters too.
 
-## Refinements (M5)
+## Refinements (M5; not in the M5.1 slice)
 
 Predicates restricted to conjunction of comparisons against integer/finite Float constants and String byte length, inclusive/exclusive interval or membership in finite literal set. No user calls, loops, division, cross-variable constraints or solver. Normalize intervals; reject empty domains, NaN and ill-typed predicates. Prove literals, constants, and simple interval propagation for checked `+`/`-` only when no overflow possible. Otherwise emit E2031 with suggested `Type.try_from`. Constructor `try_from` returns `Result<Type, RefinementError>`; runtime same predicate; preserve invariant across serialization, FFI and rewrite. Arithmetic on refined values returns base type via `.value`, never silently refined. No proof from arbitrary `if` initially (flow narrowing optional). A refined String is immutable so invariant cannot be invalidated through aliases. No claim of full dependent types.
 

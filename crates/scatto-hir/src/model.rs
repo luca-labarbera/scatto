@@ -1069,6 +1069,7 @@ pub enum CallTarget {
     Function(FunctionId),
     Builtin(BuiltinFunction),
     Constructor(Constructor),
+    DistinctConstructor(NominalTypeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1311,6 +1312,7 @@ pub struct HirFunction {
 pub enum TypeDeclKind {
     Struct,
     Enum,
+    Distinct,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1320,6 +1322,7 @@ pub struct HirTypeDecl {
     pub visibility: Visibility,
     pub type_parameters: Vec<TypeParameter>,
     pub kind: TypeDeclKind,
+    pub underlying_type: Option<Type>,
     pub fields: Vec<HirField>,
     pub variants: Vec<HirVariant>,
     pub span: Span,

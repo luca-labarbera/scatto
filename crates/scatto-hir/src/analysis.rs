@@ -38,6 +38,7 @@ pub(crate) struct FunctionInfo {
 #[derive(Debug, Clone)]
 pub(crate) struct TypeInfo {
     pub(crate) id: NominalTypeId,
+    pub(crate) kind: crate::TypeDeclKind,
     pub(crate) visibility: Visibility,
     pub(crate) name_span: Span,
     pub(crate) type_parameter_count: usize,
@@ -203,6 +204,7 @@ fn analyze_parsed_impl(
                         })
                         .collect(),
                     kind: declaration.kind,
+                    underlying_type: declaration.underlying_type,
                     fields: declaration
                         .fields
                         .into_iter()
@@ -283,6 +285,7 @@ fn build_lookup(module: &ModuleBuild) -> ModuleLookup {
             declaration.name.clone(),
             TypeInfo {
                 id: declaration.id,
+                kind: declaration.kind,
                 visibility: declaration.visibility,
                 name_span: declaration.name_span.clone(),
                 type_parameter_count: declaration.type_parameters.len(),

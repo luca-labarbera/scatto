@@ -788,6 +788,15 @@ impl SemanticIndex {
                                 records,
                             );
                         }
+                        CallTarget::DistinctConstructor(declaration) => {
+                            self.push_type_id_reference(
+                                *declaration,
+                                &expression.span,
+                                source,
+                                "type",
+                                records,
+                            );
+                        }
                         CallTarget::Builtin(_) => {}
                     }
                 }
@@ -1055,6 +1064,7 @@ fn type_kind(kind: TypeDeclKind) -> &'static str {
     match kind {
         TypeDeclKind::Struct => "struct",
         TypeDeclKind::Enum => "enum",
+        TypeDeclKind::Distinct => "distinct",
     }
 }
 
@@ -1066,7 +1076,18 @@ fn visibility(visibility: Visibility) -> &'static str {
 }
 
 fn type_signature(analysis: &Analysis, declaration: &HirTypeDecl) -> String {
-    let mut signature = format!("{} {}", type_kind(declaration.kind), declaration.name);
+    let mut signature = if declaration.kind == TypeDeclKind::Distinct {
+        format!(
+            "type {} = distinct {}",
+            declaration.name,
+            declaration
+                .underlying_type
+                .map(|ty| analysis.types.name(ty))
+                .unwrap_or_else(|| "<unresolved>".to_owned())
+        )
+    } else {
+        format!("{} {}", type_kind(declaration.kind), declaration.name)
+    };
     if !declaration.type_parameters.is_empty() {
         signature.push('<');
         signature.push_str(

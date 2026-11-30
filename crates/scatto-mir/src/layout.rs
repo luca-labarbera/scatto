@@ -37,6 +37,7 @@ impl Layout {
 pub enum LayoutError {
     MissingNominalType(NominalTypeId),
     MissingNominalDeclaration(NominalTypeId),
+    InvalidDistinctType(NominalTypeId),
     RecursiveNominal(NominalTypeId),
     GenericArity { expected: usize, actual: usize },
     UnresolvedParameter(scatto_hir::TypeParamId),
@@ -59,6 +60,11 @@ impl fmt::Display for LayoutError {
             Self::MissingNominalDeclaration(id) => write!(
                 formatter,
                 "nominal type {} has no source declaration",
+                id.index()
+            ),
+            Self::InvalidDistinctType(id) => write!(
+                formatter,
+                "distinct type {} has no supported scalar underlying type",
                 id.index()
             ),
             Self::RecursiveNominal(id) => write!(
@@ -405,6 +411,13 @@ impl Layouts {
                         }
                         self.variants.insert(ty, variant_types);
                         tagged_layout(Layout::new(payload_size, payload_align))?
+                    }
+                    TypeDeclKind::Distinct => {
+                        let underlying = source
+                            .underlying_type
+                            .filter(|underlying| *underlying == Type::Int)
+                            .ok_or(LayoutError::InvalidDistinctType(declaration))?;
+                        self.compute(underlying, depth + 1, visiting)?
                     }
                 }
             }

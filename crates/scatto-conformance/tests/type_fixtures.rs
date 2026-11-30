@@ -70,6 +70,9 @@ fn call_name(program: &CheckedProgram, target: CallTarget) -> String {
             format!("builtin {}.{}", function.module().name(), function.name())
         }
         CallTarget::Constructor(constructor) => format!("constructor {constructor:?}"),
+        CallTarget::DistinctConstructor(declaration) => {
+            format!("distinct-constructor {declaration:?}")
+        }
     }
 }
 
@@ -198,6 +201,9 @@ fn dump_expr(
             index,
             type_name(program, expression.ty)
         ),
+        CheckedExprKind::DistinctValue { base } => {
+            format!("distinct-value({})", dump_expr(program, function, base))
+        }
         CheckedExprKind::Constructor { target, arguments } => format!(
             "constructor {target:?}({})",
             arguments

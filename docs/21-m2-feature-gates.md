@@ -22,10 +22,12 @@ ADR 0010, ADR 0011, ADR 0016 and ADR 0017 pending owner review.
 | `String`, `Bytes` | yes | M3.1 managed values and text builtins | - |
 | `Array<T>`, `Map<K,V>` | yes | M3.2 managed values and container builtins | no equality or public Map iteration |
 | Struct patterns and match guards | no grammar | not claimed | later ADR |
-| Distinct, refinement, `where` | yes | E0003 | M5 |
+| `distinct Int`, constructor, `.value` | yes | M5.1 partial | - |
+| Other distinct underlyings, generic distinct, aliases, refinement/`where` | yes | E0003 | later M5.1 slices |
 | Managed references and allocation | yes | M3.1/M3.2 descriptors, roots and container payloads | tasks/threads remain later |
 
-`Int` and `Float` are aliases, not distinct types. Generic semantics and limits
-are defined by ADR 0011; aggregate semantics remain defined by ADR 0010.
-Amending this matrix requires a new ADR, grammar review, fixtures and
-`STATUS.md` evidence.
+`Int` and `Float` are aliases, not distinct types. The M5.1 distinct slice is
+nominal and layout-identical to signed 64-bit `Int`; no implicit conversion is
+provided. Generic semantics and limits are defined by ADR 0011; aggregate
+semantics remain defined by ADR 0010. Amending this matrix requires a new ADR,
+grammar review, fixtures and `STATUS.md` evidence.

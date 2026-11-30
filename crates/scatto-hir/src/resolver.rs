@@ -960,6 +960,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
             if let Some(function) = self.lookup_current_function(&segment.text) {
                 return Some(CallTarget::Function(function));
             }
+            if let Some(info) = self.current_lookup().type_map.get(&segment.text)
+                && info.kind == crate::TypeDeclKind::Distinct
+            {
+                return Some(CallTarget::DistinctConstructor(info.id));
+            }
             self.unresolved(&segment.text, segment.span.clone());
             return None;
         }
@@ -970,6 +975,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
         {
             self.field_access(parts);
             return None;
+        }
+        if let Some(declaration) = self.resolve_imported_distinct_type(parts) {
+            return Some(CallTarget::DistinctConstructor(declaration));
         }
         if let Some(constructor) = self.resolve_constructor_parts(parts) {
             return Some(CallTarget::Constructor(constructor));
@@ -989,6 +997,31 @@ impl<'a, 'd> Resolver<'a, 'd> {
         }
         self.unresolved(&parts.text(), parts.span.clone());
         None
+    }
+
+    fn resolve_imported_distinct_type(
+        &mut self,
+        parts: &PathParts,
+    ) -> Option<crate::NominalTypeId> {
+        if parts.segments.len() != 2 {
+            return None;
+        }
+        let alias = &parts.segments[0].text;
+        let member = &parts.segments[1].text;
+        let import = self.current_lookup().import(alias)?.clone();
+        let ModuleTarget::Source(module_id) = import.target? else {
+            return None;
+        };
+        let info = self.lookups[module_id.as_u32() as usize]
+            .type_map
+            .get(member)?
+            .clone();
+        if info.kind != crate::TypeDeclKind::Distinct {
+            return None;
+        }
+        self.used_imports.insert(alias.clone());
+        self.check_type_visibility(module_id, &info, parts.span.clone());
+        Some(info.id)
     }
 
     fn resolve_single_value(&mut self, name: &str, span: Span) -> Option<ValueRef> {

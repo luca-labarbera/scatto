@@ -30,6 +30,7 @@ struct Padded {
     second: U64,
     third: U16,
 }
+
 fn inspect(value: Padded) -> Bool {
     return value == value
 }
@@ -49,6 +50,52 @@ fn main() -> Unit {
     assert_eq!(layouts.field_offset(ty, 0), Some(0));
     assert_eq!(layouts.field_offset(ty, 1), Some(8));
     assert_eq!(layouts.field_offset(ty, 2), Some(16));
+}
+
+#[test]
+fn m5_1_distinct_int_has_the_exact_scalar_layout_and_explicit_mir_operations() {
+    let program = program(
+        "\
+type UserId = distinct Int
+fn main() -> Int {
+    let raw = 42
+    let id = UserId(raw)
+    return id.value
+}
+",
+    );
+    let declaration = program
+        .type_declarations
+        .iter()
+        .find(|declaration| declaration.name == "UserId")
+        .expect("distinct declaration");
+    let ty = program
+        .types
+        .nominal_type(declaration.id)
+        .expect("nominal distinct type");
+    let layouts = Layouts::new(&program).expect("distinct layout");
+    let layout = layouts.layout(ty).expect("distinct scalar layout");
+
+    assert_eq!((layout.size(), layout.align()), (8, 8));
+    assert!(layouts.fields(ty).is_none());
+    assert!(layouts.variants(ty).is_none());
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    assert!(
+        main.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(instruction, Inst::DistinctWrap { .. }))
+    );
+    assert!(
+        main.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(instruction, Inst::DistinctUnwrap { .. }))
+    );
 }
 
 #[test]

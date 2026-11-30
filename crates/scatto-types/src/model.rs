@@ -189,6 +189,9 @@ pub enum CheckedExprKind {
         base: Box<CheckedExpr>,
         index: u32,
     },
+    DistinctValue {
+        base: Box<CheckedExpr>,
+    },
     TupleField {
         base: Box<CheckedExpr>,
         index: u32,

@@ -10,7 +10,9 @@ verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
 `context`/`inspect`/`references`/`impact` family under ADR 0063 and six MCP
 stdio tools under ADR 0064. M4.5 packaging is verified by the first green
-hosted release-workflow run. Safe-fix proposals and test planning remain open.
+hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
+implemented under provisional ADR 0071; D108 remains OPEN pending owner review,
+and M5.1 is still in progress. Safe-fix proposals and test planning remain open.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -3275,6 +3277,61 @@ successfully in 5m25s. Both `Package aarch64-apple-darwin` and
 toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
+
+## M5.1 Distinct types: initial Int-only slice
+
+Status: IN PROGRESS under provisional ADR 0071; D108 remains OPEN pending owner
+review. This is a narrow executable slice, not completion of M5.1.
+
+The parser, HIR, checker, layout, MIR verifier and Cranelift support nominal
+distinct types over `Int`. `pub` is optional on the declaration; construction
+uses the exact underlying `Int` (`UserId(value)`), `.value` explicitly unwraps
+to `Int`, and no implicit conversion exists between `Int` and a distinct type
+or between distinct types. Distinct `Int` retains its nominal identity while
+using the I64 scalar layout and existing Map-key hash/equality representation.
+MIR wrap/unwrap operations are verifier-checked; code generation forwards the
+scalar without a runtime wrapper. Runtime ABI remains `0.22.0`.
+
+Negative coverage checks staged aliases, generic/refinement forms and
+non-`Int` underlyings with E0003 spans; constructor mismatches use E2001,
+constructor arity uses E2006, invalid `.value` access uses E2005, and duplicate
+or conflicting declarations use E1002. Forged MIR with a wrong nominal or
+underlying type is rejected. Refinement predicates, checked casts, methods,
+generic distinct declarations, transparent aliases, other underlying types
+and unchecked conversions are not implemented. The feature decision is not
+locked until D108 and ADR 0071 receive owner review.
+
+The executable `examples/user_id.sctt` checks and runs through the CLI, builds
+a distinct `UserId`, uses it as a Map key, compares nominal values and prints
+`42`.
+
+Verification on the `m5.1-distinct` worktree:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+  ./scripts/cargo test -p scatto-syntax -p scatto-hir -p scatto-types \
+  -p scatto-mir -p scatto-cranelift -p scatto-build -p scatto-interface \
+  -p scatto-db --locked --offline
+exit 0; all selected package tests passed, including parser/HIR/type/MIR cases
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+  ./scripts/cargo test -p scatto-cli --test cli \
+  m5_1_distinct_int_example_checks_and_runs_natively --locked --offline -- --nocapture
+1 passed; the native example printed `42`
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+  ./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+  ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+  ./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; all workspace targets passed (the updated executable example was
+also rerun by the targeted CLI command above)
+```
 
 ## M5.2 Typed holes and semantic CLI
 

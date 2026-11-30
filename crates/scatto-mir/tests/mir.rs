@@ -92,6 +92,86 @@ async fn main() -> Unit effects [Task] {
     assert!(error.message.contains("join has no second task"), "{error}");
 }
 
+#[test]
+fn m5_1_distinct_wrap_and_unwrap_verifier_enforce_exact_nominal_types() {
+    let source = "\
+type UserId = distinct Int
+fn main() -> Int {
+    let _flag = true
+    let raw = 42
+    let id = UserId(raw)
+    return id.value
+}
+";
+    let program = lower_source(source);
+
+    let mut invalid_wrap = program.clone();
+    let function = invalid_wrap
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let flag_value = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::Const {
+                result,
+                value: Constant::Bool(true),
+            } => Some(*result),
+            _ => None,
+        })
+        .expect("bool constant");
+    let wrap = function
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.instructions)
+        .find(|instruction| matches!(instruction, Inst::DistinctWrap { .. }))
+        .expect("distinct wrap");
+    let Inst::DistinctWrap { value, .. } = wrap else {
+        unreachable!("filtered distinct wrap")
+    };
+    *value = flag_value;
+    let error = verify(&invalid_wrap).expect_err("distinct wrap must reject Bool");
+    assert!(error.message.contains("exact underlying type"), "{error}");
+
+    let mut invalid_unwrap = program;
+    let function = invalid_unwrap
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let raw_value = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::Const {
+                result,
+                value:
+                    Constant::Integer {
+                        value: 42,
+                        ty: Type::Int,
+                    },
+            } => Some(*result),
+            _ => None,
+        })
+        .expect("integer constant");
+    let unwrap = function
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.instructions)
+        .find(|instruction| matches!(instruction, Inst::DistinctUnwrap { .. }))
+        .expect("distinct unwrap");
+    let Inst::DistinctUnwrap { value, .. } = unwrap else {
+        unreachable!("filtered distinct unwrap")
+    };
+    *value = raw_value;
+    let error = verify(&invalid_unwrap).expect_err("unwrap must reject plain Int");
+    assert!(error.message.contains("wrong nominal type"), "{error}");
+}
+
 fn function_result_ids(function: &Function) -> Vec<ValueId> {
     let mut ids = Vec::new();
     for block in &function.blocks {
@@ -106,6 +186,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::Aggregate { result, .. }
                 | Inst::Extract { result, .. }
                 | Inst::ExtractVariant { result, .. }
+                | Inst::DistinctWrap { result, .. }
+                | Inst::DistinctUnwrap { result, .. }
                 | Inst::Call { result, .. }
                 | Inst::TaskCreate { result, .. }
                 | Inst::TaskAwait { result, .. }

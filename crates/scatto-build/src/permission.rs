@@ -298,6 +298,7 @@ fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> b
         }
         CheckedExprKind::Group(inner)
         | CheckedExprKind::Field { base: inner, .. }
+        | CheckedExprKind::DistinctValue { base: inner }
         | CheckedExprKind::TupleField { base: inner, .. }
         | CheckedExprKind::Await(inner)
         | CheckedExprKind::Try(inner)

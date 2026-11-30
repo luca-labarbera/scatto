@@ -1,4 +1,4 @@
-use scatto_hir::{HirTypeDecl, Type, TypeTable};
+use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeTable};
 
 pub const ASYNC_FRAME_VERSION: u16 = 1;
 pub const ASYNC_FRAME_HEADER_SIZE: usize = 16;
@@ -244,6 +244,16 @@ pub enum Inst {
         base: ValueId,
         tag: u32,
         index: u32,
+    },
+    DistinctWrap {
+        result: ValueId,
+        declaration: NominalTypeId,
+        value: ValueId,
+    },
+    DistinctUnwrap {
+        result: ValueId,
+        declaration: NominalTypeId,
+        value: ValueId,
     },
     Call {
         result: ValueId,

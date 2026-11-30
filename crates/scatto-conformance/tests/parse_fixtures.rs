@@ -134,6 +134,7 @@ fn design_examples_are_lossless_and_only_use_explicit_stage_gates() {
             name == "hello.sctt"
                 || name == "result.sctt"
                 || name == "http.sctt"
+                || name == "user_id.sctt"
                 || name == "hole.sctt"
         });
         if implemented_example {

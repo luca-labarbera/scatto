@@ -4,8 +4,8 @@ use scatto_diagnostics::DiagnosticCode;
 use scatto_effects::Effect;
 use scatto_hir::{
     Analysis, AnalysisOptions, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind,
-    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, ParsedModuleSource, Type, ValueRef,
-    analyze, analyze_parsed, analyze_with_options,
+    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, ParsedModuleSource, Type,
+    TypeDeclKind, ValueRef, analyze, analyze_parsed, analyze_with_options,
 };
 use scatto_syntax::{ParseSnapshot, parse};
 
@@ -28,6 +28,75 @@ fn pre_parsed_inputs_do_not_reparse_and_match_text_analysis() {
     assert_eq!(supplied.stats.syntax_parses, 0);
     assert_eq!(supplied.diagnostics, direct.diagnostics);
     assert_eq!(supplied.modules.len(), direct.modules.len());
+}
+
+#[test]
+fn m5_1_distinct_int_keeps_nominal_identity_and_resolves_constructor_calls() {
+    let source = "\
+pub type UserId = distinct Int
+fn make(value: Int) -> UserId {
+    return UserId(value)
+}
+fn unwrap(id: UserId) -> Int {
+    return id.value
+}
+";
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let main_module = module(&analysis, "src/main.sctt");
+    let declaration = main_module.types.first().expect("distinct declaration");
+    assert_eq!(declaration.kind, TypeDeclKind::Distinct);
+    assert_eq!(declaration.underlying_type, Some(Type::Int));
+    assert!(declaration.type_parameters.is_empty());
+
+    let make = function(&analysis, "src/main.sctt", "make");
+    let calls = make
+        .body
+        .statements
+        .iter()
+        .flat_map(|statement| {
+            let mut calls = Vec::new();
+            collect_stmt_calls(statement, &mut calls);
+            calls
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls, [CallTarget::DistinctConstructor(declaration.id)]);
+
+    let imported = analyze_sources(&[
+        ("src/ids.sctt", "pub type UserId = distinct Int\n"),
+        (
+            "src/main.sctt",
+            "import ids\nfn make() -> ids.UserId { return ids.UserId(42) }\n",
+        ),
+    ]);
+    assert!(
+        imported.diagnostics.is_empty(),
+        "{:?}",
+        imported.diagnostics
+    );
+    let imported_declaration = module(&imported, "src/ids.sctt")
+        .types
+        .first()
+        .expect("imported distinct declaration");
+    let imported_calls = function(&imported, "src/main.sctt", "make")
+        .body
+        .statements
+        .iter()
+        .flat_map(|statement| {
+            let mut calls = Vec::new();
+            collect_stmt_calls(statement, &mut calls);
+            calls
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        imported_calls,
+        [CallTarget::DistinctConstructor(imported_declaration.id)]
+    );
 }
 
 #[test]

@@ -167,6 +167,9 @@ impl Parser<'_, '_> {
             } else if self.starts_enum() {
                 self.seen_non_import = true;
                 self.parse_enum();
+            } else if self.starts_distinct_type_decl() {
+                self.seen_non_import = true;
+                self.parse_distinct_type_decl();
             } else if self.unsupported_declaration_marker().is_some() {
                 self.seen_non_import = true;
                 self.parse_unsupported_declaration();
@@ -331,6 +334,28 @@ impl Parser<'_, '_> {
 
         self.expect(SyntaxKind::R_BRACE, "expected `}` after enum variants");
         self.delimiter_depth -= 1;
+        self.finish();
+    }
+
+    fn parse_distinct_type_decl(&mut self) {
+        self.start(SyntaxKind::DISTINCT_TYPE_DECL);
+        if self.at(SyntaxKind::PUB) {
+            self.bump();
+        }
+        self.expect(SyntaxKind::TYPE, "expected `type`");
+        self.parse_name();
+        self.expect(SyntaxKind::EQ, "expected `=` after type name");
+        self.expect(SyntaxKind::DISTINCT, "expected `distinct`");
+        self.parse_type();
+        if self.at(SyntaxKind::WHERE) {
+            let range = self.current_range();
+            self.error(
+                DiagnosticCode::E0003,
+                "refinement predicates are not available in this M5.1 slice",
+                range,
+            );
+            self.consume_until_declaration_end();
+        }
         self.finish();
     }
 
@@ -1379,13 +1404,19 @@ impl Parser<'_, '_> {
         let marker = self
             .unsupported_declaration_marker()
             .unwrap_or(self.current_range());
+        let marker_kind = self
+            .tokens
+            .iter()
+            .find(|token| token.range == marker)
+            .map(|token| token.kind);
         self.start(SyntaxKind::UNSUPPORTED);
         self.consume_until_declaration_end();
-        self.error(
-            DiagnosticCode::E0003,
-            "this declaration is not available in M1",
-            marker,
-        );
+        let message = if marker_kind == Some(SyntaxKind::TYPE) {
+            "type aliases and generic distinct declarations are not available in this M5.1 slice"
+        } else {
+            "this declaration is not available in M1"
+        };
+        self.error(DiagnosticCode::E0003, message, marker);
         self.finish();
     }
 
@@ -1416,6 +1447,34 @@ impl Parser<'_, '_> {
             SyntaxKind::PUB => self.next_significant_kind_after_current() == Some(SyntaxKind::ENUM),
             _ => false,
         }
+    }
+
+    fn starts_distinct_type_decl(&self) -> bool {
+        let Some(type_index) = (if self.at(SyntaxKind::PUB) {
+            self.next_significant()
+        } else {
+            self.current_significant_index()
+        }) else {
+            return false;
+        };
+        if self.tokens.get(type_index).map(|token| token.kind) != Some(SyntaxKind::TYPE) {
+            return false;
+        }
+        let Some(name_index) = self.next_significant_after(type_index) else {
+            return false;
+        };
+        if self.tokens.get(name_index).map(|token| token.kind) != Some(SyntaxKind::IDENT) {
+            return false;
+        }
+        let Some(eq_index) = self.next_significant_after(name_index) else {
+            return false;
+        };
+        if self.tokens.get(eq_index).map(|token| token.kind) != Some(SyntaxKind::EQ) {
+            return false;
+        }
+        self.next_significant_after(eq_index)
+            .and_then(|index| self.tokens.get(index))
+            .is_some_and(|token| token.kind == SyntaxKind::DISTINCT)
     }
 
     fn unsupported_declaration_marker(&self) -> Option<ByteRange> {
@@ -1821,6 +1880,14 @@ impl Parser<'_, '_> {
                 .position(|token| !token.kind.is_trivia())
                 .map(|offset| current + 1 + offset)
         })
+    }
+
+    fn next_significant_after(&self, index: usize) -> Option<usize> {
+        self.tokens
+            .get(index + 1..)?
+            .iter()
+            .position(|token| !token.kind.is_trivia())
+            .map(|offset| index + 1 + offset)
     }
 
     fn next_significant_kind(&self) -> Option<SyntaxKind> {

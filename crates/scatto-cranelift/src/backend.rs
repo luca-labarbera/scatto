@@ -1048,6 +1048,7 @@ fn map_key_kind(program: &Program, key: Type) -> Result<u32, CodegenError> {
         } => scatto_abi::KEY_KIND_U64,
         TypeKind::String => scatto_abi::KEY_KIND_STRING,
         TypeKind::Bytes => scatto_abi::KEY_KIND_BYTES,
+        TypeKind::Nominal { .. } if is_distinct_type(program, key) => scatto_abi::KEY_KIND_I64,
         _ => {
             return Err(CodegenError::Internal(
                 "map key has no supported Hash representation".to_owned(),
@@ -1381,6 +1382,18 @@ fn instruction_result_type(
             },
         ),
         Inst::Aggregate { result, ty, .. } => (*result, *ty),
+        Inst::DistinctWrap {
+            result,
+            declaration,
+            ..
+        } => (
+            *result,
+            program
+                .types
+                .nominal_type(*declaration)
+                .ok_or_else(|| CodegenError::Internal("distinct type is missing".to_owned()))?,
+        ),
+        Inst::DistinctUnwrap { result, .. } => (*result, Type::Int),
         Inst::TaskCombinator {
             result,
             destination,
@@ -1669,6 +1682,12 @@ fn root_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
+            Ok(RootDescriptorNode::Scalar {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -1852,6 +1871,12 @@ fn layout_descriptor_node(
         ))
     })?;
     match program.types.kind(ty) {
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => {
+            Ok(RootDescriptorNode::Scalar {
+                size: layout.size(),
+                align: layout.align(),
+            })
+        }
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::Array(_)
@@ -2803,6 +2828,23 @@ impl FunctionEmitter<'_, '_> {
                 let base_ty = self.value_type(*base)?;
                 let (value, ty) = self.extract_variant_field(*base, base_ty, *tag, *index)?;
                 self.define(*result, value, ty)
+            }
+            Inst::DistinctWrap {
+                result,
+                declaration,
+                value,
+            } => {
+                let scalar = self.scalar(*value)?;
+                let ty = self
+                    .program
+                    .types
+                    .nominal_type(*declaration)
+                    .ok_or_else(|| CodegenError::Internal("distinct type is missing".to_owned()))?;
+                self.define(*result, MachineValue::Scalar(scalar), ty)
+            }
+            Inst::DistinctUnwrap { result, value, .. } => {
+                let scalar = self.scalar(*value)?;
+                self.define(*result, MachineValue::Scalar(scalar), Type::Int)
             }
             Inst::TaskCreate {
                 result,
@@ -5949,6 +5991,7 @@ fn process_entry_signature(call_conv: CallConv) -> ClifSignature {
 
 fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Type> {
     match program.types.kind(ty) {
+        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => Some(types::I64),
         TypeKind::Unit => None,
         TypeKind::Bool => Some(types::I8),
         TypeKind::Integer { bits, .. } => match bits {
@@ -5989,23 +6032,34 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
 }
 
 fn is_aggregate_type(program: &Program, ty: Type) -> bool {
-    matches!(
-        program.types.kind(ty),
+    match program.types.kind(ty) {
+        TypeKind::Nominal { .. } => !is_distinct_type(program, ty),
         TypeKind::Tuple(_)
-            | TypeKind::Option(_)
-            | TypeKind::Result(_, _)
-            | TypeKind::NumericError
-            | TypeKind::TextError
-            | TypeKind::IndexError
-            | TypeKind::FsError
-            | TypeKind::EnvError
-            | TypeKind::RandomError
-            | TypeKind::JsonValue
-            | TypeKind::JsonError
-            | TypeKind::PathError
-            | TypeKind::TaskError
-            | TypeKind::Nominal { .. }
-    )
+        | TypeKind::Option(_)
+        | TypeKind::Result(_, _)
+        | TypeKind::NumericError
+        | TypeKind::TextError
+        | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::EnvError
+        | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
+        | TypeKind::PathError
+        | TypeKind::TaskError => true,
+        _ => false,
+    }
+}
+
+fn is_distinct_type(program: &Program, ty: Type) -> bool {
+    let TypeKind::Nominal { declaration, .. } = program.types.kind(ty) else {
+        return false;
+    };
+    program
+        .type_declarations
+        .iter()
+        .find(|candidate| candidate.id == *declaration)
+        .is_some_and(|candidate| candidate.underlying_type == Some(Type::Int))
 }
 
 fn is_integer_type(program: &Program, ty: Type) -> bool {
