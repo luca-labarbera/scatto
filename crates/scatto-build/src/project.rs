@@ -1139,6 +1139,24 @@ mod tests {
     }
 
     #[test]
+    fn server_archive_is_selected_only_when_the_server_module_is_used() {
+        let archive = PathBuf::from("libscatto_http_server_adapter.a");
+        assert_eq!(select_http_server_archive(false, None).unwrap(), None);
+        assert_eq!(
+            select_http_server_archive(false, Some(archive.clone())).unwrap(),
+            None
+        );
+        assert!(matches!(
+            select_http_server_archive(true, None),
+            Err(BuildError::MissingHttpServerAdapter)
+        ));
+        assert_eq!(
+            select_http_server_archive(true, Some(archive.clone())).unwrap(),
+            Some(archive)
+        );
+    }
+
+    #[test]
     fn program_requires_network_only_when_a_std_http_call_is_present() {
         let plain = check(&scatto_hir::analyze([ModuleSource::new(
             "src/main.sctt",
@@ -1160,6 +1178,41 @@ mod tests {
         .program
         .expect("checked http program");
         assert!(program_requires_network(&http));
+    }
+
+    #[test]
+    fn program_requires_the_server_archive_only_for_std_http_server_calls() {
+        let client = check(&scatto_hir::analyze([ModuleSource::new(
+            "src/main.sctt",
+            "import std.http\n\n\
+             async fn fetch() -> Result<String, HttpError> effects [Network, Task] {\n\
+                 let options = http.defaults()\n\
+                 let body = (await http.body_text((await http.get(\"https://example.com/\", options))?, 8))?\n\
+                 return Ok(body)\n\
+             }\n",
+        )]))
+        .program
+        .expect("checked client program");
+        assert!(!program_requires_http_server(&client));
+
+        let checked = check(&scatto_hir::analyze([ModuleSource::new(
+            "src/main.sctt",
+            "import std.http_server\nimport std.array as array\n\n\
+             async fn serve() -> Result<Unit, ServerError> effects [Network, Task] {\n\
+                 let routes = array.empty<ServerRoute>()\n\
+                 let options = (http_server.defaults(18080))?\n\
+                 let server = (await http_server.start(options, routes))?\n\
+                 let _ = (await http_server.run(server, dispatch))?\n\
+                 return Ok(())\n\
+             }\n\
+             async fn dispatch(_route_id: Int, _request: ServerRequest) -> Result<ServerAction, ServerError> effects [Task] {\n\
+                 return Err(ServerError.InvalidOptions)\n\
+             }\n",
+        )]));
+        let server = checked
+            .program
+            .unwrap_or_else(|| panic!("checked server program: {:?}", checked.diagnostics));
+        assert!(program_requires_http_server(&server));
     }
 
     struct TempParent(PathBuf);

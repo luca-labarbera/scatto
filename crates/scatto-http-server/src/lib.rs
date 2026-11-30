@@ -128,22 +128,32 @@ impl BoundServer {
         if self.connection.is_some() {
             return Err(ServerError::Limit);
         }
-        let mut connection = self.accept_connection(&should_cancel)?;
-        let deadline = Instant::now()
-            .checked_add(Duration::from_millis(self.config.request_timeout_ms))
-            .ok_or(ServerError::Timeout)?;
-        let mut request =
-            read_request(&mut connection.stream, &self.config, &self.routes, deadline)
-                .inspect_err(|_| {
+        loop {
+            let mut connection = self.accept_connection(&should_cancel)?;
+            let deadline = Instant::now()
+                .checked_add(Duration::from_millis(self.config.request_timeout_ms))
+                .ok_or(ServerError::Timeout)?;
+            let request =
+                read_request(&mut connection.stream, &self.config, &self.routes, deadline);
+            let mut request = match request {
+                Ok(request) => request,
+                Err(error) => {
+                    write_rejection(&mut connection.stream, error, &self.config);
                     let _ = connection.stream.shutdown(std::net::Shutdown::Both);
-                })?;
-        let exchange_id = self.next_exchange_id;
-        self.next_exchange_id = self.next_exchange_id.saturating_add(1).max(1);
-        request.exchange_id = exchange_id;
-        connection.exchange_id = exchange_id;
-        connection.method = request.method;
-        self.connection = Some(connection);
-        Ok(request)
+                    if should_cancel() {
+                        return Err(ServerError::Cancelled);
+                    }
+                    continue;
+                }
+            };
+            let exchange_id = self.next_exchange_id;
+            self.next_exchange_id = self.next_exchange_id.saturating_add(1).max(1);
+            request.exchange_id = exchange_id;
+            connection.exchange_id = exchange_id;
+            connection.method = request.method;
+            self.connection = Some(connection);
+            return Ok(request);
+        }
     }
 
     /// Writes one complete response and closes the connection.
@@ -209,6 +219,37 @@ impl BoundServer {
                 Err(_) => return Err(ServerError::Io),
             }
         }
+    }
+}
+
+fn write_rejection(stream: &mut std::net::TcpStream, error: ServerError, config: &ServerConfig) {
+    let status = match error {
+        ServerError::HeaderLimit => 431,
+        ServerError::BodyLimit => 413,
+        ServerError::Timeout => 408,
+        ServerError::Protocol => 400,
+        ServerError::Limit => 503,
+        ServerError::Io | ServerError::Closed | ServerError::Cancelled => return,
+        ServerError::InvalidOptions
+        | ServerError::InvalidRoute
+        | ServerError::DuplicateRoute
+        | ServerError::Bind => return,
+    };
+    let reason = status_reason(status);
+    let body = match status {
+        400 => b"bad request".as_slice(),
+        408 => b"request timeout".as_slice(),
+        413 => b"body too large".as_slice(),
+        431 => b"headers too large".as_slice(),
+        _ => b"service unavailable".as_slice(),
+    };
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(config.write_timeout_ms)));
+    if stream.write_all(response.as_bytes()).is_ok() {
+        let _ = stream.write_all(body);
     }
 }
 
@@ -1149,6 +1190,155 @@ mod tests {
             .next_with_cancel(|| cancelled.load(Ordering::Acquire))
             .unwrap_err();
         assert_eq!(error, ServerError::Cancelled);
+        worker.join().unwrap();
+    }
+
+    fn reply_ok(server: &mut BoundServer, exchange_id: u64) {
+        server
+            .reply(
+                exchange_id,
+                &Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: b"ok".to_vec(),
+                },
+            )
+            .unwrap();
+    }
+
+    fn read_response(stream: &mut TcpStream) -> String {
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    #[test]
+    fn malformed_request_receives_400_and_the_server_continues() {
+        let port = free_loopback_port();
+        let mut server = bind_from_wire(&bind_wire(port, "/health")).unwrap();
+        let worker = std::thread::spawn(move || {
+            let request = server.next().expect("valid request after malformed");
+            assert_eq!(request.path, "/health");
+            reply_ok(&mut server, request.exchange_id);
+            server.stop();
+        });
+
+        let mut malformed = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        malformed.write_all(b"BROKEN\r\n\r\n").unwrap();
+        let response = read_response(&mut malformed);
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "{response}"
+        );
+
+        let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        valid
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut valid);
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_headers_receive_431_and_the_server_continues() {
+        let port = free_loopback_port();
+        let mut wire = bind_wire(port, "/health");
+        let header_offset =
+            abi::HTTP_SERVER_WIRE_HEADER_SIZE + abi::HTTP_SERVER_BIND_MAX_HEADER_BYTES_OFFSET;
+        wire[header_offset..header_offset + 8].copy_from_slice(&1024u64.to_le_bytes());
+        let mut server = bind_from_wire(&wire).unwrap();
+        let worker = std::thread::spawn(move || {
+            let request = server
+                .next()
+                .expect("valid request after oversized headers");
+            reply_ok(&mut server, request.exchange_id);
+            server.stop();
+        });
+
+        let mut oversized = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        oversized
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Fill: ")
+            .unwrap();
+        oversized.write_all(&vec![b'a'; 4096]).unwrap();
+        oversized.write_all(b"\r\n\r\n").unwrap();
+        let response = read_response(&mut oversized);
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"),
+            "{response}"
+        );
+
+        let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        valid
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut valid);
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_body_receives_413_and_the_server_continues() {
+        let port = free_loopback_port();
+        let mut wire = bind_wire(port, "/health");
+        let body_offset =
+            abi::HTTP_SERVER_WIRE_HEADER_SIZE + abi::HTTP_SERVER_BIND_MAX_BODY_BYTES_OFFSET;
+        wire[body_offset..body_offset + 8].copy_from_slice(&8u64.to_le_bytes());
+        let mut server = bind_from_wire(&wire).unwrap();
+        let worker = std::thread::spawn(move || {
+            let request = server.next().expect("valid request after oversized body");
+            reply_ok(&mut server, request.exchange_id);
+            server.stop();
+        });
+
+        let mut oversized = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        oversized
+            .write_all(
+                b"POST /health HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 9\r\n\r\n123456789",
+            )
+            .unwrap();
+        let response = read_response(&mut oversized);
+        assert!(
+            response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"),
+            "{response}"
+        );
+
+        let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        valid
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut valid);
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn slow_headers_receive_408_and_the_server_continues() {
+        let port = free_loopback_port();
+        let mut server =
+            bind_from_wire(&bind_wire_with_request_timeout(port, "/health", 50)).unwrap();
+        let worker = std::thread::spawn(move || {
+            let request = server.next().expect("valid request after slow headers");
+            reply_ok(&mut server, request.exchange_id);
+            server.stop();
+        });
+
+        let mut slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        slow.write_all(b"GET /hea").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        let response = read_response(&mut slow);
+        assert!(
+            response.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{response}"
+        );
+
+        let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        valid
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut valid);
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
         worker.join().unwrap();
     }
 }

@@ -3539,10 +3539,10 @@ open.
 
 ## M4.4 Local HTTP server: slice 2 candidate
 
-Status: M4.4 remains IN PROGRESS. Slice 1 is complete; commit `30645af` contains
-the source API, static server dispatch and the first hardening pass for slice 2.
-ADR 0082/D119 is owner-accepted. Runtime ABI is
-`0.23.0`; the optional server adapter remains ABI `1`.
+Status: M4.4 remains IN PROGRESS. Slice 1 is complete; commits `30645af` and
+`9836618` contain the source API, static server dispatch and bounded native
+hardening. ADR 0082/D119 is owner-accepted. Runtime ABI is `0.23.0`; the
+optional server adapter remains ABI `1`.
 
 Implemented in commit `30645af`:
 
@@ -3561,31 +3561,56 @@ Implemented in commit `30645af`:
    `SCATTO_GC_STRESS=1`.
 5. Server adapter reject/stop generation checks and copied completion buffers;
    the base runtime still has no link-time reference to the server archive.
+6. Request-level bounded failures are answered on the offending connection
+   without terminating the listener: malformed input `400`, request deadline
+   `408`, body cap `413` and header cap `431`. A later valid request is still
+   served; a disconnected partial request is dropped and the accept loop
+   continues.
+7. The adapter operation queue is bounded. Saturation returns `SUBMIT_LIMIT`
+   without creating a completion for the rejected operation; accepted
+   operations remain cancellable and drain exactly once.
+8. The run driver arms the configured handler deadline when the handler task is
+   created. A checkpoint cancellation caused by that deadline is reported as
+   `ServerError.Timeout`, not as a successful run.
+9. Optional network/server adapter archives can be packaged beside the compiler
+   and in the target kit. The extracted smoke runs a real Scatto
+   `std.http_server` program with `network_listen` and an external client.
 
-Verification on macOS arm64 27.3 with Rust 1.97.1:
+Verification on macOS arm64 27.3 with Rust 1.97.1 and Linux x86_64:
 
 ```text
-cargo test -p scatto-http-server -p scatto-http-server-adapter --locked
-6 + 7 passed, 0 failed
+macOS: cargo test -p scatto-http-server -p scatto-http-server-adapter --locked
+10 + 8 passed, 0 failed
 
 cargo test -p scatto-runtime --lib --locked -- --test-threads=1
 147 passed, 0 failed, 19 ignored
 
 SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=target/release/libscatto_http_server_adapter.a \
   cargo test -p scatto-conformance --test native_http_server --locked
-3 passed, 0 failed
+4 passed, 0 failed
+
+Linux x86_64: same HTTP server/adapter suites -> 10 + 8 passed;
+native_http_server -> 4 passed.
+
+scatto-release package ... --net-adapter ... --http-server-adapter ...
+scatto-release smoke --archive <toolchain> --work-dir <clean directory>
+macOS toolchain smoke: ok, sha256 ce5a05c8...f249a
+Linux toolchain smoke: ok, sha256 4537f500...5d238
 
 cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
 ```
 
 The native conformance test links the real optional adapter and validates
-GET/POST, body echo, duplicate `X-Multi` headers, 404, 405, 501, `Stop`, a
-reply-write failure reported as an error, and denial without the exact
-`network_listen` tuple. All three native cases run the server child with
-`SCATTO_GC_STRESS=1`. Remaining before VERIFIED: bounded malformed/slow I/O and
-saturation cases, package extraction smoke, Linux x86_64 conformance, archive
-selection metadata tests and the final documentation/status commit.
+GET/POST, body echo, duplicate `X-Multi` headers, 404, 405, 501, `Stop`,
+bounded 400/408/413/431 handling with continued service, a disconnected partial
+request, a native handler-deadline timeout, and denial without the exact
+`network_listen` tuple. All native cases run the server child with
+`SCATTO_GC_STRESS=1`. Archive selection now has tests for client-only,
+server-only and both optional adapters; packaging embeds each adapter with a
+component hash. Remaining before VERIFIED: the final documentation/status
+commit, a disconnect during an active handler, and idle poll/wake-count
+evidence. These are recorded as open M4.4 gates, not as passing behaviour.
 
 ## M5.1 Distinct types: initial Int-only slice
 

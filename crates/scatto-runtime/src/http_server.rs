@@ -74,6 +74,7 @@ struct StartRequest {
     task_generation: u32,
     adapter_generation: u32,
     server_handle: i64,
+    handler_timeout_ms: u64,
     outcome: Option<StartOutcome>,
 }
 
@@ -178,12 +179,14 @@ struct RunRequest {
     next_result_descriptor: usize,
     reply_result_descriptor: usize,
     adapter_submit: usize,
+    handler_timeout_ms: u64,
 }
 
 struct ServerRecord {
     generation: u32,
     port: u16,
     active: bool,
+    handler_timeout_ms: u64,
 }
 
 #[derive(Default)]
@@ -250,6 +253,7 @@ fn allocate_server_slot(state: &mut ServerState) -> Option<i64> {
         generation,
         port: 0,
         active: false,
+        handler_timeout_ms: 0,
     });
     Some((i64::from(generation) << 32) | i64::from(u32::try_from(index + 1).ok()?))
 }
@@ -488,6 +492,10 @@ fn options_payload(values: &[i64; 9]) -> Result<Vec<u8>, u32> {
         payload[offset..offset + 8].copy_from_slice(&(*value as u64).to_le_bytes());
     }
     Ok(payload)
+}
+
+fn handler_timeout_from_options(options: i64) -> u64 {
+    read_u64(managed_data(options), 56).unwrap_or(0)
 }
 
 fn parse_header(value: i64) -> Option<(String, String)> {
@@ -868,6 +876,7 @@ extern "C" fn server_start_poll(payload: *mut u8) -> i32 {
         {
             record.port = port;
             record.active = true;
+            record.handler_timeout_ms = request.handler_timeout_ms;
         }
         write_ok(payload, request.server_handle);
     } else {
@@ -1276,6 +1285,7 @@ pub unsafe extern "C" fn scatto_rt_http_server_start_task(
             task_generation: task_generation(task),
             adapter_generation: server_generation(server_handle),
             server_handle,
+            handler_timeout_ms: handler_timeout_from_options(options),
             outcome: None,
         },
     );
@@ -1460,6 +1470,16 @@ pub unsafe extern "C" fn scatto_rt_http_server_run_task(
     {
         return 0;
     }
+    let handler_timeout_ms = split_server_handle(server)
+        .and_then(|(slot, generation)| {
+            state
+                .servers
+                .get(slot)
+                .and_then(Option::as_ref)
+                .filter(|record| record.generation == generation)
+                .map(|record| record.handler_timeout_ms)
+        })
+        .unwrap_or(0);
     let op_id = next_operation(&mut state);
     let payload = task_payload_with_id(op_id);
     let task = unsafe {
@@ -1491,6 +1511,7 @@ pub unsafe extern "C" fn scatto_rt_http_server_run_task(
             next_result_descriptor,
             reply_result_descriptor,
             adapter_submit,
+            handler_timeout_ms,
         },
     );
     drop(state);
@@ -1592,7 +1613,16 @@ fn run_server(request: &RunRequest) -> Result<(), u32> {
         if handler == 0 {
             return Err(10);
         }
-        let handler_result = await_task(handler, request.handler_result_size)?;
+        if request.handler_timeout_ms != 0
+            && !crate::task::arm_task_deadline(handler, request.handler_timeout_ms)
+        {
+            return Err(10);
+        }
+        let handler_result = match await_task_status(handler, request.handler_result_size) {
+            Ok(result) => result,
+            Err(abi::TASK_STATUS_CANCELLED) => return Err(7),
+            Err(_) => return Err(10),
+        };
         if read_u32(&handler_result, 0).ok_or(10u32)? == RESULT_ERR {
             return Err(read_u32(&handler_result, 8).unwrap_or(10));
         }
@@ -1628,10 +1658,14 @@ fn run_server(request: &RunRequest) -> Result<(), u32> {
 }
 
 fn await_task(task: i64, result_size: usize) -> Result<Vec<u8>, u32> {
+    await_task_status(task, result_size).map_err(|_| 10)
+}
+
+fn await_task_status(task: i64, result_size: usize) -> Result<Vec<u8>, i32> {
     let mut output = vec![0u8; result_size];
     let status =
         unsafe { crate::task::scatto_rt_task_await(task, output.as_mut_ptr(), 0, result_size) };
-    if status == 0 { Ok(output) } else { Err(10) }
+    if status == 0 { Ok(output) } else { Err(status) }
 }
 
 fn await_stop(request: &RunRequest) -> Result<(), u32> {
@@ -2170,6 +2204,7 @@ mod tests {
                 task_generation: 1,
                 adapter_generation: server_generation(server_handle),
                 server_handle,
+                handler_timeout_ms: 0,
                 outcome: None,
             },
         );

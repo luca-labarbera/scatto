@@ -205,14 +205,20 @@ The current integration implements `next` and `reply` as well as bind/stop. The
 adapter keeps the listener on one native reactor thread, accepts idle
 connections with a cooperative cancellation check, copies each completion
 payload and reports cancellation/log/protocol failures with the documented
-statuses. `scatto-build` resolves and validates the optional server archive
+statuses. Request-level malformed input, header/body caps and request deadlines
+are answered with bounded 400/408/413/431 responses while the listener keeps
+serving; the operation queue rejects saturation with `SUBMIT_LIMIT` without a
+completion. `scatto-build` resolves and validates the optional server archive
 beside the compiler, independently from `libscatto_net_adapter.a`.
 
 Runtime ABI `0.23.0` exposes the compiler-recognised `std.http_server` value and
 task entry points, including the structured `run` driver. Source handlers are
 normal async Scatto functions with static named dispatch; the managed driver
 maintains the single active child, roots request/response values across
-allocation, propagates reply and stop errors and releases the listener through
-the adapter's terminal completion. Bounded I/O edge cases, package extraction
-smoke and the full two-target conformance remain required before M4.4 can be
-called complete.
+allocation, arms the configured handler deadline, propagates reply/stop/timeout
+errors and releases the listener through the adapter's terminal completion.
+`scatto-release` can embed both optional adapters beside the compiler and in the
+target kit, and its extracted smoke runs a real local server. Native conformance
+covers the handler-deadline timeout on macOS arm64 and Linux x86_64. A
+disconnect during an active handler and idle poll/wake-count evidence remain
+before VERIFIED.

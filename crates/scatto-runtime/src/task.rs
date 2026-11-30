@@ -570,7 +570,10 @@ impl TaskTable {
         if record.generation != generation {
             return TimerResult::InvalidHandle;
         }
-        if !matches!(record.state, TaskState::Running | TaskState::Waiting) {
+        if !matches!(
+            record.state,
+            TaskState::New | TaskState::Runnable | TaskState::Running | TaskState::Waiting
+        ) {
             return TimerResult::InvalidState;
         }
         let replaced = record.deadline.is_some();
@@ -632,7 +635,12 @@ impl TaskTable {
                     let state = self.record(entry.handle).map(|record| record.state);
                     if !matches!(
                         state,
-                        Some(TaskState::Running | TaskState::Waiting | TaskState::Runnable)
+                        Some(
+                            TaskState::New
+                                | TaskState::Running
+                                | TaskState::Waiting
+                                | TaskState::Runnable
+                        )
                     ) {
                         if let Some(record) = self.record_mut(entry.handle)
                             && record.deadline == Some(key)
@@ -648,6 +656,14 @@ impl TaskTable {
                     }
                     match state {
                         Some(TaskState::Waiting) => self.publish_wake(entry.handle),
+                        Some(TaskState::New) => {
+                            if let Some(record) = self.record_mut(entry.handle)
+                                && record.deadline == Some(key)
+                            {
+                                record.deadline = None;
+                            }
+                            ScheduleResult::Coalesced
+                        }
                         Some(TaskState::Running | TaskState::Runnable) => {
                             if let Some(record) = self.record_mut(entry.handle)
                                 && record.deadline == Some(key)
@@ -1332,6 +1348,18 @@ fn set_current_deadline(delay: Duration) -> TimerResult {
         return TimerResult::Limit;
     };
     with_tasks(|tasks| tasks.arm_deadline(handle, deadline))
+}
+
+pub(crate) fn arm_task_deadline(handle: i64, timeout_ms: u64) -> bool {
+    let Some(deadline) = Instant::now().checked_add(Duration::from_millis(timeout_ms)) else {
+        return false;
+    };
+    with_tasks(|tasks| {
+        matches!(
+            tasks.arm_deadline(handle, deadline),
+            TimerResult::Armed | TimerResult::Replaced
+        )
+    })
 }
 
 #[unsafe(no_mangle)]

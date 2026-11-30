@@ -3,9 +3,11 @@ use std::env;
 use std::error::Error;
 use std::fmt;
 use std::fs;
-use std::io::{self, Cursor, Write};
+use std::io::{self, Cursor, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
@@ -62,6 +64,8 @@ pub struct CompilerMetadata {
 pub struct PackageOptions {
     pub compiler: PathBuf,
     pub runtime: PathBuf,
+    pub net_adapter: Option<PathBuf>,
+    pub http_server_adapter: Option<PathBuf>,
     pub source_root: PathBuf,
     pub output: PathBuf,
     pub source_commit: String,
@@ -212,6 +216,16 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
     let abi = metadata.abi.clone();
     let compiler_bytes = read_component(&options.compiler)?;
     let runtime_bytes = read_component(&options.runtime)?;
+    let net_adapter = read_optional_adapter(
+        options.net_adapter.as_deref(),
+        scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME,
+        "network adapter archive",
+    )?;
+    let http_server_adapter = read_optional_adapter(
+        options.http_server_adapter.as_deref(),
+        scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME,
+        "HTTP server adapter archive",
+    )?;
 
     create_directory(&options.output)?;
     let toolchain_name = format!("scatto-{version}-{target}");
@@ -225,13 +239,22 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         &toolchain_name,
         compiler_bytes,
         runtime_bytes.clone(),
+        net_adapter.as_deref(),
+        http_server_adapter.as_deref(),
     )?;
     let toolchain_path = options.output.join(&toolchain_archive);
     write_archive(&toolchain_path, &toolchain_entries)?;
     let toolchain_hash = sha256_file(&toolchain_path)?;
     write_sha256_sidecar(&options.output, &toolchain_archive, &toolchain_hash)?;
 
-    let target_entries = target_kit_entries(options, &metadata, &target_kit_name, runtime_bytes)?;
+    let target_entries = target_kit_entries(
+        options,
+        &metadata,
+        &target_kit_name,
+        runtime_bytes,
+        net_adapter.as_deref(),
+        http_server_adapter.as_deref(),
+    )?;
     let target_path = options.output.join(&target_kit_archive);
     write_archive(&target_path, &target_entries)?;
     let target_hash = sha256_file(&target_path)?;
@@ -343,6 +366,14 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
         )));
     }
 
+    if root
+        .join("bin")
+        .join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME)
+        .is_file()
+    {
+        smoke_http_server(&compiler, work_dir)?;
+    }
+
     let doctor = run_clean(&compiler, &project, work_dir, &["doctor", "--json"])?;
     require_success(&doctor, "packaged doctor")?;
     let _: serde_json::Value = serde_json::from_slice(&doctor.stdout).map_err(|error| {
@@ -395,6 +426,24 @@ fn require_regular_file(path: &Path, role: &str) -> Result<(), ReleaseError> {
         )));
     }
     Ok(())
+}
+
+fn read_optional_adapter(
+    path: Option<&Path>,
+    expected_basename: &str,
+    role: &str,
+) -> Result<Option<Vec<u8>>, ReleaseError> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if path.file_name().and_then(|name| name.to_str()) != Some(expected_basename) {
+        return Err(ReleaseError::new(format!(
+            "{role} must be named {expected_basename}: {}",
+            path.display()
+        )));
+    }
+    require_regular_file(path, role)?;
+    Ok(Some(read_component(path)?))
 }
 
 fn compiler_metadata(compiler: &Path) -> Result<CompilerMetadata, ReleaseError> {
@@ -455,16 +504,169 @@ fn run_clean(
     work_dir: &Path,
     args: &[&str],
 ) -> Result<Output, ReleaseError> {
-    Command::new(compiler)
+    clean_command(compiler, project, work_dir, args)
+        .output()
+        .map_err(|error| ReleaseError::io("execute packaged compiler", compiler, error))
+}
+
+fn clean_command(compiler: &Path, project: &Path, work_dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(compiler);
+    command
         .args(args)
         .current_dir(project)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", work_dir.join("home"))
         .env("TMPDIR", work_dir.join("tmp"))
-        .env("LC_ALL", "C")
-        .output()
-        .map_err(|error| ReleaseError::io("execute packaged compiler", compiler, error))
+        .env("LC_ALL", "C");
+    command
+}
+
+fn smoke_http_server(compiler: &Path, work_dir: &Path) -> Result<(), ReleaseError> {
+    let port = free_loopback_port()?;
+    let project = work_dir.join("server-project");
+    create_directory(&project.join("src"))?;
+    fs::write(
+        project.join("scatto.toml"),
+        format!(
+            "[package]\nname = \"server_smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork_listen = [\"127.0.0.1:{port}\"]\n"
+        ),
+    )
+    .map_err(|error| ReleaseError::io("write server smoke manifest", &project, error))?;
+    fs::write(
+        project.join("src/main.sctt"),
+        format!(
+            "import std.http_server\n\
+             import std.array as array\n\
+             import std.io\n\n\
+             async fn dispatch(route_id: Int, request: ServerRequest)\n\
+                 -> Result<ServerAction, ServerError> effects [Task] {{\n\
+                 let headers = array.empty<ServerHeader>()\n\
+                 let response = (http_server.response(200, headers, http_server.body(request)))?\n\
+                 if route_id == 2 {{\n\
+                     return Ok(ServerAction.Stop(response))\n\
+                 }}\n\
+                 return Ok(ServerAction.Reply(response))\n\
+             }}\n\n\
+             async fn serve() -> Result<Unit, ServerError> effects [Network, Task] {{\n\
+                 let options = (http_server.defaults({port}))?\n\
+                 let routes = array.empty<ServerRoute>()\n\
+                 let health = (http_server.route(ServerMethod.Get, \"/health\", 1))?\n\
+                 let with_health = array.push(routes, health)\n\
+                 let stop = (http_server.route(ServerMethod.Get, \"/stop\", 2))?\n\
+                 let with_stop = array.push(with_health, stop)\n\
+                 let server = (await http_server.start(options, with_stop))?\n\
+                 let _ = (await http_server.run(server, dispatch))?\n\
+                 return Ok(())\n\
+             }}\n\n\
+             async fn main() -> Unit effects [Console, Network, Task] {{\n\
+                 let outcome = await serve()\n\
+                 let _status = match outcome {{\n\
+                     Ok(_) => io.print_int(0),\n\
+                     Err(_) => io.print_int(1),\n\
+                 }}\n\
+                 return\n\
+             }}\n"
+        ),
+    )
+    .map_err(|error| ReleaseError::io("write server smoke source", &project, error))?;
+
+    let mut child = clean_command(
+        compiler,
+        &project,
+        work_dir,
+        &["run", "--allow", "network_listen"],
+    )
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .map_err(|error| ReleaseError::io("start packaged server smoke", compiler, error))?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match TcpStream::connect_timeout(
+            &(Ipv4Addr::LOCALHOST, port).into(),
+            Duration::from_millis(100),
+        ) {
+            Ok(mut stream) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .map_err(|error| {
+                        ReleaseError::io("set server smoke timeout", &project, error)
+                    })?;
+                stream
+                    .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                    .map_err(|error| {
+                        ReleaseError::io("write server smoke request", &project, error)
+                    })?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response).map_err(|error| {
+                    ReleaseError::io("read server smoke response", &project, error)
+                })?;
+                let response = String::from_utf8_lossy(&response);
+                if !response.starts_with("HTTP/1.1 200 OK\r\n") {
+                    let _ = child.kill();
+                    return Err(ReleaseError::new(format!(
+                        "packaged server smoke returned an unexpected response: {response}"
+                    )));
+                }
+                break;
+            }
+            Err(_) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                return Err(ReleaseError::new(format!(
+                    "packaged server smoke did not listen: {error}"
+                )));
+            }
+        }
+    }
+
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .map_err(|error| ReleaseError::io("connect server smoke stop", &project, error))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| ReleaseError::io("set server smoke stop timeout", &project, error))?;
+    stream
+        .write_all(b"GET /stop HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .map_err(|error| ReleaseError::io("write server smoke stop", &project, error))?;
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| ReleaseError::io("read server smoke stop", &project, error))?;
+    if !response.starts_with(b"HTTP/1.1 200 OK\r\n") {
+        let _ = child.kill();
+        return Err(ReleaseError::new("packaged server smoke stop failed"));
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|error| ReleaseError::io("wait for packaged server smoke", compiler, error))?;
+    if !output.status.success() || output.stdout != b"0\n" {
+        return Err(ReleaseError::new(format!(
+            "packaged server smoke exited with {} and stdout {:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        )));
+    }
+    if !output.stderr.is_empty() {
+        return Err(ReleaseError::new(format!(
+            "packaged server smoke wrote stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+fn free_loopback_port() -> Result<u16, ReleaseError> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .map_err(|error| ReleaseError::new(format!("bind server smoke port: {error}")))?;
+    listener
+        .local_addr()
+        .map(|address| address.port())
+        .map_err(|error| ReleaseError::new(format!("inspect server smoke port: {error}")))
 }
 
 fn toolchain_entries(
@@ -473,6 +675,8 @@ fn toolchain_entries(
     root: &str,
     compiler: Vec<u8>,
     runtime: Vec<u8>,
+    net_adapter: Option<&[u8]>,
+    http_server_adapter: Option<&[u8]>,
 ) -> Result<Vec<ArchiveEntry>, ReleaseError> {
     let mut entries = Vec::new();
     add_directory(&mut entries, root, "bin");
@@ -488,6 +692,27 @@ fn toolchain_entries(
         runtime,
         0o644,
     );
+    if let Some(adapter) = net_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!("bin/{}", scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
+    if let Some(adapter) = http_server_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!(
+                "bin/{}",
+                scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME
+            ),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
     add_source_file(
         &mut entries,
         options,
@@ -570,6 +795,8 @@ fn target_kit_entries(
     metadata: &CompilerMetadata,
     root: &str,
     runtime: Vec<u8>,
+    net_adapter: Option<&[u8]>,
+    http_server_adapter: Option<&[u8]>,
 ) -> Result<Vec<ArchiveEntry>, ReleaseError> {
     let mut entries = Vec::new();
     add_directory(&mut entries, root, "lib");
@@ -582,6 +809,27 @@ fn target_kit_entries(
         runtime,
         0o644,
     );
+    if let Some(adapter) = net_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!("lib/{}", scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
+    if let Some(adapter) = http_server_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!(
+                "lib/{}",
+                scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME
+            ),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
     add_source_file(
         &mut entries,
         options,
@@ -685,8 +933,9 @@ fn target_requirements() -> TargetRequirements {
 fn release_readme(metadata: &CompilerMetadata, root: &str) -> String {
     format!(
         "# Scatto {version} for {target}\n\n\
-         This internal toolchain archive contains `bin/scatto` and the matching\n\
-         `bin/libscatto_runtime.a` sidecar. It does not require Rust or Cargo.\n\n\
+         This internal toolchain archive contains `bin/scatto`, the matching\n\
+         `bin/libscatto_runtime.a` sidecar and any selected optional adapter\n\
+         archives. It does not require Rust or Cargo.\n\n\
          ```sh\n\
          tar -xzf {root}.tar.gz\n\
          ./{root}/bin/scatto --version --json\n\
@@ -708,7 +957,8 @@ fn target_readme(metadata: &CompilerMetadata, root: &str) -> String {
     format!(
         "# Scatto target kit for {target}\n\n\
          This archive contains `lib/libscatto_runtime.a`, runtime ABI `{abi}`,\n\
-         and the target requirements in `release-target.json`. It is intended\n\
+         any selected optional adapters, and the target requirements in\n\
+         `release-target.json`. It is intended\n\
          for matching Scatto toolchains only. No cross-compilation is implied.\n\
          No external standard-library modules are packaged: current `std`\n\
          builtins are compiler/runtime intrinsics.\n\n\
@@ -1161,10 +1411,17 @@ mod tests {
             .expect("compiler executable");
         let runtime = directory.join("libscatto_runtime.a");
         fs::write(&runtime, b"runtime archive\n").expect("runtime");
+        let net_adapter = directory.join(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME);
+        fs::write(&net_adapter, b"net adapter archive\n").expect("net adapter");
+        let http_server_adapter =
+            directory.join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME);
+        fs::write(&http_server_adapter, b"server adapter archive\n").expect("server adapter");
         let output = directory.join("dist");
         let outcome = package(&PackageOptions {
             compiler,
             runtime,
+            net_adapter: Some(net_adapter),
+            http_server_adapter: Some(http_server_adapter),
             source_root,
             output: output.clone(),
             source_commit: "a".repeat(40),
@@ -1190,6 +1447,25 @@ mod tests {
         assert_eq!(manifest["schema"], RELEASE_SCHEMA_VERSION);
         assert_eq!(manifest["source_commit"], "a".repeat(40));
         assert_eq!(manifest["archives"].as_array().expect("archives").len(), 2);
+        let extract_root = directory.join("extract");
+        fs::create_dir_all(&extract_root).expect("create extraction root");
+        let extracted = extract_archive(&output.join(&outcome.archives[0].file), &extract_root)
+            .expect("extract toolchain");
+        assert!(
+            extracted
+                .join("bin")
+                .join(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME)
+                .is_file()
+        );
+        assert!(
+            extracted
+                .join("bin")
+                .join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME)
+                .is_file()
+        );
+        let release = fs::read_to_string(extracted.join("release.json")).expect("release manifest");
+        assert!(release.contains(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME));
+        assert!(release.contains(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME));
         fs::remove_dir_all(directory).expect("cleanup");
     }
 }

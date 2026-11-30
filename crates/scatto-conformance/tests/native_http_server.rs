@@ -8,7 +8,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -207,24 +206,6 @@ fn connect_server(port: u16) -> TcpStream {
     }
 }
 
-fn abortive_close(stream: TcpStream) {
-    let linger = libc::linger {
-        l_onoff: 1,
-        l_linger: 0,
-    };
-    let status = unsafe {
-        libc::setsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_LINGER,
-            &linger as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::linger>() as libc::socklen_t,
-        )
-    };
-    assert_eq!(status, 0, "set SO_LINGER");
-    drop(stream);
-}
-
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf-8 response")
 }
@@ -265,6 +246,85 @@ async fn serve() -> Result<Unit, ServerError> effects [Network, Task] {{
     let stop = (http_server.route(ServerMethod.Get, \"/stop\", 3))?
     let with_stop = array.push(with_echo, stop)
     let server = (await http_server.start(options, with_stop))?
+    let _ = (await http_server.run(server, dispatch))?
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await serve()
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"
+    )
+}
+
+fn bounded_server_source(port: u16) -> String {
+    format!(
+        "\
+import std.http_server
+import std.array as array
+import std.io
+
+async fn dispatch(route_id: Int, request: ServerRequest)
+    -> Result<ServerAction, ServerError> effects [Task] {{
+    let headers = array.empty<ServerHeader>()
+    let response = (http_server.response(200, headers, http_server.body(request)))?
+    if route_id == 2 {{
+        return Ok(ServerAction.Stop(response))
+    }}
+    return Ok(ServerAction.Reply(response))
+}}
+
+async fn serve() -> Result<Unit, ServerError> effects [Network, Task] {{
+    let options = (http_server.options({port}, 16, 1024, 8, 262144, 100, 5000, 10000, 2000))?
+    let routes = array.empty<ServerRoute>()
+    let health = (http_server.route(ServerMethod.Get, \"/health\", 1))?
+    let with_health = array.push(routes, health)
+    let stop = (http_server.route(ServerMethod.Get, \"/stop\", 2))?
+    let with_stop = array.push(with_health, stop)
+    let server = (await http_server.start(options, with_stop))?
+    let _ = (await http_server.run(server, dispatch))?
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await serve()
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"
+    )
+}
+
+fn handler_timeout_server_source(port: u16) -> String {
+    format!(
+        "\
+import std.http_server
+import std.array as array
+import std.io
+
+async fn dispatch(_route_id: Int, _request: ServerRequest)
+    -> Result<ServerAction, ServerError> effects [Task] {{
+    let mut counter = 0
+    while counter < 1_000_000_000 {{
+        counter = counter + 1
+    }}
+    return Err(ServerError.Timeout)
+}}
+
+async fn serve() -> Result<Unit, ServerError> effects [Network, Task] {{
+    let options = (http_server.options({port}, 16, 8192, 262144, 262144, 5000, 5000, 100, 2000))?
+    let routes = array.empty<ServerRoute>()
+    let health = (http_server.route(ServerMethod.Get, \"/health\", 1))?
+    let with_health = array.push(routes, health)
+    let server = (await http_server.start(options, with_health))?
     let _ = (await http_server.run(server, dispatch))?
     return Ok(())
 }}
@@ -386,31 +446,109 @@ fn direct_server_binary_requires_the_exact_network_listen_policy() {
 }
 
 #[test]
-fn reply_write_failure_is_reported_as_an_error() {
+fn bounded_input_errors_are_answered_without_stopping_the_server() {
     let port = free_loopback_port();
-    let directory = work_dir("reply-error");
+    let directory = work_dir("bounded-input");
     let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("create reply error test directory");
-    let executable = compile_program(&server_source(port), &directory);
-    let endpoint = format!("127.0.0.1:{port}");
-    let program = start_program(&executable, Some(&endpoint));
+    fs::create_dir_all(&directory).expect("create bounded input test directory");
+    let program = compile_and_start(&bounded_server_source(port), &directory, port);
+
+    let malformed = text(&request(port, b"BROKEN\r\n\r\n"));
+    assert!(
+        malformed.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "{malformed}"
+    );
+
+    let mut slow = connect_server(port);
+    slow.write_all(b"GET /hea").expect("write slow headers");
+    thread::sleep(Duration::from_millis(250));
+    let mut slow_response = Vec::new();
+    slow.read_to_end(&mut slow_response)
+        .expect("read slow response");
+    let slow_response = text(&slow_response);
+    assert!(
+        slow_response.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+        "{slow_response}"
+    );
+
+    let oversized_body = text(&request(
+        port,
+        b"POST /health HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 9\r\n\r\n123456789",
+    ));
+    assert!(
+        oversized_body.starts_with("HTTP/1.1 413 Payload Too Large\r\n"),
+        "{oversized_body}"
+    );
+
+    let oversized_header = text(&request(
+        port,
+        format!(
+            "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Fill: {}\r\n\r\n",
+            "a".repeat(1024)
+        )
+        .as_bytes(),
+    ));
+    assert!(
+        oversized_header.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"),
+        "{oversized_header}"
+    );
+
+    let mut disconnected = connect_server(port);
+    disconnected
+        .write_all(b"GET /hea")
+        .expect("write disconnected request");
+    drop(disconnected);
+
+    let health = text(&request(
+        port,
+        b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    ));
+    assert!(health.starts_with("HTTP/1.1 200 OK\r\n"), "{health}");
+
+    let stop = text(&request(
+        port,
+        b"GET /stop HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    ));
+    assert!(stop.starts_with("HTTP/1.1 200 OK\r\n"), "{stop}");
+    let output = program.wait();
+    assert!(
+        output.status.success(),
+        "bounded server program failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "unexpected bounded server stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(directory).expect("remove bounded input test directory");
+}
+
+#[test]
+fn handler_deadline_terminates_the_server_with_timeout() {
+    let port = free_loopback_port();
+    let directory = work_dir("handler-timeout");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create handler timeout test directory");
+    let program = compile_and_start(&handler_timeout_server_source(port), &directory, port);
 
     let mut stream = connect_server(port);
-    let body = vec![b'a'; 200_000];
-    let request = format!(
-        "GET /stop HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(request.as_bytes()).expect("write headers");
-    stream.write_all(&body).expect("write body");
-    abortive_close(stream);
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .expect("write handler timeout request");
+    drop(stream);
 
     let output = program.wait_timeout(Duration::from_secs(5));
     assert!(
         output.status.success(),
-        "server program failed: {}",
+        "handler timeout program failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(text(&output.stdout).trim(), "1");
-    fs::remove_dir_all(directory).expect("remove reply error test directory");
+    assert!(
+        output.stderr.is_empty(),
+        "unexpected handler timeout stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(directory).expect("remove handler timeout test directory");
 }

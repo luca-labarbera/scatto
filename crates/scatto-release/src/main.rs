@@ -27,6 +27,18 @@ fn main() -> ExitCode {
                         .value_parser(value_parser!(PathBuf)),
                 )
                 .arg(
+                    Arg::new("net-adapter")
+                        .long("net-adapter")
+                        .value_name("PATH")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("http-server-adapter")
+                        .long("http-server-adapter")
+                        .value_name("PATH")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
                     Arg::new("source-root")
                         .long("source-root")
                         .value_name("DIR")
@@ -77,6 +89,8 @@ fn main() -> ExitCode {
                 .get_one::<PathBuf>("runtime")
                 .expect("required runtime")
                 .clone(),
+            net_adapter: values.get_one::<PathBuf>("net-adapter").cloned(),
+            http_server_adapter: values.get_one::<PathBuf>("http-server-adapter").cloned(),
             source_root: values
                 .get_one::<PathBuf>("source-root")
                 .expect("required source root")

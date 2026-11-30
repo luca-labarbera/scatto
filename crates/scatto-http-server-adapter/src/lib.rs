@@ -731,6 +731,79 @@ mod tests {
     }
 
     #[test]
+    fn operation_queue_saturation_is_bounded_and_rejected_cleanly() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_sender, receiver) = channel();
+        let port = free_port();
+        let bind = scatto_http_server::encode_bind_request(&config(port), &[]).unwrap();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_BIND, 600, 1, 100, &bind),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .status,
+            abi::HTTP_SERVER_COMPLETION_OK
+        );
+
+        let next = abi::HttpServerWireHeader {
+            kind: abi::HTTP_SERVER_OP_NEXT,
+            payload_len: 0,
+        }
+        .encode();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_NEXT, 601, 1, 100, &next),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        std::thread::sleep(Duration::from_millis(50));
+
+        let mut accepted = vec![601];
+        let mut rejected = 0;
+        for operation in 0..96 {
+            match submit(abi::HTTP_SERVER_OP_NEXT, 700 + operation, 1, 100, &next) {
+                abi::HTTP_SERVER_SUBMIT_OK => accepted.push(700 + operation),
+                abi::HTTP_SERVER_SUBMIT_LIMIT => {
+                    rejected += 1;
+                    break;
+                }
+                status => panic!("unexpected saturation status {status}"),
+            }
+        }
+        assert_eq!(rejected, 1, "queue saturation must be reported");
+
+        for operation in &accepted {
+            scatto_http_server_adapter_cancel(*operation, 1);
+        }
+        let mut cancelled = 0;
+        while cancelled < accepted.len() {
+            let completion = receiver
+                .recv_timeout(Duration::from_secs(2))
+                .expect("cancelled saturation completion");
+            if accepted.contains(&completion.op_id) {
+                assert_eq!(completion.status, abi::HTTP_SERVER_COMPLETION_CANCELLED);
+                cancelled += 1;
+            }
+        }
+
+        let stop = scatto_http_server::encode_stop_request();
+        assert_eq!(
+            submit(abi::HTTP_SERVER_OP_STOP, 900, 1, 100, &stop),
+            abi::HTTP_SERVER_SUBMIT_OK
+        );
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .status,
+            abi::HTTP_SERVER_COMPLETION_OK
+        );
+    }
+
+    #[test]
     fn handshake_reports_the_server_adapter_abi() {
         assert_eq!(
             scatto_http_server_adapter_abi(),
