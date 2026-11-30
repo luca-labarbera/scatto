@@ -278,6 +278,8 @@ impl WorkStealingQueues {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+    use std::hint::black_box;
+    use std::time::Instant;
 
     #[test]
     fn local_work_is_newest_first_and_injector_is_fifo() {
@@ -497,5 +499,77 @@ mod tests {
             assert_eq!(drained, expected);
             queues.debug_assert_unique();
         }
+    }
+
+    #[test]
+    #[ignore = "release-only P3a work-stealing microbenchmark"]
+    fn p3a_work_stealing_microbenchmark() {
+        const SAMPLES: usize = 23;
+        const CYCLES: usize = 100_000;
+        const LOCAL_CAPACITY: usize = 256;
+        const WORKERS: usize = 256;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+
+        let mut local_push_pop = Vec::with_capacity(SAMPLES);
+        let mut injector_push_take = Vec::with_capacity(SAMPLES);
+        let mut steal = Vec::with_capacity(SAMPLES);
+
+        for _ in 0..SAMPLES {
+            let mut queues =
+                WorkStealingQueues::new(LOCAL_CAPACITY, LOCAL_CAPACITY).expect("queues");
+            queues.register_worker(1).unwrap();
+            let started = Instant::now();
+            for _ in 0..CYCLES {
+                assert_eq!(queues.admit_for(1, 1), Ok(Admission::Local));
+                black_box(queues.owner_take(1));
+            }
+            local_push_pop.push(started.elapsed().as_nanos() as f64 / CYCLES as f64);
+
+            let mut injector = WorkStealingQueues::new(1, LOCAL_CAPACITY).expect("injector queues");
+            injector.register_worker(1).unwrap();
+            assert_eq!(injector.admit_for(1, 1), Ok(Admission::Local));
+            let started = Instant::now();
+            for _ in 0..CYCLES {
+                assert_eq!(injector.admit_for(1, 2), Ok(Admission::Injector));
+                black_box(injector.injector_take());
+            }
+            injector_push_take.push(started.elapsed().as_nanos() as f64 / CYCLES as f64);
+            assert_eq!(injector.owner_take(1), Some(1));
+
+            let mut queues =
+                WorkStealingQueues::new(LOCAL_CAPACITY, LOCAL_CAPACITY).expect("queues");
+            for worker in 1..=WORKERS as WorkerId + 1 {
+                queues.register_worker(worker).unwrap();
+            }
+            let mut handle = 1;
+            for victim in 2..=WORKERS as WorkerId + 1 {
+                for _ in 0..LOCAL_CAPACITY {
+                    assert_eq!(queues.admit_for(victim, handle), Ok(Admission::Local));
+                    handle += 1;
+                }
+            }
+            let steal_count = WORKERS * LOCAL_CAPACITY;
+            let started = Instant::now();
+            for victim in 2..=WORKERS as WorkerId + 1 {
+                for _ in 0..LOCAL_CAPACITY {
+                    assert!(queues.steal_from(1, &[victim], 1).unwrap().is_some());
+                }
+            }
+            steal.push(started.elapsed().as_nanos() as f64 / steal_count as f64);
+        }
+
+        local_push_pop.drain(..3);
+        injector_push_take.drain(..3);
+        steal.drain(..3);
+        println!(
+            "samples={SAMPLES} cycles_per_sample={CYCLES} local_push_pop_ns={:.3} injector_push_take_ns={:.3} steal_ns={:.3}",
+            median(&mut local_push_pop),
+            median(&mut injector_push_take),
+            median(&mut steal),
+        );
     }
 }
