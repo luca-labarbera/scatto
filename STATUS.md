@@ -22,8 +22,8 @@ owner review, and M5.1 is still in progress. Safe-fix proposals and test
  planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; slice 2 source API,
-static `run` serving, reply/stop propagation and cleanup are implemented in the
-current working tree but M4.4 overall remains in progress.
+static `run` serving, reply/stop propagation and cleanup are implemented in
+commit `30645af` but M4.4 overall remains in progress.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -2377,6 +2377,9 @@ exit 0; CLI integration 70 passed
 cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
 
+cargo fmt --all -- --check
+exit 0
+
 cargo test --workspace --all-targets --locked
 all suites passed
 
@@ -3536,12 +3539,12 @@ open.
 
 ## M4.4 Local HTTP server: slice 2 candidate
 
-Status: M4.4 remains IN PROGRESS. Slice 1 is complete and committed; the current
-working tree contains the source API, static server dispatch and the first
-hardening pass for slice 2. ADR 0082/D119 is owner-accepted. Runtime ABI is
+Status: M4.4 remains IN PROGRESS. Slice 1 is complete; commit `30645af` contains
+the source API, static server dispatch and the first hardening pass for slice 2.
+ADR 0082/D119 is owner-accepted. Runtime ABI is
 `0.23.0`; the optional server adapter remains ABI `1`.
 
-Implemented in the working tree:
+Implemented in commit `30645af`:
 
 1. Compiler-recognised `std.http_server` nominal values, constructors,
    accessors, affine `Server`, static named async dispatch and the structured
