@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-11-30.
+Last updated: 2026-12-01.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
@@ -14,13 +14,9 @@ slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
 total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
-hosted release-workflow run. The first executable M5.1 distinct slice is
-implemented on `main` as `7ce4d81` under provisional ADR 0071; ADR 0084 extends
-it to Bool and fixed-width integers, ADR 0085 adds managed String/Bytes
-underlyings, ADR 0087 adds transparent aliases, and ADR 0088 adds integer
-refined types with `try_from`. The equivalent
-implementation commit `ff6f9d0` exists only on the separate performance branch,
-so its absence from `main` is not missing M5.1 code. D108/D121/D122 remain OPEN
+hosted release-workflow run. M5.1 distinct types, transparent aliases and
+integer refinements are implemented on `main` through `c8305b3`, under ADR
+0071/0084/0085/0087/0088. D108/D121/D122 remain OPEN
 pending owner review; D123, D124 and D018 are locked, so the documented M5.1
 subset is implemented while casts, generic forms and float/String-length
 predicates stay staged. Safe-fix proposals and test
@@ -3711,8 +3707,7 @@ The executable `examples/user_id.sctt` checks and runs through the CLI, builds
 a distinct `UserId`, uses it as a Map key, compares nominal values and prints
 `42`.
 
-Verification on `main` after integrating X2.1, X2.2 and M5.1 (`7ce4d81`; not
-the separate `ff6f9d0` branch commit):
+Verification on `main` at M5.1 refinement commit `c8305b3` (2026-12-01):
 
 ```text
 ./scripts/cargo fmt --all -- --check
@@ -3722,8 +3717,9 @@ exit 0
 exit 0
 
 ./scripts/cargo test --workspace --all-targets --locked --offline
-exit 0; 98 CLI integration tests, the native `UserId` example, 140 runtime
-tests with 19 ignored and all remaining workspace targets passed
+exit 0; all workspace targets passed, including 110 CLI integration tests,
+the native alias/distinct/refinement cases, 10 native MIR tests (1 ignored),
+and the native HTTP/server conformance suites
 ```
 
 ADR 0084 scalar-underlying verification landed at commit `941b997` and used
