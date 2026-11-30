@@ -10,6 +10,10 @@ use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery};
 
 const SCHEMA_VERSION: u32 = 1;
 const ASK_RESULT_LIMIT: usize = 5;
+const SEARCH_STOP_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "before", "by", "for", "from", "in", "into", "is",
+    "it", "of", "on", "or", "the", "this", "to", "with",
+];
 
 const RECIPES_WARNING: &str = "recipes are omitted: local recipe notes are illustrative or migration guidance, not verified task recipes";
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
@@ -331,6 +335,8 @@ fn diagnostic_results(query: &str) -> Vec<SearchItem> {
             let details = [spec.expected_repair];
             let score =
                 discovery::score_unified_fields(query, code, spec.condition, &keywords, &details);
+            let score =
+                add_summary_overlap_bonus(score, query, code, spec.condition, &keywords, &details);
             (score > 0).then(|| SearchItem {
                 id: format!("diagnostic:{code}"),
                 kind: "diagnostic",
@@ -370,6 +376,7 @@ fn function_result(
         effects.as_str(),
     ];
     let score = discovery::score_unified_fields(query, &title, &summary, &keywords, &details);
+    let score = add_summary_overlap_bonus(score, query, &title, &summary, &keywords, &details);
     (score > 0).then(|| SearchItem {
         id: function.id.clone(),
         kind: "api",
@@ -407,6 +414,7 @@ fn type_result(
         declaration.docs.as_deref().unwrap_or_default(),
     ];
     let score = discovery::score_unified_fields(query, &title, &summary, &keywords, &details);
+    let score = add_summary_overlap_bonus(score, query, &title, &summary, &keywords, &details);
     (score > 0).then(|| SearchItem {
         id: declaration.id.clone(),
         kind: "api",
@@ -438,6 +446,89 @@ fn summary_text(docs: Option<&str>, fallback: &str) -> String {
         summary.push_str("...");
         summary
     }
+}
+
+fn summary_overlap_bonus(query: &str, summary: &str, details: &[&str]) -> u32 {
+    let query_terms = meaningful_query_terms(query);
+    let summary_terms = relevance_terms(summary);
+    let detail_terms = details
+        .iter()
+        .flat_map(|detail| relevance_terms(detail))
+        .collect::<std::collections::BTreeSet<_>>();
+    let summary_matches = query_terms
+        .iter()
+        .filter(|term| summary_terms.contains(*term))
+        .count() as u32;
+    let detail_matches = query_terms
+        .iter()
+        .filter(|term| detail_terms.contains(*term) && !summary_terms.contains(*term))
+        .count() as u32;
+    summary_matches
+        .saturating_mul(8)
+        .saturating_add(detail_matches.saturating_mul(4))
+}
+
+fn add_summary_overlap_bonus(
+    score: u32,
+    query: &str,
+    title: &str,
+    summary: &str,
+    keywords: &[&str],
+    details: &[&str],
+) -> u32 {
+    if !has_meaningful_overlap(query, &[title, summary], keywords, details) {
+        0
+    } else if score == 0 {
+        score
+    } else {
+        score.saturating_add(summary_overlap_bonus(query, summary, details))
+    }
+}
+
+fn has_meaningful_overlap(
+    query: &str,
+    primary_fields: &[&str],
+    keywords: &[&str],
+    details: &[&str],
+) -> bool {
+    let query_terms = meaningful_query_terms(query);
+    let searchable_terms = primary_fields
+        .iter()
+        .chain(keywords.iter())
+        .chain(details.iter())
+        .flat_map(|field| relevance_terms(field))
+        .collect::<std::collections::BTreeSet<_>>();
+    query_terms
+        .iter()
+        .any(|term| searchable_terms.contains(term))
+}
+
+fn meaningful_query_terms(query: &str) -> std::collections::BTreeSet<String> {
+    relevance_terms(query)
+        .into_iter()
+        .filter(|term| !SEARCH_STOP_WORDS.contains(&term.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+}
+
+fn relevance_terms(value: &str) -> std::collections::BTreeSet<String> {
+    let mut normalized = String::with_capacity(value.len());
+    let mut separator = false;
+    for character in value.chars().flat_map(char::to_lowercase) {
+        if character.is_alphanumeric() || character == '_' || character == '-' {
+            if separator && !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    normalized
+        .split_whitespace()
+        .filter(|term| !term.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn source_ref(path: &str, line: usize) -> String {
