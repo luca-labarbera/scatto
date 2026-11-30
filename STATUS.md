@@ -3713,6 +3713,17 @@ tests and the native Bool/I32 distinct test. On Linux x86_64, the formatter,
 workspace Clippy, full workspace suite, `native_http` (6/6) and
 `native_http_server` (4/4) also passed with the test-support adapters.
 
+ADR 0085 managed-underlying verification landed at commit `11d1302` and used
+Linux archive SHA-256
+`cacc9b081f6efac8598d98b1b11720952f17870cee5d515bd56af831baaa3f4e`.
+On macOS arm64, formatter, workspace Clippy and `cargo test --workspace
+--all-targets --locked` passed; the native distinct managed test survived
+`SCATTO_GC_STRESS=1`, and the `m5_1` and layout suites were green. On Linux
+x86_64, formatter and workspace Clippy were clean; the focused `m5_1` (8/8),
+layout (9/9) and native distinct (3/3) suites passed, and the complete
+workspace suite was green with the test-support network adapter and the built
+server adapter archive.
+
 ## M5.2 Typed holes and semantic CLI
 
 Status: VERIFIED. ADR 0057 implements the first typed-hole slice:
