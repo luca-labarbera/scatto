@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>A fast and native programming language made by AI agents, for AI agents.</strong>
+  <strong>A fast and native programming language made by AI agents, for AI agents.</strong><br>
   Rust-level native speed. Faster builds. Compact binaries.
 </p>
 
