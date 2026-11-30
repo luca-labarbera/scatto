@@ -101,6 +101,15 @@ fn client() -> Client {
     Client::system()
 }
 
+#[cfg(feature = "test-support")]
+fn test_timeout_override() -> Option<u64> {
+    let value = std::env::var("SCATTO_NET_TEST_TIMEOUT_MS").ok()?;
+    let timeout = value.parse::<u64>().ok()?;
+    (1..=scatto_abi::HTTP_DEFAULT_TIMEOUT_MS)
+        .contains(&timeout)
+        .then_some(timeout)
+}
+
 /// Performs one bounded HTTPS GET through the verified transport.
 pub fn get(url: &str, options: RequestOptions) -> Result<Response, HttpError> {
     client().get(url, options)
@@ -139,6 +148,8 @@ pub unsafe extern "C" fn scatto_net_adapter_submit(
     if max_body_bytes > scatto_abi::HTTP_MAX_BODY_BYTES {
         return scatto_abi::HTTP_SUBMIT_BODY_LIMIT;
     }
+    #[cfg(feature = "test-support")]
+    let timeout_ms = test_timeout_override().unwrap_or(timeout_ms);
     // SAFETY: the nonzero callback address was supplied through the adapter
     // ABI as a C function pointer.
     let complete: Complete = unsafe { std::mem::transmute(complete) };

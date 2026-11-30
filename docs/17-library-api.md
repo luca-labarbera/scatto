@@ -165,7 +165,11 @@ adapter and a TLS-free runtime. `RequestOptions` is currently produced only by
 body limit); custom headers/version setters are not exposed yet. `Response` is
 a generation-checked handle consumed by `body_bytes`, `body_text` or `close`.
 `HttpError` is represented by its documented closed tags, but variant matching
-remains staged; checked source can propagate it with `?`.
+remains staged; checked source can propagate it with `?`. Native tests build
+the adapter with its `test-support` feature to trust a local fixture CA; that
+feature also accepts the test-only `SCATTO_NET_TEST_TIMEOUT_MS` clamp so the
+committed local-TLS timeout matrix finishes quickly. Neither facility is part
+of the public language or adapter contract.
 
 Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. RequestOptions fields timeout_ms, max_redirects, max_body_bytes, headers (immutable array of Header), HTTP version preference; use defaults with constructor helper until record update exists. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces deferred until native adapter spike; do not invent `net.emulate` or profile catalog before audit. Local fixture must verify TLS, timeout, response size, cookie isolation, redirect allowlist and connection reuse.
 

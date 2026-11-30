@@ -9,11 +9,11 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rcgen::{CertificateParams, KeyPair, SanType};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -25,6 +25,12 @@ use scatto_types::check;
 
 mod common;
 
+#[derive(Clone, Copy)]
+enum ServerMode {
+    Respond(&'static [u8]),
+    Stall(Duration),
+}
+
 struct TlsServer {
     url: String,
     ca_path: PathBuf,
@@ -33,7 +39,7 @@ struct TlsServer {
 }
 
 impl TlsServer {
-    fn start(directory: &Path, body: &'static [u8]) -> Self {
+    fn start(directory: &Path, mode: ServerMode) -> Self {
         let mut params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
         params
             .subject_alt_names
@@ -59,7 +65,7 @@ impl TlsServer {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if let Err(error) = serve(stream, Arc::clone(&config), body) {
+                        if let Err(error) = serve(stream, Arc::clone(&config), mode) {
                             eprintln!("native-http server: {error}");
                         }
                     }
@@ -88,7 +94,7 @@ impl Drop for TlsServer {
     }
 }
 
-fn serve(stream: TcpStream, config: Arc<ServerConfig>, body: &'static [u8]) -> std::io::Result<()> {
+fn serve(stream: TcpStream, config: Arc<ServerConfig>, mode: ServerMode) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -96,6 +102,13 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, body: &'static [u8]) -> s
     let mut tls = StreamOwned::new(connection, stream);
     let mut request = [0_u8; 2048];
     let _ = tls.read(&mut request);
+    let body = match mode {
+        ServerMode::Respond(body) => body,
+        ServerMode::Stall(delay) => {
+            thread::sleep(delay);
+            return Ok(());
+        }
+    };
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -105,11 +118,11 @@ fn serve(stream: TcpStream, config: Arc<ServerConfig>, body: &'static [u8]) -> s
     tls.flush()
 }
 
-fn work_dir() -> PathBuf {
+fn work_dir(label: &str) -> PathBuf {
     let root = env::var_os("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"));
-    root.join(format!("native-http-{}", std::process::id()))
+    root.join(format!("native-http-{}-{label}", std::process::id()))
 }
 
 fn adapter_archive() -> Option<PathBuf> {
@@ -129,6 +142,7 @@ fn compile_and_run(
     directory: &Path,
     adapter: &Path,
     ca: &Path,
+    environment: &[(&str, &str)],
 ) -> std::process::Output {
     let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
@@ -150,25 +164,84 @@ fn compile_and_run(
     SystemLinker::new(&linker)
         .link_objects_with_adapter(&[&object_path], &runtime, Some(adapter), &executable)
         .expect("link HTTP program");
-    Command::new(executable)
-        .env("SCATTO_NET_TEST_CA", ca)
-        .output()
-        .expect("run HTTP program")
+    let mut command = Command::new(executable);
+    command.env("SCATTO_NET_TEST_CA", ca);
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    run_with_deadline(command, Duration::from_secs(10))
 }
 
-#[test]
-fn local_tls_program_runs_through_get_and_body_text() {
-    let Some(adapter) = adapter_archive() else {
+fn run_with_deadline(mut command: Command, deadline: Duration) -> std::process::Output {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().expect("run HTTP program");
+    let started = Instant::now();
+    loop {
+        if child.try_wait().expect("poll HTTP program").is_some() {
+            return child
+                .wait_with_output()
+                .expect("collect HTTP program output");
+        }
+        if started.elapsed() >= deadline {
+            let _ = child.kill();
+            let output = child
+                .wait_with_output()
+                .expect("collect killed HTTP program output");
+            panic!(
+                "HTTP program exceeded {deadline:?}: stdout={:?} stderr={:?}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn adapter_or_skip() -> Option<PathBuf> {
+    let adapter = adapter_archive();
+    if adapter.is_none() {
         eprintln!(
             "skipping native HTTP test: build scatto-net-adapter with \
              --features test-support or set SCATTO_NET_ADAPTER_ARCHIVE"
         );
-        return;
-    };
-    let directory = work_dir();
+    }
+    adapter
+}
+
+fn test_directory(label: &str) -> PathBuf {
+    let directory = work_dir(label);
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create HTTP test directory");
-    let server = TlsServer::start(&directory, b"hello");
+    directory
+}
+
+fn assert_success_with_status(output: &std::process::Output, status: char, body: Option<&str>) {
+    assert!(
+        output.status.success(),
+        "HTTP program failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(body) = body {
+        assert!(
+            stdout.contains(body),
+            "missing response body: stdout={stdout:?} stderr={:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(
+        stdout.trim_end().ends_with(status),
+        "unexpected status {status}: {stdout:?}"
+    );
+}
+
+#[test]
+fn local_tls_program_runs_through_get_and_body_text() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("body-text");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"hello"));
     let source = format!(
         "\
 import std.http
@@ -193,21 +266,139 @@ async fn main() -> Unit effects [Console, Network, Task] {{
 ",
         server.url
     );
-    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path);
-    assert!(
-        output.status.success(),
-        "HTTP program failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '0', Some("hello"));
+    fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn local_tls_program_runs_through_get_and_body_bytes() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("body-bytes");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"hello"));
+    let source = format!(
+        "\
+import std.http
+import std.io
+import std.text
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let response = (await http.get(url, http.defaults()))?
+    let bytes = (await http.body_bytes(response, 1024))?
+    let decoded = text.from_utf8(bytes)
+    let _decoded_status = match decoded {{
+        Ok(value) => io.print(value),
+        Err(_) => io.print_int(2),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let task = fetch(\"{}\")
+    let outcome = await task
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+",
+        server.url
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '0', Some("hello"));
     assert!(
-        stdout.contains("hello"),
-        "missing response body: stdout={stdout:?} stderr={:?}",
-        String::from_utf8_lossy(&output.stderr)
+        !String::from_utf8_lossy(&output.stdout).contains('2'),
+        "body_bytes UTF-8 decoding failed: {:?}",
+        String::from_utf8_lossy(&output.stdout)
     );
-    assert!(
-        stdout.trim_end().ends_with('0'),
-        "unexpected status: {stdout:?}"
+    fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn local_tls_task_timeout_cancels_a_stalled_request() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("task-timeout");
+    let server = TlsServer::start(&directory, ServerMode::Stall(Duration::from_millis(1_000)));
+    let source = format!(
+        "\
+import std.http
+import std.io
+import std.task
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let response = (await http.get(url, http.defaults()))?
+    let text = (await http.body_text(response, 1024))?
+    io.print(text)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let request = fetch(\"{}\")
+    let outcome = await task.timeout(request, 200)
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+",
+        server.url
     );
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '1', None);
+    fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn local_tls_http_timeout_returns_a_network_error() {
+    if env::var_os("SCATTO_NET_ADAPTER_TEST_SUPPORT").is_none() {
+        eprintln!(
+            "skipping native HTTP timeout test: set SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+             with the test-support adapter"
+        );
+        return;
+    }
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("http-timeout");
+    let server = TlsServer::start(&directory, ServerMode::Stall(Duration::from_millis(1_000)));
+    let source = format!(
+        "\
+import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let response = (await http.get(url, http.defaults()))?
+    let text = (await http.body_text(response, 1024))?
+    io.print(text)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let task = fetch(\"{}\")
+    let outcome = await task
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+",
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_NET_TEST_TIMEOUT_MS", "150")],
+    );
+    assert_success_with_status(&output, '1', None);
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
 }

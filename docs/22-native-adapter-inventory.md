@@ -28,6 +28,13 @@ thread. The `N>1 gate` describes the required change, not a completed property.
 None of these classifications authorizes shared mutable managed values in
 source code.
 
+Test-support instrumentation is not part of the production adapter contract.
+When `scatto-net-adapter` is built with `test-support`, `SCATTO_NET_TEST_CA`
+installs a fixture CA and `SCATTO_NET_TEST_TIMEOUT_MS` clamps a submitted HTTP
+deadline to at most the documented default. The native conformance suite uses
+both to exercise the real TLS and timeout paths without exposing a source-level
+options setter that the API contract does not define.
+
 ## Entry points
 
 | Entry point | Affinity | Blocking | Managed | Effect | N>1 gate |

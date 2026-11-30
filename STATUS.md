@@ -3522,9 +3522,12 @@ so the managed poll never performs network I/O. Runtime tests cover success,
 timeout, cancellation release, `body_bytes`, `body_text`, UTF-8/body limits and
 close consumption; the compiler emits a native object for `examples/http.sctt`
 and a manual `scatto run --allow network` against `https://example.com` returned
-the live verified body. The remaining M4.3a acceptance evidence is the
-committed local-TLS native matrix for success, timeout, cancellation and both
-body modes. The link
+the live verified body. The committed native local-TLS matrix now covers
+`get` + `body_text`, `get` + `body_bytes` through `std.text.from_utf8`,
+`std.task.timeout` cancellation of a stalled request and the adapter timeout
+path; this matrix landed at commit `45a6f4a`. The timeout fixture uses the test-support-only
+`SCATTO_NET_TEST_TIMEOUT_MS` clamp; ordinary builds keep the documented
+30-second default, and no public `RequestOptions` setter exists yet. The link
 plumbing is in place: `SystemLinker::link_objects_with_adapter` links an optional
 adapter archive after the base runtime and `resolve_net_adapter_archive` finds
 `libscatto_net_adapter.a` beside the compiler (returning `None` when absent);
