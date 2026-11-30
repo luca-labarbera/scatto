@@ -3429,6 +3429,70 @@ mod tests {
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
     }
 
+    #[test]
+    fn p2_two_workers_allocate_under_gc_stress_without_deadlock() {
+        const SLOTS: usize = 16;
+
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_barrier = barrier.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let mut roots = [0usize; SLOTS];
+            let mut entries = [RootEntry {
+                address: 0,
+                descriptor: 0,
+            }; SLOTS];
+            for (entry, root) in entries.iter_mut().zip(&mut roots) {
+                *entry = RootEntry {
+                    address: root as *mut usize as usize,
+                    descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+                };
+            }
+            unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+            worker_barrier.wait();
+            for (index, root) in roots.iter_mut().enumerate() {
+                let text = format!("worker-{index}");
+                *root = managed_string(text.as_bytes()) as usize;
+            }
+            scatto_rt_roots_pop();
+            worker::enter_test_idle_quiescent();
+            done_tx.send(()).unwrap();
+        });
+
+        let mut roots = [0usize; SLOTS];
+        let mut entries = [RootEntry {
+            address: 0,
+            descriptor: 0,
+        }; SLOTS];
+        for (entry, root) in entries.iter_mut().zip(&mut roots) {
+            *entry = RootEntry {
+                address: root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            };
+        }
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        scatto_rt_gc_stress(1);
+        barrier.wait();
+        for (index, root) in roots.iter_mut().enumerate() {
+            let text = format!("main-{index}");
+            *root = managed_string(text.as_bytes()) as usize;
+        }
+        worker::enter_test_idle_quiescent();
+        done_rx.recv().unwrap();
+        scatto_rt_gc_stress(0);
+        worker::exit_test_idle_quiescent();
+        scatto_rt_roots_pop();
+        handle.join().unwrap();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
     #[repr(C)]
     struct TestRootDescriptor {
         magic: u32,

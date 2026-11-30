@@ -64,7 +64,7 @@ N-greater-than-1 path exists.
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
 | P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, the public structured `std.task.timeout` surface under ADR 0060 / ABI `0.20.0`, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup, terminal resume rejection, `join2`, `try_join2` and timeout. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Composite resource cleanup, the multi-worker registry and a real multi-worker GC rendezvous remain. |
-| P2 | Blocked; design and model ready | Depends on P1. Registry/STW slice, lock order and tests are specified in `P-TICKET-READINESS.md`; the executable contract model is `crates/scatto-runtime/tests/multicore_model.rs`. The global allocation mutex remains the P2 reference; worker-local allocation is P6, not P2. |
+| P2 | IN PROGRESS (P2a) | Registry/STW reference is implemented: stable worker IDs, published roots, stop epochs, serialized collector, watchdog and coalesced concurrent requests. Production still permits one managed worker; K=2 is test-only. The global allocation mutex remains the P2 reference; worker-local allocation is P6, and real source-level T-P05/T-P06/T-P13 plus the P3 scheduler remain open. |
 | P3 | Blocked; pre-review and model ready | Depends on P2 plus M4.2 scope/reactor primitives. The shared model covers task/queue/wake/cancel/timer invariants, bounded local deque/injector fallback, finite-probe stealing and duplicate rejection; the real global active stack, queue ownership and timer/park boundaries remain unresolved. |
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
 | P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
@@ -790,8 +790,12 @@ Evidence on this branch:
   `p2_native_quiescent_worker_is_stopped_for_the_rendezvous`,
   `p2_idle_quiescent_worker_is_stopped_and_can_reenter`,
   `p2_stw_preserves_a_root_published_by_a_second_worker`,
-  `p2_stw_watchdog_aborts_without_sweeping`.
-- Runtime library: 127 passed, 0 failed, 19 ignored.
+  `p2_stw_watchdog_aborts_without_sweeping`,
+  `p2_two_workers_allocate_under_gc_stress_without_deadlock`.
+- The allocation-stress test forces a collection before every allocation on
+  both test workers and passed 500 consecutive runs after the idle/barrier
+  transitions were made explicit.
+- Runtime library: 129 passed, 0 failed, 19 ignored.
 - Runtime integration: `multicore_model` 27 passed; operations, parallel
   contract and thread-affinity suites passed.
 - Full workspace `--all-targets`: passed.
