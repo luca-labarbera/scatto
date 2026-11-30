@@ -3928,6 +3928,158 @@ fn unified_search_limit_and_query_bytes_are_bounded() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("maximum is 4096"));
 }
 
+#[test]
+fn ask_lists_verified_command_matches_with_a_schema_follow_up() {
+    let output = scatto(&["ask", "grant filesystem access"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("ask: verified local evidence\nstatus: ok\nmatches:\n"));
+    assert!(stdout.contains("[command] scatto run"));
+    assert!(stdout.contains("source: cli:cli.run"));
+    assert!(stdout.contains("next: scatto schema run"));
+    assert!(stdout.contains("recipes are omitted"));
+}
+
+#[test]
+fn ask_lists_verified_diagnostic_matches_with_an_explain_follow_up() {
+    let project = TempProject::new("ask-diagnostic");
+    let no_project_directory = project.root.join("outside-project");
+    fs::create_dir(&no_project_directory).unwrap();
+
+    let output = project.command_at(&no_project_directory, &["ask", "E2017"], runtime_archive());
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("[diagnostic] E2017"));
+    assert!(stdout.contains(
+        "source: docs/02-types-and-checks.md#diagnostic-registry-initial-codes-reserved"
+    ));
+    assert!(stdout.contains("next: scatto explain E2017"));
+}
+
+#[test]
+fn ask_lists_verified_public_api_matches_with_an_inspect_follow_up() {
+    let project = TempProject::new("ask-api");
+    project.source(
+        "/// Builds a greeting for the supplied name.\npub fn build_greeting(name: String) -> String {\n    return name\n}\n\nfn main() -> Unit {}\n",
+    );
+    let mut before = fs::read_dir(&project.root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    before.sort();
+
+    let output = project.command(&["ask", "main::build_greeting"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("[api] main::build_greeting"));
+    assert!(stdout.contains("summary: Builds a greeting for the supplied name."));
+    assert!(stdout.contains("source: src/main.sctt:2"));
+    assert!(stdout.contains("next: scatto inspect temp_project::main::fn::build_greeting"));
+    let mut after = fs::read_dir(&project.root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    after.sort();
+    assert_eq!(
+        before, after,
+        "ask must not create project artifacts when indexing public APIs"
+    );
+}
+
+#[test]
+fn ask_reports_no_verified_answer_and_is_deterministic() {
+    let output = scatto(&["ask", "quasar winch \u{1b}[31m"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.starts_with("ask: no verified answer\nstatus: no_match\n"));
+    assert!(stdout.contains("related matches: none"));
+    assert!(stdout.contains("warnings:"));
+    assert!(!stdout.contains('\u{1b}'));
+
+    let repeated = scatto(&["ask", "quasar winch \u{1b}[31m"]);
+    assert_eq!(repeated.status.code(), Some(0));
+    assert_eq!(output.stdout, repeated.stdout);
+}
+
+#[test]
+fn ask_query_bounds_and_no_project_are_read_only() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = target_root()
+        .join("tmp")
+        .join(format!("cli-ask-read-only-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["ask", "run a program"])
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[command] scatto run"));
+    assert!(stdout.contains("not a Scatto project root"));
+    assert_eq!(
+        fs::read_dir(&directory).unwrap().count(),
+        0,
+        "ask must not create project, index or cache files"
+    );
+
+    let accepted = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .arg("ask")
+        .arg("é".repeat(2_048))
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(accepted.status.code(), Some(0));
+    assert!(!accepted.stdout.is_empty());
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+
+    let oversized = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .arg("ask")
+        .arg("é".repeat(2_049))
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(oversized.status.code(), Some(2));
+    assert!(oversized.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&oversized.stderr).contains("maximum is 4096"));
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+
+    for args in [&["ask"][..], &["ask", "run", "--json"][..]] {
+        let invalid = Command::new(env!("CARGO_BIN_EXE_scatto"))
+            .args(args)
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert_eq!(invalid.status.code(), Some(2), "args {args:?}");
+        assert!(invalid.stdout.is_empty(), "args {args:?}");
+    }
+    fs::remove_dir(directory).unwrap();
+}
+
 fn validate_unified_search_schema(value: &Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../schemas/extensions/search-result.schema.json");

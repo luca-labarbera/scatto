@@ -12,6 +12,7 @@
 | `scatto fmt [--check]` | canonical formatter, no semantics changes |
 | `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
 | `scatto search QUERY [--json] [--limit N]` | unified search over live CLI commands and checked local public APIs |
+| `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -222,6 +223,16 @@ exists.
 Private symbols, standalone Markdown, dependency API indexes, scope flags,
 planned results and pagination are not part of this slice. The 60-query
 development/held-out evaluation remains an open X2.1 gate.
+
+X2.2 adds retrieval-only `scatto ask QUERY` under provisional ADR 0073. It calls
+the same internal unified-search routine and prints a concise human answer over
+at most five verified command, local public API or diagnostic matches, each with
+its real source reference and a read-only `schema`, `inspect` or `explain`
+follow-up. A no-match result explicitly reports `no_match` or `incomplete`,
+related matches: none, and the retrieval warnings. The command adds no JSON
+contract, model, network, shell, package operation, automatic edit or source
+execution, and preserves the 4096 UTF-8 byte query bound. X2.2 and decision D110
+remain open for owner review; model-assisted ask is X2.4.
 
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below

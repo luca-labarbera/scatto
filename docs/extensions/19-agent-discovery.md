@@ -74,3 +74,23 @@ private workspace symbols, standalone Markdown, scope/availability flags,
 planned entries and pagination remain deferred. The 60-query
 held-out/development relevance gate has not been run, so this is an initial
 slice rather than full X2.1 completion.
+
+## X2.2 retrieval-only ask status
+
+ADR 0073 implements `scatto ask QUERY` as deterministic retrieval and template
+assembly over the same live CLI, checked local public API/docs and shared
+diagnostic data as unified search. It does not spawn a subprocess or maintain a
+second source registry.
+
+With verified matches, human stdout lists at most five results by kind, with
+their summaries and real source references. Commands point to `scatto schema`,
+public APIs to `scatto inspect` and diagnostics to `scatto explain`. With no
+matches, it reports `no_match` or `incomplete`, states that there are no related
+verified matches and preserves retrieval warnings rather than inventing an
+answer. The command has no JSON contract, model, network, shell, package,
+automatic edit or execution path. Query input remains bounded to 4096 UTF-8
+bytes.
+
+The recipe omission and project-coverage warnings still apply. X2.2 remains in
+progress and D110 is OPEN pending owner review. Opt-in model-assisted ask and
+its evaluation remain X2.4.

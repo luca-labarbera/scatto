@@ -556,6 +556,33 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["ask"],
+        keywords: &[
+            "ask",
+            "answer",
+            "question",
+            "how",
+            "retrieval",
+            "evidence",
+            "commands",
+            "public api",
+            "diagnostics",
+            "chiedi",
+            "risposta",
+            "domanda",
+            "come",
+            "evidenza",
+        ],
+        aliases: &[
+            "answer from local search evidence",
+            "ask how to use scatto",
+            "find a verified local answer",
+            "rispondi usando le evidenze locali",
+            "chiedi come usare scatto",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["schema"],
         keywords: &[
             "schema",

@@ -1940,8 +1940,9 @@ exit 0; CLI library 13, CLI integration 87, all workspace targets passed
 ## X2.2 Agent workflow guide
 
 Status: implemented and integrated on `main`; provisional ADR 0072 and OPEN
-D109, with owner review pending. X2.2 is not complete because
-retrieval-only `ask` remains open.
+D109, with owner review pending. Retrieval-only `ask` is implemented separately
+under provisional ADR 0073 and OPEN D110; X2.2 is not complete because owner
+review and the model-assisted X2.4 scope remain open.
 
 - Commands: `scatto skills show` and
   `scatto skills export --format markdown [--output FILE]`.
@@ -1989,6 +1990,67 @@ exit 0
 
 SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
 exit 0; CLI library 15, CLI integration 92, all workspace targets passed
+```
+
+## X2.2 Retrieval-only ask
+
+Status: implemented under provisional ADR 0073 and OPEN D110; owner review is
+pending. X2.2 is not complete, and model-assisted ask remains X2.4.
+
+- Command: `scatto ask QUERY`, with human stdout only.
+- Retrieval: the handler calls the same internal unified-search routine used by
+  `scatto search`; it does not spawn a subprocess, scan source text or build a
+  second index.
+- Evidence: at most five verified command, checked local public API or
+  diagnostic matches are printed with summaries and real source references.
+  Follow-ups are `scatto schema` for commands, `scatto inspect` for APIs and
+  `scatto explain` for diagnostics.
+- No match: stdout reports `ask: no verified answer`, the shared `no_match` or
+  `incomplete` status, `related matches: none`, the explanation and retrieval
+  warnings. No command, API or example is synthesized.
+- Bounds and escaping: query input remains capped at 4096 UTF-8 bytes; dynamic
+  fields pass through the existing terminal escaping, and the query is not
+  echoed.
+- Safety: no model, network, shell, package operation, automatic edit or source
+  execution. Empty-directory tests require no project, index or cache writes.
+- Limits: recipe evidence remains unavailable with the existing warning, and
+  the broader X2.1 source/relevance gates are unchanged.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Command match | `ask` prints `scatto run`, `cli:cli.run` and `scatto schema run` | pass |
+| API match | A checked local API prints its summary, `src/main.sctt` line and canonical-ID `inspect` follow-up | pass |
+| Diagnostic match | `E2017` prints the registry anchor and `scatto explain E2017` | pass |
+| No match | Unknown terms print the explicit no-answer message, `no_match`, related matches none and warnings | pass |
+| Determinism | Two equal no-match invocations are byte-identical | pass |
+| Bounds | 4096 UTF-8 bytes are accepted; 4097 bytes exit 2 without stdout | pass |
+| No project | Command evidence remains available with the no-project warning | pass |
+| Read-only | An empty working directory remains empty after accepted, rejected and no-match queries | pass |
+| Unsupported JSON | `ask QUERY --json` exits 2 without stdout | pass |
+| Terminal safety | A hostile escape sequence is not reflected into stdout | pass |
+
+Commands and actual outcomes:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli ask_ --locked
+7 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli unified_search --locked
+5 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --lib discovery --locked
+3 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
+exit 0; CLI integration 103 passed, all workspace targets passed
 ```
 
 ## X1.1 Offline local audit
@@ -3778,7 +3840,9 @@ resolves exact code, condition and expected repair from the shared diagnostic
 registry under ADR 0069; malformed and unknown codes exit 2. Both outputs are
 covered by CLI tests and their checked-in schema-v1 contracts. ADR 0072 adds
 the versioned `scatto skills show` guide and Markdown export under OPEN D109.
-Retrieval-only `ask` and owner review remain open.
+ADR 0073 adds deterministic human-output `scatto ask QUERY` over the same
+verified search evidence under OPEN D110. Owner review remains open; X2.2 is
+not complete, and model-assisted ask remains X2.4.
 
 P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
 stop epochs, a serialized STW collector with watchdog and coalesced concurrent

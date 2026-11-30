@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery};
 
 const SCHEMA_VERSION: u32 = 1;
+const ASK_RESULT_LIMIT: usize = 5;
 
 const RECIPES_WARNING: &str = "recipes are omitted: local recipe notes are illustrative or migration guidance, not verified task recipes";
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
@@ -36,6 +37,15 @@ enum WorkspaceApi {
     Ready(PublicApi),
 }
 
+struct RetrievalReport {
+    query: String,
+    revision: Option<String>,
+    status: &'static str,
+    results: Vec<SearchItem>,
+    truncated: bool,
+    warnings: Vec<String>,
+}
+
 pub(crate) fn run(
     query: Option<&str>,
     json_output: bool,
@@ -55,13 +65,51 @@ pub(crate) fn run(
         }
     };
 
-    let command_hits = match discovery::unified_command_hits(&query) {
-        Ok(hits) => hits,
+    let report = match retrieve(&query, usize::from(limit)) {
+        Ok(report) => report,
         Err(error) => {
             writeln!(stderr, "scatto: command registry error: {error}")?;
             return Ok(EXIT_INTERNAL);
         }
     };
+
+    if json_output {
+        writeln!(stdout, "{}", report.to_json())?;
+    } else {
+        write_human(&report.results, report.truncated, &report.warnings, stdout)?;
+    }
+    Ok(0)
+}
+
+pub(crate) fn ask(
+    query: Option<&str>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(query) = query else {
+        writeln!(stderr, "scatto: ask requires a query")?;
+        return Ok(EXIT_USAGE);
+    };
+    let query = match discovery::parse_query(query) {
+        Ok(query) => query,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let report = match retrieve(&query, ASK_RESULT_LIMIT) {
+        Ok(report) => report,
+        Err(error) => {
+            writeln!(stderr, "scatto: command registry error: {error}")?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    write_ask_answer(&report, stdout)?;
+    Ok(0)
+}
+
+fn retrieve(query: &str, limit: usize) -> Result<RetrievalReport, String> {
+    let command_hits = discovery::unified_command_hits(query)?;
     let mut results = command_hits
         .into_iter()
         .map(|hit| SearchItem {
@@ -78,7 +126,7 @@ pub(crate) fn run(
             score: hit.score,
         })
         .collect::<Vec<_>>();
-    results.extend(diagnostic_results(&query));
+    results.extend(diagnostic_results(query));
 
     let workspace = current_workspace_api();
     let mut revision = None;
@@ -97,7 +145,7 @@ pub(crate) fn run(
         WorkspaceApi::Ready(api) => {
             revision = Some(api.revision.clone());
             warnings.push(PUBLIC_SCOPE_WARNING.to_owned());
-            results.extend(api_results(&api, &query));
+            results.extend(api_results(&api, query));
         }
     }
 
@@ -107,7 +155,6 @@ pub(crate) fn run(
             .cmp(&left.score)
             .then_with(|| left.id.cmp(&right.id))
     });
-    let limit = usize::from(limit);
     let truncated = results.len() > limit;
     results.truncate(limit);
     let status = if incomplete {
@@ -118,22 +165,29 @@ pub(crate) fn run(
         "ok"
     };
 
-    if json_output {
-        let value = json!({
+    Ok(RetrievalReport {
+        query: query.to_owned(),
+        revision,
+        status,
+        results,
+        truncated,
+        warnings,
+    })
+}
+
+impl RetrievalReport {
+    fn to_json(&self) -> Value {
+        json!({
             "schema_version": SCHEMA_VERSION,
-            "query": query,
-            "revision": revision,
-            "status": status,
-            "results": results.iter().map(SearchItem::to_json).collect::<Vec<_>>(),
-            "truncated": truncated,
+            "query": self.query,
+            "revision": self.revision,
+            "status": self.status,
+            "results": self.results.iter().map(SearchItem::to_json).collect::<Vec<_>>(),
+            "truncated": self.truncated,
             "next_cursor": Value::Null,
-            "warnings": warnings,
-        });
-        writeln!(stdout, "{value}")?;
-    } else {
-        write_human(&results, truncated, &warnings, stdout)?;
+            "warnings": self.warnings,
+        })
     }
-    Ok(0)
 }
 
 impl SearchItem {
@@ -376,6 +430,63 @@ fn write_human(
         writeln!(output, "warning: {}", terminal_safe(warning))?;
     }
     Ok(())
+}
+
+fn write_ask_answer(report: &RetrievalReport, output: &mut impl Write) -> io::Result<()> {
+    if report.results.is_empty() {
+        writeln!(output, "ask: no verified answer")?;
+        writeln!(output, "status: {}", report.status)?;
+        writeln!(output, "related matches: none")?;
+        writeln!(
+            output,
+            "No verified local command, public API or diagnostic matched."
+        )?;
+    } else {
+        writeln!(output, "ask: verified local evidence")?;
+        writeln!(output, "status: {}", report.status)?;
+        writeln!(output, "matches:")?;
+        for (index, result) in report.results.iter().enumerate() {
+            writeln!(
+                output,
+                "{}. [{}] {}",
+                index + 1,
+                result.kind,
+                terminal_safe(&result.title)
+            )?;
+            writeln!(output, "   summary: {}", terminal_safe(&result.summary))?;
+            writeln!(output, "   source: {}", terminal_safe(&result.source_ref))?;
+            if let Some(next) = result.next_read_only_command() {
+                writeln!(output, "   next: {}", terminal_safe(&next))?;
+            }
+        }
+        if report.truncated {
+            writeln!(
+                output,
+                "note: additional verified matches are omitted from this answer"
+            )?;
+        }
+    }
+    if !report.warnings.is_empty() {
+        writeln!(output, "warnings:")?;
+        for warning in &report.warnings {
+            writeln!(output, "- {}", terminal_safe(warning))?;
+        }
+    }
+    Ok(())
+}
+
+impl SearchItem {
+    fn next_read_only_command(&self) -> Option<String> {
+        match self.kind {
+            "command" => Some(format!(
+                "scatto schema {}",
+                self.title.strip_prefix("scatto ").unwrap_or(&self.title)
+            )),
+            "api" => Some(format!("scatto inspect {}", self.id)),
+            "diagnostic" => Some(format!("scatto explain {}", self.title)),
+            _ => None,
+        }
+    }
 }
 
 fn terminal_safe(value: &str) -> String {

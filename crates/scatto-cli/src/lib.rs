@@ -66,6 +66,7 @@ const ARG_SAFE: &str = "safe";
 const ARG_AFFECTED: &str = "affected";
 const ARG_CHANGED: &str = "changed";
 const ARG_PLAN: &str = "plan";
+const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
 const COMMAND_INSPECT_HOLE: &str = "inspect-hole";
@@ -576,6 +577,18 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new(COMMAND_ASK)
+                .about("Answer from verified local search evidence without executing a task")
+                .arg(
+                    Arg::new(ARG_QUERY)
+                        .value_name("QUERY")
+                        .required(true)
+                        .allow_hyphen_values(true)
+                        .value_parser(discovery::parse_query)
+                        .help("Task, command, API or diagnostic terms (at most 4096 UTF-8 bytes)"),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_CLI)
                 .about("Discover commands provided by the running executable")
                 .subcommand_required(true)
@@ -845,6 +858,11 @@ where
             matches.get_one::<String>(ARG_QUERY).map(String::as_str),
             matches.get_flag(ARG_JSON),
             matches.get_one::<u8>(ARG_LIMIT).copied().unwrap_or(10),
+            stdout,
+            stderr,
+        ),
+        Some((COMMAND_ASK, matches)) => search::ask(
+            matches.get_one::<String>(ARG_QUERY).map(String::as_str),
             stdout,
             stderr,
         ),
