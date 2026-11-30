@@ -3733,6 +3733,18 @@ It passed on macOS arm64 and on Linux x86_64 from the `8c5d517` archive
 `2ba4f99d77b6574eb39e13d9223befea9c11a859ee11a984af215d2620c71816`),
 where `m5_1` was 9/9 and workspace Clippy stayed clean.
 
+ADR 0087 transparent-alias verification landed at commit `a3e47c1`. Alias
+declarations resolve to their exact target types in parameters, returns,
+struct fields, distinct annotations and Map keys; alias chains resolve, while
+cycles and missing targets are rejected. On macOS arm64, formatter and
+workspace Clippy were clean and `cargo test --workspace --all-targets
+--locked` passed with 109 CLI tests, 11 `m5_1` tests and the native alias
+program printing `42`. On Linux x86_64, formatter, workspace Clippy and the
+full workspace suite passed from archive SHA-256
+`cbd2f6c3ee9a7f355bfa70b53e5361a4b0b814694583cfb7f0c8e28b711bef8c`;
+the native alias CLI case and `release_map_update_keeps_unique_and_aliased_values_correct`
+also passed.
+
 ## M5.2 Typed holes and semantic CLI
 
 Status: VERIFIED. ADR 0057 implements the first typed-hole slice:
