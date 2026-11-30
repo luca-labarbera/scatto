@@ -1460,7 +1460,8 @@ fn idle_park_request(tasks: &TaskTable) -> Option<IdleParkRequest> {
     // Snapshot the generation before checking the predicates. Any event after
     // the checks increments it; an event before the checks is observed below.
     let generation = PARK_GATE.generation();
-    if !tasks.runnable_is_empty()
+    if crate::worker::gc_stop_requested()
+        || !tasks.runnable_is_empty()
         || !tasks.deferred_reactor_completions.is_empty()
         || GLOBAL_INBOX.has_pending()
     {
@@ -4561,6 +4562,19 @@ mod tests {
 
         assert_eq!(park_worker_until_event(request), ParkOutcome::Woke);
         with_tasks(|tasks| tasks.remove_queued(123));
+    }
+
+    #[test]
+    fn idle_park_refuses_snapshot_when_gc_is_already_requested() {
+        let _guard = test_lock();
+        let tasks = TASKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(tasks.runnable_is_empty());
+        crate::worker::set_gc_stop_requested_for_test(true);
+        let request = idle_park_request(&tasks);
+        crate::worker::set_gc_stop_requested_for_test(false);
+        assert!(request.is_none());
     }
 
     #[test]

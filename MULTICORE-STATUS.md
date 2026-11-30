@@ -936,8 +936,10 @@ uses the FIFO reference path and one managed worker.
   enqueue race. Reactor completions are retained when queue capacity is full;
   a GC request wakes workers parked on the scheduler gate despite a distant
   timer.
-- After rebasing on `3be9e86`, runtime serial tests pass 158/158 with 22
-  ignored; workspace tests, formatter and Clippy pass.
+- After rebasing on `3be9e86`, runtime serial tests pass 161/161 with 22
+  ignored; workspace tests, formatter and Clippy pass. Commands use Homebrew
+  Rust/Cargo 1.97.1 because this worktree-local rustup cache lacks the pinned
+  toolchain required by `scripts/cargo`.
 - P-B0/P-B6 were rerun as release smoke tests. P-B0 N=2/1000 showed a
   216,319,083 ns first-park/startup outlier; N=2/10000 completed in
   18,175,042 ns. Both workers participated and every task was polled once.

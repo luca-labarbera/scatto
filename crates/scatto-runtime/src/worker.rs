@@ -91,6 +91,15 @@ static REGISTRY: OnceLock<WorkerRegistry> = OnceLock::new();
 static STOP_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COLLECTOR_LOCK: Mutex<()> = Mutex::new(());
 
+pub(crate) fn gc_stop_requested() -> bool {
+    STOP_REQUESTED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn set_gc_stop_requested_for_test(requested: bool) {
+    STOP_REQUESTED.store(requested, Ordering::Release);
+}
+
 #[cfg(test)]
 const MAX_MANAGED_WORKERS: usize = 2;
 #[cfg(not(test))]
