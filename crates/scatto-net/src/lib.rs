@@ -133,12 +133,18 @@ fn get_with_trust(
         .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
         .max_redirects(options.max_redirects)
         .https_only(true)
+        // docs/17: never forward credentials to a redirect target. Initial
+        // request headers are still sent normally.
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
         .http_status_as_error(false);
     #[cfg(not(any(test, feature = "test-support")))]
     let builder = Agent::config_builder()
         .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
         .max_redirects(options.max_redirects)
         .https_only(true)
+        // docs/17: never forward credentials to a redirect target. Initial
+        // request headers are still sent normally.
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
         .http_status_as_error(false);
     #[cfg(any(test, feature = "test-support"))]
     if let Trust::TestCa(pem) = trust {
