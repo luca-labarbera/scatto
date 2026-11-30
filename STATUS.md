@@ -23,9 +23,9 @@ owner review, and M5.1 is still in progress. Safe-fix proposals and test
 complete with the separate `network_listen` permission, the server adapter ABI
 v1 contract and a real optional bind/stop loopback adapter; source API, static
 `run` serving, bounded 400/408/413/431 handling, queue saturation, handler
-deadline and optional adapter packaging are implemented, but M4.4 overall
-remains in progress pending disconnect-during-handler and idle poll/wake
-evidence.
+deadline, disconnect-during-handler cleanup, idle poll/wake evidence and
+optional adapter packaging are implemented. M4.4 is VERIFIED on macOS arm64
+and Linux x86_64.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -3548,10 +3548,10 @@ open.
 
 ## M4.4 Local HTTP server: bounded serving and packaging
 
-Status: M4.4 remains IN PROGRESS. Slice 1 is complete; commits `30645af` and
-the M4.4 hardening commit contain the source API, static server dispatch and
-bounded native hardening. ADR 0082/D119 is owner-accepted. Runtime ABI is
-`0.23.0`; the optional server adapter remains ABI `1`.
+Status: M4.4 is VERIFIED on macOS arm64 and Linux x86_64. Slice 1 is complete;
+commits `30645af` and the M4.4 hardening commit contain the source API, static
+server dispatch and bounded native hardening. ADR 0082/D119 is owner-accepted.
+Runtime ABI is `0.23.0`; the optional server adapter remains ABI `1`.
 
 Implemented across `30645af` and the M4.4 hardening commit:
 
@@ -3584,21 +3584,26 @@ Implemented across `30645af` and the M4.4 hardening commit:
 9. Optional network/server adapter archives can be packaged beside the compiler
    and in the target kit. The extracted smoke runs a real Scatto
    `std.http_server` program with `network_listen` and an external client.
+10. A client disconnect between request delivery and reply is reported as an
+    I/O/timeout failure, and the same listener accepts a subsequent request.
+11. Reactor idle waiting is measured with a poll counter: one initial poll,
+    no repoll during the idle interval, and exactly one resume after the
+    external reactor wake.
 
 Verification on macOS arm64 27.3 with Rust 1.97.1 and Linux x86_64:
 
 ```text
 macOS: cargo test -p scatto-http-server -p scatto-http-server-adapter --locked
-10 + 8 passed, 0 failed
+11 + 8 passed, 0 failed
 
 cargo test -p scatto-runtime --lib --locked -- --test-threads=1
-170 passed, 0 failed, 22 ignored
+171 passed, 0 failed, 22 ignored
 
 SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=target/release/libscatto_http_server_adapter.a \
   cargo test -p scatto-conformance --test native_http_server --locked
 4 passed, 0 failed
 
-Linux x86_64: same HTTP server/adapter suites -> 10 + 8 passed;
+Linux x86_64: same HTTP server/adapter suites -> 11 + 8 passed;
 native_http_server -> 4 passed.
 
 scatto-release package ... --net-adapter ... --http-server-adapter ...
@@ -3617,9 +3622,9 @@ request, a native handler-deadline timeout, and denial without the exact
 `network_listen` tuple. All native cases run the server child with
 `SCATTO_GC_STRESS=1`. Archive selection now has tests for client-only,
 server-only and both optional adapters; packaging embeds each adapter with a
-component hash. Remaining before VERIFIED: the final documentation/status
-commit, a disconnect during an active handler, and idle poll/wake-count
-evidence. These are recorded as open M4.4 gates, not as passing behaviour.
+component hash. The final documentation/status commit records this verification;
+the disconnect-during-handler and idle poll/wake gates have deterministic tests
+on both supported hosts.
 
 ## M5.1 Distinct types: initial Int-only slice
 

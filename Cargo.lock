@@ -1917,6 +1917,7 @@ name = "scatto-http-server"
 version = "0.1.0"
 dependencies = [
  "httparse",
+ "libc",
  "scatto-abi",
 ]
 

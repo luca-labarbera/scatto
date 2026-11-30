@@ -3327,6 +3327,48 @@ mod tests {
     static CHECKPOINT_CANCEL_RESULT: AtomicI32 = AtomicI32::new(-1);
     static CHECKPOINT_DEADLINE_POLLS: AtomicUsize = AtomicUsize::new(0);
     static CHECKPOINT_DEADLINE_RESULT: AtomicI32 = AtomicI32::new(-1);
+    static IDLE_WAKE_POLLS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn pending_until_external_wake(payload: *mut u8) -> i32 {
+        let poll = IDLE_WAKE_POLLS.fetch_add(1, Ordering::AcqRel) + 1;
+        if poll == 1 {
+            return TASK_STATUS_PENDING;
+        }
+        // SAFETY: the test task owns an eight-byte result slot.
+        unsafe { std::ptr::write_unaligned(payload.cast::<i64>(), 42) };
+        TASK_STATUS_READY
+    }
+
+    #[test]
+    fn idle_reactor_wait_polls_once_and_resumes_once_on_external_wake() {
+        let _guard = test_lock();
+        IDLE_WAKE_POLLS.store(0, Ordering::Release);
+        let payload = 0u64.to_ne_bytes();
+        let handle = unsafe {
+            task_new_with_context(
+                pending_until_external_wake as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                std::mem::align_of::<i64>(),
+                0,
+                None,
+                true,
+            )
+        };
+        assert_ne!(handle, 0);
+        let generation =
+            with_tasks(|tasks| tasks.record(handle).expect("external-wake task").generation);
+        let wake = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(scatto_rt_reactor_post(handle, generation, 0), 0);
+        });
+        let mut output = [0u8; 8];
+        let status = unsafe { scatto_rt_task_await(handle, output.as_mut_ptr(), 0, output.len()) };
+        wake.join().unwrap();
+        assert_eq!(status, 0);
+        assert_eq!(i64::from_ne_bytes(output), 42);
+        assert_eq!(IDLE_WAKE_POLLS.load(Ordering::Acquire), 2);
+    }
 
     #[repr(C)]
     struct TestRootDescriptor {

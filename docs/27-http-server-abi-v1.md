@@ -219,6 +219,5 @@ allocation, arms the configured handler deadline, propagates reply/stop/timeout
 errors and releases the listener through the adapter's terminal completion.
 `scatto-release` can embed both optional adapters beside the compiler and in the
 target kit, and its extracted smoke runs a real local server. Native conformance
-covers the handler-deadline timeout on macOS arm64 and Linux x86_64. A
-disconnect during an active handler and idle poll/wake-count evidence remain
-before VERIFIED.
+covers the handler-deadline timeout, disconnect during the handler window and
+idle poll/wake counting on macOS arm64 and Linux x86_64.

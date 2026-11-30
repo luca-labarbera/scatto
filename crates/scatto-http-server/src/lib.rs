@@ -1019,6 +1019,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::os::unix::io::AsRawFd;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -1212,6 +1213,24 @@ mod tests {
         response
     }
 
+    fn abortive_close(stream: TcpStream) {
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        let status = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                &linger as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(status, 0, "set SO_LINGER");
+        drop(stream);
+    }
+
     #[test]
     fn malformed_request_receives_400_and_the_server_continues() {
         let port = free_loopback_port();
@@ -1333,6 +1352,44 @@ mod tests {
             "{response}"
         );
 
+        let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        valid
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut valid);
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn disconnect_during_the_handler_window_is_reported_and_the_listener_continues() {
+        let port = free_loopback_port();
+        let mut server = bind_from_wire(&bind_wire(port, "/health")).unwrap();
+
+        let mut aborted = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        aborted
+            .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let request = server.next().expect("first request");
+        abortive_close(aborted);
+        std::thread::sleep(Duration::from_millis(50));
+        let error = server
+            .reply(
+                request.exchange_id,
+                &Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: b"ok".to_vec(),
+                },
+            )
+            .expect_err("aborted client must reject the reply");
+        assert!(matches!(error, ServerError::Io | ServerError::Timeout));
+
+        let worker = std::thread::spawn(move || {
+            let request = server.next().expect("listener continues after disconnect");
+            reply_ok(&mut server, request.exchange_id);
+            server.stop();
+        });
         let mut valid = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         valid
             .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
