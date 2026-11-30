@@ -279,6 +279,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::hint::black_box;
+    use std::sync::Arc;
     use std::time::Instant;
 
     #[test]
@@ -580,6 +581,43 @@ mod tests {
             median(&mut local_push_pop),
             median(&mut injector_push_take),
             median(&mut steal),
+        );
+    }
+
+    #[test]
+    fn park_gate_observes_a_wake_that_races_with_the_check() {
+        let gate = ParkGate::new();
+        let generation = gate.generation();
+        gate.notify();
+        assert_eq!(
+            gate.park_until(generation, Duration::from_millis(50)),
+            ParkOutcome::Woke
+        );
+    }
+
+    #[test]
+    fn park_gate_wakes_from_a_blocked_thread() {
+        let gate = Arc::new(ParkGate::new());
+        let generation = gate.generation();
+        let notifier = Arc::clone(&gate);
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            notifier.notify();
+        });
+        assert_eq!(
+            gate.park_until(generation, Duration::from_millis(500)),
+            ParkOutcome::Woke
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn park_gate_reports_timeout_without_spinning() {
+        let gate = ParkGate::new();
+        let generation = gate.generation();
+        assert_eq!(
+            gate.park_until(generation, Duration::from_millis(10)),
+            ParkOutcome::TimedOut
         );
     }
 }
