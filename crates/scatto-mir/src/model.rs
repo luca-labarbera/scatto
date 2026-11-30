@@ -361,6 +361,22 @@ pub enum Inst {
     HttpDefaults {
         result: ValueId,
     },
+    HttpOptions {
+        result: ValueId,
+        timeout: ValueId,
+        redirects: ValueId,
+        body_limit: ValueId,
+    },
+    HttpHeader {
+        result: ValueId,
+        name: ValueId,
+        value: ValueId,
+    },
+    HttpWithHeader {
+        result: ValueId,
+        options: ValueId,
+        header: ValueId,
+    },
     HttpGet {
         result: ValueId,
         url: ValueId,

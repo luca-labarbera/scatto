@@ -185,6 +185,30 @@ fn std_http_builtin_signatures_are_fixed() {
         Type::RequestOptions
     );
     assert_eq!(
+        BuiltinFunction::HttpOptions.parameter_types(),
+        &[Type::Int, Type::Int, Type::Int]
+    );
+    assert_eq!(BuiltinFunction::HttpOptions.effects(), &[]);
+    assert_eq!(
+        BuiltinFunction::HttpOptions.return_type(),
+        Type::RequestOptions
+    );
+    assert_eq!(
+        BuiltinFunction::HttpHeader.parameter_types(),
+        &[Type::String, Type::String]
+    );
+    assert_eq!(BuiltinFunction::HttpHeader.effects(), &[]);
+    assert_eq!(BuiltinFunction::HttpHeader.return_type(), Type::Header);
+    assert_eq!(
+        BuiltinFunction::HttpWithHeader.parameter_types(),
+        &[Type::RequestOptions, Type::Header]
+    );
+    assert_eq!(BuiltinFunction::HttpWithHeader.effects(), &[]);
+    assert_eq!(
+        BuiltinFunction::HttpWithHeader.return_type(),
+        Type::RequestOptions
+    );
+    assert_eq!(
         BuiltinFunction::HttpBodyBytes.parameter_modes(),
         &[ParameterMode::Consume, ParameterMode::Value]
     );

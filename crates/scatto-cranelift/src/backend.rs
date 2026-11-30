@@ -194,6 +194,9 @@ struct RuntimeIds {
     task_join: FuncId,
     task_checkpoint: FuncId,
     http_defaults: FuncId,
+    http_options: FuncId,
+    http_header: FuncId,
+    http_with_header: FuncId,
     http_get_task: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
@@ -256,6 +259,9 @@ struct RuntimeRefs {
     task_join: FuncRef,
     task_checkpoint: FuncRef,
     http_defaults: FuncRef,
+    http_options: FuncRef,
+    http_header: FuncRef,
+    http_with_header: FuncRef,
     http_get_task: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
@@ -551,6 +557,10 @@ fn define_async_poll(
             task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
             http_defaults: module.declare_func_in_func(runtime_ids.http_defaults, builder.func),
+            http_options: module.declare_func_in_func(runtime_ids.http_options, builder.func),
+            http_header: module.declare_func_in_func(runtime_ids.http_header, builder.func),
+            http_with_header: module
+                .declare_func_in_func(runtime_ids.http_with_header, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -1687,7 +1697,10 @@ fn instruction_result_type(
         }
         Inst::JsonAsInt { result, .. } => (*result, Type::IntJsonResult),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
-        Inst::HttpDefaults { result } => (*result, Type::RequestOptions),
+        Inst::HttpDefaults { result }
+        | Inst::HttpOptions { result, .. }
+        | Inst::HttpWithHeader { result, .. } => (*result, Type::RequestOptions),
+        Inst::HttpHeader { result, .. } => (*result, Type::Header),
         Inst::HttpGet { result, .. } => {
             let ty = program
                 .types
@@ -2381,6 +2394,10 @@ fn define_mir_function(
             task_join: module.declare_func_in_func(runtime_ids.task_join, builder.func),
             task_checkpoint: module.declare_func_in_func(runtime_ids.task_checkpoint, builder.func),
             http_defaults: module.declare_func_in_func(runtime_ids.http_defaults, builder.func),
+            http_options: module.declare_func_in_func(runtime_ids.http_options, builder.func),
+            http_header: module.declare_func_in_func(runtime_ids.http_header, builder.func),
+            http_with_header: module
+                .declare_func_in_func(runtime_ids.http_with_header, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -3239,6 +3256,50 @@ impl FunctionEmitter<'_, '_> {
                     .builder
                     .ins()
                     .call(self.runtime_refs.http_defaults, &[]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::RequestOptions)
+            }
+            Inst::HttpOptions {
+                result,
+                timeout,
+                redirects,
+                body_limit,
+            } => {
+                let timeout = self.scalar(*timeout)?;
+                let redirects = self.scalar(*redirects)?;
+                let body_limit = self.scalar(*body_limit)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_options,
+                    &[timeout, redirects, body_limit],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::RequestOptions)
+            }
+            Inst::HttpHeader {
+                result,
+                name,
+                value,
+            } => {
+                let name = self.scalar(*name)?;
+                let value = self.scalar(*value)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_header, &[name, value]);
+                let result_value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(result_value), Type::Header)
+            }
+            Inst::HttpWithHeader {
+                result,
+                options,
+                header,
+            } => {
+                let options = self.scalar(*options)?;
+                let header = self.scalar(*header)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_with_header, &[options, header]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::RequestOptions)
             }
@@ -6286,6 +6347,27 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_HTTP_DEFAULTS_SYMBOL,
             call_conv,
             &[],
+            Some(types::I64),
+        )?,
+        http_options: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_OPTIONS_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_header: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_HEADER_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_with_header: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_WITH_HEADER_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
             Some(types::I64),
         )?,
         http_get_task: import(

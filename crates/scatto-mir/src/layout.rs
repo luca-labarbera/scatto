@@ -185,6 +185,12 @@ impl Layouts {
                         crate::Inst::HttpDefaults { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }
+                        crate::Inst::HttpOptions { .. } | crate::Inst::HttpWithHeader { .. } => {
+                            roots.insert(crate::Type::RequestOptions);
+                        }
+                        crate::Inst::HttpHeader { .. } => {
+                            roots.insert(crate::Type::Header);
+                        }
                         _ => {}
                     }
                     if matches!(instruction, crate::Inst::HttpServerRunTask { .. }) {

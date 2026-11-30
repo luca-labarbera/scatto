@@ -789,6 +789,9 @@ pub enum BuiltinFunction {
     TestAssertBool,
     HttpGet,
     HttpDefaults,
+    HttpOptions,
+    HttpHeader,
+    HttpWithHeader,
     HttpBodyBytes,
     HttpBodyText,
     HttpClose,
@@ -860,6 +863,9 @@ impl BuiltinFunction {
         Self::TestAssertBool,
         Self::HttpGet,
         Self::HttpDefaults,
+        Self::HttpOptions,
+        Self::HttpHeader,
+        Self::HttpWithHeader,
         Self::HttpBodyBytes,
         Self::HttpBodyText,
         Self::HttpClose,
@@ -929,6 +935,9 @@ impl BuiltinFunction {
             Self::TestAssertBool => "assert_bool",
             Self::HttpGet => "get",
             Self::HttpDefaults => "defaults",
+            Self::HttpOptions => "options",
+            Self::HttpHeader => "header",
+            Self::HttpWithHeader => "with_header",
             Self::HttpBodyBytes => "body_bytes",
             Self::HttpBodyText => "body_text",
             Self::HttpClose => "close",
@@ -993,6 +1002,9 @@ impl BuiltinFunction {
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
             Self::HttpGet
             | Self::HttpDefaults
+            | Self::HttpOptions
+            | Self::HttpHeader
+            | Self::HttpWithHeader
             | Self::HttpBodyBytes
             | Self::HttpBodyText
             | Self::HttpClose => BuiltinModule::StdHttp,
@@ -1060,6 +1072,9 @@ impl BuiltinFunction {
             Self::TestAssertBool => &[Type::Bool],
             Self::HttpGet => &[Type::String, Type::RequestOptions],
             Self::HttpDefaults => &[],
+            Self::HttpOptions => &[Type::Int, Type::Int, Type::Int],
+            Self::HttpHeader => &[Type::String, Type::String],
+            Self::HttpWithHeader => &[Type::RequestOptions, Type::Header],
             Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
             Self::HttpClose => &[Type::Response],
             Self::HttpServerDefaults => &[Type::Int],
@@ -1130,7 +1145,8 @@ impl BuiltinFunction {
             | Self::TestAssertEqInt
             | Self::TestAssertBool => Type::Unit,
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
-            Self::HttpDefaults => Type::RequestOptions,
+            Self::HttpDefaults | Self::HttpOptions | Self::HttpWithHeader => Type::RequestOptions,
+            Self::HttpHeader => Type::Header,
             Self::HttpClose => Type::Unit,
             Self::HttpServerDefaults | Self::HttpServerOptions => Type::ServerOptionsResult,
             Self::HttpServerRoute => Type::ServerRouteResult,
@@ -1174,6 +1190,9 @@ impl BuiltinFunction {
             | Self::PathExtension
             | Self::PathStem
             | Self::PathIsAbsolute
+            | Self::HttpOptions
+            | Self::HttpHeader
+            | Self::HttpWithHeader
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
@@ -1280,6 +1299,9 @@ impl BuiltinFunction {
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             (BuiltinModule::StdHttp, "get") => Some(Self::HttpGet),
             (BuiltinModule::StdHttp, "defaults") => Some(Self::HttpDefaults),
+            (BuiltinModule::StdHttp, "options") => Some(Self::HttpOptions),
+            (BuiltinModule::StdHttp, "header") => Some(Self::HttpHeader),
+            (BuiltinModule::StdHttp, "with_header") => Some(Self::HttpWithHeader),
             (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
             (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
             (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),

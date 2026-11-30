@@ -115,6 +115,69 @@ pub fn get(url: &str, options: RequestOptions) -> Result<Response, HttpError> {
     client().get(url, options)
 }
 
+fn parse_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, i32> {
+    let mut headers = Vec::new();
+    let mut cursor = 0usize;
+    let mut total = 0usize;
+    while cursor < bytes.len() {
+        if headers.len() >= scatto_abi::HTTP_MAX_REQUEST_HEADERS {
+            return Err(scatto_abi::HTTP_SUBMIT_PROTOCOL);
+        }
+        let name_len = u32::from_le_bytes(
+            bytes
+                .get(cursor..cursor + 4)
+                .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?
+                .try_into()
+                .map_err(|_| scatto_abi::HTTP_SUBMIT_PROTOCOL)?,
+        ) as usize;
+        let value_len = u32::from_le_bytes(
+            bytes
+                .get(cursor + 4..cursor + 8)
+                .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?
+                .try_into()
+                .map_err(|_| scatto_abi::HTTP_SUBMIT_PROTOCOL)?,
+        ) as usize;
+        let name_start = cursor
+            .checked_add(8)
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        let value_start = name_start
+            .checked_add(name_len)
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        let next = value_start
+            .checked_add(value_len)
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        let name = bytes
+            .get(name_start..value_start)
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        let value = bytes
+            .get(value_start..next)
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        if name.is_empty()
+            || name.len() > scatto_abi::HTTP_MAX_HEADER_NAME_BYTES
+            || value.len() > scatto_abi::HTTP_MAX_HEADER_VALUE_BYTES
+        {
+            return Err(scatto_abi::HTTP_SUBMIT_PROTOCOL);
+        }
+        total = total
+            .checked_add(name.len())
+            .and_then(|total| total.checked_add(value.len()))
+            .ok_or(scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        if total > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES {
+            return Err(scatto_abi::HTTP_SUBMIT_PROTOCOL);
+        }
+        let name = std::str::from_utf8(name).map_err(|_| scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        let value = std::str::from_utf8(value).map_err(|_| scatto_abi::HTTP_SUBMIT_PROTOCOL)?;
+        if !scatto_net::request_header_is_valid(name, value) {
+            return Err(scatto_abi::HTTP_SUBMIT_PROTOCOL);
+        }
+        let name = name.to_owned();
+        let value = value.to_owned();
+        headers.push((name, value));
+        cursor = next;
+    }
+    Ok(headers)
+}
+
 #[unsafe(no_mangle)]
 /// Copies the request and returns after enqueueing it on the adapter reactor.
 ///
@@ -129,6 +192,8 @@ pub unsafe extern "C" fn scatto_net_adapter_submit(
     timeout_ms: u64,
     max_redirects: u32,
     max_body_bytes: usize,
+    headers: *const u8,
+    headers_len: usize,
     complete: usize,
 ) -> i32 {
     if request_id == 0
@@ -148,6 +213,19 @@ pub unsafe extern "C" fn scatto_net_adapter_submit(
     if max_body_bytes > scatto_abi::HTTP_MAX_BODY_BYTES {
         return scatto_abi::HTTP_SUBMIT_BODY_LIMIT;
     }
+    let headers = if headers_len == 0 {
+        Vec::new()
+    } else {
+        if headers.is_null() || headers_len > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES {
+            return scatto_abi::HTTP_SUBMIT_PROTOCOL;
+        }
+        // SAFETY: the caller promises `headers_len` readable bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(headers, headers_len) };
+        match parse_headers(bytes) {
+            Ok(headers) => headers,
+            Err(status) => return status,
+        }
+    };
     #[cfg(feature = "test-support")]
     let timeout_ms = test_timeout_override().unwrap_or(timeout_ms);
     // SAFETY: the nonzero callback address was supplied through the adapter
@@ -160,6 +238,7 @@ pub unsafe extern "C" fn scatto_net_adapter_submit(
             timeout_ms,
             max_redirects,
             max_body_bytes,
+            headers,
         },
         complete,
     };
@@ -176,6 +255,15 @@ pub unsafe extern "C" fn scatto_net_adapter_submit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn header_record(name: &[u8], value: &[u8]) -> Vec<u8> {
+        let mut record = Vec::new();
+        record.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        record.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        record.extend_from_slice(name);
+        record.extend_from_slice(value);
+        record
+    }
 
     #[test]
     fn handshake_reports_the_adapter_abi_and_limits() {
@@ -194,6 +282,22 @@ mod tests {
         assert_eq!(
             get("http://example.com/", RequestOptions::default()),
             Err(HttpError::InvalidUrl)
+        );
+    }
+
+    #[test]
+    fn header_records_reject_framing_and_injection_fields() {
+        assert_eq!(
+            parse_headers(&header_record(b"X-Agent", b"scatto")),
+            Ok(vec![("X-Agent".to_owned(), "scatto".to_owned())])
+        );
+        assert_eq!(
+            parse_headers(&header_record(b"Content-Length", b"10")),
+            Err(scatto_abi::HTTP_SUBMIT_PROTOCOL)
+        );
+        assert_eq!(
+            parse_headers(&header_record(b"X-Agent", b"line\r\nInjected: yes")),
+            Err(scatto_abi::HTTP_SUBMIT_PROTOCOL)
         );
     }
 
@@ -235,6 +339,8 @@ mod tests {
                 1_000,
                 1,
                 1024,
+                std::ptr::null(),
+                0,
                 complete as *const () as usize,
             )
         };

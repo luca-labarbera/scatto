@@ -1,6 +1,6 @@
 pub mod http_server;
 
-pub const ABI_VERSION: &str = "0.23.0";
+pub const ABI_VERSION: &str = "0.24.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -10,7 +10,7 @@ pub const NET_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_net_adapter.a";
 ///
 /// Adapter-owned symbols use the `scatto_net_` prefix and are deliberately
 /// excluded from [`ALL_RUNTIME_SYMBOLS`], which inventories the base runtime.
-pub const NET_ADAPTER_ABI_VERSION: u64 = 2;
+pub const NET_ADAPTER_ABI_VERSION: u64 = 3;
 pub const NET_ADAPTER_SUBMIT_SYMBOL: &str = "scatto_net_adapter_submit";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
@@ -63,6 +63,9 @@ pub const RUNTIME_RANDOM_SECURE_BYTES_SYMBOL: &str = "scatto_rt_random_secure_by
 pub const RUNTIME_REACTOR_POST_SYMBOL: &str = "scatto_rt_reactor_post";
 pub const RUNTIME_REACTOR_DRAIN_SYMBOL: &str = "scatto_rt_reactor_drain";
 pub const RUNTIME_HTTP_DEFAULTS_SYMBOL: &str = "scatto_rt_http_defaults";
+pub const RUNTIME_HTTP_OPTIONS_SYMBOL: &str = "scatto_rt_http_options";
+pub const RUNTIME_HTTP_HEADER_SYMBOL: &str = "scatto_rt_http_header";
+pub const RUNTIME_HTTP_WITH_HEADER_SYMBOL: &str = "scatto_rt_http_with_header";
 pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
 pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
 pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
@@ -131,11 +134,21 @@ pub const TASK_ERROR_INVALID_TIMEOUT: u32 = 2;
 pub const TASK_ERROR_LIMIT: u32 = 3;
 pub const RUNTIME_ARCHIVE_BASENAME: &str = "libscatto_runtime.a";
 
-/// `RequestOptions` managed-bytes payload.
-pub const HTTP_OPTIONS_SIZE: usize = 16;
+/// `RequestOptions` managed-bytes payload version 2.
+pub const HTTP_OPTIONS_SIZE: usize = 32;
 pub const HTTP_OPTIONS_TIMEOUT_OFFSET: usize = 0;
 pub const HTTP_OPTIONS_REDIRECTS_OFFSET: usize = 8;
 pub const HTTP_OPTIONS_BODY_LIMIT_OFFSET: usize = 12;
+pub const HTTP_OPTIONS_FORMAT_OFFSET: usize = 16;
+pub const HTTP_OPTIONS_FLAGS_OFFSET: usize = 20;
+pub const HTTP_OPTIONS_HEADER_COUNT_OFFSET: usize = 24;
+pub const HTTP_OPTIONS_FORMAT_VERSION: u32 = 2;
+pub const HTTP_OPTIONS_VALID: u32 = 0;
+pub const HTTP_OPTIONS_INVALID: u32 = 1;
+pub const HTTP_MAX_REQUEST_HEADERS: usize = 64;
+pub const HTTP_MAX_HEADER_NAME_BYTES: usize = 128;
+pub const HTTP_MAX_HEADER_VALUE_BYTES: usize = 4_096;
+pub const HTTP_MAX_HEADER_TOTAL_BYTES: usize = 16 * 1024;
 pub const HTTP_DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const HTTP_DEFAULT_MAX_REDIRECTS: u32 = 5;
 pub const HTTP_DEFAULT_MAX_BODY_BYTES: u32 = 8 * 1024 * 1024;
@@ -220,7 +233,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.23.0`.
+/// Complete native runtime entry-point inventory for ABI `0.24.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -250,6 +263,9 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_CLOSE_SYMBOL,
     RUNTIME_HTTP_COMPLETE_SYMBOL,
     RUNTIME_HTTP_DEFAULTS_SYMBOL,
+    RUNTIME_HTTP_HEADER_SYMBOL,
+    RUNTIME_HTTP_OPTIONS_SYMBOL,
+    RUNTIME_HTTP_WITH_HEADER_SYMBOL,
     RUNTIME_HTTP_GET_TASK_SYMBOL,
     RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL,
     RUNTIME_HTTP_SERVER_START_TASK_SYMBOL,

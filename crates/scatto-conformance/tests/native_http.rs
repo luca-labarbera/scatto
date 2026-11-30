@@ -10,8 +10,8 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,7 @@ struct TlsServer {
     url: String,
     ca_path: PathBuf,
     stop: Arc<AtomicBool>,
+    last_request: Arc<Mutex<Vec<u8>>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -61,11 +62,18 @@ impl TlsServer {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
+        let last_request = Arc::new(Mutex::new(Vec::new()));
+        let thread_request = Arc::clone(&last_request);
         let handle = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if let Err(error) = serve(stream, Arc::clone(&config), mode) {
+                        if let Err(error) = serve(
+                            stream,
+                            Arc::clone(&config),
+                            mode,
+                            Arc::clone(&thread_request),
+                        ) {
                             eprintln!("native-http server: {error}");
                         }
                     }
@@ -80,8 +88,19 @@ impl TlsServer {
             url: format!("https://127.0.0.1:{port}/ok"),
             ca_path,
             stop,
+            last_request,
             handle: Some(handle),
         }
+    }
+
+    fn request_text(&self) -> String {
+        String::from_utf8_lossy(
+            &self
+                .last_request
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+        .into_owned()
     }
 }
 
@@ -94,14 +113,22 @@ impl Drop for TlsServer {
     }
 }
 
-fn serve(stream: TcpStream, config: Arc<ServerConfig>, mode: ServerMode) -> std::io::Result<()> {
+fn serve(
+    stream: TcpStream,
+    config: Arc<ServerConfig>,
+    mode: ServerMode,
+    last_request: Arc<Mutex<Vec<u8>>>,
+) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let connection = ServerConnection::new(config).map_err(std::io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
     let mut request = [0_u8; 2048];
-    let _ = tls.read(&mut request);
+    let read = tls.read(&mut request)?;
+    *last_request
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = request[..read].to_vec();
     let body = match mode {
         ServerMode::Respond(body) => body,
         ServerMode::Stall(delay) => {
@@ -295,6 +322,49 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     );
     let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
     assert_success_with_status(&output, '0', Some("hello"));
+    fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn local_tls_program_sends_custom_request_options_and_headers() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("request-options");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"hello"));
+    let source = format!(
+        "\
+import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let header = http.header(\"X-Agent\", \"scatto\")
+    let options = http.with_header(http.options(2000, 3, 1024), header)
+    let response = (await http.get(url, options))?
+    let text = (await http.body_text(response, 1024))?
+    io.print(text)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let task = fetch(\"{}\")
+    let outcome = await task
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+",
+        server.url
+    );
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '0', Some("hello"));
+    let request = server.request_text();
+    assert!(
+        request.to_ascii_lowercase().contains("x-agent: scatto\r\n"),
+        "{request:?}"
+    );
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
 }
 
