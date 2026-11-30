@@ -1859,8 +1859,9 @@ fn scan_map_object(
     if payload_size < MAP_HEADER_SIZE {
         runtime_failure("scatto runtime: truncated map object\n");
     }
-    let header = map_geometry(payload, payload_size, descriptor);
-    let (_, value_offset, _, key_kind) = map_layout(descriptor);
+    let layout = map_layout(descriptor);
+    let header = map_geometry_with_layout(payload, payload_size, layout);
+    let (_, value_offset, _, key_kind) = layout;
     let child_offset = read_descriptor_u32(descriptor.root_blob, 24) as usize;
     let (value_size, _) = container_child(descriptor.root_blob, child_offset);
     let entries_end = header
@@ -2720,16 +2721,22 @@ fn table_capacity_for(length: usize) -> usize {
     capacity
 }
 
-fn map_geometry(payload: usize, payload_size: usize, descriptor: &ObjectDescriptor) -> MapHeader {
+type MapLayout = (usize, usize, usize, u32);
+
+fn map_geometry_with_layout(payload: usize, payload_size: usize, layout: MapLayout) -> MapHeader {
     if payload_size < MAP_HEADER_SIZE {
         runtime_failure("scatto runtime: truncated map object\n");
     }
     let header = unsafe { ptr::read_unaligned(payload as *const MapHeader) };
-    let (entries_offset, _, stride, _) = map_layout(descriptor);
+    let (entries_offset, _, stride, _) = layout;
     if header.entries_offset != entries_offset || header.entry_stride != stride {
         runtime_failure("scatto runtime: map layout does not match its descriptor\n");
     }
     header
+}
+
+fn map_geometry(payload: usize, payload_size: usize, descriptor: &ObjectDescriptor) -> MapHeader {
+    map_geometry_with_layout(payload, payload_size, map_layout(descriptor))
 }
 
 fn map_entry_offset(header: &MapHeader, index: usize) -> usize {
@@ -3347,8 +3354,9 @@ pub unsafe extern "C" fn scatto_rt_map_get(
     let payload = value as usize;
     let view = object_view(payload);
     let descriptor = view.descriptor;
-    let header = map_geometry(payload, view.payload_size, descriptor);
-    let (_, value_offset, _, descriptor_kind) = map_layout(descriptor);
+    let layout = map_layout(descriptor);
+    let header = map_geometry_with_layout(payload, view.payload_size, layout);
+    let (_, value_offset, _, descriptor_kind) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
@@ -3396,8 +3404,9 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
         runtime_failure("scatto runtime: map descriptor mismatch\n");
     }
     let payload_size = source_view.payload_size;
-    let old_header = map_geometry(source, payload_size, descriptor);
-    let (_, value_offset, _, descriptor_kind) = map_layout(descriptor);
+    let layout = map_layout(descriptor);
+    let old_header = map_geometry_with_layout(source, payload_size, layout);
+    let (_, value_offset, _, descriptor_kind) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
@@ -3424,7 +3433,7 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
         .unwrap_or_else(|| runtime_failure("scatto runtime: map length overflow\n"));
     let destination = allocate_map(descriptor, new_length);
     let destination_view = object_view(destination);
-    let new_header = map_geometry(destination, destination_view.payload_size, descriptor);
+    let new_header = map_geometry_with_layout(destination, destination_view.payload_size, layout);
     for index in 0..old_header.length {
         let old_entry = source
             .checked_add(map_entry_offset(&old_header, index))
@@ -3511,8 +3520,9 @@ pub unsafe extern "C" fn scatto_rt_map_insert_unique(
         runtime_failure("scatto runtime: map descriptor mismatch\n");
     }
     let payload_size = source_view.payload_size;
-    let header = map_geometry(source, payload_size, descriptor);
-    let (_, value_offset, _, descriptor_kind) = map_layout(descriptor);
+    let layout = map_layout(descriptor);
+    let header = map_geometry_with_layout(source, payload_size, layout);
+    let (_, value_offset, _, descriptor_kind) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
     }
