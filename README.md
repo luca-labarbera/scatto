@@ -225,10 +225,9 @@ module-local identity, one `E5001` with its contextual expected type, and a
 poisoned checker result that blocks `build` and `run` before code generation.
 ADR 0058 adds diagnostics schema v2 and bounded `inspect-hole`; ADR 0063 adds
 the read-only `context`, `inspect`, `references` and `impact` queries over a
-checked project snapshot. ADR 0064 exposes the six semantic queries through
-MCP stdio; ADR 0065 adds read-only safe-fix proposals and test plans; ADR
-0074/0075 add search, explanation, command schema, doctor and audit. The MCP
-surface is 13 fixed-root read-only tools.
+checked project snapshot. ADR 0064 exposes the six implemented read-only
+queries through MCP stdio. Safe-fix proposals and test planning remain staged
+because their change-selection contracts are not yet defined.
 
 ```sh
 ./scripts/cargo build --locked
