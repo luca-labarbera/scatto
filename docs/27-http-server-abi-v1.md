@@ -167,7 +167,8 @@ headers total at most 16 KiB; bodies are at most 1 MiB. Duplicate route
 method/path pairs and duplicate route ids are rejected. Invalid UTF-8 or an
 invalid path/method produces `protocol`; capacity exhaustion produces `limit`.
 Cancellation releases each accepted operation's reserved completion exactly
-once.
+once. The adapter queue accepts at most 64 pending operations and keeps at most
+one live listener per process.
 
 ## Listen policy
 
@@ -193,7 +194,17 @@ wildcard interfaces, IPv6, ephemeral ports or arbitrary filesystem access.
 
 ## Current implementation boundary
 
-This slice adds the capability schema, manifest/CLI parsing, runner handoff and
-ABI/layout fixtures. It does not yet add source-level `std.http_server`, a
-runtime server symbol or a linked server adapter. The base runtime ABI remains
-`0.22.0` until those runtime entry points land.
+This slice adds the capability schema, manifest/CLI parsing, runner handoff,
+ABI/layout fixtures and the optional
+`scatto-http-server-adapter` static library. The adapter has a real fixed-port
+IPv4 loopback bind/stop path, a bounded operation queue, generation-checked
+stop, cancellation of queued work, copied completion buffers and deterministic
+limit/bind/protocol outcomes. Its tests connect to the bound listener and
+rebind after stop.
+
+`next` and `reply` are declared in the ABI but are not implemented in this
+slice; submitting either returns `invalid` without a completion. The slice also
+does not yet add source-level `std.http_server`, a base-runtime server symbol or
+build selection. The base runtime ABI remains `0.22.0` until those entry points
+land. `scatto-build` resolves and validates the optional server archive beside
+the compiler, independently from `libscatto_net_adapter.a`.

@@ -12,6 +12,8 @@ members = [
     "crates/scatto-effects",
     "crates/scatto-fmt",
     "crates/scatto-hir",
+    "crates/scatto-http-server",
+    "crates/scatto-http-server-adapter",
     "crates/scatto-interface",
     "crates/scatto-link",
     "crates/scatto-net",
@@ -66,6 +68,8 @@ scatto-db = { path = "crates/scatto-db" }
 scatto-effects = { path = "crates/scatto-effects" }
 scatto-fmt = { path = "crates/scatto-fmt" }
 scatto-hir = { path = "crates/scatto-hir" }
+scatto-http-server = { path = "crates/scatto-http-server" }
+scatto-http-server-adapter = { path = "crates/scatto-http-server-adapter" }
 scatto-interface = { path = "crates/scatto-interface" }
 scatto-link = { path = "crates/scatto-link" }
 scatto-lsp = { path = "crates/scatto-lsp" }

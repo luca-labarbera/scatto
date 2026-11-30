@@ -20,8 +20,8 @@ implementation commit `ff6f9d0` exists only on the separate performance branch,
 so its absence from `main` is not missing M5.1 code. D108 remains OPEN pending
 owner review, and M5.1 is still in progress. Safe-fix proposals and test
 planning remain open. ADR 0082/D119 is owner-accepted and M4.4 slice 1 is in
-progress with the separate `network_listen` permission and server adapter ABI
-v1 contract.
+progress with the separate `network_listen` permission, the server adapter ABI
+v1 contract and a real optional bind/stop loopback adapter.
 The managed
 text/container runtime, closed effects, restricted permission preflight, affine
 file resources, canonical read/write roots, bounded whole-file reads and atomic
@@ -3525,6 +3525,48 @@ successfully in 5m25s. Both `Package aarch64-apple-darwin` and
 toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload. Public signing/SBOM/notices/publication remain
 open.
+
+## M4.4 Local HTTP server: slice 1
+
+Status: IN PROGRESS. ADR 0082/D119 is owner-accepted. Slice 1 has two committed
+layers:
+
+1. The separate `network_listen` manifest/CLI permission and runner handoff
+   accept only canonical `127.0.0.1:PORT` endpoints with a fixed port in
+   1024..=65535. The manifest request and operator grant are both required.
+2. The optional `scatto-http-server-adapter` static library implements server
+   adapter ABI `1` bind/stop over a real IPv4 loopback listener, with a bounded
+   operation queue, generation-checked stop, queued cancellation, copied
+   completion payloads and deterministic bind/limit/protocol outcomes.
+
+`next` and `reply` are declared but return `invalid` at submission in this
+slice. Source-level `std.http_server`, runtime server symbols and build
+selection of the server archive are not yet exposed; base runtime ABI remains
+`0.22.0`.
+
+Verification on macOS arm64 27.3 with Rust 1.97.1:
+
+```text
+cargo test -p scatto-http-server -p scatto-http-server-adapter
+10 passed, 0 failed
+
+cargo test -p scatto-build --lib
+38 passed, 0 failed
+
+cargo clippy -p scatto-build -p scatto-http-server -p scatto-http-server-adapter \
+  --all-targets --locked -- -D warnings
+exit 0
+
+cargo build -p scatto-http-server-adapter --release --locked
+target/release/libscatto_http_server_adapter.a
+7.1 MiB, sha256 733d642c56fec5402353a9c8dfe936b90ac520e07bac893614214b5b216bdc94
+exported: scatto_http_server_adapter_abi, _submit, _cancel
+```
+
+The loopback tests connect to the bound socket, verify that stop closes it and
+that the same fixed port can be bound again. Port-in-use, stale-generation and
+malformed-wire cases are negative tests; no completion is emitted for rejected
+submissions.
 
 ## M5.1 Distinct types: initial Int-only slice
 

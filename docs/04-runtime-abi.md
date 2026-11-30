@@ -474,10 +474,13 @@ next and reply layouts, limits and indexed `network_listen` policy are
 specified in `27-http-server-abi-v1.md` and checked by `scatto-abi` golden
 layout tests.
 
-Slice 1 adds no `scatto_rt_http_server_*` entry point, no source-level
-`std.http_server` API and no base-runtime ABI change; runtime ABI remains
-`0.22.0`. The server adapter symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly
-as the client adapter symbols are.
+Slice 1 adds no `scatto_rt_http_server_*` entry point and no source-level
+`std.http_server` API, so runtime ABI remains `0.22.0`. The optional
+`scatto-http-server-adapter` static library now implements ABI `1` bind/stop on
+a real fixed IPv4 loopback listener with a bounded queue and generation checks;
+`next` and `reply` remain unavailable until the next slice. The server adapter
+symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly as the client adapter
+symbols are.
 
 ## Managed-thread affinity (P1)
 

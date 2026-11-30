@@ -39,7 +39,10 @@ pub use project::{
     LOCK_RELATIVE_PATH, MANIFEST_RELATIVE_PATH, Project, RunOutput, default_cache_root,
 };
 pub use runner::{TestReport, TestResult};
-pub use runtime::{RuntimeArchiveError, resolve_net_adapter_archive, resolve_runtime_archive};
+pub use runtime::{
+    RuntimeArchiveError, resolve_http_server_adapter_archive, resolve_net_adapter_archive,
+    resolve_runtime_archive,
+};
 pub use semantic::{
     ContextReport, DependencyContext, FieldDetail, FunctionSummary, ImpactReport, InspectReport,
     IssueContext, ModuleContext, PackageContext, ParameterDetail, ReferenceRecord,

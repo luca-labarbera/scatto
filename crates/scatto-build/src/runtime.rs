@@ -79,6 +79,29 @@ pub fn resolve_net_adapter_archive(
     Ok(candidate.is_file().then_some(candidate))
 }
 
+/// Resolves the optional M4.4 server adapter archive.
+///
+/// The archive is independent from the outbound client adapter. It is not
+/// selected until a checked program reaches a server operation; this resolver
+/// only makes packaging and explicit-path validation deterministic.
+pub fn resolve_http_server_adapter_archive(
+    explicit: Option<&Path>,
+    executable: &Path,
+) -> Result<Option<PathBuf>, RuntimeArchiveError> {
+    if let Some(explicit) = explicit {
+        return if explicit.is_file() {
+            Ok(Some(explicit.to_path_buf()))
+        } else {
+            Err(RuntimeArchiveError::ExplicitMissing(explicit.to_path_buf()))
+        };
+    }
+    let Some(directory) = executable.parent() else {
+        return Ok(None);
+    };
+    let candidate = directory.join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME);
+    Ok(candidate.is_file().then_some(candidate))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -163,6 +186,31 @@ mod tests {
         let missing = directory.join("missing-adapter.a");
         assert!(matches!(
             resolve_net_adapter_archive(Some(&missing), &executable),
+            Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn server_adapter_is_independent_and_optional() {
+        let directory = test_dir("http-server-adapter");
+        let executable = directory.join("scatto");
+
+        assert_eq!(
+            resolve_http_server_adapter_archive(None, &executable).unwrap(),
+            None
+        );
+
+        let adapter = directory.join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME);
+        fs::write(&adapter, b"server-adapter").unwrap();
+        assert_eq!(
+            resolve_http_server_adapter_archive(None, &executable).unwrap(),
+            Some(adapter.clone())
+        );
+
+        let missing = directory.join("missing-server-adapter.a");
+        assert!(matches!(
+            resolve_http_server_adapter_archive(Some(&missing), &executable),
             Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
         ));
         fs::remove_dir_all(directory).unwrap();

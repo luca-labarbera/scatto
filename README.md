@@ -108,7 +108,7 @@ The main compilation path is:
 | Source files and syntax | `scatto-source`, `scatto-syntax` |
 | Semantic analysis | `scatto-hir`, `scatto-types`, `scatto-effects`, `scatto-db`, `scatto-interface` |
 | Verified IR and native output | `scatto-mir`, `scatto-cranelift`, `scatto-link`, `scatto-abi` |
-| Runtime and networking | `scatto-runtime`, `scatto-net`, `scatto-net-adapter` |
+| Runtime and networking | `scatto-runtime`, `scatto-net`, `scatto-net-adapter`, `scatto-http-server`, `scatto-http-server-adapter` |
 | Developer tools and validation | `scatto-fmt`, `scatto-lsp`, `scatto-diagnostics`, `scatto-conformance` |
 
 For a new feature, read `AGENTS.md` first, find its current milestone in `STATUS.md`, then follow the relevant crate and ADR. Do not infer support from a roadmap proposal or an example fixture alone.

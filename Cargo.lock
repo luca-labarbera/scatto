@@ -1913,6 +1913,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-http-server"
+version = "0.1.0"
+dependencies = [
+ "scatto-abi",
+]
+
+[[package]]
+name = "scatto-http-server-adapter"
+version = "0.1.0"
+dependencies = [
+ "scatto-abi",
+ "scatto-http-server",
+]
+
+[[package]]
 name = "scatto-interface"
 version = "0.1.0"
 dependencies = [

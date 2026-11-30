@@ -130,3 +130,20 @@ Any new `scatto_rt_*` symbol, changed blocking classification, changed managed
 pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
+
+## Optional HTTP server adapter (ABI 1, slice 1)
+
+These symbols belong to the independent, opt-in
+`libscatto_http_server_adapter.a`; they are not part of
+`ALL_RUNTIME_SYMBOLS`. They are only called from the adapter boundary and never
+from a native thread into generated Scatto code.
+
+| Entry point | Affinity | Blocking | Managed | Effect | N>1 gate |
+|---|---|---|---|---|---|
+| `scatto_http_server_adapter_abi` | I | N | none | internal | none; scalar handshake |
+| `scatto_http_server_adapter_submit` | P | N | none | internal | bounded queue and copied native input; no GC access |
+| `scatto_http_server_adapter_cancel` | P | N | none | internal | generation-checked op table; no GC access |
+
+The adapter owns one native reactor thread and a bounded queue. Slice 1
+implements bind and stop only. `next` and `reply` submit as `invalid` until
+their managed runtime path lands. See `docs/27-http-server-abi-v1.md`.

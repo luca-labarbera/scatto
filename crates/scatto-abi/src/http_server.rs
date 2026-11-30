@@ -51,6 +51,7 @@ pub const HTTP_SERVER_MAX_HEADER_NAME_BYTES: usize = 128;
 pub const HTTP_SERVER_MAX_HEADER_VALUE_BYTES: usize = 4_096;
 pub const HTTP_SERVER_MAX_RESPONSE_HEADER_BYTES: usize = 16 * 1024;
 pub const HTTP_SERVER_MAX_BODY_BYTES: usize = 1024 * 1024;
+pub const HTTP_SERVER_MAX_PENDING_OPERATIONS: usize = 64;
 
 pub const NETWORK_LISTEN_COUNT_ENV: &str = "SCATTO_NETWORK_LISTEN_COUNT";
 pub const NETWORK_LISTEN_ENDPOINT_ENV_PREFIX: &str = "SCATTO_NETWORK_LISTEN_ENDPOINT_";
@@ -87,7 +88,7 @@ pub type HttpServerAdapterSubmitFn = unsafe extern "C" fn(
     exchange_id: u64,
     data: *const u8,
     length: u64,
-    completion: HttpServerCompletionFn,
+    completion: Option<HttpServerCompletionFn>,
 ) -> u32;
 
 pub type HttpServerAdapterCancelFn = unsafe extern "C" fn(op_id: u64, generation: u32);
