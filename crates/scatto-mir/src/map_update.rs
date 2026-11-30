@@ -213,7 +213,21 @@ fn proven_unique_maps(
                     break;
                 }
                 let allowed = match &value_uses[0] {
-                    Inst::MapInsert { map, .. } => map == result,
+                    Inst::MapInsert {
+                        result: inserted,
+                        map,
+                        ..
+                    } => {
+                        map == result
+                            && !return_values.contains(inserted)
+                            && matches!(
+                                uses.get(inserted).map(Vec::as_slice),
+                                Some([Inst::StoreLocal {
+                                    local: target,
+                                    value,
+                                }]) if target == local && value == inserted
+                            )
+                    }
                     Inst::MapGet { map, .. } => map == result,
                     _ => false,
                 };
@@ -465,6 +479,73 @@ fn main() -> Unit {
                 .instructions
                 .iter()
                 .any(|instruction| matches!(instruction, Inst::MapInsertUnique { .. }))
+        }));
+    }
+
+    #[test]
+    fn rejects_insert_result_that_escapes_while_the_source_local_continues() {
+        let mut program = function(
+            "\
+import std.map as map
+
+fn main() -> Unit {
+    let mut counts = map.empty<Int, Int>()
+    counts = map.insert(counts, 1, 1)
+    let snapshot = map.insert(counts, 2, 2)
+    counts = map.insert(counts, 1, 3)
+    let _observed = map.get(snapshot, 1)
+}
+",
+        );
+        let stats = mark_unique_map_updates(&mut program);
+        assert_eq!(stats.unique_updates, 0);
+        assert!(!program.functions[0].blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Inst::MapInsertUnique { .. }))
+        }));
+    }
+
+    #[test]
+    fn rejects_insert_results_returned_or_escaped_on_branches() {
+        let mut program = function(
+            "\
+import std.map as map
+
+fn return_insert() -> Map<Int, Int> {
+    let mut values = map.empty<Int, Int>()
+    values = map.insert(values, 1, 1)
+    return map.insert(values, 2, 2)
+}
+
+fn branch_insert(flag: Bool) -> Unit {
+    let mut values = map.empty<Int, Int>()
+    values = map.insert(values, 1, 1)
+    if flag {
+        let snapshot = map.insert(values, 2, 2)
+        values = map.insert(values, 1, 3)
+        let _observed = map.get(snapshot, 1)
+    } else {
+        values = map.insert(values, 3, 3)
+    }
+}
+
+fn main() -> Unit {
+    let _returned = return_insert()
+    branch_insert(false)
+}
+",
+        );
+        let stats = mark_unique_map_updates(&mut program);
+        assert_eq!(stats.unique_updates, 0);
+        assert!(!program.functions.iter().any(|function| {
+            function.blocks.iter().any(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, Inst::MapInsertUnique { .. }))
+            })
         }));
     }
 }

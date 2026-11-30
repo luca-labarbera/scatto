@@ -1617,7 +1617,16 @@ fn main() -> Int {
         Some(value) => value,
         None => 0,
     }
-    if unique_value == 9 && old_value == 1 && new_value == 9 {
+
+    let mut continuing = map.empty<Int, Int>()
+    continuing = map.insert(continuing, 1, 1)
+    let snapshot = map.insert(continuing, 2, 2)
+    continuing = map.insert(continuing, 1, 3)
+    let snapshot_value = match map.get(snapshot, 1) {
+        Some(value) => value,
+        None => 0,
+    }
+    if unique_value == 9 && old_value == 1 && new_value == 9 && snapshot_value == 1 {
         return 42
     }
     return 0
