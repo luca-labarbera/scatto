@@ -1071,6 +1071,70 @@ mod tests {
     }
 
     #[test]
+    fn worker_exit_completes_an_active_rendezvous() {
+        let _guard = test_lock();
+        claim_managed_thread();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exiting_tx, exiting_rx) = std::sync::mpsc::channel();
+        let handle = thread::spawn(move || {
+            let worker_guard = begin_test_worker_thread().expect("second worker");
+            ready_tx.send(worker_guard.id()).unwrap();
+            while !stop_requested() {
+                thread::yield_now();
+            }
+            drop(worker_guard);
+            exiting_tx.send(()).unwrap();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        let snapshot =
+            begin_gc(Duration::from_millis(500)).expect("worker exit must release the rendezvous");
+        finish_gc(snapshot);
+
+        exiting_rx.recv().unwrap();
+        handle.join().unwrap();
+        assert_eq!(registered_worker_state(worker_id), None);
+        assert_eq!(registered_worker_count(), 1);
+        assert!(!stop_requested());
+    }
+
+    #[test]
+    fn worker_entering_native_quiescence_completes_an_active_rendezvous() {
+        let _guard = test_lock();
+        claim_managed_thread();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (native_tx, native_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let handle = thread::spawn(move || {
+            let worker_guard = begin_test_worker_thread().expect("second worker");
+            ready_tx.send(worker_guard.id()).unwrap();
+            while !stop_requested() {
+                thread::yield_now();
+            }
+            let _native = NativeBoundary::enter();
+            native_tx.send(worker_guard.id()).unwrap();
+            resume_rx.recv().unwrap();
+        });
+
+        let worker_id = ready_rx.recv().unwrap();
+        let snapshot = begin_gc(Duration::from_millis(500))
+            .expect("native-quiescent entry must release the rendezvous");
+        assert_eq!(
+            registered_worker_state(worker_id),
+            Some(WorkerState::NativeQuiescent)
+        );
+        native_rx.recv().unwrap();
+        finish_gc(snapshot);
+
+        resume_tx.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(registered_worker_count(), 1);
+        assert!(!stop_requested());
+    }
+
+    #[test]
     fn native_boundary_refreshes_epoch_and_restores_managed_access() {
         let _guard = test_lock();
         let before = crate::current_gc_epoch();
