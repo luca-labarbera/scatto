@@ -2442,9 +2442,13 @@ exit 0
 The isolated worktree reused the installed 1.97.1 toolchain from the main
 checkout's cache; no toolchain was installed into this worktree.
 
-The 60-query held-out/development relevance evaluation, installed dependency
-indexes and verified task recipes remain open; no benchmark or full X2.1
-completion is claimed.
+The bounded 60-query relevance gate now passes its acceptance thresholds on the
+authored current-source corpus: 58/60 overall and 43/45 held-out, with at least
+14/15 for each held-out source kind. Two misses remain documented in
+`benches/x2.1-search-relevance.md`; the corpus is a small authored sample, not an
+independent user-query study. Installed dependency indexes, verified task
+recipes and broader search-source coverage remain open, so X2.1 is still in
+progress.
 
 ## M3.5 Pure POSIX path subset
 
