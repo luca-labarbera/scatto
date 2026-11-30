@@ -186,7 +186,8 @@ impl Report {
 }
 
 pub(crate) fn run(json_output: bool, verbose: bool, output: &mut impl Write) -> io::Result<u8> {
-    let report = inspect();
+    let cwd = env::current_dir().ok();
+    let report = inspect(cwd.as_deref());
     if json_output {
         writeln!(output, "{}", report.to_json())?;
     } else {
@@ -199,15 +200,18 @@ pub(crate) fn run(json_output: bool, verbose: bool, output: &mut impl Write) -> 
     }
 }
 
-fn inspect() -> Report {
-    let cwd = env::current_dir().ok();
+pub(crate) fn inspect_json(cwd: Option<&Path>) -> Value {
+    inspect(cwd).to_json()
+}
+
+fn inspect(cwd: Option<&Path>) -> Report {
     Report::new(vec![
         compiler_check(),
-        runtime_check(cwd.as_deref()),
-        linker_check(cwd.as_deref()),
+        runtime_check(cwd),
+        linker_check(cwd),
         sdk_check(),
-        cache_check(cwd.as_deref()),
-        project_check(cwd.as_deref()),
+        cache_check(cwd),
+        project_check(cwd),
     ])
 }
 

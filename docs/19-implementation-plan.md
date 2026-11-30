@@ -786,9 +786,10 @@ out-of-scope root rejection.
 
 ADR 0065 adds compiler-safe dry-run fixes, explicit-path affected-test plans,
 and their read-only MCP tools. Selection traverses checked call and module
-import edges; uncertain inputs select the full suite. M5.2 is verified: the
-MCP integration test exercises all eight tools, and workspace format, Clippy
-and all-target tests pass.
+import edges; uncertain inputs select the full suite. ADR 0074/0075 add
+read-only search, explanation, command schema, doctor and audit. M5.2 is
+verified: the MCP integration test exercises all 13 tools, and workspace
+format, Clippy and all-target tests pass.
 
 ### Multicore integration fence
 

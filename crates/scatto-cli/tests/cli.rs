@@ -268,6 +268,38 @@ impl Drop for TempProject {
     }
 }
 
+fn tree_fingerprint(root: &Path) -> Vec<(PathBuf, &'static str, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        let relative = path.strip_prefix(root).unwrap().to_path_buf();
+        let kind;
+        let mut contents = Vec::new();
+        if metadata.file_type().is_symlink() {
+            kind = "symlink";
+            contents = fs::read_link(&path)
+                .unwrap()
+                .to_string_lossy()
+                .as_bytes()
+                .to_vec();
+        } else if metadata.is_dir() {
+            kind = "dir";
+            for child in fs::read_dir(&path).unwrap() {
+                stack.push(child.unwrap().path());
+            }
+        } else if metadata.is_file() {
+            kind = "file";
+            contents = fs::read(&path).unwrap();
+        } else {
+            kind = "other";
+        }
+        entries.push((relative, kind, contents));
+    }
+    entries.sort();
+    entries
+}
+
 const HELLO: &str = "\
 import std.io
 
@@ -1724,6 +1756,39 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
     project.source(
         "import util as util\n\nfn main() -> Int {\n    return util.inc(41)\n}\n\nfn incomplete() -> Int {\n    return ??calculate\n}\n",
     );
+    let cache = project.root.join("home/cache");
+    fs::create_dir_all(&cache).unwrap();
+
+    let cli_doctor = project.command(&["doctor", "--json"]);
+    assert_eq!(
+        cli_doctor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&cli_doctor.stderr)
+    );
+    let cli_doctor_value: Value = serde_json::from_slice(&cli_doctor.stdout).unwrap();
+    validate_doctor_schema(&cli_doctor_value);
+    let cli_doctor_verbose = project.command(&["doctor", "--json", "--verbose"]);
+    assert_eq!(cli_doctor_verbose.status.code(), Some(0));
+    let cli_doctor_verbose_value: Value =
+        serde_json::from_slice(&cli_doctor_verbose.stdout).unwrap();
+    assert_eq!(cli_doctor_verbose_value, cli_doctor_value);
+
+    let cli_audit = project.command(&["audit", "--json"]);
+    assert_eq!(
+        cli_audit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&cli_audit.stderr)
+    );
+    let cli_audit_value: Value = serde_json::from_slice(&cli_audit.stdout).unwrap();
+    validate_audit_schema(&cli_audit_value);
+    let cli_audit_strict = project.command(&["audit", "--strict", "--json"]);
+    assert_eq!(cli_audit_strict.status.code(), Some(1));
+    let cli_audit_strict_value: Value = serde_json::from_slice(&cli_audit_strict.stdout).unwrap();
+    validate_audit_schema(&cli_audit_strict_value);
+    assert_eq!(cli_audit_strict_value["overall"], "fail");
+    let before = tree_fingerprint(&project.root);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1731,7 +1796,17 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         .unwrap();
     runtime.block_on(async {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_scatto"));
-        command.arg("mcp").current_dir(&project.root);
+        command
+            .arg("mcp")
+            .current_dir(&project.root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SCATTO_HOME", project.root.join("home"))
+            .env("TMPDIR", project.root.join("tmp"))
+            .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .env("LANG", "C");
         let transport = TokioChildProcess::new(command).unwrap();
         let client = tokio::time::timeout(std::time::Duration::from_secs(10), ().serve(transport))
             .await
@@ -1747,8 +1822,10 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         assert_eq!(
             names,
             [
+                "scatto_audit",
                 "scatto_check",
                 "scatto_context",
+                "scatto_doctor",
                 "scatto_explain",
                 "scatto_impact",
                 "scatto_inspect",
@@ -1962,6 +2039,92 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         assert_eq!(schema_line.is_error, Some(false));
         assert_eq!(schema_line.structured_content.as_ref(), Some(schema_value));
 
+        let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
+        let doctor = client
+            .call_tool(CallToolRequestParams::new("scatto_doctor").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(doctor.is_error, Some(false));
+        let doctor_value = doctor
+            .structured_content
+            .as_ref()
+            .expect("doctor structured content");
+        validate_doctor_schema(doctor_value);
+        assert_eq!(doctor_value, &cli_doctor_value);
+        assert_eq!(
+            doctor_value["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|check| check["id"] == "toolchain.sdk")
+                .map(|check| check["status"].as_str()),
+            Some(Some("unsupported"))
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({
+            "root": project.root.to_str().unwrap(),
+            "verbose": true,
+        }))
+        .unwrap();
+        let doctor_verbose = client
+            .call_tool(CallToolRequestParams::new("scatto_doctor").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(doctor_verbose.is_error, Some(false));
+        assert_eq!(
+            doctor_verbose.structured_content.as_ref(),
+            Some(&cli_doctor_verbose_value)
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
+        let audit = client
+            .call_tool(CallToolRequestParams::new("scatto_audit").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(audit.is_error, Some(false));
+        let audit_value = audit
+            .structured_content
+            .as_ref()
+            .expect("audit structured content");
+        validate_audit_schema(audit_value);
+        assert_eq!(audit_value, &cli_audit_value);
+        assert_eq!(audit_value["rule_version"], 1);
+        assert_eq!(audit_value["coverage"]["status"], "incomplete");
+
+        let arguments = serde_json::from_value(serde_json::json!({
+            "root": project.root.to_str().unwrap(),
+            "strict": true,
+        }))
+        .unwrap();
+        let audit_strict = client
+            .call_tool(CallToolRequestParams::new("scatto_audit").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(audit_strict.is_error, Some(false));
+        assert_eq!(
+            audit_strict.structured_content.as_ref(),
+            Some(&cli_audit_strict_value)
+        );
+
+        let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
+        let doctor_repeated = client
+            .call_tool(CallToolRequestParams::new("scatto_doctor").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(
+            doctor_repeated.structured_content.as_ref(),
+            Some(&cli_doctor_value)
+        );
+        let arguments = serde_json::from_value(serde_json::json!({})).unwrap();
+        let audit_repeated = client
+            .call_tool(CallToolRequestParams::new("scatto_audit").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(
+            audit_repeated.structured_content.as_ref(),
+            Some(&cli_audit_value)
+        );
+
         for (tool, arguments, expected) in [
             (
                 "scatto_search",
@@ -2038,8 +2201,30 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 .contains("outside the server scope")
         );
 
+        for tool in ["scatto_doctor", "scatto_audit"] {
+            let arguments = serde_json::from_value(serde_json::json!({"root": "/"})).unwrap();
+            let error = client
+                .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+                .await
+                .expect("tool error response");
+            assert_eq!(error.is_error, Some(true), "tool {tool}");
+            assert!(
+                serde_json::to_string(&error)
+                    .unwrap()
+                    .contains("outside the server scope"),
+                "tool {tool} accepted an out-of-scope root"
+            );
+        }
+
         client.cancel().await.unwrap();
     });
+
+    assert_eq!(before, tree_fingerprint(&project.root));
+    assert_eq!(
+        fs::read_dir(&cache).unwrap().count(),
+        0,
+        "doctor and audit must not create cache entries"
+    );
 }
 
 #[test]
@@ -4287,6 +4472,17 @@ fn validate_audit_schema(value: &Value) {
     assert!(
         validator.is_valid(value),
         "audit report does not match schema: {value:#}"
+    );
+}
+
+fn validate_doctor_schema(value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/doctor-report.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(value),
+        "doctor report does not match schema: {value:#}"
     );
 }
 

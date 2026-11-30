@@ -241,6 +241,10 @@ pub(crate) fn run(
     })
 }
 
+pub(crate) fn inspect_json(root: &Path, manifest: &Manifest, strict: bool) -> Value {
+    inspect(root, manifest, strict).to_json()
+}
+
 fn inspect(root: &Path, manifest: &Manifest, strict: bool) -> Report {
     let mut findings = Vec::new();
     let lock = inspect_lock(root, manifest, &mut findings);

@@ -168,8 +168,17 @@ limit to 10 with a maximum of 50, validates the optional fixed root and rejects
 a stale revision; its output is search-result schema v1, trimmed to 64 KiB
 with `truncated` when necessary. Explain returns explain schema v1 from the
 shared diagnostic registry, and schema returns CLI-schema v1 from the live
-Clap registry for an array or equivalent space-delimited command path. Ask,
-recipe, doctor and audit tools remain future slices.
+Clap registry for an array or equivalent space-delimited command path.
+
+ADR 0075 adds exactly two more read-only MCP tools, `scatto_doctor` and
+`scatto_audit`, for 13 total. Doctor accepts optional `root`/`verbose` and
+returns the ADR 0025 schema-v1 object; audit accepts optional `root`/`strict`
+and returns the ADR 0047 schema-v1 object with rule version 1, findings and
+incomplete coverage. Both validate the fixed root and reuse pure JSON functions
+shared with the CLI. Producing `overall = "error"` or `"fail"` is still a
+successful MCP call; the CLI exit mapping is unchanged. Neither tool executes
+SDKs, project code or package managers, fetches, repairs, writes or mutates
+cache/project state. Ask and recipe tools remain future slices.
 
 `scatto fix --safe --dry-run --json [--revision H]` emits only compiler-safe,
 non-overlapping edits with BLAKE3 source hashes; review fixes are counted, not

@@ -10,9 +10,12 @@ still apply.
 
 `cli-search.schema.json` is validated against real X0.2 `scatto cli search
 --json` output. `explain.schema.json` is validated against real X2.2 `scatto
-explain CODE --json` output. `audit-report.schema.json` is validated against real X1.1
-`scatto audit --json` output, including explicit incomplete coverage and
-malicious-archive/hash findings. `public-api.schema.json`,
+explain CODE --json` output. `doctor-report.schema.json` is validated against
+real X0.1 `scatto doctor --json` output and the ADR 0075 MCP
+`scatto_doctor` object. `audit-report.schema.json` is validated against real
+X1.1 `scatto audit --json` output and the ADR 0075 MCP `scatto_audit` object,
+including explicit incomplete coverage and malicious-archive/hash findings.
+`public-api.schema.json`,
 `doc-search.schema.json` and `doc-check.schema.json` are validated against
 real X1.2 `scatto doc` output, including advisory and strict check reports with
 broken local Markdown reference findings and an explicit stale-example gap.

@@ -10,8 +10,9 @@ verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
 `context`/`inspect`/`references`/`impact` family under ADR 0063 and eight MCP
 stdio semantic/agent-action tools under ADR 0064/0065. The provisional X2.3
-slice adds three more read-only MCP tools (`scatto_search`, `scatto_explain`,
-`scatto_schema`) under ADR 0074; X2.2 and X2.3 are still in progress. M4.5
+slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
+`scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
+total; X2.2 and X2.3 are still in progress. M4.5
 packaging is verified by the first green
 hosted release-workflow run. The first executable M5.1 `distinct Int` slice is
 implemented under provisional ADR 0071; D108 remains OPEN pending owner review,
@@ -2116,6 +2117,64 @@ exit 0
 
 SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
 exit 0; all workspace targets passed, with 19 CLI library and 103 CLI integration tests
+```
+
+## X2.3 MCP doctor and audit
+
+Status: implemented under provisional ADR 0075 and OPEN D112; owner review is
+pending. This is a bounded slice, not completion of X2.3. X2.2 and X2.3 remain
+open, and `scatto_ask`/recipe remain outside this slice.
+
+- Tools: `scatto_doctor` and `scatto_audit` are added to the existing 11
+  read-only MCP tools, for a complete 13-tool router.
+- Doctor: accepts optional `root` and `verbose`, validates the fixed root and
+  returns the ADR 0025 schema-v1 report from the shared
+  `doctor::inspect_json` function. Unsupported checks remain explicit.
+  `verbose` is accepted for CLI parity; JSON always contains complete evidence.
+- Audit: accepts optional `root` and `strict`, validates the fixed root and
+  returns the ADR 0047 schema-v1 report from the shared
+  `audit::inspect_json` function, preserving rule version 1, findings and
+  `coverage.status = "incomplete"`.
+- Status semantics: producing a report whose `overall` is `error` or `fail`
+  remains a successful MCP call. The CLI exit mapping is unchanged; no
+  non-schema exit-code property is added.
+- Safety: no SDK/project/package-manager execution, network, fetch, repair,
+  source write, cache/project mutation or arbitrary root. The optional root
+  must canonicalize to the server root.
+
+Acceptance evidence:
+
+| Requirement | Evidence | Result |
+|---|---|---|
+| Complete router | MCP client lists exactly the 11 prior tools plus the two new tools | pass |
+| Doctor contract | A real `scatto_doctor` call validates against doctor schema v1 and equals CLI `doctor --json` | pass |
+| Doctor unsupported | `toolchain.sdk` remains `unsupported` in the MCP report | pass |
+| Doctor flags | `root` plus `verbose: true` equals CLI `doctor --json --verbose` | pass |
+| Audit contract | A real `scatto_audit` call validates against audit schema v1 and equals CLI `audit --json` | pass |
+| Audit rule/coverage | `rule_version` is 1 and coverage remains `incomplete` | pass |
+| Audit strict | `root` plus `strict: true` equals CLI `audit --strict --json`, overall `fail` | pass |
+| Root scope | Both tools reject `root: "/"` with an out-of-scope tool error | pass |
+| Determinism | Repeated doctor and audit calls return the same schema-v1 objects | pass |
+| No mutation | Full project/cache tree fingerprint is unchanged and the cache stays empty | pass |
+| Limits | `scatto_ask` and recipe have no MCP JSON contract and are not exposed | pass |
+
+Targeted commands and actual outcomes:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-cli --test cli mcp_stdio_exposes_only_implemented_read_only_tools --locked
+1 passed, 0 failed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test --workspace --all-targets --locked
+exit 0; CLI library 19 passed, CLI integration 103 passed, all workspace targets passed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache ./scripts/cargo test -p scatto-conformance --locked
+exit 0; 30 passed, 1 ignored
 ```
 
 ## X1.1 Offline local audit

@@ -16,6 +16,15 @@ no refresh, semantic-DB, advisory, license, SBOM, native-adapter, effect,
 network-policy or secret-scanning coverage; the JSON report lists those gaps and
 never claims a vulnerability-free result.
 
+ADR 0075 exposes the existing doctor and audit JSON contracts through the
+fixed-root MCP server as `scatto_doctor` and `scatto_audit`. Both are read-only,
+accept only a root that canonicalizes to the server root, and reuse the same
+JSON functions as the CLI. `scatto_doctor` accepts `verbose` for CLI parity but
+schema-v1 JSON always carries complete evidence; `scatto_audit` accepts
+`strict`, preserving rule version 1 and explicit incomplete coverage. Producing
+an `error` or `fail` report remains a successful MCP call, while CLI exit
+semantics are unchanged.
+
 ## Documentation
 
 Preserve `scatto doc [--json]` base behavior. Add `scatto doc --format markdown|html|json [--output DIR]` with deterministic public API docs, modules, signatures, generics, effects, error variants, resource ownership and lifecycle, platform and version constraints, source links, tested examples, deprecation info. Include only public API by default. No reflection or separate parser; comments attach via CST/HIR. Escape HTML/scripts and never render package doc content as raw trusted HTML. Generate linkable stable IDs and local search index. `scatto doc --check` detects missing public docs, broken references, stale examples; initially advisory unless policy makes strict. `scatto doc --test` runs only declared doctest fixtures via existing harness and explicit sandbox; examples not automatically executed during doc generation. Golden output deterministic across clean build; source path privacy. `scatto explain` links exact docs. `scatto doc diff --against <local-api-manifest>` compares public signatures/effects/layout constraints and flags likely breaking changes, not proof of semver compliance.

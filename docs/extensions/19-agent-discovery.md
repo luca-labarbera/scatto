@@ -54,10 +54,10 @@ Model extension: `ask --model <configured-profile>` opt-in only after M5.4 model
 
 Extend existing MCP stdio adapter with `scatto_search`, `scatto_explain`, `scatto_ask`, `scatto_schema`, `scatto_recipe`, `scatto_doctor`, `scatto_audit` (read-only local modes). Same services as CLI, same limits/revision. Tools explicitly describe scope and side effects; no generic execute tool, shell or arbitrary URL. `skills show` lists recommended workflow: search task → inspect signature → apply edits manually → check JSON → explain diagnostic → safe fix preview → test affected → full tests. Generate compact `llms.txt` style index and optional agent Markdown guide from actual command registry. Exporting guide is not writing repository instructions without explicit output approval. No dependency on MCP for CLI.
 
-The bounded X2.3 slice now adds `scatto_search`, `scatto_explain` and
-`scatto_schema` over the existing CLI JSON contracts. `scatto_ask`,
-`scatto_recipe`, `scatto_doctor` and `scatto_audit` remain future slices; this
-paragraph does not promote X2.3 or X2.2 to complete.
+The bounded X2.3 slice now adds `scatto_search`, `scatto_explain`,
+`scatto_schema`, `scatto_doctor` and `scatto_audit` over the existing CLI JSON
+contracts under ADR 0074/0075. `scatto_ask` and `scatto_recipe` remain future
+slices; this paragraph does not promote X2.3 or X2.2 to complete.
 
 ## Acceptance
 

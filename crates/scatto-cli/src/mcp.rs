@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{COMPILER_VERSION, EDITION};
-use crate::{discovery, explain, search, semantic};
+use crate::{audit, discovery, doctor, explain, search, semantic};
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ContextInput {
@@ -124,6 +124,25 @@ impl CommandPath {
 pub struct SchemaInput {
     /// Command path as path segments or the equivalent space-delimited CLI form.
     pub command: CommandPath,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct DoctorInput {
+    /// Optional project root. It must resolve to the server's project root.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Accepted for CLI flag parity; schema-v1 JSON always includes full evidence.
+    #[serde(default)]
+    pub verbose: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct AuditInput {
+    /// Optional project root. It must resolve to the server's project root.
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub strict: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -353,6 +372,29 @@ impl ScattoMcpServer {
         let value = discovery::schema_json(&command).map_err(|error| error.to_string())?;
         Ok(Json(value))
     }
+
+    async fn scatto_doctor_json(
+        &self,
+        params: Parameters<DoctorInput>,
+    ) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let root = self.root(params.root.as_deref())?;
+        let _verbose = params.verbose;
+        Ok(Json(doctor::inspect_json(Some(root))))
+    }
+
+    async fn scatto_audit_json(
+        &self,
+        params: Parameters<AuditInput>,
+    ) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let project = self.project(params.root.as_deref())?;
+        Ok(Json(audit::inspect_json(
+            project.root(),
+            project.manifest(),
+            params.strict,
+        )))
+    }
 }
 
 fn semantic_limit(limit: Option<u16>) -> Result<usize, String> {
@@ -514,6 +556,22 @@ impl ScattoMcpServer {
     async fn scatto_schema(&self, params: Parameters<SchemaInput>) -> Result<Json<Value>, String> {
         self.scatto_schema_json(params).await
     }
+
+    #[tool(
+        name = "scatto_doctor",
+        description = "Return the local schema-v1 doctor report with toolchain, cache and project checks. Read-only: never executes SDKs, project code, package managers or repairs."
+    )]
+    async fn scatto_doctor(&self, params: Parameters<DoctorInput>) -> Result<Json<Value>, String> {
+        self.scatto_doctor_json(params).await
+    }
+
+    #[tool(
+        name = "scatto_audit",
+        description = "Return the local offline schema-v1 audit report with findings and incomplete coverage. Read-only: never repairs, fetches or writes."
+    )]
+    async fn scatto_audit(&self, params: Parameters<AuditInput>) -> Result<Json<Value>, String> {
+        self.scatto_audit_json(params).await
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -522,7 +580,7 @@ impl ServerHandler for ScattoMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("scatto", COMPILER_VERSION))
             .with_instructions(format!(
-                "Read-only Scatto semantic, search, explanation and command-schema tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
+                "Read-only Scatto semantic, search, explanation, command-schema, doctor and audit tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
             ))
     }
 }
