@@ -4177,6 +4177,11 @@ P2a landed at commits `4b8e4c8`/`c6c32d2`: stable worker IDs, published roots,
 stop epochs, a serialized STW collector with watchdog and coalesced concurrent
 requests. P2b adds worker-exit and native-quiescence rendezvous tests at
 `7fe27e3`; the allocation-stress case at `42f2f2c` passed 500 consecutive runs.
+The P2c three-worker regression at `20f310c` exercises successful coalesced
+collection and a watchdog-aborted rendezvous with 100 repetitions per case;
+the latter checks that no epoch or sweep is published and the stop request is
+cleared. `./scripts/cargo test -p scatto-runtime --locked p2c_three_worker --
+--test-threads=1` passed (2 tests, 200 repetitions total) on macOS arm64.
 K=2 remains test-only and no ABI changed. A fresh quick B0/B1 comparison against
 `dfcb5bc` recorded `w0-run` +5.52%, `w4-data-run` +1.81% and
 `w4-gc-stress-run` +16.45%; build/Go deltas were discarded as host/cache noise.
