@@ -177,3 +177,61 @@ Paired median improvement was 10.67% at 4,000 keys, 16.17% at 16,000, and
 pairs. Rust remained faster by about 13% at 4,000 keys, 22% at 16,000 and
 39% in the repeated workload. Raw samples and hashes are in
 [`benches/raw/map-layout-cache-ab.json`](../../raw/map-layout-cache-ab.json).
+
+## Bulk-copy Map growth
+
+On a geometric resize, all existing entries share one descriptor, entry
+offset, and stride. The runtime now copies the occupied entry region in one
+checked byte transfer, then appends the new entry and rebuilds the hash table.
+It checks the source length against derived entry capacity, checked-multiplies
+the occupied byte count, and verifies both ranges end before the respective
+hash table. The source remains rooted across allocation; the collector is
+non-moving. The bulk copy preserves managed key handles and entry padding for
+the descriptor-guided scan.
+
+The A/B compared the runtime with layout reuse against the same candidate plus
+bulk growth copy, using an identical Scatto compiler binary and different
+runtime archive hashes. Across 30 alternating samples, paired median process
+time improved 7.22% at 4,000 keys, 7.45% at 16,000 keys, and 5.19% at 4,000 × 8.
+The bulk-copy candidate won 22/30, 24/30 and 24/30 pairs respectively.
+
+| Workload | Layout-only runtime | Bulk-copy runtime | Rust | Go |
+| --- | ---: | ---: | ---: | ---: |
+| 4,000 keys | 3.550 ms | 3.279 ms | 2.978 ms | 3.584 ms |
+| 16,000 keys | 4.468 ms | 4.005 ms | 3.548 ms | 4.057 ms |
+| 4,000 keys × 8 | 5.534 ms | 5.337 ms | 4.260 ms | 5.222 ms |
+
+The GC-stress regression grows a String-key Map beyond two capacity boundaries
+and verifies every key and value after a collection. Raw samples and artifact
+hashes are in
+[`benches/raw/map-growth-bulk-copy-ab.json`](../../raw/map-growth-bulk-copy-ab.json).
+
+## Power-of-two Capacity
+
+When `entry_stride` is a power of two, the runtime checks divisibility with a
+bit mask and derives capacity with a shift. Other valid strides retain the
+checked remainder/division path. Unit coverage exercises stride 32 and the
+non-power-of-two stride 24.
+
+Against the same bulk-copy runtime without this specialization, a 20-sample
+alternating A/B improved paired median wall time 8.98% at 4,000 keys, 7.28% at
+16,000 keys, and 7.98% at 4,000 × 8. The candidate won 17/20, 14/20 and 16/20
+pairs respectively. Raw data is in
+[`benches/raw/map-capacity-power-two-ab.json`](../../raw/map-capacity-power-two-ab.json).
+
+## Combined R2 Runtime Follow-up
+
+The final candidate combines layout reuse, bulk growth copy, and the
+power-of-two capacity path. Against layout reuse alone, a 20-sample alternating
+A/B improved paired median wall time 8.53% at 4,000 keys, 7.95% at 16,000,
+and 8.28% at 4,000 × 8. The candidate won 15/20, 14/20 and 18/20 pairs.
+
+| Workload | Layout-only runtime | Combined runtime | Rust | Go |
+| --- | ---: | ---: | ---: | ---: |
+| 4,000 keys | 3.859 ms | 3.449 ms | 3.255 ms | 3.687 ms |
+| 16,000 keys | 4.580 ms | 4.254 ms | 3.655 ms | 4.580 ms |
+| 4,000 keys × 8 | 5.546 ms | 5.108 ms | 4.031 ms | 5.213 ms |
+
+The combined candidate remained about 6% slower than Rust at 4,000 keys, 16%
+slower at 16,000 and 27% slower in the repeated workload. Raw samples are in
+[`benches/raw/map-growth-final-ab.json`](../../raw/map-growth-final-ab.json).

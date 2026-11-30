@@ -83,6 +83,33 @@ workload. It improved paired median wall time 10.67% at 4,000 keys, 16.17% at
 candidate. Rust remained faster by about 13%, 22% and 39% for those workloads.
 Raw samples are in `benches/raw/map-layout-cache-ab.json`.
 
+The resize path now copies the occupied entry region in bulk after checked
+range calculations; it preserves key and value bytes for the normal
+descriptor-guided GC scan. A GC-stress test exercises two growth boundaries
+with managed String keys. An A/B using the same compiler and different runtime
+archives improved paired median time 7.22% at 4,000 keys, 7.45% at 16,000 and
+5.19% at 4,000 × 8 over 30 alternating pairs. Raw evidence is in
+`benches/raw/map-growth-bulk-copy-ab.json`.
+
+Capacity derived from a power-of-two entry stride now uses a mask and shift;
+arbitrary strides retain checked divisibility and division. Tests cover stride
+24 and 32. A 20-pair A/B over the bulk-copy runtime improved paired median time
+8.98%, 7.28% and 7.98% at the same three workload sizes, with 14-17 pairs
+favoring the shift. Raw evidence is in
+`benches/raw/map-capacity-power-two-ab.json`.
+
+Together, layout reuse, bulk copy and the power-of-two path improved paired
+median process time over the layout-only runtime by 8.53% at 4,000 keys, 7.95%
+at 16,000 and 8.28% at 4,000 × 8 across 20 pairs. The combined build remained
+about 6%, 16% and 27% slower than Rust on the same workloads. Raw samples are
+in `benches/raw/map-growth-final-ab.json`.
+
+Together, layout reuse, bulk copy and the power-of-two path improved paired
+median process time over the layout-only runtime by 8.53% at 4,000 keys, 7.95%
+at 16,000 and 8.28% at 4,000 × 8 across 20 pairs. The combined build remained
+about 6%, 16% and 27% slower than Rust on the same workloads. Raw samples are
+in `benches/raw/map-growth-final-ab.json`.
+
 The merged performance and M5.1 head `485ffac` passed formatter, workspace
 Clippy with `-D warnings` and `cargo test --workspace --all-targets --locked`
 on macOS arm64 and Linux x86_64. Linux used the archive SHA-256
