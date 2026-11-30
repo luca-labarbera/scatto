@@ -1224,19 +1224,29 @@ impl TaskTable {
         {
             return false;
         }
+        let Some(queues) = &self.stealing else {
+            return true;
+        };
+        let Some(handles) = queues.local_handles(worker) else {
+            return false;
+        };
+        if handles.iter().any(|handle| {
+            !self.record(*handle).is_some_and(|record| {
+                record.state == TaskState::Runnable
+                    && record.queued
+                    && record.dispatch_owner.is_none()
+            })
+        }) {
+            return false;
+        }
+
         let Some(queues) = &mut self.stealing else {
             return true;
         };
-        let Some(handles) = queues.unregister_worker(worker) else {
-            return true;
-        };
-        for handle in handles {
-            if let Err(error) = queues.admit_to_injector(handle) {
-                runtime_failure(&format!(
-                    "scatto runtime: scheduler transfer failed: {error:?}\n"
-                ));
-            }
+        if queues.transfer_worker_to_injector(worker).is_err() {
+            return false;
         }
+        self.active.remove(&worker);
         self.mark_activity();
         true
     }
@@ -1454,6 +1464,15 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
 
 pub(crate) fn notify_scheduler_wakeup() {
     PARK_GATE.notify();
+}
+
+/// Removes a test worker from task scheduling before its OS thread exits.
+///
+/// A failed transfer leaves the worker registered and its local queue intact;
+/// the worker guard treats that as a fatal shutdown invariant violation.
+#[cfg(test)]
+pub(crate) fn unregister_test_worker(worker: WorkerId) -> bool {
+    with_tasks(|tasks| tasks.unregister_worker(worker))
 }
 
 fn idle_park_request(tasks: &TaskTable) -> Option<IdleParkRequest> {
@@ -4449,6 +4468,13 @@ mod tests {
             .dispatch_owner = Some(1);
         table.insert_active_for_test(1, active);
         assert!(!table.unregister_worker(1));
+        assert!(
+            table
+                .stealing
+                .as_ref()
+                .expect("work-stealing queues")
+                .contains_worker(1)
+        );
 
         table.active.clear();
         table.record_mut(active).expect("active task").state = TaskState::Complete;
@@ -4465,6 +4491,85 @@ mod tests {
         table.ensure_worker_queue(2);
         assert_eq!(table.dequeue_next(), Some(runnable));
         assert_eq!(table.dequeue_next(), None);
+    }
+
+    #[test]
+    fn worker_unregistration_saturation_keeps_all_ownership_unchanged() {
+        let _guard = test_lock();
+        let mut table = TaskTable::with_work_stealing(1);
+        table.current_worker = 1;
+        let departing = insert_queue_task(&mut table);
+        let injector = insert_queue_task(&mut table);
+        assert_eq!(table.enqueue_first(departing), ScheduleResult::Enqueued);
+        assert_eq!(table.enqueue_first(injector), ScheduleResult::Enqueued);
+
+        assert!(!table.unregister_worker(1));
+        let queues = table.stealing.as_ref().expect("work-stealing queues");
+        assert!(queues.contains_worker(1));
+        assert_eq!(
+            queues
+                .local_handles(1)
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![departing]
+        );
+        assert_eq!(queues.total_len(), 2);
+        for handle in [departing, injector] {
+            let record = table.record(handle).expect("task record");
+            assert_eq!(record.state, TaskState::Runnable);
+            assert!(record.queued);
+            assert_eq!(record.dispatch_owner, None);
+        }
+    }
+
+    #[test]
+    fn test_worker_os_thread_exit_transfers_queued_tasks() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (start_tx, start_rx) = mpsc::channel();
+        let (task_tx, task_rx) = mpsc::channel();
+        let helper = std::thread::spawn(move || {
+            let _worker = crate::worker::begin_test_worker_thread().expect("helper worker");
+            let worker_id = crate::worker::current_worker_id().expect("helper identity");
+            ready_tx.send(worker_id).expect("report helper worker");
+            start_rx.recv().expect("start helper worker");
+            let task = with_tasks(|tasks| {
+                let task = insert_queue_task(tasks);
+                assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued);
+                task
+            });
+            task_tx.send(task).expect("report queued task");
+        });
+        let helper_worker = ready_rx.recv().expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], 2)
+            .expect("install work-stealing queues");
+        let _scheduler = WorkStealingTestGuard;
+        start_tx.send(()).expect("start helper worker");
+        let task = task_rx.recv().expect("helper task");
+        helper.join().expect("helper exits cleanly");
+
+        with_tasks(|tasks| {
+            assert!(
+                !tasks
+                    .stealing
+                    .as_ref()
+                    .expect("work-stealing queues")
+                    .contains_worker(helper_worker)
+            );
+            assert_eq!(tasks.dequeue_next(), Some(task));
+            assert_eq!(tasks.dequeue_next(), None, "task has one queue owner");
+            let record = tasks.record(task).expect("transferred task");
+            assert_eq!(record.state, TaskState::Running);
+            assert!(!record.queued);
+            assert_eq!(record.dispatch_owner, Some(main_worker));
+            let record = tasks.record_mut(task).expect("task cleanup");
+            record.state = TaskState::Complete;
+            record.dispatch_owner = None;
+            assert!(tasks.remove(task).is_some());
+        });
     }
 
     #[test]
