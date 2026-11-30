@@ -3702,6 +3702,15 @@ exit 0; 98 CLI integration tests, the native `UserId` example, 140 runtime
 tests with 19 ignored and all remaining workspace targets passed
 ```
 
+ADR 0084 scalar-underlying verification landed at commit `941b997` and used
+archive SHA-256
+`89caeaf45756523cbefd5899196c49320142c26872bffae714219c3a8fb607c2`.
+On macOS arm64, formatter and workspace Clippy were clean and
+`cargo test --workspace --all-targets --locked` passed, including 106 CLI
+tests and the native Bool/I32 distinct test. On Linux x86_64, the formatter,
+workspace Clippy, full workspace suite, `native_http` (6/6) and
+`native_http_server` (4/4) also passed with the test-support adapters.
+
 ## M5.2 Typed holes and semantic CLI
 
 Status: VERIFIED. ADR 0057 implements the first typed-hole slice:
