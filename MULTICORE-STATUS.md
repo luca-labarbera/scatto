@@ -812,3 +812,25 @@ surface (P7).
 
 Do not mark any MC requirement passed until the corresponding executable test
 and raw evidence exist.
+
+## P2b worker lifecycle rendezvous evidence
+
+Status: prepared on the isolated `p2b/worker-lifecycle` branch above P2a. The
+change adds executable lifecycle coverage only; production still permits
+exactly one managed worker. This does not close the source-level T-P05 case.
+
+- `worker_exit_completes_an_active_rendezvous` makes a registered `Managed`
+  worker exit after an epoch request. The collector must wake, observe the
+  removed registration, finish without a watchdog error, and clear the stop
+  request.
+- `worker_entering_native_quiescence_completes_an_active_rendezvous` makes a
+  registered `Managed` worker enter a native boundary during an epoch. The
+  collector must treat it as stopped, snapshot safely, and let the native
+  boundary return to managed execution after the epoch clears.
+- Both cases passed 500 consecutive runs with `--test-threads=1`.
+- Runtime library: 131 passed, 0 failed, 19 ignored.
+- Full workspace `--all-targets`, formatter check and Clippy with
+  `-D warnings` passed on the branch.
+
+Still open for T-P05: real source/native adapter cases with an outstanding
+native call, worker limits, and process-level failure handling.
