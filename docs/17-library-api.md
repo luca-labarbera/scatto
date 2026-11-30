@@ -164,8 +164,9 @@ adapter and a TLS-free runtime. `RequestOptions` is currently produced only by
 `defaults()` with a 16-byte managed payload (30 s timeout, 5 redirects, 8 MiB
 body limit); custom headers/version setters are not exposed yet. `Response` is
 a generation-checked handle consumed by `body_bytes`, `body_text` or `close`.
-`HttpError` is represented by its documented closed tags, but variant matching
-remains staged; checked source can propagate it with `?`. Native tests build
+`HttpError` is a closed ten-variant error set; `HttpError.<Variant>` is
+available in expressions and patterns, and `match` exhaustiveness requires all
+ten documented variants. Checked source can propagate it with `?`. Native tests build
 the adapter with its `test-support` feature to trust a local fixture CA; that
 feature also accepts the test-only `SCATTO_NET_TEST_TIMEOUT_MS` clamp so the
 committed local-TLS timeout matrix finishes quickly. Neither facility is part

@@ -681,6 +681,17 @@ impl<'a> FunctionLowerer<'a> {
                 })
             }
             CheckedExprKind::Constructor { target, arguments } => {
+                if matches!(
+                    self.types.kind(expression.ty),
+                    scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::HttpError)
+                ) {
+                    let result = self.new_value();
+                    self.emit_value(Inst::Const {
+                        result,
+                        value: Constant::HttpError(constructor_tag(*target)),
+                    })?;
+                    return Ok(result);
+                }
                 let fields = arguments
                     .iter()
                     .map(|argument| self.lower_expression(argument))
@@ -1743,6 +1754,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=3 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid TaskError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::HttpError) => match tag {
+                0..=9 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid HttpError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -2122,6 +2137,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
+        Constructor::HttpError(variant) => variant.index(),
         Constructor::PathError(variant) => variant.index(),
         Constructor::TaskError(variant) => variant.index(),
         Constructor::OptionNone | Constructor::ResultErr => 0,

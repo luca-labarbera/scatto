@@ -215,6 +215,33 @@ fn test_directory(label: &str) -> PathBuf {
     directory
 }
 
+#[test]
+fn http_error_values_match_natively() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("error-match");
+    let source = "\
+import std.io
+
+fn classify(error: HttpError) -> Int {
+    return match error {
+        HttpError.Timeout => 0,
+        _ => 1,
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let error = HttpError.Timeout
+    io.print_int(classify(error))
+}
+";
+    let missing_ca = directory.join("unused-ca.pem");
+    let output = compile_and_run(source, &directory, &adapter, &missing_ca, &[]);
+    assert_success_with_status(&output, '0', None);
+    fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
 fn assert_success_with_status(output: &std::process::Output, status: char, body: Option<&str>) {
     assert!(
         output.status.success(),
@@ -341,8 +368,9 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     let request = fetch(\"{}\")
     let outcome = await task.timeout(request, 200)
     let _status = match outcome {{
-        Ok(_) => io.print_int(0),
-        Err(_) => io.print_int(1),
+        Ok(_) => io.print_int(1),
+        Err(TaskError.Timeout) => io.print_int(0),
+        Err(_) => io.print_int(2),
     }}
     return
 }}
@@ -350,7 +378,7 @@ async fn main() -> Unit effects [Console, Network, Task] {{
         server.url
     );
     let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
-    assert_success_with_status(&output, '1', None);
+    assert_success_with_status(&output, '0', None);
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
 }
 
@@ -384,8 +412,9 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     let task = fetch(\"{}\")
     let outcome = await task
     let _status = match outcome {{
-        Ok(_) => io.print_int(0),
-        Err(_) => io.print_int(1),
+        Ok(_) => io.print_int(1),
+        Err(HttpError.Timeout) => io.print_int(0),
+        Err(_) => io.print_int(2),
     }}
     return
 }}
@@ -399,6 +428,6 @@ async fn main() -> Unit effects [Console, Network, Task] {{
         &server.ca_path,
         &[("SCATTO_NET_TEST_TIMEOUT_MS", "150")],
     );
-    assert_success_with_status(&output, '1', None);
+    assert_success_with_status(&output, '0', None);
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
 }

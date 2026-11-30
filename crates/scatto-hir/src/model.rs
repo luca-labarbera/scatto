@@ -153,6 +153,7 @@ pub enum Constructor {
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
+    HttpError(HttpErrorVariant),
     PathError(PathErrorVariant),
     TaskError(TaskErrorVariant),
     OptionSome,
@@ -403,6 +404,81 @@ pub enum JsonErrorVariant {
     Range,
     Limit,
     DuplicateKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HttpErrorVariant {
+    InvalidUrl,
+    Denied,
+    Dns,
+    Connect,
+    Tls,
+    Timeout,
+    Protocol,
+    BodyLimit,
+    InvalidUtf8,
+    Cancelled,
+}
+
+impl HttpErrorVariant {
+    pub const ALL: [Self; 10] = [
+        Self::InvalidUrl,
+        Self::Denied,
+        Self::Dns,
+        Self::Connect,
+        Self::Tls,
+        Self::Timeout,
+        Self::Protocol,
+        Self::BodyLimit,
+        Self::InvalidUtf8,
+        Self::Cancelled,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InvalidUrl => 0,
+            Self::Denied => 1,
+            Self::Dns => 2,
+            Self::Connect => 3,
+            Self::Tls => 4,
+            Self::Timeout => 5,
+            Self::Protocol => 6,
+            Self::BodyLimit => 7,
+            Self::InvalidUtf8 => 8,
+            Self::Cancelled => 9,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InvalidUrl => "InvalidUrl",
+            Self::Denied => "Denied",
+            Self::Dns => "DNS",
+            Self::Connect => "Connect",
+            Self::Tls => "TLS",
+            Self::Timeout => "Timeout",
+            Self::Protocol => "Protocol",
+            Self::BodyLimit => "BodyLimit",
+            Self::InvalidUtf8 => "InvalidUtf8",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InvalidUrl" => Some(Self::InvalidUrl),
+            "Denied" => Some(Self::Denied),
+            "DNS" => Some(Self::Dns),
+            "Connect" => Some(Self::Connect),
+            "TLS" => Some(Self::Tls),
+            "Timeout" => Some(Self::Timeout),
+            "Protocol" => Some(Self::Protocol),
+            "BodyLimit" => Some(Self::BodyLimit),
+            "InvalidUtf8" => Some(Self::InvalidUtf8),
+            "Cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
 }
 
 impl JsonErrorVariant {

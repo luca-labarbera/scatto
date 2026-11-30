@@ -604,6 +604,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::JsonError(variant) => {
             format!("```scatto\nJsonError.{variant:?}(path)\n```")
         }
+        Constructor::HttpError(variant) => {
+            format!("```scatto\nHttpError.{}\n```", variant.name())
+        }
         Constructor::PathError(variant) => {
             format!("```scatto\nPathError.{variant:?}\n```")
         }

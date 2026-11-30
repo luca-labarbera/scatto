@@ -148,6 +148,7 @@ pub enum Constant {
     Bool(bool),
     Integer { value: i128, ty: Type },
     Float { bits: u64, ty: Type },
+    HttpError(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

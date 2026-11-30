@@ -1328,6 +1328,7 @@ fn instruction_result_type(
                 Constant::Unit => Type::Unit,
                 Constant::Bool(_) => Type::Bool,
                 Constant::Integer { ty, .. } | Constant::Float { ty, .. } => ty,
+                Constant::HttpError(_) => Type::HttpError,
             },
         ),
         Inst::StringLiteral { result, .. } => (*result, Type::String),
@@ -2558,6 +2559,10 @@ impl FunctionEmitter<'_, '_> {
                         };
                         (MachineValue::Scalar(machine_value), ty)
                     }
+                    Constant::HttpError(tag) => (
+                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
+                        Type::HttpError,
+                    ),
                 };
                 self.define(*result, value, ty)
             }
@@ -3649,11 +3654,18 @@ impl FunctionEmitter<'_, '_> {
                 cases,
                 default,
             } => {
-                let base = self.aggregate_address(*value)?;
-                let tag = self
-                    .builder
-                    .ins()
-                    .load(types::I32, MemFlagsData::trusted(), base, 0);
+                let tag = if matches!(
+                    self.program.types.kind(self.value_type(*value)?),
+                    TypeKind::Opaque(OpaqueKind::HttpError)
+                ) {
+                    let raw = self.scalar(*value)?;
+                    self.builder.ins().ireduce(types::I32, raw)
+                } else {
+                    let base = self.aggregate_address(*value)?;
+                    self.builder
+                        .ins()
+                        .load(types::I32, MemFlagsData::trusted(), base, 0)
+                };
                 let default = map_block(*default, self.blocks)?;
                 if cases.is_empty() {
                     self.builder.ins().jump(default, &[]);

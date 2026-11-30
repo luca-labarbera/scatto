@@ -5,8 +5,8 @@ use scatto_hir::{
     Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
     FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
     HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, LocalId, LocalKind, ModuleId,
-    ModuleTarget, NominalTypeId, ParameterMode, Type, TypeKind, TypeParamId, TypeTable, UnaryOp,
-    ValueRef, Visibility,
+    ModuleTarget, NominalTypeId, OpaqueKind, ParameterMode, Type, TypeKind, TypeParamId, TypeTable,
+    UnaryOp, ValueRef, Visibility,
 };
 
 use crate::model::{
@@ -2468,6 +2468,31 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::TaskError))
             }
+            Constructor::HttpError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "HttpError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::HttpError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::HttpError))
+            }
             Constructor::JsonError(_) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -3653,6 +3678,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::HttpError(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::HttpError)
+                ) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::JsonError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::JsonError) {
                     Some(vec![Type::String])
@@ -3792,7 +3828,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
             | TypeKind::Task(_)
-            | TypeKind::Opaque(_)
+            | TypeKind::Opaque(OpaqueKind::RequestOptions | OpaqueKind::Header)
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
                 if expanded.is_empty() {
@@ -3986,6 +4022,53 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     ),
                     (
                         Constructor::TaskError(scatto_hir::TaskErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Opaque(OpaqueKind::HttpError) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::InvalidUrl),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Denied),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Dns),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Connect),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Tls),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Timeout),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Protocol),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::BodyLimit),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::InvalidUtf8),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::HttpError(scatto_hir::HttpErrorVariant::Cancelled),
                         Vec::new(),
                     ),
                 ],

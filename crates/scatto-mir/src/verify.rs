@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
 
-use scatto_hir::{HirTypeDecl, NominalTypeId, Type, TypeDeclKind, TypeKind};
+use scatto_hir::{HirTypeDecl, NominalTypeId, OpaqueKind, Type, TypeDeclKind, TypeKind};
 
 use crate::layout::Layouts;
 use crate::model::{
@@ -2030,6 +2030,17 @@ fn constant_type(
             }
             Ok(ty)
         }
+        Constant::HttpError(tag) => {
+            if tag <= 9 {
+                Ok(Type::HttpError)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("HttpError constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
     }
 }
 
@@ -2326,6 +2337,14 @@ fn tag_payload_types(
                 function,
                 Some(block),
                 format!("TaskError tag {tag} is outside the closed tag set"),
+            )),
+        },
+        TypeKind::Opaque(OpaqueKind::HttpError) => match tag {
+            0..=9 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("HttpError tag {tag} is outside the closed tag set"),
             )),
         },
         TypeKind::Nominal {

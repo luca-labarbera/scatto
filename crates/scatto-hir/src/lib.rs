@@ -13,10 +13,10 @@ pub use model::{
     Constructor, Effect, ElseBranch, EnvErrorVariant, FsErrorVariant, FunctionId,
     FunctionSignature, HirBlock, HirExpr, HirExprKind, HirField, HirFieldInit, HirFunction,
     HirImport, HirMatchArm, HirModule, HirPattern, HirPatternKind, HirStmt, HirTypeDecl,
-    HirVariant, HoleId, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind,
-    ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter, ParameterMode,
-    ParsedModuleSource, PathErrorVariant, RandomErrorVariant, TaskErrorVariant, TextErrorVariant,
-    TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
+    HirVariant, HoleId, HttpErrorVariant, IndexErrorVariant, JsonErrorVariant, LocalBinding,
+    LocalId, LocalKind, ModuleId, ModuleSource, ModuleTarget, NumericErrorVariant, Parameter,
+    ParameterMode, ParsedModuleSource, PathErrorVariant, RandomErrorVariant, TaskErrorVariant,
+    TextErrorVariant, TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};

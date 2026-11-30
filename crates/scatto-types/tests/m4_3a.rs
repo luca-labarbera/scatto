@@ -56,6 +56,55 @@ fn http_task_intrinsics_await_with_consumed_response() {
 }
 
 #[test]
+fn http_error_variants_are_matchable_and_exhaustive() {
+    let source = "fn classify(error: HttpError) -> Int {\n\
+            return match error {\n\
+                HttpError.InvalidUrl => 1,\n\
+                HttpError.Denied => 2,\n\
+                HttpError.DNS => 3,\n\
+                HttpError.Connect => 4,\n\
+                HttpError.TLS => 5,\n\
+                HttpError.Timeout => 6,\n\
+                HttpError.Protocol => 7,\n\
+                HttpError.BodyLimit => 8,\n\
+                HttpError.InvalidUtf8 => 9,\n\
+                HttpError.Cancelled => 10,\n\
+            }\n\
+        }\n";
+    let result = check_one(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn http_error_variant_pattern_checks_the_scrutinee_type() {
+    let source = "fn classify(error: HttpError) -> Int {\n\
+            return match error {\n\
+                HttpError.Timeout => 1,\n\
+                _ => 0,\n\
+            }\n\
+        }\n\
+        fn misuse(value: Int) -> Int {\n\
+            return match value {\n\
+                HttpError.Timeout => 1,\n\
+                _ => 0,\n\
+            }\n\
+        }\n";
+    let result = check_one(source);
+    assert!(
+        has_error_at(&result, source, DiagnosticCode::E2018, "HttpError.Timeout"),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn unawaited_http_get_is_rejected() {
     let source = "import std.http\n\n\
         fn main() -> Unit {\n\

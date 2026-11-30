@@ -3489,7 +3489,10 @@ std.http.get/body_bytes/body_text` type-check to the awaited Result, require the
 `std.http.defaults()`/`close()` use the synchronous path. MIR now lowers all
 five members to dedicated instructions, and the checker wraps Task-returning
 HTTP calls before `await` so the awaited value has the documented Result type.
-`HttpError` variants are not yet pattern-matchable. The `Response` close-path
+`HttpError.<Variant>` is observable in expressions and patterns, with
+exhaustiveness over the ten documented variants, MIR tag verification and a
+scalar Cranelift switch; the native timeout matrix matches
+`HttpError.Timeout` end to end. The `Response` close-path
 hazard flagged by the
 multicore track is closed: only `ReadFile` is closable (`is_closable_resource`),
 the checker rejects `using` on a non-closable resource with `E4003` and the MIR

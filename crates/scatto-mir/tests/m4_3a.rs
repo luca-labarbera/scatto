@@ -51,6 +51,33 @@ fn std_http_calls_lower_to_http_intrinsics_and_verify() {
 }
 
 #[test]
+fn http_error_match_lowers_to_a_verified_switch_tag() {
+    let source = "fn classify(error: HttpError) -> Int {\n\
+            return match error {\n\
+                HttpError.Timeout => 1,\n\
+                _ => 0,\n\
+            }\n\
+        }\n";
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let program = checked.program.expect("checked program");
+    let mir = lower(&program).expect("HttpError match MIR lowering");
+    verify(&mir).expect("HttpError match MIR verification");
+    assert!(
+        mir.functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .any(|block| matches!(
+                &block.terminator,
+                Terminator::SwitchTag { cases, .. }
+                    if cases.iter().any(|(tag, _)| *tag == 5)
+            )),
+        "missing HttpError.Timeout switch tag"
+    );
+}
+
+#[test]
 fn verifier_rejects_closing_a_response_resource() {
     let program = Program {
         types: TypeTable::default(),

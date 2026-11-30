@@ -11,9 +11,10 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, EnvErrorVariant,
     FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HoleId, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId,
-    LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter, PathErrorVariant,
-    RandomErrorVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant, JsonErrorVariant,
+    LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter,
+    PathErrorVariant, RandomErrorVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
+    ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -888,6 +889,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = JsonErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::JsonError(variant));
+            }
+            if first == "HttpError"
+                && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::HttpError(variant));
             }
             if first == "PathError"
                 && let Some(variant) = PathErrorVariant::from_name(&parts.segments[1].text)
