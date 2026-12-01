@@ -1,4 +1,9 @@
 //! C-compatible contract for the optional SQLite adapter.
+//!
+//! The ABI uses bounded copied parameter records. Variable values are UTF-8
+//! bytes for `TEXT` and arbitrary bytes for `BLOB`; scalar payloads are LE
+//! bytes. Query buffers belong to the adapter and must be released with
+//! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 /// SQLite adapter ABI version expected by `scatto_runtime`.
 pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 1;
@@ -74,11 +79,6 @@ pub const SQLITE_MAX_BUSY_TIMEOUT_MS: u64 = 30_000;
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SqliteHandle(pub u64);
-
-/// C ABI for bounded copied parameter records. Variable values are UTF-8 bytes
-/// for `TEXT` and arbitrary bytes for `BLOB`; scalar payloads are LE bytes.
-/// The returned query buffer belongs to the adapter and must be released with
-/// `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 #[cfg(test)]
 mod tests {
