@@ -249,7 +249,8 @@ positions, decode each cell with the corresponding `std.sql.as_*` function,
 and construct the result record. Projection order plus decoder positions is
 the schema contract; missing columns return `NotFound` and wrong width or
 storage tags return `TypeMismatch`. The compiler performs no reflection,
-column-name matching or generated row mapping.
+column-name matching or generated row mapping. ADR 0106/D144 records this
+manual-decoding contract.
 
 The operator must grant the manifest's `filesystem_read` and `filesystem_write`
 capabilities at runtime. Both read-only and read-write opens require both

@@ -122,7 +122,8 @@ matching `sql.as_*` function, then construct the caller's record. SQL
 projection order and decoder positions form the schema contract. Missing
 positions return `DbError.NotFound`; wrong arity or storage tags return
 `DbError.TypeMismatch`. No column names are returned, and no mapper is
-generated automatically.
+generated automatically. ADR 0106/D144 records this explicit decoding
+contract; the CLI SQL fixture exercises a two-column Int/Text projection.
 
 This slice does not define a driver trait, generic query API, prepared
 statement handle, schema inference, reflection, transactions or migrations.
