@@ -1324,6 +1324,16 @@ mod tests {
         assert_eq!(fs::read(stage.join("LICENSE")).unwrap(), b"MIT\n");
         assert!(stage.join("src/converted.sctt").is_file());
         assert!(stage.join("migration-report.json").is_file());
+
+        let traversal_manifest = json!({
+            "license_files":[{"path":"../outside/LICENSE", "sha256":format!("{:x}", Sha256::digest(b"MIT\n"))}]
+        });
+        assert!(copy_license_files(&source_root, &stage, &traversal_manifest).is_err());
+
+        let tampered_manifest = json!({
+            "license_files":[{"path":"LICENSE", "sha256":"0".repeat(32)}]
+        });
+        assert!(copy_license_files(&source_root, &stage, &tampered_manifest).is_err());
         let _ = fs::remove_dir_all(parent);
     }
 }
