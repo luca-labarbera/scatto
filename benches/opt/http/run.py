@@ -25,7 +25,7 @@ BUILD = BASE / ".build"
 CARGO = ROOT / "scripts/cargo"
 CONFIGS = ("Scatto", "Rust", "Go")
 DEFAULT_BODY_BYTES = 1_048_576
-RUNTIME_ABI = "0.30.0"
+RUNTIME_ABI = "0.31.0"
 NET_ADAPTER_ABI = 5
 
 
@@ -471,7 +471,8 @@ def main() -> None:
     parser.add_argument(
         "--scatto",
         type=Path,
-        default=ROOT / "target/release/scatto",
+        default=Path(os.environ.get("SCATTO_BIN", ROOT / "target/release/scatto")),
+        help="Scatto compiler binary (default: SCATTO_BIN or target/release/scatto)",
     )
     parser.add_argument(
         "--body-bytes",

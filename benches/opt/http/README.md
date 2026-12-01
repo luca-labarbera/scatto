@@ -9,17 +9,22 @@ makes the expected count equal to its byte length.
 Requires Rust/Cargo, Go, Python 3, a C linker and `/usr/bin/time`. The Scatto
 compiler, runtime and network adapter must come from this checkout; the
 adapter must be built with `test-support`. Current requirements are runtime
-ABI `0.30.0` and network-adapter ABI `5`.
+ABI `0.31.0` and network-adapter ABI `5`.
 
 ```sh
 ./scripts/cargo build --release --locked \
   -p scatto-cli --bin scatto -p scatto-runtime -p scatto-net-adapter \
   --features scatto-net-adapter/test-support
 ./scripts/cargo fetch --manifest-path benches/opt/http/rust/Cargo.toml --locked
+SCATTO_BIN="$PWD/target/release/scatto" \
 python3 benches/opt/http/run.py \
   --rounds 21 --executions 3 --warmups 3 --resource-rounds 5 \
   --output benches/raw/http-cross-language.json
 ```
+
+`SCATTO_BIN` selects the compiler executable; `SCATTO_RUNTIME_ARCHIVE` and
+`SCATTO_NET_ADAPTER_ARCHIVE` can select matching native archives. An explicit
+`--scatto PATH` overrides `SCATTO_BIN`.
 
 Use `--body-bytes 4096 --rounds 1 --executions 1 --warmups 0
 --resource-rounds 1` for a bounded smoke run. The default profile measures
