@@ -71,6 +71,8 @@ const ARG_FROM: &str = "from";
 const ARG_SOURCE: &str = "source";
 const ARG_MODE: &str = "mode";
 const ARG_MODULE: &str = "module";
+const ARG_CONVERTED: &str = "converted";
+const ARG_APPROVE_EXECUTION: &str = "approve-execution";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -110,6 +112,7 @@ const COMMAND_SCAN: &str = "scan";
 const COMMAND_PLAN: &str = "plan";
 const COMMAND_REPORT: &str = "report";
 const COMMAND_CONVERT: &str = "convert";
+const COMMAND_VERIFY: &str = "verify";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -802,6 +805,20 @@ pub fn command() -> Command {
                                 .action(ArgAction::SetTrue)
                                 .help("Write the conversion report as schema-v1 JSON"),
                         ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_VERIFY)
+                        .about("Compare supported pure candidates on bounded fixtures")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("MIGRATION_DIR"))
+                        .arg(Arg::new(ARG_MODULE).long(ARG_MODULE).required(true).value_name("IMPORT_PATH"))
+                        .arg(Arg::new("source-root").long("source").required(true).value_name("GO_ROOT"))
+                        .arg(Arg::new(ARG_CONVERTED).long(ARG_CONVERTED).required(true).value_name("NEW_LIBRARY"))
+                        .arg(Arg::new(ARG_APPROVE_EXECUTION).long(ARG_APPROVE_EXECUTION).action(ArgAction::SetTrue)
+                            .help("Explicitly approve running isolated generated candidate fixtures"))
+                        .arg(Arg::new(ARG_OFFLINE).long(ARG_OFFLINE).action(ArgAction::SetTrue)
+                            .help("Disable Go proxy, checksum and workspace resolution"))
+                        .arg(Arg::new(ARG_JSON).long(ARG_JSON).action(ArgAction::SetTrue)
+                            .help("Write the versioned schema-v1 fixture verification report")),
                 ),
         )
         .subcommand(
@@ -1038,6 +1055,21 @@ where
                     source_root: matches.get_one::<String>("source-root").map(String::as_str),
                     output_directory: matches.get_one::<String>(ARG_OUTPUT).map(String::as_str),
                     mode: matches.get_one::<String>(ARG_MODE).map(String::as_str),
+                    json_output: matches.get_flag(ARG_JSON),
+                },
+                stdout,
+                stderr,
+            ),
+            Some((COMMAND_VERIFY, matches)) => rewrite::verify(
+                rewrite::VerifyOptions {
+                    migration_directory: matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
+                    module: matches.get_one::<String>(ARG_MODULE).map(String::as_str),
+                    source_root: matches.get_one::<String>("source-root").map(String::as_str),
+                    converted_directory: matches
+                        .get_one::<String>(ARG_CONVERTED)
+                        .map(String::as_str),
+                    approve_execution: matches.get_flag(ARG_APPROVE_EXECUTION),
+                    offline: matches.get_flag(ARG_OFFLINE),
                     json_output: matches.get_flag(ARG_JSON),
                 },
                 stdout,
@@ -2182,6 +2214,70 @@ mod tests {
         ] {
             assert!(help.contains(expected), "missing {expected} in {help}");
         }
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn rewrite_verify_requires_execution_approval_and_offline_mode() {
+        let args = [
+            "scatto",
+            "rewrite",
+            "verify",
+            "/missing/migration",
+            "--module",
+            "example.test/app",
+            "--source",
+            "/missing/go",
+            "--converted",
+            "/missing/converted",
+        ];
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(args, &mut stdout, &mut stderr).unwrap();
+        assert_eq!(code, EXIT_USAGE);
+        assert!(stdout.is_empty());
+        assert!(String::from_utf8_lossy(&stderr).contains("--approve-execution"));
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(
+            [
+                "scatto",
+                "rewrite",
+                "verify",
+                "/missing/migration",
+                "--module",
+                "example.test/app",
+                "--source",
+                "/missing/go",
+                "--converted",
+                "/missing/converted",
+                "--approve-execution",
+            ],
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+        assert_eq!(code, EXIT_USAGE);
+        assert!(stdout.is_empty());
+        assert!(String::from_utf8_lossy(&stderr).contains("--offline is required"));
+    }
+
+    #[test]
+    fn rewrite_verify_help_names_fixture_scope_and_approval() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(
+            ["scatto", "rewrite", "verify", "--help"],
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        let help = String::from_utf8(stdout).unwrap();
+        assert!(help.contains("bounded fixtures"));
+        assert!(help.contains("--approve-execution"));
+        assert!(help.contains("--offline"));
         assert!(stderr.is_empty());
     }
 }

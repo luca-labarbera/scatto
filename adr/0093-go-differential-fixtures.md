@@ -1,0 +1,69 @@
+# ADR 0093: Bounded Go differential fixtures
+
+Status: PROPOSED
+
+## Context
+
+M5.3 can stage the narrow pure GO-008, GO-009 and GO-010 subset into a fresh
+Scatto library, but type-check success does not establish behavioral
+equivalence. M5.4 needs executable evidence while preserving the source tree
+and avoiding the source project's entrypoint, test suite, imports, generators
+and build scripts.
+
+## Decision
+
+Add `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
+--converted NEW_DIR --approve-execution --offline [--json]` for GO-008/009/010
+only. The explicit `--approve-execution` flag is required. The verifier
+re-scans the Go root, requires the migration and conversion reports to match
+that snapshot, and checks that the converted source is exactly the generated
+candidate set. It extracts only those single-return pure function declarations
+into generated Go and Scatto harnesses in a temporary directory, builds them
+offline and compares their boolean outputs.
+
+Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
+Bool truth table, and a 5-by-5 signed `int64` ordering matrix for GO-010. The
+versioned report stores each input and both results. `fixture_passed` means
+only that these recorded finite cases matched; it is not a proof over all
+inputs. Compilation and execution failures are reported by stage. Project
+tests are marked `not_run`.
+
+The runner uses filtered environment variables and a temporary working
+directory. It does not claim an OS sandbox. The harness contains no user
+entrypoint, imports, calls, loops, file/network effects or generated build
+scripts; only fresh-scan functions accepted by the three rules are copied in.
+Source and converted projects remain unchanged, and the temporary directory is
+removed on exit.
+
+## Alternatives considered
+
+- Run the original module or its test suite: rejected because that can execute
+  arbitrary project code and build scripts.
+- Infer equivalence from matching schemas and type-check results: rejected
+  because it provides no behavioral evidence.
+- Begin with a model-assisted rewrite adapter: deferred until the deterministic
+  verifier records useful bounded evidence.
+
+## Consequences
+
+- M5.4 gains repeatable differential evidence for the currently supported
+  pure subset without running a user's application.
+- Reports are finite fixture evidence and must not be summarized as universal
+  equivalence.
+- Future rewrite rules need an explicit fixture matrix and safe execution
+  boundary before this verifier accepts them.
+- Optional model-assisted rewriting and original-project test execution remain
+  separate follow-up decisions.
+
+## Tests and migration
+
+Test consent and offline gates, stale snapshots, tampered conversion output,
+GO-008/009/010 fixture matrices, mismatch evidence, and unchanged source and
+converted directories. The command adds a schema-v1 verification report; it
+does not change source syntax, runtime ABI or existing migration artifacts.
+
+## Impacted specifications
+
+`docs/00-decisions.md`, `docs/08-rewrite.md`, `docs/12-roadmap.md`,
+`docs/18-rewrite-recipes.md`, `schemas/extensions/go-verification-report.schema.json`,
+and `STATUS.md`.

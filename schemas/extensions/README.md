@@ -30,3 +30,7 @@ it.
 `scatto rewrite report` output. GO-008, GO-009 and GO-010 are listed in the
 migration plan and conversion reports as deterministic candidates.
 Equivalence remains unverified.
+`go-verification-report.schema.json` records only the bounded fixture results
+for explicitly approved GO-008/009/010 candidate execution; finite fixture
+coverage is not a proof of universal equivalence. Compilation and execution
+stages are reported separately from each fixture's result.

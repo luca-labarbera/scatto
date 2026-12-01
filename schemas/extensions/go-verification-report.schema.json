@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-verification-report.schema.json",
+  "title": "Scatto Go differential fixture verification report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "status", "source_language", "module", "snapshot_hash",
+    "execution_approved", "offline", "source_project_tests",
+    "source_compilation", "target_type_check", "target_compilation",
+    "source_execution", "target_execution", "fixture_count", "symbols",
+    "limitations"
+  ],
+  "properties": {
+    "schema": { "const": 1 },
+    "status": { "enum": ["fixture_passed", "fixture_failed"] },
+    "source_language": { "const": "go" },
+    "module": { "type": "string", "minLength": 1 },
+    "snapshot_hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+    "execution_approved": { "const": true },
+    "offline": { "const": true },
+    "source_project_tests": { "const": "not_run" },
+    "source_compilation": { "const": "passed" },
+    "target_type_check": { "const": "passed" },
+    "target_compilation": { "const": "passed" },
+    "source_execution": { "const": "passed" },
+    "target_execution": { "const": "passed" },
+    "fixture_count": { "type": "integer", "minimum": 1, "maximum": 2048 },
+    "symbols": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/symbol" } },
+    "limitations": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+  },
+  "$defs": {
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "source_path", "rule_id", "status", "fixture_count", "cases"],
+      "properties": {
+        "symbol": { "type": "string", "minLength": 1 },
+        "source_path": { "type": "string", "minLength": 1 },
+        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010"] },
+        "status": { "enum": ["fixtures_passed", "fixture_failed"] },
+        "fixture_count": { "type": "integer", "minimum": 1 },
+        "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "inputs", "source_result", "target_result", "matched"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "inputs": { "type": "array", "items": { "type": "string" } },
+        "source_result": { "type": "boolean" },
+        "target_result": { "type": "boolean" },
+        "matched": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 use std::env;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,12 +11,16 @@ use scatto_build::Project;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{EXIT_DIAGNOSTIC, EXIT_INTERNAL, EXIT_USAGE};
+use crate::{EXIT_DIAGNOSTIC, EXIT_INTERNAL, EXIT_USAGE, configured_runtime_archive};
 
 const IMPORTER_ENV: &str = "SCATTO_GO_IMPORTER";
 const IMPORTER_NAME: &str = "scatto-go-importer";
 const IMPORTER_PROTOCOL: u64 = 2;
 const MAX_PLAN_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_VERIFY_CANDIDATES: usize = 64;
+const MAX_VERIFY_SOURCE_BYTES: u64 = 1024 * 1024;
+const MAX_VERIFY_OUTPUT_BYTES: usize = 256 * 1024;
+const MAX_VERIFY_ERROR_BYTES: usize = 8 * 1024;
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn scan(
@@ -402,8 +407,8 @@ pub(super) fn convert(
         return Ok(EXIT_DIAGNOSTIC);
     }
 
-    let (freshness, fresh_manifest, fresh_ir) =
-        match verify_source_snapshot(&importer, &source, &parent) {
+    let (freshness, fresh_manifest, _fresh_inventory, fresh_ir) =
+        match verify_source_snapshot(&importer, &source, &parent, None) {
             Ok(snapshot) => snapshot,
             Err(message) => {
                 writeln!(
@@ -511,6 +516,412 @@ pub(super) fn convert(
     Ok(0)
 }
 
+pub(super) struct VerifyOptions<'a> {
+    pub migration_directory: Option<&'a str>,
+    pub module: Option<&'a str>,
+    pub source_root: Option<&'a str>,
+    pub converted_directory: Option<&'a str>,
+    pub approve_execution: bool,
+    pub offline: bool,
+    pub json_output: bool,
+}
+
+pub(super) fn verify(
+    options: VerifyOptions<'_>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let VerifyOptions {
+        migration_directory,
+        module,
+        source_root,
+        converted_directory,
+        approve_execution,
+        offline,
+        json_output,
+    } = options;
+    let (Some(migration_directory), Some(module), Some(source_root), Some(converted_directory)) = (
+        migration_directory,
+        module,
+        source_root,
+        converted_directory,
+    ) else {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: migration directory, --module, --source and --converted are required"
+        )?;
+        return Ok(EXIT_USAGE);
+    };
+    if !approve_execution {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: add --approve-execution to run isolated generated candidate fixtures"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    if !offline {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: --offline is required; the verifier never resolves packages from the network"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+
+    let migration = match canonical_existing_directory(migration_directory, "migration") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let source = match canonical_existing_directory(source_root, "source") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let converted = match canonical_existing_directory(converted_directory, "converted library") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    if paths_overlap(&migration, &source)
+        || paths_overlap(&converted, &source)
+        || paths_overlap(&converted, &migration)
+    {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: migration, source and converted directories must not overlap"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    let Some(parent) = converted.parent() else {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: converted library has no parent directory"
+        )?;
+        return Ok(EXIT_USAGE);
+    };
+
+    let artifacts = match read_plan_artifacts(&migration) {
+        Ok(artifacts) => artifacts,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if let Err(message) = build_plan_report(&artifacts.0, &artifacts.1, &artifacts.2) {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: migration artifacts are inconsistent: {message}"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let expected_snapshot = match required_hash(&artifacts.2, "migration-ir.snapshot_hash") {
+        Ok(hash) => hash.to_owned(),
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let importer = match resolve_importer() {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    if let Err(message) = check_protocol(&importer) {
+        writeln!(stderr, "scatto rewrite verify: {message}")?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+
+    let temporary = match TemporaryDirectory::create(parent, "scatto-verify") {
+        Ok(directory) => directory,
+        Err(error) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: cannot create fixture directory: {error}"
+            )?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let go_cache = temporary.path.join("go-cache");
+    if let Err(error) = fs::create_dir_all(&go_cache) {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: cannot create isolated Go cache: {error}"
+        )?;
+        return Ok(EXIT_INTERNAL);
+    }
+    let (freshness, _fresh_manifest, fresh_inventory, fresh_ir) =
+        match verify_source_snapshot(&importer, &source, parent, Some(&go_cache)) {
+            Ok(snapshot) => snapshot,
+            Err(message) => {
+                writeln!(
+                    stderr,
+                    "scatto rewrite verify: cannot refresh source snapshot: {message}"
+                )?;
+                return Ok(EXIT_DIAGNOSTIC);
+            }
+        };
+    if freshness != expected_snapshot {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: Go source changed since scan; run `scatto rewrite scan` and `convert` again"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let selected = match find_package(&fresh_ir, module) {
+        Ok(package) => package,
+        Err(message) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: freshly scanned source: {message}"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let candidates = match collect_deterministic_candidates(selected) {
+        Ok(candidates) if !candidates.is_empty() => candidates,
+        Ok(_) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: selected module has no supported deterministic candidates"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if candidates.len() > MAX_VERIFY_CANDIDATES {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: module exceeds the {MAX_VERIFY_CANDIDATES}-candidate fixture limit"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+
+    let conversion_report = match read_json_file(
+        &converted.join("migration-report.json"),
+        "conversion report",
+    ) {
+        Ok(report) => report,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if let Err(message) =
+        validate_conversion_for_verify(&conversion_report, module, &expected_snapshot, &candidates)
+    {
+        writeln!(stderr, "scatto rewrite verify: {message}")?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let converted_src_directory = converted.join("src");
+    match fs::symlink_metadata(&converted_src_directory) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: converted src must be a non-symlink directory"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+        Err(error) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: cannot inspect converted src directory: {error}"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+        _ => {}
+    }
+    let converted_source = match read_regular_file(
+        &converted.join("src/converted.sctt"),
+        MAX_VERIFY_SOURCE_BYTES,
+        "converted Scatto source",
+    ) {
+        Ok(source) => source,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let expected_target = converted_target_source(&candidates);
+    if converted_source != expected_target.as_bytes() {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: converted source differs from the checked migration candidates"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let prepared = match prepare_verify_candidates(&source, selected, &fresh_inventory, candidates)
+    {
+        Ok(candidates) => candidates,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let fixture_count = prepared
+        .iter()
+        .map(|candidate| candidate.fixtures.len())
+        .sum::<usize>();
+    if fixture_count == 0 || fixture_count > 2_048 {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: generated fixture count is outside the supported bound"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+
+    let go_directory = temporary.path.join("go-fixture");
+    let target_directory = temporary.path.join("scatto-fixture");
+    for directory in [&go_directory, &target_directory] {
+        if let Err(error) = fs::create_dir_all(directory) {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: cannot create generated fixture project: {error}"
+            )?;
+            return Ok(EXIT_INTERNAL);
+        }
+    }
+    if let Err(error) = fs::create_dir_all(target_directory.join("src")) {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: cannot create Scatto fixture source directory: {error}"
+        )?;
+        return Ok(EXIT_INTERNAL);
+    }
+    let go_source = match render_go_fixture_source(&prepared) {
+        Ok(source) => source,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let scatto_source = match render_scatto_fixture_source(&prepared) {
+        Ok(source) => source,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if go_source.len() > MAX_VERIFY_SOURCE_BYTES as usize
+        || scatto_source.len() > MAX_VERIFY_SOURCE_BYTES as usize
+    {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: generated fixture source exceeds the 1 MiB limit"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    if let Err(error) = fs::write(go_directory.join("main.go"), go_source) {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: cannot write Go fixture source: {error}"
+        )?;
+        return Ok(EXIT_INTERNAL);
+    }
+    let scatto_manifest = "[package]\nname = \"rewrite_verify\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n";
+    if let Err(error) = fs::write(target_directory.join("scatto.toml"), scatto_manifest)
+        .and_then(|()| fs::write(target_directory.join("src/main.sctt"), scatto_source))
+    {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: cannot write Scatto fixture project: {error}"
+        )?;
+        return Ok(EXIT_INTERNAL);
+    }
+
+    let runtime_archive = match configured_runtime_archive() {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: cannot resolve Scatto runtime archive: {message}"
+            )?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let scatto_executable = match env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: cannot locate the Scatto executable: {error}"
+            )?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let (source_output, target_output) = match run_verify_fixtures(
+        &go_directory,
+        &target_directory,
+        &temporary.path,
+        &go_cache,
+        &runtime_archive,
+        &scatto_executable,
+    ) {
+        Ok(outputs) => outputs,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let report = match build_verification_report(
+        module,
+        &expected_snapshot,
+        &prepared,
+        &source_output,
+        &target_output,
+    ) {
+        Ok(report) => report,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let passed = report["status"] == "fixture_passed";
+    if json_output {
+        writeln!(stdout, "{report}")?;
+    } else {
+        writeln!(
+            stdout,
+            "Go migration verification: {} fixture(s), {} candidate(s), status {}.",
+            fixture_count,
+            prepared.len(),
+            report["status"].as_str().unwrap_or("unknown")
+        )?;
+        writeln!(
+            stdout,
+            "Finite fixtures are evidence for the tested inputs, not a proof of universal equivalence."
+        )?;
+        if !passed {
+            for symbol in report["symbols"].as_array().into_iter().flatten() {
+                for case in symbol["cases"].as_array().into_iter().flatten() {
+                    if case["matched"] == false {
+                        writeln!(
+                            stderr,
+                            "  {} {} on {:?}: Go={}, Scatto={}",
+                            symbol["rule_id"].as_str().unwrap_or("unknown rule"),
+                            symbol["symbol"].as_str().unwrap_or("unknown symbol"),
+                            case["inputs"],
+                            case["source_result"],
+                            case["target_result"]
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(if passed { 0 } else { EXIT_DIAGNOSTIC })
+}
+
 #[derive(Debug)]
 struct RewriteCandidate {
     source_path: String,
@@ -520,6 +931,691 @@ struct RewriteCandidate {
     rule_id: String,
     target_name: String,
     target_source: String,
+}
+
+#[derive(Debug)]
+struct VerifyParameter {
+    name: String,
+    ty: String,
+}
+
+#[derive(Debug)]
+struct VerifyFixture {
+    id: String,
+    inputs: Vec<String>,
+}
+
+#[derive(Debug)]
+struct PreparedVerifyCandidate {
+    candidate: RewriteCandidate,
+    original_function: String,
+    fixtures: Vec<VerifyFixture>,
+}
+
+fn validate_conversion_for_verify(
+    report: &Value,
+    module: &str,
+    snapshot_hash: &str,
+    candidates: &[RewriteCandidate],
+) -> Result<(), String> {
+    if report.get("schema").and_then(Value::as_u64) != Some(1)
+        || report.get("status").and_then(Value::as_str) != Some("converted_candidate")
+        || report.get("source_language").and_then(Value::as_str) != Some("go")
+        || report.get("source_module").and_then(Value::as_str) != Some(module)
+        || report.get("snapshot_hash").and_then(Value::as_str) != Some(snapshot_hash)
+        || report.get("type_checked").and_then(Value::as_bool) != Some(true)
+        || report.get("source_modified").and_then(Value::as_bool) != Some(false)
+        || report.get("equivalence").and_then(Value::as_str) != Some("unverified")
+    {
+        return Err(
+            "conversion report does not match the checked module and source snapshot".to_owned(),
+        );
+    }
+    let converted = report
+        .get("converted_symbols")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "conversion report converted_symbols must be an array".to_owned())?;
+    if converted.len() != candidates.len() {
+        return Err(
+            "conversion report candidate count differs from the fresh source scan".to_owned(),
+        );
+    }
+    for (record, candidate) in converted.iter().zip(candidates) {
+        if record.get("source_path").and_then(Value::as_str) != Some(candidate.source_path.as_str())
+            || record.get("symbol").and_then(Value::as_str) != Some(candidate.symbol.as_str())
+            || record.get("rule_id").and_then(Value::as_str) != Some(candidate.rule_id.as_str())
+            || record.get("target_path").and_then(Value::as_str) != Some("src/converted.sctt")
+            || record.get("target_name").and_then(Value::as_str)
+                != Some(candidate.target_name.as_str())
+            || record.get("start_byte").and_then(Value::as_u64) != Some(candidate.source_start)
+            || record.get("end_byte").and_then(Value::as_u64) != Some(candidate.source_end)
+            || record.get("status").and_then(Value::as_str)
+                != Some("type_checked_equivalence_unverified")
+        {
+            return Err(format!(
+                "conversion report entry for {} does not match the fresh source scan",
+                candidate.symbol
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn converted_target_source(candidates: &[RewriteCandidate]) -> String {
+    let mut source = candidates
+        .iter()
+        .map(|candidate| candidate.target_source.trim())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    source.push('\n');
+    source
+}
+
+fn read_json_file(path: &Path, label: &str) -> Result<Value, String> {
+    let bytes = read_regular_file(path, MAX_PLAN_ARTIFACT_BYTES, label)?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("{label} is invalid JSON: {error}"))
+}
+
+fn read_regular_file(path: &Path, maximum_bytes: u64, label: &str) -> Result<Vec<u8>, String> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| format!("cannot inspect {label}: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(format!("{label} must be a regular non-symlink file"));
+    }
+    if metadata.len() > maximum_bytes {
+        return Err(format!("{label} exceeds the {maximum_bytes}-byte limit"));
+    }
+    fs::read(path).map_err(|error| format!("cannot read {label}: {error}"))
+}
+
+fn prepare_verify_candidates(
+    source_root: &Path,
+    package: &Value,
+    inventory: &Value,
+    candidates: Vec<RewriteCandidate>,
+) -> Result<Vec<PreparedVerifyCandidate>, String> {
+    let symbols = package
+        .get("symbols")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "fresh migration IR symbols must be an array".to_owned())?;
+    let files = inventory
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "fresh Go inventory files must be an array".to_owned())?;
+    let mut prepared = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let symbol = symbols
+            .iter()
+            .find(|symbol| {
+                symbol.get("source_path").and_then(Value::as_str)
+                    == Some(candidate.source_path.as_str())
+                    && symbol.get("name").and_then(Value::as_str) == Some(candidate.symbol.as_str())
+            })
+            .ok_or_else(|| format!("fresh migration IR lost candidate {}", candidate.symbol))?;
+        if symbol.get("kind").and_then(Value::as_str) != Some("function")
+            || symbol.get("start_byte").and_then(Value::as_u64) != Some(candidate.source_start)
+            || symbol.get("end_byte").and_then(Value::as_u64) != Some(candidate.source_end)
+        {
+            return Err(format!(
+                "candidate span for {} is invalid",
+                candidate.symbol
+            ));
+        }
+        let parameters = parse_target_parameters(&candidate)?;
+        let source_path = safe_source_path(source_root, &candidate.source_path)?;
+        let source_bytes = read_regular_file(&source_path, 16 * 1024 * 1024, "Go source file")?;
+        let expected_file_hash = files
+            .iter()
+            .find(|file| {
+                file.get("path").and_then(Value::as_str) == Some(candidate.source_path.as_str())
+            })
+            .and_then(|file| file.get("sha256"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                format!(
+                    "fresh Go inventory has no hash for {}",
+                    candidate.source_path
+                )
+            })?;
+        let actual_file_hash = format!("{:x}", Sha256::digest(&source_bytes));
+        if actual_file_hash != expected_file_hash {
+            return Err(format!(
+                "Go source {} changed while verification prepared its fixtures",
+                candidate.source_path
+            ));
+        }
+        let start = usize::try_from(candidate.source_start)
+            .map_err(|_| format!("candidate start for {} is out of range", candidate.symbol))?;
+        let end = usize::try_from(candidate.source_end)
+            .map_err(|_| format!("candidate end for {} is out of range", candidate.symbol))?;
+        let declaration = source_bytes.get(start..end).ok_or_else(|| {
+            format!(
+                "candidate span for {} is outside its source file",
+                candidate.symbol
+            )
+        })?;
+        let declaration = std::str::from_utf8(declaration)
+            .map_err(|_| format!("candidate span for {} is not valid UTF-8", candidate.symbol))?
+            .trim();
+        let expected_prefix = format!("{}(", candidate.symbol);
+        if !declaration.starts_with(&expected_prefix) {
+            return Err(format!(
+                "candidate span for {} does not begin at its function name",
+                candidate.symbol
+            ));
+        }
+        let original_function = format!("func {declaration}");
+        let fixtures = build_verify_fixtures(&candidate, &parameters)?;
+        prepared.push(PreparedVerifyCandidate {
+            candidate,
+            original_function,
+            fixtures,
+        });
+    }
+    Ok(prepared)
+}
+
+fn safe_source_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let relative_path = Path::new(relative);
+    if relative_path.is_absolute() {
+        return Err("Go source path must be relative to its module root".to_owned());
+    }
+    let mut path = root.to_path_buf();
+    for component in relative_path.components() {
+        let Component::Normal(name) = component else {
+            return Err("Go source path contains a non-normal path component".to_owned());
+        };
+        path.push(name);
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("cannot inspect Go source path: {error}"))?;
+        if metadata.file_type().is_symlink() {
+            return Err("Go source path contains a symlink".to_owned());
+        }
+    }
+    let canonical = fs::canonicalize(&path)
+        .map_err(|error| format!("cannot resolve Go source path: {error}"))?;
+    if !canonical.starts_with(root) || !canonical.is_file() {
+        return Err("Go source path escapes the selected module root".to_owned());
+    }
+    Ok(canonical)
+}
+
+fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyParameter>, String> {
+    let header = candidate
+        .target_source
+        .lines()
+        .next()
+        .ok_or_else(|| {
+            format!(
+                "candidate {} has no target function header",
+                candidate.symbol
+            )
+        })?
+        .trim();
+    let header = header
+        .strip_prefix("pub fn ")
+        .or_else(|| header.strip_prefix("fn "))
+        .ok_or_else(|| {
+            format!(
+                "candidate {} has an unsupported target function header",
+                candidate.symbol
+            )
+        })?;
+    let open = header
+        .find('(')
+        .ok_or_else(|| format!("candidate {} has no parameter list", candidate.symbol))?;
+    let close = header[open + 1..]
+        .find(')')
+        .map(|index| open + 1 + index)
+        .ok_or_else(|| {
+            format!(
+                "candidate {} has an unterminated parameter list",
+                candidate.symbol
+            )
+        })?;
+    let target_name = &header[..open];
+    if target_name != candidate.target_name || !is_source_identifier(target_name) {
+        return Err(format!(
+            "candidate {} has an invalid target name",
+            candidate.symbol
+        ));
+    }
+    if header[close + 1..].trim() != "-> Bool {" {
+        return Err(format!("candidate {} must return Bool", candidate.symbol));
+    }
+    let raw_parameters = &header[open + 1..close];
+    let parameters = if raw_parameters.trim().is_empty() {
+        Vec::new()
+    } else {
+        raw_parameters
+            .split(", ")
+            .map(|parameter| {
+                let (name, ty) = parameter.split_once(": ").ok_or_else(|| {
+                    format!(
+                        "candidate {} has an invalid target parameter",
+                        candidate.symbol
+                    )
+                })?;
+                if !is_source_identifier(name) || !matches!(ty, "Int" | "Bool") {
+                    return Err(format!(
+                        "candidate {} has an unsupported target parameter",
+                        candidate.symbol
+                    ));
+                }
+                Ok(VerifyParameter {
+                    name: name.to_owned(),
+                    ty: ty.to_owned(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
+    let supported = match candidate.rule_id.as_str() {
+        "GO-008" => parameters.len() == 1 && parameters[0].ty == "Int",
+        "GO-009" => {
+            (1..=2).contains(&parameters.len())
+                && parameters.iter().all(|parameter| parameter.ty == "Bool")
+        }
+        "GO-010" => {
+            parameters.len() == 2 && parameters.iter().all(|parameter| parameter.ty == "Int")
+        }
+        _ => false,
+    };
+    if !supported {
+        return Err(format!(
+            "candidate {} has a signature outside its deterministic rule",
+            candidate.symbol
+        ));
+    }
+    Ok(parameters)
+}
+
+fn is_source_identifier(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn build_verify_fixtures(
+    candidate: &RewriteCandidate,
+    parameters: &[VerifyParameter],
+) -> Result<Vec<VerifyFixture>, String> {
+    let raw_inputs: Vec<Vec<String>> = match candidate.rule_id.as_str() {
+        "GO-008" => {
+            let expression = candidate
+                .target_source
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("return "))
+                .ok_or_else(|| {
+                    format!("candidate {} has no return expression", candidate.symbol)
+                })?;
+            let parts = expression.split_whitespace().collect::<Vec<_>>();
+            if parts.len() != 3
+                || parts[0] != parameters[0].name
+                || !matches!(parts[1], "<" | "<=" | ">" | ">=" | "==" | "!=")
+            {
+                return Err(format!(
+                    "candidate {} has an unsupported GO-008 expression",
+                    candidate.symbol
+                ));
+            }
+            let literal = parts[2].parse::<i64>().map_err(|_| {
+                format!(
+                    "candidate {} has an unsupported GO-008 literal",
+                    candidate.symbol
+                )
+            })?;
+            let mut values = vec![
+                i64::MIN,
+                -1,
+                0,
+                1,
+                i64::MAX,
+                literal,
+                literal.saturating_sub(1),
+                literal.saturating_add(1),
+            ];
+            values.sort_unstable();
+            values.dedup();
+            values
+                .into_iter()
+                .map(|value| vec![value.to_string()])
+                .collect()
+        }
+        "GO-009" => {
+            let count = 1usize << parameters.len();
+            (0..count)
+                .map(|bits| {
+                    (0..parameters.len())
+                        .map(|index| {
+                            if bits & (1 << index) == 0 {
+                                "false"
+                            } else {
+                                "true"
+                            }
+                            .to_owned()
+                        })
+                        .collect()
+                })
+                .collect()
+        }
+        "GO-010" => {
+            let values = [i64::MIN, -1, 0, 1, i64::MAX];
+            values
+                .iter()
+                .flat_map(|left| {
+                    values
+                        .iter()
+                        .map(move |right| vec![left.to_string(), right.to_string()])
+                })
+                .collect()
+        }
+        _ => {
+            return Err(format!(
+                "candidate {} uses an unsupported verification rule",
+                candidate.symbol
+            ));
+        }
+    };
+    Ok(raw_inputs
+        .into_iter()
+        .enumerate()
+        .map(|(index, inputs)| VerifyFixture {
+            id: format!(
+                "{}-{}-{index:04}",
+                candidate.rule_id.to_ascii_lowercase(),
+                candidate.target_name
+            ),
+            inputs,
+        })
+        .collect())
+}
+
+fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<String, String> {
+    let used_names = candidates
+        .iter()
+        .map(|candidate| candidate.candidate.symbol.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let fmt_alias = fresh_verify_alias("scattoVerifyFmt", &used_names)?;
+    let mut source = format!("package main\n\nimport {fmt_alias} \"fmt\"\n\n");
+    for candidate in candidates {
+        source.push_str(&candidate.original_function);
+        source.push_str("\n\n");
+    }
+    source.push_str("func main() {\n");
+    for candidate in candidates {
+        if !is_source_identifier(&candidate.candidate.symbol) {
+            return Err(format!(
+                "Go candidate name {} is not a plain identifier",
+                candidate.candidate.symbol
+            ));
+        }
+        for fixture in &candidate.fixtures {
+            writeln!(
+                source,
+                "    {fmt_alias}.Printf(\"{}=%t\\n\", {}({}))",
+                fixture.id,
+                candidate.candidate.symbol,
+                fixture.inputs.join(", ")
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    source.push_str("}\n");
+    Ok(source)
+}
+
+fn render_scatto_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<String, String> {
+    let used_names = candidates
+        .iter()
+        .map(|candidate| candidate.candidate.target_name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let io_alias = fresh_verify_alias("verify_io", &used_names)?;
+    let mut source = format!("import std.io as {io_alias}\n\n");
+    for candidate in candidates {
+        source.push_str(candidate.candidate.target_source.trim());
+        source.push_str("\n\n");
+    }
+    source.push_str("fn main() -> Unit effects [Console] {\n");
+    for candidate in candidates {
+        for fixture in &candidate.fixtures {
+            writeln!(
+                source,
+                "    let _ = match {}({}) {{\n        true => {io_alias}.print(\"{}=true\"),\n        false => {io_alias}.print(\"{}=false\"),\n    }}",
+                candidate.candidate.target_name,
+                fixture.inputs.join(", "),
+                fixture.id,
+                fixture.id
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    source.push_str("}\n");
+    Ok(source)
+}
+
+fn fresh_verify_alias(
+    base: &str,
+    used: &std::collections::BTreeSet<&str>,
+) -> Result<String, String> {
+    if !used.contains(base) {
+        return Ok(base.to_owned());
+    }
+    for suffix in 0..=MAX_VERIFY_CANDIDATES {
+        let candidate = format!("{base}{suffix}");
+        if !used.contains(candidate.as_str()) {
+            return Ok(candidate);
+        }
+    }
+    Err("cannot choose a temporary fixture import alias".to_owned())
+}
+
+fn run_verify_fixtures(
+    go_directory: &Path,
+    target_directory: &Path,
+    temporary_root: &Path,
+    go_cache: &Path,
+    runtime_archive: &Path,
+    scatto_executable: &Path,
+) -> Result<(String, String), String> {
+    let go_binary = go_directory.join(if cfg!(windows) {
+        "go-fixture.exe"
+    } else {
+        "go-fixture"
+    });
+    let mut go_build = Command::new("go");
+    go_build
+        .arg("build")
+        .arg("-trimpath")
+        .arg("-o")
+        .arg(&go_binary)
+        .arg("main.go")
+        .current_dir(go_directory);
+    let output = isolated_verify_command(go_build, temporary_root, go_cache, runtime_archive)?;
+    if !output.status.success() {
+        return Err(verify_process_failure("Go fixture compilation", &output));
+    }
+
+    for (stage, args) in [
+        ("Scatto fixture type-check", vec!["check"]),
+        ("Scatto fixture compilation", vec!["build"]),
+    ] {
+        let mut command = Command::new(scatto_executable);
+        command.args(args).current_dir(target_directory);
+        let output = isolated_verify_command(command, temporary_root, go_cache, runtime_archive)?;
+        if !output.status.success() {
+            return Err(verify_process_failure(stage, &output));
+        }
+    }
+
+    let target_binary = target_directory.join(if cfg!(windows) {
+        "dist/program.exe"
+    } else {
+        "dist/program"
+    });
+    let mut go_run = Command::new(&go_binary);
+    go_run.current_dir(go_directory);
+    let source_output = isolated_verify_command(go_run, temporary_root, go_cache, runtime_archive)?;
+    if !source_output.status.success() {
+        return Err(verify_process_failure(
+            "Go fixture execution",
+            &source_output,
+        ));
+    }
+    let mut target_run = Command::new(&target_binary);
+    target_run.current_dir(target_directory);
+    let target_output =
+        isolated_verify_command(target_run, temporary_root, go_cache, runtime_archive)?;
+    if !target_output.status.success() {
+        return Err(verify_process_failure(
+            "Scatto fixture execution",
+            &target_output,
+        ));
+    }
+    Ok((
+        verify_stdout(&source_output)?,
+        verify_stdout(&target_output)?,
+    ))
+}
+
+fn isolated_verify_command(
+    mut command: Command,
+    temporary_root: &Path,
+    go_cache: &Path,
+    runtime_archive: &Path,
+) -> Result<Output, String> {
+    let path =
+        env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"));
+    let home = temporary_root.join("home");
+    let scatto_home = temporary_root.join("scatto-home");
+    for directory in [&home, &scatto_home] {
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("cannot prepare isolated home: {error}"))?;
+    }
+    command
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", home)
+        .env("TMPDIR", temporary_root)
+        .env("GOCACHE", go_cache)
+        .env("GOMODCACHE", go_cache.join("modules"))
+        .env("GO111MODULE", "off")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOWORK", "off")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .env("SCATTO_HOME", scatto_home)
+        .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("NO_COLOR", "1");
+    command
+        .output()
+        .map_err(|error| format!("cannot start generated verification process: {error}"))
+}
+
+fn verify_process_failure(stage: &str, output: &Output) -> String {
+    let bytes = &output.stderr[..output.stderr.len().min(MAX_VERIFY_ERROR_BYTES)];
+    let detail = String::from_utf8_lossy(bytes).trim().to_owned();
+    if detail.is_empty() {
+        format!("{stage} failed with {}", output.status)
+    } else {
+        format!("{stage} failed with {}: {detail}", output.status)
+    }
+}
+
+fn verify_stdout(output: &Output) -> Result<String, String> {
+    if output.stdout.len() > MAX_VERIFY_OUTPUT_BYTES {
+        return Err("generated verification output exceeds the 256 KiB limit".to_owned());
+    }
+    String::from_utf8(output.stdout.clone())
+        .map_err(|_| "generated verification output is not valid UTF-8".to_owned())
+}
+
+fn build_verification_report(
+    module: &str,
+    snapshot_hash: &str,
+    candidates: &[PreparedVerifyCandidate],
+    source_output: &str,
+    target_output: &str,
+) -> Result<Value, String> {
+    let total = candidates
+        .iter()
+        .map(|candidate| candidate.fixtures.len())
+        .sum::<usize>();
+    let source_lines = source_output.lines().collect::<Vec<_>>();
+    let target_lines = target_output.lines().collect::<Vec<_>>();
+    if source_lines.len() != total || target_lines.len() != total {
+        return Err(format!(
+            "generated programs returned {} Go and {} Scatto lines for {total} fixtures",
+            source_lines.len(),
+            target_lines.len()
+        ));
+    }
+    let mut line_index = 0;
+    let mut failed = false;
+    let mut symbols = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let mut cases = Vec::with_capacity(candidate.fixtures.len());
+        for fixture in &candidate.fixtures {
+            let source_result = parse_boolean_result(source_lines[line_index], &fixture.id)?;
+            let target_result = parse_boolean_result(target_lines[line_index], &fixture.id)?;
+            let matched = source_result == target_result;
+            failed |= !matched;
+            cases.push(json!({
+                "id": fixture.id,
+                "inputs": fixture.inputs,
+                "source_result": source_result,
+                "target_result": target_result,
+                "matched": matched,
+            }));
+            line_index += 1;
+        }
+        let candidate_failed = cases.iter().any(|case| case["matched"] == false);
+        symbols.push(json!({
+            "symbol": candidate.candidate.symbol,
+            "source_path": candidate.candidate.source_path,
+            "rule_id": candidate.candidate.rule_id,
+            "status": if candidate_failed { "fixture_failed" } else { "fixtures_passed" },
+            "fixture_count": cases.len(),
+            "cases": cases,
+        }));
+    }
+    Ok(json!({
+        "schema": 1,
+        "status": if failed { "fixture_failed" } else { "fixture_passed" },
+        "source_language": "go",
+        "module": module,
+        "snapshot_hash": snapshot_hash,
+        "execution_approved": true,
+        "offline": true,
+        "source_project_tests": "not_run",
+        "source_compilation": "passed",
+        "target_type_check": "passed",
+        "target_compilation": "passed",
+        "source_execution": "passed",
+        "target_execution": "passed",
+        "fixture_count": total,
+        "symbols": symbols,
+        "limitations": [
+            "finite generated fixtures are evidence only for their recorded inputs",
+            "the original Go project entrypoint, tests, imports and build scripts were not executed",
+            "generated processes use filtered environments but are not an OS sandbox"
+        ]
+    }))
+}
+
+fn parse_boolean_result(line: &str, fixture_id: &str) -> Result<bool, String> {
+    match line
+        .strip_prefix(fixture_id)
+        .and_then(|value| value.strip_prefix('='))
+    {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => Err(format!(
+            "generated fixture output for {fixture_id} is malformed"
+        )),
+    }
 }
 
 fn canonical_existing_directory(path: &str, label: &str) -> Result<PathBuf, String> {
@@ -679,7 +1775,8 @@ fn verify_source_snapshot(
     importer: &Path,
     source: &Path,
     parent: &Path,
-) -> Result<(String, Value, Value), String> {
+    go_cache: Option<&Path>,
+) -> Result<(String, Value, Value, Value), String> {
     let temporary = TemporaryDirectory::create(parent, "scatto-snapshot")
         .map_err(|error| format!("cannot create snapshot staging directory: {error}"))?;
     let output = temporary.path.join("scan");
@@ -688,7 +1785,9 @@ fn verify_source_snapshot(
         .env_clear()
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off");
-    if let Some(cache) = env::var_os("GOCACHE") {
+    if let Some(cache) = go_cache {
+        command.env("GOCACHE", cache);
+    } else if let Some(cache) = env::var_os("GOCACHE") {
         command.env("GOCACHE", cache);
     }
     let child = command
@@ -709,7 +1808,7 @@ fn verify_source_snapshot(
     if report["snapshot_hash"].as_str() != Some(summary.snapshot_hash.as_str()) {
         return Err("fresh Go scan summary does not match its artifacts".to_owned());
     }
-    Ok((summary.snapshot_hash, artifacts.0, artifacts.2))
+    Ok((summary.snapshot_hash, artifacts.0, artifacts.1, artifacts.2))
 }
 
 fn copy_license_files(
@@ -1393,6 +2492,72 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["GO-008", "GO-009", "GO-010"]
         );
+    }
+
+    #[test]
+    fn rewrite_verify_fixture_matrices_cover_supported_rules_and_report_mismatches() {
+        let go008 = RewriteCandidate {
+            source_path: "adult.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "IsAdult".to_owned(),
+            rule_id: "GO-008".to_owned(),
+            target_name: "is_adult".to_owned(),
+            target_source: "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
+                .to_owned(),
+        };
+        let go009 = RewriteCandidate {
+            source_path: "flags.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Both".to_owned(),
+            rule_id: "GO-009".to_owned(),
+            target_name: "both".to_owned(),
+            target_source:
+                "pub fn both(left: Bool, right: Bool) -> Bool {\n    return left && right\n}"
+                    .to_owned(),
+        };
+        let go010 = RewriteCandidate {
+            source_path: "compare.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Less".to_owned(),
+            rule_id: "GO-010".to_owned(),
+            target_name: "less".to_owned(),
+            target_source:
+                "pub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}"
+                    .to_owned(),
+        };
+        let go008_parameters = parse_target_parameters(&go008).unwrap();
+        let go009_parameters = parse_target_parameters(&go009).unwrap();
+        let go010_parameters = parse_target_parameters(&go010).unwrap();
+        let go008_fixtures = build_verify_fixtures(&go008, &go008_parameters).unwrap();
+        let go009_fixtures = build_verify_fixtures(&go009, &go009_parameters).unwrap();
+        let go010_fixtures = build_verify_fixtures(&go010, &go010_parameters).unwrap();
+        assert_eq!(go008_fixtures.len(), 8);
+        assert_eq!(go009_fixtures.len(), 4);
+        assert_eq!(go010_fixtures.len(), 25);
+
+        let prepared = [PreparedVerifyCandidate {
+            candidate: go010,
+            original_function: "func Less(left, right int64) bool { return left < right }"
+                .to_owned(),
+            fixtures: vec![VerifyFixture {
+                id: "go-010-less-0000".to_owned(),
+                inputs: vec!["0".to_owned(), "1".to_owned()],
+            }],
+        }];
+        let report = build_verification_report(
+            "example.test/app",
+            &"a".repeat(64),
+            &prepared,
+            "go-010-less-0000=true\n",
+            "go-010-less-0000=false\n",
+        )
+        .unwrap();
+        assert_eq!(report["status"], "fixture_failed");
+        assert_eq!(report["symbols"][0]["status"], "fixture_failed");
+        assert_eq!(report["symbols"][0]["cases"][0]["matched"], false);
     }
 
     #[test]

@@ -87,6 +87,8 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
   blocked.
 - M5.3 remains in progress; only the narrow GO-008/GO-009/GO-010 conversion rules are implemented.
   The broader conversion pipeline and differential verification remain open.
+  ADR 0093 adds only finite GO-008/GO-009/GO-010 fixture evidence; universal
+  equivalence and source-project test execution remain open.
 
 ## Verification
 

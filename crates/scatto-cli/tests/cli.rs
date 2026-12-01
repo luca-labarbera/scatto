@@ -5076,6 +5076,193 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
 }
 
 #[test]
+fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() {
+    let project = TempProject::new("rewrite-verify");
+    let source_root = project.root.join("go");
+    fs::create_dir(&source_root).unwrap();
+    fs::write(
+        source_root.join("go.mod"),
+        "module example.test/verify\n\ngo 1.26.1\n",
+    )
+    .unwrap();
+    let go_source = "package verify\n\nfunc IsAdult(age int64) bool { return age >= 18 }\nfunc ready(value bool) bool { return value }\nfunc Less(left, right int64) bool { return left < right }\n";
+    fs::write(source_root.join("verify.go"), go_source).unwrap();
+    fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
+
+    let importer_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scatto-go-importer");
+    let importer = project.root.join(if cfg!(windows) {
+        "scatto-go-importer.exe"
+    } else {
+        "scatto-go-importer"
+    });
+    let go_cache = target_root().join("tmp").join("verify-go-cache");
+    fs::create_dir_all(&go_cache).unwrap();
+    let build_importer = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&importer)
+        .arg(".")
+        .current_dir(importer_dir)
+        .env("GOCACHE", &go_cache)
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .output()
+        .expect("Go must be available to build the fixture importer");
+    assert!(
+        build_importer.status.success(),
+        "Go importer build failed:\n{}",
+        String::from_utf8_lossy(&build_importer.stderr)
+    );
+
+    let source = source_root.to_str().unwrap();
+    let importer_path = importer.to_str().unwrap();
+    let migration = project.root.join("migration");
+    let migration_path = migration.to_str().unwrap();
+    let scan = project.command_with_env(
+        &[
+            "rewrite",
+            "scan",
+            source,
+            "--from",
+            "go",
+            "--out",
+            migration_path,
+        ],
+        &[("SCATTO_GO_IMPORTER", importer_path)],
+    );
+    assert_eq!(
+        scan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+
+    let converted = project.root.join("converted");
+    let converted_path = converted.to_str().unwrap();
+    let conversion = project.command_with_env(
+        &[
+            "rewrite",
+            "convert",
+            migration_path,
+            "--module",
+            "example.test/verify",
+            "--source",
+            source,
+            "--out",
+            converted_path,
+            "--mode",
+            "deterministic",
+            "--json",
+        ],
+        &[("SCATTO_GO_IMPORTER", importer_path)],
+    );
+    assert_eq!(
+        conversion.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&conversion.stderr)
+    );
+    let converted_source_before = fs::read(converted.join("src/converted.sctt")).unwrap();
+    let host_path = std::env::var("PATH").expect("test runner PATH must be present");
+    let verify_args = [
+        "rewrite",
+        "verify",
+        migration_path,
+        "--module",
+        "example.test/verify",
+        "--source",
+        source,
+        "--converted",
+        converted_path,
+        "--approve-execution",
+        "--offline",
+        "--json",
+    ];
+    let verify_env = [
+        ("SCATTO_GO_IMPORTER", importer_path),
+        ("PATH", host_path.as_str()),
+    ];
+    let verify = project.command_with_env(&verify_args, &verify_env);
+    assert_eq!(
+        verify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let report: Value = serde_json::from_slice(&verify.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &report,
+        "Go fixture verification report",
+    );
+    assert_eq!(report["status"], "fixture_passed");
+    assert_eq!(report["execution_approved"], true);
+    assert_eq!(report["offline"], true);
+    assert_eq!(report["source_project_tests"], "not_run");
+    assert_eq!(report["source_compilation"], "passed");
+    assert_eq!(report["target_type_check"], "passed");
+    assert_eq!(report["target_compilation"], "passed");
+    assert_eq!(report["source_execution"], "passed");
+    assert_eq!(report["target_execution"], "passed");
+    assert_eq!(report["fixture_count"], 35);
+    assert_eq!(
+        report["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|symbol| symbol["rule_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["GO-008", "GO-009", "GO-010"]
+    );
+    assert!(report["symbols"].as_array().unwrap().iter().all(|symbol| {
+        symbol["status"] == "fixtures_passed"
+            && symbol["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|case| case["matched"] == true)
+    }));
+    assert_eq!(
+        fs::read(source_root.join("verify.go")).unwrap(),
+        go_source.as_bytes()
+    );
+    assert_eq!(
+        fs::read(converted.join("src/converted.sctt")).unwrap(),
+        converted_source_before
+    );
+    assert_eq!(fs::read_dir(&migration).unwrap().count(), 3);
+
+    let mut tampered_target = converted_source_before.clone();
+    tampered_target.push(b'\n');
+    fs::write(converted.join("src/converted.sctt"), tampered_target).unwrap();
+    let tampered = project.command_with_env(&verify_args, &verify_env);
+    assert_eq!(tampered.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("converted source differs"));
+    fs::write(
+        converted.join("src/converted.sctt"),
+        &converted_source_before,
+    )
+    .unwrap();
+
+    fs::write(
+        source_root.join("verify.go"),
+        format!("{go_source}// changed after conversion\n"),
+    )
+    .unwrap();
+    let stale = project.command_with_env(&verify_args, &verify_env);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("source changed since scan"));
+    assert!(!fs::read_dir(&project.root).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".scatto-verify-")
+    }));
+}
+
+#[test]
 fn unknown_run_permission_is_a_usage_error() {
     let project = TempProject::new("permission-unknown");
     project.source(HELLO);
