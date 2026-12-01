@@ -1,7 +1,8 @@
 # ADR 0091: Go importer syntax inventory protocol
 
-Status: PROPOSED; this records the protocol-1 inventory baseline pending
-owner review. ADR 0092 proposes the protocol-2 partial type/IR extension.
+Status: ACCEPTED at the owner's direction on 2026-12-01 for the bounded,
+no-execution inventory contract. ADR 0092 separately governs the protocol-2
+partial type/IR extension.
 
 Date: 2026-12-01
 
@@ -62,7 +63,9 @@ The implementation adds Go tests for deterministic inventory output, parse
 errors, generated/build/native markers, safety bounds, overlap and refusal to
 overwrite. CLI tests cover language gating, helper protocol validation and
 the stated execution boundary. Exact commands and results belong in
-`STATUS.md`.
+`STATUS.md`. The standard-library importer suite passes offline; the recorded
+M5.3 CLI checks cover helper identity, protocol validation, language gating,
+source/output boundaries and that scanning never executes source code.
 
 ## Migration
 

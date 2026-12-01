@@ -4139,9 +4139,11 @@ exit 0 in 56.00s
 
 Status: IN PROGRESS; the inventory and five narrow deterministic rewrite rules
 are implemented, but M5.3 conversion and equivalence gates remain open.
-ADR 0091/D127 records the initial protocol boundary; accepted ADR 0092/D128
-locks only partial type facts and the bounded deterministic rules GO-008
-through GO-012. Broader package resolution and equivalence remain open.
+Accepted ADR 0091/D127 records the no-execution inventory protocol; accepted
+ADR 0092/D128 locks only partial type facts and the bounded deterministic
+rules GO-008 through GO-012. Broader package resolution, IR, conversion and
+equivalence remain open. On 2026-12-01, offline `go test ./...` passed all
+17 importer tests.
 
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
 `scatto-go-importer` through protocol 2 after checking helper identity and
