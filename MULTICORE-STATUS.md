@@ -835,12 +835,19 @@ exactly one managed worker. This does not close the source-level T-P05 case.
   collector must treat it as stopped, snapshot safely, and let the native
   boundary return to managed execution after the epoch clears.
 - Both cases passed 500 consecutive runs with `--test-threads=1`.
+- `exiting_worker_roots_remain_in_frozen_gc_snapshot` holds an idle worker in
+  quiescence while the collector freezes its published root snapshot, then
+  exits the worker before collection completion. The frozen snapshot retains
+  the root after registry removal; the runtime test passed with the full
+  single-threaded runtime suite (184 passed, 22 ignored).
 - Runtime library: 131 passed, 0 failed, 19 ignored.
 - Full workspace `--all-targets`, formatter check and Clippy with
   `-D warnings` passed on the branch.
 
 Still open for T-P05: real source/native adapter cases with an outstanding
-native call, worker limits, and process-level failure handling.
+native call, worker limits, and process-level failure handling. This test
+covers a frozen root snapshot during exit, not the full source-level T-P05
+gate.
 
 ## P3a bounded work-stealing queue core
 

@@ -1153,6 +1153,52 @@ mod tests {
     }
 
     #[test]
+    fn exiting_worker_roots_remain_in_frozen_gc_snapshot() {
+        let _guard = test_lock();
+        claim_managed_thread();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let handle = thread::spawn(move || {
+            let worker_guard = begin_test_worker_thread().expect("second worker");
+            let worker_id = worker_guard.id();
+            let mut entry = RootEntry {
+                address: 0x5ca7,
+                descriptor: 0x29,
+            };
+            push_root_frame(&mut entry as *mut RootEntry as usize, 1);
+            enter_test_idle_quiescent();
+            ready_tx.send(worker_id).expect("report quiescent worker");
+            exit_rx.recv().expect("wait for frozen snapshot");
+            drop(worker_guard);
+        });
+
+        let worker_id = ready_rx.recv().expect("quiescent worker identity");
+        let snapshot = begin_gc(Duration::from_millis(500))
+            .expect("idle worker roots must be included in the snapshot");
+        assert!(
+            snapshot
+                .roots
+                .iter()
+                .any(|root| root.address == 0x5ca7 && root.descriptor == 0x29)
+        );
+
+        exit_tx.send(()).expect("allow worker shutdown");
+        handle.join().expect("worker exits cleanly");
+        assert_eq!(registered_worker_state(worker_id), None);
+        assert!(
+            snapshot
+                .roots
+                .iter()
+                .any(|root| root.address == 0x5ca7 && root.descriptor == 0x29)
+        );
+
+        finish_gc(snapshot);
+        assert_eq!(registered_worker_count(), 1);
+        assert!(!stop_requested());
+    }
+
+    #[test]
     fn worker_entering_native_quiescence_completes_an_active_rendezvous() {
         let _guard = test_lock();
         claim_managed_thread();
