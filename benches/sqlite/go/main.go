@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -13,12 +14,14 @@ const reads int64 = 2000
 const writes int64 = 128
 
 type report struct {
-	SQLiteVersion string `json:"sqlite_version"`
-	ReadChecksum  int64  `json:"read_checksum"`
-	RowCount      int64  `json:"row_count"`
-	Sum           int64  `json:"sum"`
-	ProbeAmount   int64  `json:"probe_amount"`
-	ProbeNote     string `json:"probe_note"`
+	SQLiteVersion  string   `json:"sqlite_version"`
+	SQLiteSourceID string   `json:"sqlite_source_id"`
+	CompileOptions []string `json:"compile_options"`
+	ReadChecksum   int64    `json:"read_checksum"`
+	RowCount       int64    `json:"row_count"`
+	Sum            int64    `json:"sum"`
+	ProbeAmount    int64    `json:"probe_amount"`
+	ProbeNote      string   `json:"probe_note"`
 }
 
 func amount(id int64) int64 { return (id*37 + 11) % 10007 }
@@ -31,9 +34,20 @@ func run(path string) (report, error) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	var out report
-	if err = db.QueryRow("SELECT sqlite_version()").Scan(&out.SQLiteVersion); err != nil {
+	if err = db.QueryRow("SELECT sqlite_version(), sqlite_source_id()").Scan(&out.SQLiteVersion, &out.SQLiteSourceID); err != nil {
 		return out, err
 	}
+	for optionIndex := 0; ; optionIndex++ {
+		var option string
+		if err = db.QueryRow("SELECT coalesce(sqlite_compileoption_get(?), '')", optionIndex).Scan(&option); err != nil {
+			return out, err
+		}
+		if option == "" {
+			break
+		}
+		out.CompileOptions = append(out.CompileOptions, option)
+	}
+	sort.Strings(out.CompileOptions)
 	for i := int64(0); i < reads; i++ {
 		id := (i*7919)%10000 + 1
 		var value int64

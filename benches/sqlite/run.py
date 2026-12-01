@@ -3,7 +3,6 @@
 
 import argparse
 import datetime
-import importlib.util
 import hashlib
 import json
 import os
@@ -20,26 +19,77 @@ ROOT = Path(__file__).resolve().parent
 NATIVE_LANGS = ("python", "rust", "go")
 LANGS = (*NATIVE_LANGS, "scatto")
 
+SQLITE_3541_FLAGS = (
+    "-DSQLITE_CORE", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1", "-DSQLITE_ENABLE_API_ARMOR",
+    "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_DBSTAT_VTAB", "-DSQLITE_ENABLE_FTS3",
+    "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_JSON1",
+    "-DSQLITE_ENABLE_LOAD_EXTENSION=1", "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_STAT4",
+    "-DSQLITE_SOUNDEX", "-DSQLITE_THREADSAFE=1", "-DSQLITE_USE_URI", "-DHAVE_USLEEP=1",
+    "-DHAVE_ISNAN", "-D_POSIX_THREAD_SAFE_FUNCTIONS",
+)
+
 
 def command(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.DEVNULL)
 
 
-def sqlite_system_paths() -> tuple[Path, Path]:
+def build_private_sqlite(directory: Path) -> dict:
+    crates = sorted(Path.home().glob(".cargo/registry/src/*/libsqlite3-sys-0.40.0/sqlite3"))
+    if not crates:
+        raise RuntimeError("rusqlite's pinned SQLite 3.54.1 amalgamation is not available in the local Cargo cache")
+    source_dir = crates[0]
+    source = source_dir / "sqlite3.c"
+    header = source_dir / "sqlite3.h"
+    version = next((line.split('"')[1] for line in header.read_text(encoding="utf-8").splitlines() if line.startswith("#define SQLITE_VERSION ")), None)
+    if version != "3.54.1":
+        raise RuntimeError(f"expected bundled SQLite 3.54.1, found {version}")
+    include_dir = directory / "include"
+    library_dir = directory / "lib"
+    include_dir.mkdir(parents=True)
+    library_dir.mkdir(parents=True)
+    shutil.copyfile(header, include_dir / "sqlite3.h")
+    object_file = directory / "sqlite3.o"
     if sys.platform == "darwin":
-        prefix = Path(subprocess.check_output(("brew", "--prefix", "sqlite"), text=True).strip())
-        return prefix / "lib", prefix / "include"
-    lib_dir = Path(subprocess.check_output(("pkg-config", "--variable=libdir", "sqlite3"), text=True).strip())
-    include_dir = Path(subprocess.check_output(("pkg-config", "--variable=includedir", "sqlite3"), text=True).strip())
-    return lib_dir, include_dir
+        library = library_dir / "libsqlite3.dylib"
+        compile_source = ("clang", "-O2", "-fPIC", *SQLITE_3541_FLAGS, "-c", str(source), "-o", str(object_file))
+        link_library = ("clang", "-dynamiclib", "-Wl,-install_name,@rpath/libsqlite3.dylib", "-Wl,-current_version,3.54.1", "-Wl,-compatibility_version,9.0.0", str(object_file), "-o", str(library))
+    elif sys.platform.startswith("linux"):
+        library = library_dir / "libsqlite3.so.0"
+        compile_source = ("cc", "-O2", "-fPIC", *SQLITE_3541_FLAGS, "-c", str(source), "-o", str(object_file))
+        link_library = ("cc", "-shared", "-Wl,-soname,libsqlite3.so.0", str(object_file), "-o", str(library))
+    else:
+        raise RuntimeError("the SQLite 3.54.1 private shared-library build supports macOS and Linux")
+    subprocess.run(compile_source, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(link_library, check=True, stdout=subprocess.DEVNULL)
+    if sys.platform.startswith("linux"):
+        (library_dir / "libsqlite3.so").symlink_to(library.name)
+    return {
+        "version": version,
+        "source_dir": str(source_dir),
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "header_sha256": hashlib.sha256(header.read_bytes()).hexdigest(),
+        "compile_flags": list(SQLITE_3541_FLAGS),
+        "library_dir": str(library_dir),
+        "include_dir": str(include_dir),
+        "library_path": str(library),
+        "library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+    }
 
 
-def build(sqlite_lib_dir: Path, sqlite_include_dir: Path, languages: tuple[str, ...]) -> dict[str, list[str]]:
+def sqlite_loader_env(sqlite: dict) -> dict[str, str]:
+    variable = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    inherited = os.environ.get(variable, "")
+    value = sqlite["library_dir"] + (os.pathsep + inherited if inherited else "")
+    return {variable: value}
+
+
+def build(sqlite: dict, languages: tuple[str, ...]) -> dict[str, list[str]]:
     command("cargo", "generate-lockfile", "--offline", cwd=ROOT / "rust")
     rust_env = os.environ.copy()
-    rust_env["SQLITE3_LIB_DIR"] = str(sqlite_lib_dir)
-    rust_env["SQLITE3_INCLUDE_DIR"] = str(sqlite_include_dir)
+    rust_env["SQLITE3_LIB_DIR"] = sqlite["library_dir"]
+    rust_env["SQLITE3_INCLUDE_DIR"] = sqlite["include_dir"]
     rust_env["LIBSQLITE3_SYS_USE_PKG_CONFIG"] = "0"
+    rust_env.update(sqlite_loader_env(sqlite))
     subprocess.run(("cargo", "build", "--release", "--locked", "--offline"), cwd=ROOT / "rust", check=True, stdout=subprocess.DEVNULL, env=rust_env)
     command("go", "mod", "tidy", cwd=ROOT / "go")
     command("go", "build", "-tags", "libsqlite3", "-trimpath", "-o", str(ROOT / "go" / "sqlite-bench"), ".", cwd=ROOT / "go")
@@ -53,15 +103,11 @@ def build(sqlite_lib_dir: Path, sqlite_include_dir: Path, languages: tuple[str, 
         missing = [key for key in required if not os.environ.get(key)]
         if missing:
             raise RuntimeError(f"Scatto run requires environment variables: {', '.join(missing)}")
-        commands["scatto"] = [
-            os.environ["SCATTO_BIN"], "run", "--restricted",
-            "--allow", "filesystem_read", "--allow", "filesystem_write", "--allow", "env",
-            "--", "./data/bench.db",
-        ]
+        commands["scatto"] = []  # populated with the prebuilt release artifact in main()
     return commands
 
 
-def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Path, *, language: str, append_db_path: bool = True, cwd: Path | None = None, extra_env: dict[str, str] | None = None) -> dict:
+def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Path, *, language: str, append_db_path: bool = True, cwd: Path | None = None, extra_env: dict[str, str] | None = None, clear_env: bool = False) -> dict:
     started = time.monotonic_ns()
     pid = os.fork()
     if pid == 0:
@@ -71,8 +117,9 @@ def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Pat
         os.dup2(err_fd, 2)
         os.close(out_fd)
         os.close(err_fd)
-        env = os.environ.copy()
-        env.update({"LC_ALL": "C", "TZ": "UTC"})
+        env = {} if clear_env else os.environ.copy()
+        if not clear_env:
+            env.update({"LC_ALL": "C", "TZ": "UTC"})
         env.update(extra_env or {})
         if cwd is not None:
             os.chdir(cwd)
@@ -92,15 +139,17 @@ def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Pat
     if language == "scatto" and stdout:
         lines = [line for line in stdout.splitlines() if line]
         try:
-            if len(lines) != 6:
-                raise ValueError(f"expected 6 output lines, got {len(lines)}")
+            if len(lines) < 7:
+                raise ValueError(f"expected at least 7 output lines, got {len(lines)}")
             result = {
                 "sqlite_version": lines[0],
-                "read_checksum": int(lines[1]),
-                "row_count": int(lines[2]),
-                "sum": int(lines[3]),
-                "probe_amount": int(lines[4]),
-                "probe_note": lines[5],
+                "sqlite_source_id": lines[1],
+                "read_checksum": int(lines[2]),
+                "row_count": int(lines[3]),
+                "sum": int(lines[4]),
+                "probe_amount": int(lines[5]),
+                "probe_note": lines[6],
+                "compile_options": sorted(lines[7:]),
             }
         except ValueError as exc:
             parse_error = f"invalid Scatto output: {exc}"
@@ -115,6 +164,7 @@ def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Pat
         "cpu_seconds": usage.ru_utime + usage.ru_stime,
         "peak_rss_bytes": rss,
         "result": result,
+        "stdout": stdout,
         "stderr": stderr,
         "parse_error": parse_error,
     }
@@ -196,6 +246,72 @@ def linked_sqlite_path(binary: Path) -> str:
     return str(Path(candidates[0]).resolve()) if candidates else "static-or-unresolved"
 
 
+def restricted_env_from_fixture(project: Path) -> dict[str, str]:
+    import tomllib
+
+    manifest = tomllib.loads((project / "scatto.toml").read_text(encoding="utf-8"))
+    permissions = manifest.get("permissions", {})
+    if permissions.get("args") is not True:
+        raise RuntimeError("benchmark fixture must request [permissions] args = true")
+    if permissions.get("env", []):
+        raise RuntimeError("benchmark fixture must not request ambient environment variables")
+    env: dict[str, str] = {}
+    for capability, prefix in (("filesystem_read", "SCATTO_FS_READ_ROOT_"), ("filesystem_write", "SCATTO_FS_WRITE_ROOT_")):
+        roots = sorted(set(permissions.get(capability, [])))
+        if not roots:
+            raise RuntimeError(f"benchmark fixture must request {capability} roots")
+        for index, value in enumerate(roots):
+            canonical = (project / value).resolve(strict=True)
+            if capability == "filesystem_write" and not canonical.is_dir():
+                raise RuntimeError("filesystem_write root must resolve to a directory")
+            env[f"{prefix}{index}"] = str(canonical)
+        count_name = "SCATTO_FS_READ_ROOT_COUNT" if capability == "filesystem_read" else "SCATTO_FS_WRITE_ROOT_COUNT"
+        env[count_name] = str(len(roots))
+    # restricted_execution_command sends these exact values when Env is granted
+    # and the manifest requests process arguments without env variable names.
+    env["SCATTO_ENV_ACCESS_COUNT"] = "0"
+    env["SCATTO_ENV_ARGS_ALLOWED"] = "1"
+    return env
+
+
+def verify_native_engines(commands: dict[str, list[str]], seed: Path, temp: Path, sqlite: dict) -> dict:
+    probe: dict[str, dict] = {}
+    for language in NATIVE_LANGS:
+        database = temp / f"engine-probe-{language}.db"
+        shutil.copyfile(seed, database)
+        measured = run_child(
+            commands[language], database, temp / f"engine-{language}.stdout", temp / f"engine-{language}.stderr",
+            language=language,
+            extra_env={**sqlite_loader_env(sqlite), **({"DYLD_PRINT_LIBRARIES": "1"} if sys.platform == "darwin" else {"LD_DEBUG": "libs"})},
+        )
+        actual = measured["result"]
+        if measured["exit_code"] != 0 or actual is None or measured["parse_error"]:
+            raise RuntimeError(f"{language} SQLite loader probe failed: {measured['stderr'] or measured['parse_error']}")
+        if actual["sqlite_version"] != sqlite["version"]:
+            raise RuntimeError(f"{language} loaded SQLite {actual['sqlite_version']}, expected {sqlite['version']}")
+        if sys.platform == "darwin":
+            loaded = [line.rsplit(" ", 1)[-1].strip() for line in measured["stderr"].splitlines() if "libsqlite3.dylib" in line]
+        else:
+            loaded = [line.split("calling init: ", 1)[1].strip() for line in measured["stderr"].splitlines() if "calling init: " in line and "libsqlite3.so" in line]
+        actual_paths = sorted({str(Path(path).resolve()) for path in loaded if Path(path).exists()})
+        expected_path = str(Path(sqlite["library_path"]).resolve())
+        if expected_path not in actual_paths:
+            raise RuntimeError(f"{language} did not load the private SQLite library {expected_path}: {actual_paths}")
+        probe[language] = {
+            "sqlite_version": actual["sqlite_version"],
+            "sqlite_source_id": actual["sqlite_source_id"],
+            "compile_options": actual["compile_options"],
+            "loaded_sqlite_paths": actual_paths,
+        }
+    source_ids = {row["sqlite_source_id"] for row in probe.values()}
+    compile_options = {tuple(row["compile_options"]) for row in probe.values()}
+    if len(source_ids) != 1:
+        raise RuntimeError("native drivers report different SQLite source ids")
+    if len(compile_options) != 1:
+        raise RuntimeError("native drivers report different SQLite compile options")
+    return probe
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=("quick", "full"), default="quick")
@@ -215,6 +331,12 @@ def main() -> None:
     if not sys.platform.startswith(("darwin", "linux")):
         parser.error("wait4 RSS measurement is supported only on macOS and Linux")
 
+    if "scatto" in languages:
+        required = ("SCATTO_BIN", "SCATTO_RUNTIME_ARCHIVE", "SCATTO_SQLITE_ADAPTER_ARCHIVE")
+        missing = [key for key in required if not os.environ.get(key)]
+        if missing:
+            parser.error(f"Scatto release build requires environment variables: {', '.join(missing)}")
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scatto-sqlite-bench-") as temp_dir:
         temp = Path(temp_dir)
@@ -224,31 +346,81 @@ def main() -> None:
         else:
             seed = args.seed_db.resolve()
         seed_hash = hashlib.sha256(seed.read_bytes()).hexdigest()
-        sqlite_lib_dir, sqlite_include_dir = sqlite_system_paths()
-        if "scatto" in languages:
-            required = ("SCATTO_BIN", "SCATTO_RUNTIME_ARCHIVE", "SCATTO_SQLITE_ADAPTER_ARCHIVE")
-            missing = [key for key in required if not os.environ.get(key)]
-            if missing:
-                parser.error(f"Scatto run requires environment variables: {', '.join(missing)}")
+        sqlite = build_private_sqlite(temp / "sqlite-3.54.1")
         try:
-            commands = build(sqlite_lib_dir, sqlite_include_dir, languages)
-        except RuntimeError as exc:
-            parser.error(str(exc))
+            commands = build(sqlite, languages)
+        except (RuntimeError, subprocess.CalledProcessError) as exc:
+            parser.error(f"native benchmark build failed: {exc}")
+
         if "scatto" in languages:
             scatto_project = temp / "scatto-project"
             shutil.copytree(ROOT / "scatto", scatto_project, ignore=shutil.ignore_patterns("data", "dist", ".scatto"))
             (scatto_project / "data").mkdir()
+            scatto_home = temp / "scatto-home"
+            scatto_home.mkdir()
+            build_env = os.environ.copy()
+            build_env.update({
+                "SCATTO_HOME": str(scatto_home),
+                "SCATTO_RUNTIME_ARCHIVE": os.environ["SCATTO_RUNTIME_ARCHIVE"],
+                "SCATTO_SQLITE_ADAPTER_ARCHIVE": os.environ["SCATTO_SQLITE_ADAPTER_ARCHIVE"],
+            })
+            subprocess.run(
+                [os.environ["SCATTO_BIN"], "build", "--release", "--offline"],
+                cwd=scatto_project, env=build_env, check=True,
+            )
+            commands["scatto"] = [str(scatto_project / "dist" / "program"), "./data/bench.db"]
+            scatto_policy_env = restricted_env_from_fixture(scatto_project)
+            scatto_policy_env["SCATTO_ENV_ACCESS_COUNT"] = "0"
         else:
             scatto_project = ROOT / "scatto"
-        scatto_home = temp / "scatto-home"
-        scatto_home.mkdir(exist_ok=True)
-        python_extension = Path(importlib.util.find_spec("_sqlite3").origin)
-        sqlite_library_paths = {
-            "python": linked_sqlite_path(python_extension),
-            "rust": linked_sqlite_path(Path(commands["rust"][0])),
-            "go": linked_sqlite_path(Path(commands["go"][0])),
-        }
+            scatto_home = None
+            scatto_policy_env = {}
+
         expected_result = expected(seed)
+        engine_probe = verify_native_engines(commands, seed, temp, sqlite) if set(languages).intersection(NATIVE_LANGS) else {}
+        scatto_engine = None
+        if "scatto" in languages:
+            # Missing Env grant must deny argument access; exact grants must still deny a DB outside data/.
+            denied = run_child(
+                [commands["scatto"][0], "./data/denied.db"], scatto_project / "data" / "denied.db",
+                temp / "denied.stdout", temp / "denied.stderr", language="scatto",
+                append_db_path=False, cwd=scatto_project, clear_env=True,
+            )
+            if denied["exit_code"] == 0:
+                raise RuntimeError(f"Scatto no-Env-grant probe unexpectedly succeeded: exit={denied['exit_code']} stdout={denied['stdout']!r} stderr={denied['stderr']!r}")
+            outside = temp / "outside.db"
+            denied_path = run_child(
+                [commands["scatto"][0], str(outside)], outside, temp / "outside.stdout", temp / "outside.stderr",
+                language="scatto", append_db_path=False, cwd=scatto_project,
+                extra_env=scatto_policy_env, clear_env=True,
+            )
+            if outside.exists() or denied_path["stdout"] != "sqlite benchmark failed":
+                raise RuntimeError(f"Scatto filesystem policy probe failed: exit={denied_path['exit_code']} outside_exists={outside.exists()} stdout={denied_path['stdout']!r} stderr={denied_path['stderr']!r} parse={denied_path['parse_error']!r}")
+            positive_db = scatto_project / "data" / "policy-probe.db"
+            shutil.copyfile(seed, positive_db)
+            positive = run_child(
+                [commands["scatto"][0], "./data/policy-probe.db"], positive_db, temp / "scatto-probe.stdout", temp / "scatto-probe.stderr",
+                language="scatto", append_db_path=False, cwd=scatto_project,
+                extra_env=scatto_policy_env, clear_env=True,
+            )
+            actual = positive["result"]
+            if positive["exit_code"] != 0 or positive["parse_error"] or actual is None:
+                raise RuntimeError(f"Scatto permitted-policy probe failed: exit={positive['exit_code']} stdout={positive['stdout']!r} stderr={positive['stderr']!r} parse={positive['parse_error']!r}")
+            scatto_engine = {key: actual[key] for key in ("sqlite_version", "sqlite_source_id", "compile_options")}
+            if actual["sqlite_version"] != sqlite["version"]:
+                raise RuntimeError(f"Scatto loaded SQLite {actual['sqlite_version']}, expected {sqlite['version']}")
+            if set(languages).intersection(NATIVE_LANGS):
+                native = next(iter(engine_probe.values()))
+                if scatto_engine["sqlite_source_id"] != native["sqlite_source_id"] or scatto_engine["compile_options"] != native["compile_options"]:
+                    raise RuntimeError("Scatto SQLite source id or compile options differ from native benchmark engines")
+            if {key: actual.get(key) for key in expected_result} != expected_result:
+                raise RuntimeError("Scatto permitted-policy preflight failed the correctness oracle")
+
+        binaries = {}
+        for lang in languages:
+            path = Path(commands[lang][0]) if lang != "python" else Path(commands[lang][0])
+            if path.is_file():
+                binaries[lang] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         manifest = {
             "recorded_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "profile": "autocommit-v1",
@@ -257,19 +429,19 @@ def main() -> None:
             "python": sys.version.split()[0],
             "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
             "go": subprocess.check_output(["go", "version"], text=True).strip(),
+            "sqlite": sqlite,
             "sqlite_seed_sha256": seed_hash,
             "database_bytes": seed.stat().st_size,
-            "sqlite_system_paths": {"library_dir": str(sqlite_lib_dir), "include_dir": str(sqlite_include_dir)},
-            "sqlite_library_paths_resolved": sqlite_library_paths,
-            "same_sqlite_library_path_across_native_languages": len(set(sqlite_library_paths.values())) == 1,
-            "build_commands": {"rust": "SQLITE3_LIB_DIR+SQLITE3_INCLUDE_DIR cargo build --release --locked --offline", "go": "go build -tags libsqlite3 -trimpath; mattn/go-sqlite3 v1.14.32", "python": sys.executable},
-            "driver_versions": {"rust": "rusqlite 0.43.0", "go": "github.com/mattn/go-sqlite3 v1.14.32", "python": "stdlib sqlite3"},
-            "timing_scope": "single process startup, connect, operations, close; compilation and DB copy excluded",
-            "scatto_timing_scope": "restricted scatto run CLI, including cached project build/run overhead",
-            "scatto_cache_state": "isolated SCATTO_HOME and temporary project; Scatto warmups prime the project build cache",
-            "rss_scope": "per-child wait4 maximum RSS; macOS reports bytes, Linux reports KiB and is normalized to bytes",
+            "native_engine_preflight": engine_probe,
+            "scatto_engine_preflight": scatto_engine,
+            "binary_hashes": binaries,
+            "scatto_artifacts": ({key: {"path": os.environ[key], "sha256": hashlib.sha256(Path(os.environ[key]).read_bytes()).hexdigest()} for key in ("SCATTO_RUNTIME_ARCHIVE", "SCATTO_SQLITE_ADAPTER_ARCHIVE")} if "scatto" in languages else None),
+            "driver_versions": {"rust": "rusqlite 0.43.0", "go": "github.com/mattn/go-sqlite3 v1.14.32 (libsqlite3 tag)", "python": "stdlib sqlite3", "scatto": "std.sqlite adapter"},
+            "timing_scope": "single executable startup, SQLite open, same operations, close; database copy and compiler/build excluded",
+            "scatto_execution": "release dist/program launched directly; env cleared and only manifest filesystem roots, SCATTO_ENV_ACCESS_COUNT=0 and SCATTO_ENV_ARGS_ALLOWED=1 installed (matching restricted scatto run --allow env policy)",
+            "scatto_policy_preflight": {"no_env_grant_denied": True, "outside_filesystem_root_denied": True, "permitted_fixture_oracle_passed": True},
+            "rss_scope": "per-child wait4 maximum RSS; macOS reports bytes, Linux reports KiB normalized to bytes",
             "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
-            "scatto": {"status": "pending" if "scatto" in languages else "unsupported", "reason": "requires SCATTO_BIN, SCATTO_RUNTIME_ARCHIVE and SCATTO_SQLITE_ADAPTER_ARCHIVE"},
         }
         raw_path = args.output_dir / "samples.jsonl"
         sample_rows = {lang: [] for lang in languages}
@@ -284,65 +456,41 @@ def main() -> None:
                     err_path = temp / "stderr.txt"
                     measured = run_child(
                         commands[lang], db_path, out_path, err_path,
-                        language=lang,
-                        append_db_path=lang != "scatto",
+                        language=lang, append_db_path=lang != "scatto",
                         cwd=scatto_project if lang == "scatto" else None,
-                        extra_env={"SCATTO_HOME": str(scatto_home)} if lang == "scatto" else None,
+                        extra_env=scatto_policy_env if lang == "scatto" else (sqlite_loader_env(sqlite) if lang in NATIVE_LANGS else {}),
+                        clear_env=lang == "scatto",
                     )
                     actual = measured.pop("result")
+                    measured.pop("stdout", None)
                     expected_fields = expected_result
                     actual_fields = {key: actual.get(key) for key in expected_fields} if actual else None
-                    status = "ok"
-                    reason = None
+                    status, reason = "ok", None
                     if measured["exit_code"] != 0:
                         status, reason = "failed", measured["stderr"] or f"exit {measured['exit_code']}"
                     elif measured["parse_error"] or actual is None:
-                        status, reason = "failed", measured["parse_error"] or "missing JSON output"
+                        status, reason = "failed", measured["parse_error"] or "missing output"
                     elif actual_fields != expected_fields:
                         status, reason = "failed", f"oracle mismatch expected={expected_fields} actual={actual_fields}"
-                    elif index >= warmups and sample_rows[lang] and actual["sqlite_version"] != sample_rows[lang][0]["sqlite_version"]:
-                        status, reason = "failed", "SQLite version changed within one language"
-                    row = {"language": lang, "sample_index": index - warmups, "warmup": index < warmups, "status": status, "reason": reason, **measured, "sqlite_version": actual.get("sqlite_version") if actual else None}
+                    elif actual["sqlite_version"] != sqlite["version"]:
+                        status, reason = "failed", f"SQLite version {actual['sqlite_version']} != {sqlite['version']}"
+                    elif actual["sqlite_source_id"] != (scatto_engine["sqlite_source_id"] if lang == "scatto" else next(iter(engine_probe.values()))["sqlite_source_id"]):
+                        status, reason = "failed", "SQLite source id differs from preflight"
+                    row = {"language": lang, "sample_index": index - warmups, "warmup": index < warmups, "status": status, "reason": reason, **measured, "sqlite_version": actual.get("sqlite_version") if actual else None, "sqlite_source_id": actual.get("sqlite_source_id") if actual else None}
                     if index >= warmups:
                         sample_rows[lang].append(row)
                     raw.write(json.dumps(row, sort_keys=True) + "\n")
                     raw.flush()
             versions = {s["sqlite_version"] for rows in sample_rows.values() for s in rows if s.get("sqlite_version")}
-            native_versions = {s["sqlite_version"] for lang, rows in sample_rows.items() if lang in NATIVE_LANGS for s in rows if s.get("sqlite_version")}
             manifest["sqlite_versions_observed"] = sorted(versions)
-            manifest["native_sqlite_versions_observed"] = sorted(native_versions)
-            native_selected = set(languages).intersection(NATIVE_LANGS)
-            manifest["same_sqlite_version_across_native_languages"] = len(native_versions) == 1 if native_selected else None
-            manifest["comparison_groups_by_sqlite_version"] = {
-                version: sorted({lang for lang, rows in sample_rows.items() if any(s.get("sqlite_version") == version for s in rows)})
-                for version in sorted(versions)
-            }
-            native_engine_equivalent = bool(native_selected) and manifest["same_sqlite_library_path_across_native_languages"] and manifest["same_sqlite_version_across_native_languages"]
-            scatto_versions = {s["sqlite_version"] for s in sample_rows.get("scatto", []) if s.get("sqlite_version")}
-            manifest["scatto_matches_native_sqlite_version"] = (scatto_versions == native_versions) if scatto_versions else None
-            manifest["native_languages_comparable"] = native_engine_equivalent
-            manifest["scatto_comparable_by_sqlite_version"] = (scatto_versions == native_versions) if scatto_versions else None
-            manifest["comparison_note"] = "Python, Rust and Go use the verified shared library. Scatto's SQLite version and CLI build/run overhead are reported separately; do not make a direct claim unless its engine and timing scope match."
             manifest["results"] = {lang: summarize(rows) for lang, rows in sample_rows.items()}
-            if "scatto" not in languages:
-                manifest["results"]["scatto"] = {"status": "unsupported", "samples": 0}
-            else:
-                scatto_versions = {s["sqlite_version"] for s in sample_rows["scatto"] if s.get("sqlite_version")}
-                manifest["scatto"].update({
-                    "status": manifest["results"]["scatto"]["status"],
-                    "reason": None if manifest["results"]["scatto"]["status"] == "ok" else "Inspect the corresponding raw sample for the failure reason.",
-                    "sqlite_versions_observed": sorted(scatto_versions),
-                    "program_sqlite_library_path": linked_sqlite_path(scatto_project / "dist" / "program") if (scatto_project / "dist" / "program").is_file() else "unavailable",
-                })
             manifest_path = args.output_dir / "manifest.json"
             manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(manifest_path)
         for language, summary in manifest["results"].items():
             print(f"{language}: {summary}")
-        if set(languages).intersection(NATIVE_LANGS) and not manifest["native_languages_comparable"]:
-            raise SystemExit("Python/Rust/Go SQLite engine differs; see manifest and raw samples")
         if any(s["status"] != "ok" for rows in sample_rows.values() for s in rows):
-            raise SystemExit("one or more measured samples failed correctness or execution")
+            raise SystemExit("one or more measured samples failed correctness, SQLite identity, or execution")
 
 
 if __name__ == "__main__":

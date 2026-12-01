@@ -11,7 +11,11 @@ fn amount(id: i64) -> i64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = env::args().nth(1).ok_or("expected database path")?;
     let db = Connection::open(path)?;
-    let sqlite_version: String = db.query_row("SELECT sqlite_version()", [], |r| r.get(0))?;
+    let (sqlite_version, sqlite_source_id): (String, String) = db.query_row(
+        "SELECT sqlite_version(), sqlite_source_id()",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let mut read_checksum = 0i64;
     for i in 0..READS {
         let id = (i * 7_919) % 10_000 + 1;
@@ -42,8 +46,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [1],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let mut compile_options = Vec::new();
+    let mut option_index = 0;
+    loop {
+        let option: String = db.query_row(
+            "SELECT coalesce(sqlite_compileoption_get(?), '')",
+            [option_index],
+            |row| row.get(0),
+        )?;
+        if option.is_empty() {
+            break;
+        }
+        compile_options.push(option);
+        option_index += 1;
+    }
+    compile_options.sort();
+    let compile_options = compile_options
+        .iter()
+        .map(|value| format!("\"{value}\""))
+        .collect::<Vec<_>>()
+        .join(",");
     println!(
-        "{{\"sqlite_version\":\"{sqlite_version}\",\"read_checksum\":{read_checksum},\"row_count\":{row_count},\"sum\":{total},\"probe_amount\":{probe_amount},\"probe_note\":\"{probe_note}\"}}"
+        "{{\"sqlite_version\":\"{sqlite_version}\",\"sqlite_source_id\":\"{sqlite_source_id}\",\"compile_options\":[{compile_options}],\"read_checksum\":{read_checksum},\"row_count\":{row_count},\"sum\":{total},\"probe_amount\":{probe_amount},\"probe_note\":\"{probe_note}\"}}"
     );
     Ok(())
 }

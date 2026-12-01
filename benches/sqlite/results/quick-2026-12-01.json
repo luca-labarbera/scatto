@@ -1,0 +1,88 @@
+{
+  "artifacts_sha256": {
+    "go_executable": "5e042edb40cbbc129602606b885a10f32a91ba33cfa6a0f76e37000c273d1e6d",
+    "python_executable": "87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634",
+    "rust_executable": "e211a070379accb58c94509b0f86c59d0401b62780aa582f7a6316f9faa3d995",
+    "scatto_program": "8cf304a44a0874e104ce93b3e6de5ff374befecbf1e5924ae3fa8a58ffc95f34",
+    "scatto_runtime_archive": "666ad8f8c79fd501e6453a5afe592ea196878824c0afc46620b50b80047e3a97",
+    "scatto_sqlite_adapter_archive": "0379ac2d3489e03c0c85f3a00a165b910039e9620e457978697f5b0926662f6a"
+  },
+  "benchmark": "autocommit-v1",
+  "classification": "exploratory quick profile; not sufficient for a performance claim",
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "machine": "arm64",
+    "memory_bytes": 25769803776,
+    "power_source_observation": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=36765795)\t100%; charged; 0:00 remaining present: true",
+    "processor": "arm",
+    "system": "macOS-27.3-arm64-arm-64bit-Mach-O"
+  },
+  "recorded_at_utc": "2026-12-01T13:41:06.095883+00:00",
+  "relative_median_wall_time": {
+    "scatto_vs_go": 0.802730485894202,
+    "scatto_vs_python": 0.5087818923922006,
+    "scatto_vs_rust": 1.1231395237587667
+  },
+  "results": {
+    "go": {
+      "max_wall_seconds": 0.069682,
+      "median_cpu_seconds": 0.060210999999999994,
+      "median_peak_rss_bytes": 12206080,
+      "median_wall_seconds": 0.067680042,
+      "min_wall_seconds": 0.065180666,
+      "p95_wall_seconds_nearest_rank": 0.069682,
+      "samples": 5,
+      "status": "ok"
+    },
+    "python": {
+      "max_wall_seconds": 0.12316175,
+      "median_cpu_seconds": 0.09573,
+      "median_peak_rss_bytes": 24920064,
+      "median_wall_seconds": 0.106782167,
+      "min_wall_seconds": 0.104200666,
+      "p95_wall_seconds_nearest_rank": 0.12316175,
+      "samples": 5,
+      "status": "ok"
+    },
+    "rust": {
+      "max_wall_seconds": 0.055255584,
+      "median_cpu_seconds": 0.039527,
+      "median_peak_rss_bytes": 3866624,
+      "median_wall_seconds": 0.048372292,
+      "min_wall_seconds": 0.045557917,
+      "p95_wall_seconds_nearest_rank": 0.055255584,
+      "samples": 5,
+      "status": "ok"
+    },
+    "scatto": {
+      "max_wall_seconds": 0.059004875,
+      "median_cpu_seconds": 0.045233999999999996,
+      "median_peak_rss_bytes": 6897664,
+      "median_wall_seconds": 0.054328833,
+      "min_wall_seconds": 0.053466167,
+      "p95_wall_seconds_nearest_rank": 0.059004875,
+      "samples": 5,
+      "status": "ok"
+    }
+  },
+  "sampling": {
+    "measured_samples_per_language": 5,
+    "warmups_per_language": 3
+  },
+  "workload": {
+    "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
+    "compile_options_count": 51,
+    "compile_options_identical_across_all_languages": true,
+    "compile_options_sha256": "4f4c13a9e2b8916c75459c30d97122c74fa94f6422148139715a0c798f022fa6",
+    "database_bytes": 258048,
+    "policy_preflight": {
+      "no_env_grant_denied": true,
+      "outside_filesystem_root_denied": true,
+      "permitted_fixture_oracle_passed": true
+    },
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "sqlite_version": "3.54.1",
+    "timing_scope": "single executable startup, SQLite open, same operations, close; database copy and compiler/build excluded"
+  }
+}

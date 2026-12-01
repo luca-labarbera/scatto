@@ -59,8 +59,22 @@ fn text_at(rows: Array<Array<SqlValue>>, row_index: Int, column_index: Int) -> R
 fn run_database(path: String) -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
     let connection = sqlite.open_readwrite(path)?
     using database = connection
-    let version_rows = sqlite.query(database, "SELECT sqlite_version()", array.empty())?
+    let version_rows = sqlite.query(database, "SELECT sqlite_version(), sqlite_source_id()", array.empty())?
     let version = text_at(version_rows, 0, 0)?
+    let source_id = text_at(version_rows, 0, 1)?
+    let mut compile_options: Array<String> = array.empty()
+    let mut option_index = 0
+    let mut reading_options = true
+    while reading_options {
+        let option_rows = sqlite.query(database, "SELECT coalesce(sqlite_compileoption_get(?), '')", one_int_param(option_index))?
+        let option = text_at(option_rows, 0, 0)?
+        if option == "" {
+            reading_options = false
+        } else {
+            compile_options = array.push(compile_options, option)
+            option_index = option_index + 1
+        }
+    }
 
     let mut index = 0
     let mut read_checksum = 0
@@ -89,11 +103,21 @@ fn run_database(path: String) -> Result<Unit, DbError> effects [Console, Databas
     let probe_note = text_at(probe_rows, 0, 1)?
 
     io.print(version)
+    io.print(source_id)
     io.print_int(read_checksum)
     io.print_int(row_count)
     io.print_int(total)
     io.print_int(probe_amount)
     io.print(probe_note)
+    let mut output_index = 0
+    while output_index < array.len(compile_options) {
+        let option = match array.get(compile_options, output_index) {
+            Some(value) => value,
+            None => "",
+        }
+        io.print(option)
+        output_index = output_index + 1
+    }
     return Ok(())
 }
 

@@ -12,7 +12,18 @@ def amount(row_id):
 
 def main(path):
     db = sqlite3.connect(path, isolation_level=None, cached_statements=0)
-    version = db.execute("SELECT sqlite_version()").fetchone()[0]
+    version, source_id = db.execute("SELECT sqlite_version(), sqlite_source_id()").fetchone()
+    compile_options = []
+    option_index = 0
+    while True:
+        option = db.execute(
+            "SELECT coalesce(sqlite_compileoption_get(?), '')", (option_index,)
+        ).fetchone()[0]
+        if not option:
+            break
+        compile_options.append(option)
+        option_index += 1
+    compile_options.sort()
     read_checksum = 0
     for i in range(READS):
         row_id = (i * 7_919) % 10_000 + 1
@@ -36,6 +47,8 @@ def main(path):
     ).fetchone()
     print(json.dumps({
         "sqlite_version": version,
+        "sqlite_source_id": source_id,
+        "compile_options": compile_options,
         "read_checksum": read_checksum,
         "row_count": row_count,
         "sum": total,

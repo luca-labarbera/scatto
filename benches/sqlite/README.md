@@ -1,9 +1,9 @@
 # SQLite cross-language benchmark (B4 draft)
 
-This is a local, opt-in benchmark fixture. It is not a performance claim.
-The Scatto source fixture uses the real `std.sqlite` API. The compiler branch
-that provides this API is still being integrated into main, so Scatto runs are
-opt-in and require a matching compiler/runtime/adapter build.
+This is a local, opt-in benchmark fixture. Quick results are exploratory and
+are not a performance claim. The Scatto fixture uses the integrated
+`std.sqlite` API and requires matching Release compiler, runtime, and SQLite
+adapter artifacts.
 
 ## Workload
 
@@ -21,33 +21,34 @@ cache advantage.
 
 All implementations use the same schema, deterministic seed, SQL text,
 parameters, operation order, SQLite database file, and verification outputs.
+They also enumerate SQLite compile options with the same parameterized
+`sqlite_compileoption_get(?)` query path, one call per option, so the engine
+check adds the same query count to each timed run.
 The verification oracle checks read checksum, final count, final sum, and a
 post-update row. A failed oracle invalidates the sample.
 
 ## Reproduction
 
-Requires Python 3, Rust/Cargo, Go with CGO enabled, a C compiler, SQLite
-development headers/library, and `pkg-config` on Linux. On macOS, the runner
-uses `brew --prefix sqlite`; on Linux, it resolves the library and header paths
-through `pkg-config`. Rust gets explicit `SQLITE3_LIB_DIR` and
-`SQLITE3_INCLUDE_DIR`; Go builds with mattn's `libsqlite3` tag; Python's
-`_sqlite3` extension must already link to that same dynamic library. The runner
-records each executable's resolved SQLite path and runtime version, and stops
-if the three native-driver paths or versions differ. To include Scatto, provide
-the compiler and archive paths from an SQLite-enabled build:
+Requires Python 3, Rust/Cargo, Go with CGO enabled, and a C compiler. The runner
+builds a private dynamic SQLite 3.54.1 library from the pinned
+`libsqlite3-sys` amalgamation, then links Rust and Go against it and loads it
+into Python. It verifies the loaded library path for native drivers and
+compares source ID, version, and full compile-option lists across all four
+implementations before timing. To include Scatto, first build Release artifacts from the checkout containing
+`std.sqlite`:
 
 ```sh
-SCATTO_BIN=/path/to/scatto \
-SCATTO_RUNTIME_ARCHIVE=/path/to/libscatto_runtime.a \
-SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/libscatto_sqlite_adapter.a \
+SCATTO_BIN=/path/to/release/scatto \
+SCATTO_RUNTIME_ARCHIVE=/path/to/release/libscatto_runtime.a \
+SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/release/libscatto_sqlite_adapter.a \
 python3 benches/sqlite/run.py --profile quick --languages python,rust,go,scatto
 ```
 
-Scatto runs through restricted `scatto run` with explicit filesystem and
-arguments grants. This preserves the runtime permission boundary; its timing
-includes the compiler CLI's cached build/run overhead, so it remains separately
-reported until an equivalent guarded native-launch path exists. The runner creates a
-temporary directory and removes it on exit.
+The runner builds the Scatto fixture once in Release mode, outside timing, then
+launches its `dist/program` directly with a cleared environment and only the
+manifest filesystem roots and argument grant. It checks missing-Env denial,
+out-of-root denial, and a permitted-fixture correctness oracle before timing.
+The runner creates a temporary build directory and removes it on exit.
 
 ```sh
 python3 benches/sqlite/run.py --profile quick --languages python,rust,go
@@ -67,15 +68,20 @@ connection open/close are included; these are single-shot process results, not
 steady-state query throughput. Host page-cache state is uncontrolled and is
 reported as warm/OS-managed rather than called cold.
 
-CPU and peak RSS are collected with `wait4` for each launched process. Descendant
-process measurements are not summed; when `scatto run` starts compiler or linker
-children, wall time includes them while CPU/RSS may not include their full use.
+CPU and peak RSS are collected with `wait4` for each launched process.
+Compilation and linking are excluded from all timed samples.
 
 The default quick profile is a smoke profile (3 warmups, 5 measured samples)
 and supports no claim that one language is faster. Full runs need at least 20
 warmups and 10 measured samples, preferably on a quiet AC-powered machine.
 Repeat on a dedicated host before making a performance claim. Raw samples are
 never silently discarded; failed runs retain their status and reason.
+
+The initial quick run is recorded in
+[`results/quick-2026-12-01.json`](results/quick-2026-12-01.json). It is a
+summary artifact; temporary per-sample raw data and build products are not
+checked in. In that run Scatto's median was 12.3% above Rust, and below Go and
+Python. This is only a five-sample observation, not a performance conclusion.
 
 ## Transactional profile
 
