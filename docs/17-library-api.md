@@ -214,6 +214,15 @@ std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlVal
 std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 ```
 
+The twelve pure value constructors and checked conversions shown in
+`docs/09-stdlib.md` are also exported as `std.sql.*`. They have the same
+signatures and the same opaque `SqlValue` identity as their retained
+`std.sqlite.*` compatibility names. Codec construction and conversion are
+effect-free; database operations remain under the signatures and effects
+listed here. The current native codec dispatcher still requires the optional
+SQLite adapter archive at link time, even when source imports only `std.sql`
+and performs no database operation.
+
 `Connection` is affine. `using` closes it on scope exit; explicit `close`
 consumes it. `SqlValue` supports `null_value`, `int_value`, `float_value`,
 `text_value`, `blob_value` and `bool_value`, with matching `as_*` conversions

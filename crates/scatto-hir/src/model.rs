@@ -741,6 +741,7 @@ pub enum BuiltinModule {
     StdTest,
     StdHttp,
     StdHttpServer,
+    StdSql,
     StdSqlite,
 }
 
@@ -762,6 +763,7 @@ impl BuiltinModule {
             Self::StdTest => "std.test",
             Self::StdHttp => "std.http",
             Self::StdHttpServer => "std.http_server",
+            Self::StdSql => "std.sql",
             Self::StdSqlite => "std.sqlite",
         }
     }
@@ -783,6 +785,7 @@ impl BuiltinModule {
             "std.test" => Some(Self::StdTest),
             "std.http" => Some(Self::StdHttp),
             "std.http_server" => Some(Self::StdHttpServer),
+            "std.sql" => Some(Self::StdSql),
             "std.sqlite" => Some(Self::StdSqlite),
             _ => None,
         }
@@ -1164,8 +1167,8 @@ impl BuiltinFunction {
             | Self::SqliteQueryInt
             | Self::SqliteQueryInt2
             | Self::SqliteExecute
-            | Self::SqliteClose
-            | Self::SqlValueNull
+            | Self::SqliteClose => BuiltinModule::StdSqlite,
+            Self::SqlValueNull
             | Self::SqlValueInt
             | Self::SqlValueFloat
             | Self::SqlValueText
@@ -1176,8 +1179,26 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
-            | Self::SqlValueIsNull => BuiltinModule::StdSqlite,
+            | Self::SqlValueIsNull => BuiltinModule::StdSql,
         }
+    }
+
+    pub const fn is_sql_value_codec(self) -> bool {
+        matches!(
+            self,
+            Self::SqlValueNull
+                | Self::SqlValueInt
+                | Self::SqlValueFloat
+                | Self::SqlValueText
+                | Self::SqlValueBlob
+                | Self::SqlValueBool
+                | Self::SqlValueAsInt
+                | Self::SqlValueAsFloat
+                | Self::SqlValueAsText
+                | Self::SqlValueAsBlob
+                | Self::SqlValueAsBool
+                | Self::SqlValueIsNull
+        )
     }
 
     pub const fn parameter_types(self) -> &'static [Type] {
@@ -1353,7 +1374,8 @@ impl BuiltinFunction {
             Self::SqlValueAsFloat => Type::SqliteFloatDbResult,
             Self::SqlValueAsText => Type::SqliteStringDbResult,
             Self::SqlValueAsBlob => Type::SqliteBytesDbResult,
-            Self::SqlValueAsBool | Self::SqlValueIsNull => Type::Bool,
+            Self::SqlValueAsBool => Type::SqliteBoolDbResult,
+            Self::SqlValueIsNull => Type::Bool,
         }
     }
 
@@ -1573,6 +1595,18 @@ impl BuiltinFunction {
             (BuiltinModule::StdSqlite, "as_blob") => Some(Self::SqlValueAsBlob),
             (BuiltinModule::StdSqlite, "as_bool") => Some(Self::SqlValueAsBool),
             (BuiltinModule::StdSqlite, "is_null") => Some(Self::SqlValueIsNull),
+            (BuiltinModule::StdSql, "null_value") => Some(Self::SqlValueNull),
+            (BuiltinModule::StdSql, "int_value") => Some(Self::SqlValueInt),
+            (BuiltinModule::StdSql, "float_value") => Some(Self::SqlValueFloat),
+            (BuiltinModule::StdSql, "text_value") => Some(Self::SqlValueText),
+            (BuiltinModule::StdSql, "blob_value") => Some(Self::SqlValueBlob),
+            (BuiltinModule::StdSql, "bool_value") => Some(Self::SqlValueBool),
+            (BuiltinModule::StdSql, "as_int") => Some(Self::SqlValueAsInt),
+            (BuiltinModule::StdSql, "as_float") => Some(Self::SqlValueAsFloat),
+            (BuiltinModule::StdSql, "as_text") => Some(Self::SqlValueAsText),
+            (BuiltinModule::StdSql, "as_blob") => Some(Self::SqlValueAsBlob),
+            (BuiltinModule::StdSql, "as_bool") => Some(Self::SqlValueAsBool),
+            (BuiltinModule::StdSql, "is_null") => Some(Self::SqlValueIsNull),
             _ => None,
         }
     }

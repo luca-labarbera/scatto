@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity, Span};
 use scatto_hir::{
-    Analysis, BinaryOp, BuiltinFunction, CallTarget, Constructor, Effect, FunctionId,
-    FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, LocalId, LocalKind, ModuleId,
-    ModuleTarget, NominalTypeId, OpaqueKind, ParameterMode, Type, TypeKind, TypeParamId, TypeTable,
-    UnaryOp, ValueRef, Visibility,
+    Analysis, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget, Constructor, Effect,
+    FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirFunction, HirMatchArm,
+    HirPattern, HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, LocalId, LocalKind,
+    ModuleId, ModuleTarget, NominalTypeId, OpaqueKind, ParameterMode, Type, TypeKind, TypeParamId,
+    TypeTable, UnaryOp, ValueRef, Visibility,
 };
 
 use crate::model::{
@@ -2088,14 +2088,25 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             }
         }
         for builtin in BuiltinFunction::ALL {
-            if !builtin_modules.contains(&builtin.module())
+            let available = builtin_modules.contains(&builtin.module())
+                || (builtin.is_sql_value_codec()
+                    && (builtin_modules.contains(&BuiltinModule::StdSql)
+                        || builtin_modules.contains(&BuiltinModule::StdSqlite)));
+            if !available
                 || builtin.return_type() != expected
                 || !effects_subset(builtin.effects(), &self.declared_effects)
             {
                 continue;
             }
+            let module_name = if builtin.is_sql_value_codec()
+                && builtin_modules.contains(&BuiltinModule::StdSql)
+            {
+                BuiltinModule::StdSql.name()
+            } else {
+                builtin.module().name()
+            };
             candidates.push(HoleCandidate {
-                id: format!("{}::{}", builtin.module().name(), builtin.name()),
+                id: format!("{module_name}::{}", builtin.name()),
                 signature: builtin_signature_text(self.types, *builtin),
                 effects: builtin
                     .effects()

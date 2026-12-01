@@ -1,9 +1,10 @@
 import std.io
 import std.array
+import std.sql
 import std.sqlite
 
 fn show_cell(cell: SqlValue) -> Result<Unit, DbError> effects [Console] {
-    let value = sqlite.as_int(cell)?
+    let value = sql.as_int(cell)?
     io.print_int(value)
     return Ok(())
 }
@@ -29,14 +30,24 @@ fn run_database() -> Result<Unit, DbError> effects [Database, FileRead, FileWrit
     using database = connection
     let _created = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS values_table (value INTEGER)", array.empty())?
     let no_parameters: Array<SqlValue> = array.empty()
-    let parameters = array.push(no_parameters, sqlite.int_value(42))
+    let parameters = array.push(no_parameters, sql.int_value(42))
     let _inserted = sqlite.execute(database, "INSERT INTO values_table (value) VALUES (?)", parameters)?
+    let compatibility_value = sqlite.as_int(sql.int_value(41))?
+    let standard_value = sql.as_int(sqlite.int_value(43))?
+    if compatibility_value != 41 || standard_value != 43 {
+        return Err(DbError.TypeMismatch)
+    }
     let scalar = sqlite.query_int(database, "SELECT value FROM values_table ORDER BY rowid DESC", array.empty())?
     if scalar != 42 {
         return Err(DbError.TypeMismatch)
     }
     let direct_scalar = sqlite.query_int2(database, "SELECT ?1 + ?2", 40, 2)?
     if direct_scalar != 42 {
+        return Err(DbError.TypeMismatch)
+    }
+    let bool_parameters = array.push(no_parameters, sql.bool_value(true))
+    let bool_as_integer = sqlite.query_int(database, "SELECT ?1", bool_parameters)?
+    if bool_as_integer != 1 {
         return Err(DbError.TypeMismatch)
     }
     let rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?

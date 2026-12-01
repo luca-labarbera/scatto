@@ -1,0 +1,39 @@
+import std.io
+import std.sql
+import std.text
+
+fn check_codecs() -> Result<Unit, DbError> effects [Console] {
+    let integer = sql.as_int(sql.int_value(42))?
+    let floating = sql.as_float(sql.float_value(1.5))?
+    let text_value = sql.as_text(sql.text_value("text"))?
+    let blob = text.to_utf8("blob")
+    let blob_value = sql.as_blob(sql.blob_value(blob))?
+    let boolean = sql.as_bool(sql.bool_value(true))?
+    if integer != 42 || floating != 1.5 || text_value != "text" || boolean != true {
+        return Err(DbError.TypeMismatch)
+    }
+    if blob_value != text.to_utf8("blob") {
+        return Err(DbError.TypeMismatch)
+    }
+    if !sql.is_null(sql.null_value()) {
+        return Err(DbError.TypeMismatch)
+    }
+    let wrong_tag = sql.as_bool(sql.int_value(1))
+    let tag_mismatch = match wrong_tag {
+        Err(_) => true,
+        _ => false,
+    }
+    if !tag_mismatch {
+        return Err(DbError.TypeMismatch)
+    }
+    io.print("codecs-ok")
+    io.print("tag-check-ok")
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let _reported = match check_codecs() {
+        Ok(_) => io.print("codec-main-ok"),
+        Err(_) => io.print("codec-error"),
+    }
+}

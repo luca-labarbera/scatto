@@ -44,6 +44,7 @@ fn program_requires_http_server(program: &CheckedProgram) -> bool {
 
 fn program_requires_sqlite(program: &CheckedProgram) -> bool {
     program_uses_builtin_module(program, BuiltinModule::StdSqlite)
+        || program_uses_builtin_module(program, BuiltinModule::StdSql)
 }
 
 fn program_uses_builtin_module(program: &CheckedProgram, module: BuiltinModule) -> bool {

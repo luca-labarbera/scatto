@@ -4290,13 +4290,40 @@ The full workspace test suite has not been run for this slice.
 
 ## M5.5 SQL typed values and validation
 
-Status: IN PROGRESS (contract proposed); no M5.5 code has been implemented.
-ADR 0105/D143 proposes a first driver-independent `std.sql` codec namespace
-over the existing closed `SqlValue` representation, retaining current
-`std.sqlite` codec names. It explicitly avoids schema inference and reflection.
-A generic driver interface and row-schema validation remain design work until
-their source-level representation is agreed. No tests were run for this
-documentation-only proposal.
+Status: IN PROGRESS; the first codec slice is implemented without an ABI
+change. ADR 0105/D143 defines driver-independent `std.sql` names over the
+existing closed `SqlValue` representation and preserves `std.sqlite` aliases.
+The API documents exact tag conversions and SQLite Bool-as-INTEGER behavior;
+schema inference and reflection remain excluded. A generic driver interface
+and explicit row-schema validation remain open design work. The native codec
+dispatcher still requires the optional SQLite adapter archive despite no
+database/file effects or `std.sqlite` source import; splitting that dispatcher
+is a follow-up packaging improvement.
+
+Verification on macOS arm64:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli --test cli sql_value_codecs_type_check_without_sqlite_import -- --exact
+exit 0; all six constructors/conversions type-check, a mismatched Bool tag propagates DbError, both namespace aliases accept the same SqlValue identity, and build without the optional adapter sidecar reports its requirement before linking.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli --test cli sqlite_source_fixture_checks_and_requires_optional_adapter -- --exact
+exit 0; std.sqlite source API type-checks and runs, `std.sql`/`std.sqlite` codec aliases interoperate, and SQLite Bool binding reads back as Int 1.
+
+Native CLI smoke (manual, macOS arm64; adapter built with rusqlite 0.43.0 into the SSD target directory):
+
+```text
+std.sql-only fixture with adapter archive: exit 0; stdout is `codecs-ok`, `tag-check-ok` and `codec-main-ok` on separate lines.
+SQLite fixture with `--allow filesystem_read --allow filesystem_write`: exit 0; stdout `42\n0\n`; Bool binding reads back through query_int as SQLite INTEGER 1.
+```
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target CARGO_BUILD_JOBS=1 cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
+exit 0
+```
+
+The full workspace test suite has not been run for this slice.
 
 ## Audit follow-up
 

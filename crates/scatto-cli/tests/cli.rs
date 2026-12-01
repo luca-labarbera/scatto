@@ -30,13 +30,19 @@ fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
         String::from_utf8_lossy(&check.stderr)
     );
 
-    let build = Command::new(env!("CARGO_BIN_EXE_scatto"))
+    let compiler_dir = isolated_compiler_dir("sqlite-required");
+    fs::create_dir_all(&compiler_dir).expect("isolated compiler directory must be created");
+    let isolated_compiler = compiler_dir.join("scatto");
+    fs::copy(env!("CARGO_BIN_EXE_scatto"), &isolated_compiler)
+        .expect("compiler binary must be copied without adapter sidecars");
+    let build = Command::new(&isolated_compiler)
         .arg("build")
         .current_dir(&fixture)
         .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
         .env_remove("SCATTO_SQLITE_ADAPTER_ARCHIVE")
         .output()
         .expect("scatto build process must start");
+    fs::remove_dir_all(&compiler_dir).expect("isolated compiler directory must be removed");
     assert!(
         !build.status.success(),
         "build without SQLite adapter must fail"
@@ -46,6 +52,55 @@ fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
         "missing adapter diagnostic should be actionable:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
+}
+
+#[test]
+fn sql_value_codecs_type_check_without_sqlite_import() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sql-codec-basic");
+    let check = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["check", "--locked"])
+        .current_dir(&fixture)
+        .output()
+        .expect("Scatto check process must start");
+    assert!(
+        check.status.success(),
+        "SQL codecs should type-check without importing std.sqlite:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let compiler_dir = isolated_compiler_dir("sql-codecs-no-adapter");
+    fs::create_dir_all(&compiler_dir).expect("isolated compiler directory must be created");
+    let isolated_compiler = compiler_dir.join("scatto");
+    fs::copy(env!("CARGO_BIN_EXE_scatto"), &isolated_compiler)
+        .expect("compiler binary must be copied without adapter sidecars");
+    let build_without_adapter = Command::new(&isolated_compiler)
+        .args(["build"])
+        .current_dir(&fixture)
+        .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+        .env_remove("SCATTO_SQLITE_ADAPTER_ARCHIVE")
+        .output()
+        .expect("Scatto build process must start");
+    fs::remove_dir_all(&compiler_dir).expect("isolated compiler directory must be removed");
+    assert!(
+        !build_without_adapter.status.success(),
+        "SQL codecs should report their current native runtime dependency before linking"
+    );
+    assert!(
+        String::from_utf8_lossy(&build_without_adapter.stderr).contains("SQLite adapter archive"),
+        "missing adapter diagnostic should be actionable:\n{}",
+        String::from_utf8_lossy(&build_without_adapter.stderr)
+    );
+}
+
+fn isolated_compiler_dir(name: &str) -> PathBuf {
+    target_root().join("tmp").join(format!(
+        "{name}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after Unix epoch")
+            .as_nanos()
+    ))
 }
 
 fn runtime_archive() -> &'static Path {

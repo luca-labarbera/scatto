@@ -19,7 +19,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.net`, `std.http` | M4 | sockets/basic HTTP client/server, TLS verification, bounded streams; ADR 0066 verifies the internal transport, ADR 0067 executes the bounded GET/body/close surface and ADR 0083 adds immutable options/custom headers, with advanced net settings still staged |
 | `std.task` | M4 | affine tasks; `await`-only `join2`, `try_join2`, monotonic `timeout`; cancellation; arbitrary bounded scope deferred |
 | `std.test` | M1+ | compiler-discovered test functions in tests directory, deterministic runner |
-| `std.sql` | M5 | driver interface and typed values, no string interpolation SQL |
+| `std.sql` | M5 | driver-independent closed `SqlValue` codecs; positional typed parameters, explicit schema policy, no string interpolation SQL or inferred rows |
 
 Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` recognizes parameterless `test_*() -> Unit` functions in `tests/` modules with no syntax attributes. Its M1 signatures are `assert_eq_int(expected: Int, actual: Int) -> Unit` and `assert_bool(condition: Bool) -> Unit`; both are effect-free from the language view and lower to stable runtime assertions. Failure writes `scatto test assertion failed: expected E, found A` or `scatto test assertion failed: condition is false` and exits that isolated test process with 1. Tests run sequentially by sorted source path and declaration order, with one process per test and a manifest-configured timeout. Failure snapshots are escaped and bounded. Test modules may import public project modules; no private access magic. Later property testing is an external package.
 
@@ -64,6 +64,62 @@ variants, RFC 6901 paths and fixed parse/serialization limits. ADR 0029 adds
 `std.env.args` with an arguments-only manifest request, UTF-8-only bounded
 values and no environment-variable exposure. Other modules and signatures in
 this document remain staged contracts.
+
+## SQL values and codecs (M5.5 first slice)
+
+`SqlValue` is a closed opaque prelude type with exactly six constructors:
+Null, Int, Float, Text, Blob and Bool. The driver-independent `std.sql`
+namespace owns these codec operations:
+
+```text
+std.sql.null_value() -> SqlValue
+std.sql.int_value(value: Int) -> SqlValue
+std.sql.float_value(value: Float) -> SqlValue
+std.sql.text_value(value: String) -> SqlValue
+std.sql.blob_value(value: Bytes) -> SqlValue
+std.sql.bool_value(value: Bool) -> SqlValue
+std.sql.as_int(value: SqlValue) -> Result<Int, DbError>
+std.sql.as_float(value: SqlValue) -> Result<Float, DbError>
+std.sql.as_text(value: SqlValue) -> Result<String, DbError>
+std.sql.as_blob(value: SqlValue) -> Result<Bytes, DbError>
+std.sql.as_bool(value: SqlValue) -> Result<Bool, DbError>
+std.sql.is_null(value: SqlValue) -> Bool
+```
+
+Constructors are pure and produce the opaque value they return. The `as_*`
+operations decode only their matching tag and return `DbError.TypeMismatch`
+for any other tag; no numeric, text, Bool or NULL coercions are implicit.
+`is_null` returns true only for the Null tag and false for each other
+well-formed `SqlValue`. Float values must be finite; text and blobs preserve
+their UTF-8 string and byte contents respectively.
+
+`std.sqlite` retains these same twelve names as compatibility exports during
+the SQLite transition. Both namespaces use the exact same `SqlValue` type
+identity, payload representation, validation and runtime operation; importing
+both does not create duplicate or convertible value types. SQLite operations
+continue to accept `Array<SqlValue>` and bind values positionally. SQL text is
+not a value codec: callers must bind values rather than interpolate them.
+
+Codec calls add no `Database`, `FileRead` or `FileWrite` effect and do not
+require a `std.sqlite` source import. In this first native implementation,
+their runtime entrypoint shares the SQLite dispatcher, so programs that call
+`std.sql` codecs must still link the optional SQLite adapter archive. Splitting
+the codec runtime from the database adapter is a follow-up packaging task; the
+source API and value identity are driver-neutral.
+
+SQLite has storage classes NULL, INTEGER, REAL, TEXT and BLOB; it has no Bool
+storage class. `std.sql.bool_value` binds as INTEGER 0 or 1. A queried SQLite
+INTEGER is represented as `SqlValue.Int`, including 0 and 1, so `as_bool` on
+that result returns `DbError.TypeMismatch`; callers must explicitly use
+`as_int` and decide how to interpret it. Backend statement policy, parameter
+count and size limits, copied result bounds and storage-class validation remain
+in force.
+
+This slice does not define a driver trait, generic query API, prepared
+statement handle, row-struct mapping, schema inference, reflection,
+transactions or migrations. A later source-level contract must define how
+drivers and explicit row schemas are declared before those features enter
+M5.5.
 
 ## JSON design
 

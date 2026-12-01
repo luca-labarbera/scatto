@@ -144,6 +144,7 @@ impl Layouts {
             Type::ServerError,
             Type::ServerAction,
             Type::Server,
+            Type::SqlValue,
         ]);
         for declaration in layouts.declarations.values() {
             if !declaration.type_parameters.is_empty() {

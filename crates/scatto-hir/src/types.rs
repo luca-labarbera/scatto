@@ -95,6 +95,7 @@ impl Type {
     pub const SqlValueArrayArray: Self = Self(81);
     pub const SqliteRowsDbResult: Self = Self(82);
     pub const SqliteUnitDbResult: Self = Self(83);
+    pub const SqliteBoolDbResult: Self = Self(84);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -550,6 +551,10 @@ impl Default for TypeTable {
             (
                 Type::SqliteUnitDbResult,
                 TypeKind::Result(Type::Unit, Type::DbError),
+            ),
+            (
+                Type::SqliteBoolDbResult,
+                TypeKind::Result(Type::Bool, Type::DbError),
             ),
         ] {
             table.insert_fixed(id, kind);
