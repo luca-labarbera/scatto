@@ -4231,7 +4231,7 @@ of a mismatched snapshot.
 
 Status: IN PROGRESS; the first deterministic verifier slice is implemented on
 branch `m5.4/rewrite-verify`, implementation commit `9315d8c`. ADR 0095/D133
-was owner-approved on 2026-12-01. Follow-up commit `f4e645a` adds structured
+was owner-approved on 2026-12-01. Follow-up commit `b80cc75` adds structured
 JSON evidence when a harness stage fails.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
