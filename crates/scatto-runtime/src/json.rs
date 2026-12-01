@@ -1161,28 +1161,157 @@ fn write_escaped(
     document: &JsonDocument,
     index: u32,
 ) -> Result<(), JsonFailure> {
-    for &byte in bytes {
-        match byte {
-            b'"' => push_bytes(output, b"\\\"", document, index)?,
-            b'\\' => push_bytes(output, b"\\\\", document, index)?,
-            b'\n' => push_bytes(output, b"\\n", document, index)?,
-            b'\r' => push_bytes(output, b"\\r", document, index)?,
-            b'\t' => push_bytes(output, b"\\t", document, index)?,
-            0x08 => push_bytes(output, b"\\b", document, index)?,
-            0x0c => push_bytes(output, b"\\f", document, index)?,
-            0x00..=0x1f => {
-                let escape = format!("\\u{:04x}", byte);
-                push_bytes(output, escape.as_bytes(), document, index)?;
-            }
-            _ => push_bytes(output, &[byte], document, index)?,
+    let mut chunk_start = 0;
+    for (position, &byte) in bytes.iter().enumerate() {
+        if !matches!(byte, b'"' | b'\\' | 0x00..=0x1f) {
+            continue;
         }
+        push_bytes(output, &bytes[chunk_start..position], document, index)?;
+        let escape: &[u8] = match byte {
+            b'"' => b"\\\"",
+            b'\\' => b"\\\\",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            0x08 => b"\\b",
+            0x0c => b"\\f",
+            0x00..=0x1f => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let mut escaped = [b'\\', b'u', b'0', b'0', b'0', b'0'];
+                escaped[4] = HEX[(byte >> 4) as usize];
+                escaped[5] = HEX[(byte & 0x0f) as usize];
+                push_bytes(output, &escaped, document, index)?;
+                chunk_start = position + 1;
+                continue;
+            }
+            _ => unreachable!("escape predicate only admits JSON escape bytes"),
+        };
+        push_bytes(output, escape, document, index)?;
+        chunk_start = position + 1;
     }
-    Ok(())
+    push_bytes(output, &bytes[chunk_start..], document, index)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stringify_escapes_control_bytes_without_changing_unicode_or_output() {
+        let document = JsonDocument {
+            payload: 0,
+            node_count: 0,
+            data_len: 0,
+            ref_count: 0,
+            data_start: 0,
+            refs_start: 0,
+        };
+        let input = "plain \"quoted\" \\\n\r\t\u{0008}\u{000c}\u{0000}\u{001f} café 😀".as_bytes();
+        let mut output = Vec::new();
+        write_escaped(&mut output, input, &document, 0).unwrap();
+        assert_eq!(
+            output,
+            "plain \\\"quoted\\\" \\\\\\n\\r\\t\\b\\f\\u0000\\u001f café 😀".as_bytes()
+        );
+    }
+
+    #[test]
+    #[ignore = "manual A/B microbenchmark for JSON string escaping"]
+    fn benchmark_json_string_escaping_ab() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        fn reference_escape(input: &[u8]) -> Vec<u8> {
+            let mut output = Vec::new();
+            for &byte in input {
+                match byte {
+                    b'"' => output.extend_from_slice(b"\\\""),
+                    b'\\' => output.extend_from_slice(b"\\\\"),
+                    b'\n' => output.extend_from_slice(b"\\n"),
+                    b'\r' => output.extend_from_slice(b"\\r"),
+                    b'\t' => output.extend_from_slice(b"\\t"),
+                    0x08 => output.extend_from_slice(b"\\b"),
+                    0x0c => output.extend_from_slice(b"\\f"),
+                    0x00..=0x1f => {
+                        output.extend_from_slice(format!("\\u{:04x}", byte).as_bytes());
+                    }
+                    _ => output.push(byte),
+                }
+            }
+            output
+        }
+
+        let document = JsonDocument {
+            payload: 0,
+            node_count: 0,
+            data_len: 0,
+            ref_count: 0,
+            data_start: 0,
+            refs_start: 0,
+        };
+        let cases: [(&str, &[u8]); 4] = [
+            (
+                "short header-like value",
+                b"application/json; charset=utf-8",
+            ),
+            (
+                "mostly ASCII JSON report field",
+                b"request_id=ab12; method=POST; path=/api/v1/items; status=201; duration_ms=18; retry=false; cache=miss; user_agent=Scatto/0.1",
+            ),
+            (
+                "multilingual text field",
+                "Città di Reykjavík — 東京 😀; e\u{301}; naïve café".as_bytes(),
+            ),
+            (
+                "control-heavy escaped field",
+                b"line one\nline two\r\t\0\x01\x08\x0c\x1f and quote \" slash \\",
+            ),
+        ];
+        let iterations = 20_000;
+        let rounds = 9;
+        for (name, input) in cases {
+            let expected = reference_escape(input);
+            let mut current = Vec::new();
+            write_escaped(&mut current, input, &document, 0).unwrap();
+            assert_eq!(current, expected, "{name}");
+
+            let mut reference_samples = Vec::with_capacity(rounds);
+            let mut optimized_samples = Vec::with_capacity(rounds);
+            for round in 0..rounds {
+                let run_reference = || {
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        black_box(reference_escape(black_box(input)));
+                    }
+                    start.elapsed()
+                };
+                let run_optimized = || {
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        let mut output = Vec::new();
+                        write_escaped(&mut output, black_box(input), &document, 0).unwrap();
+                        black_box(output);
+                    }
+                    start.elapsed()
+                };
+                if round % 2 == 0 {
+                    reference_samples.push(run_reference());
+                    optimized_samples.push(run_optimized());
+                } else {
+                    optimized_samples.push(run_optimized());
+                    reference_samples.push(run_reference());
+                }
+            }
+            reference_samples.sort_unstable();
+            optimized_samples.sort_unstable();
+            let reference = reference_samples[rounds / 2];
+            let optimized = optimized_samples[rounds / 2];
+            eprintln!(
+                "{name}: ref={reference:?} optimized={optimized:?} speedup={:.3}x",
+                reference.as_secs_f64() / optimized.as_secs_f64()
+            );
+        }
+    }
 
     fn next_random(state: &mut u64) -> u64 {
         *state ^= *state << 13;
