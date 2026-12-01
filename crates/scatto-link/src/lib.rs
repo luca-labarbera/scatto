@@ -198,6 +198,18 @@ impl SystemLinker {
         if let Some(sqlite_adapter_archive) = sqlite_adapter_archive {
             require_file(LinkInputKind::SqliteAdapterArchive, sqlite_adapter_archive)?;
         }
+        // On Linux, Command may report a missing executable as an exit-127
+        // child instead of a spawn error. Preflight so this diagnostic is
+        // stable across supported hosts.
+        if !linker_is_available(&self.executable) {
+            return Err(LinkError::CannotStart {
+                linker: self.executable.clone(),
+                source: io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "linker executable was not found or is not executable",
+                ),
+            });
+        }
 
         let parent = output
             .parent()
@@ -307,6 +319,36 @@ fn linker_install_hint() -> &'static str {
     }
 }
 
+fn linker_is_available(linker: &Path) -> bool {
+    let executable = if linker.components().count() == 1 {
+        let paths = std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        std::env::split_paths(&paths)
+            .map(|directory| directory.join(linker))
+            .find(|candidate| is_executable_file(candidate))
+    } else {
+        Some(linker.to_path_buf()).filter(|candidate| is_executable_file(candidate))
+    };
+    executable.is_some()
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn require_file(kind: LinkInputKind, path: &Path) -> Result<(), LinkError> {
     if path.is_file() {
         Ok(())
@@ -364,12 +406,36 @@ mod tests {
         let error = SystemLinker::new(&missing)
             .link(&object, &archive, &output)
             .unwrap_err();
+        assert!(matches!(&error, LinkError::CannotStart { .. }));
         let message = error.to_string();
 
         assert!(message.contains("cannot start linker"));
         assert!(message.contains("configure a linker with CC"));
         assert_eq!(fs::read(&output).unwrap(), b"old-output");
 
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_linker_is_reported_as_cannot_start() {
+        let directory = test_dir("non-executable-linker");
+        let object = directory.join("main.o");
+        let archive = directory.join("libscatto_runtime.a");
+        let output = directory.join("program");
+        let linker = directory.join("linker");
+        fs::write(&object, b"object").unwrap();
+        fs::write(&archive, b"archive").unwrap();
+        fs::write(&linker, b"not executable").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&linker, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let error = SystemLinker::new(&linker)
+            .link(&object, &archive, &output)
+            .unwrap_err();
+
+        assert!(matches!(&error, LinkError::CannotStart { .. }));
+        assert!(!output.exists());
         fs::remove_dir_all(directory).unwrap();
     }
 
