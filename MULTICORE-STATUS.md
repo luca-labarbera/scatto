@@ -69,7 +69,7 @@ N-greater-than-1 path exists.
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
 | P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
 | P6 | Blocked; contract models ready | Depends on P5 and measured P2/P3 contention. Recursive immutable capture validation, rejection paths, closure snapshot/root and allocator accounting contracts are executable; worker-local allocation remains gated by A-04 evidence and SIMD readiness is design-only. |
-| P7 | Blocked; contracts ready | Depends on P3/P4 and M4.3-M4.5 platform work. The 54-symbol adapter classification is in `P7-ADAPTER-CLASSIFICATION.md`; symbol coverage and ABI-version alignment are machine-checked, and configuration/stats contracts are executable. Runtime enablement remains blocked. |
+| P7 | Blocked; contracts ready | Depends on P3/P4 and M4.3-M4.5 platform work. The 89-symbol adapter classification is in `P7-ADAPTER-CLASSIFICATION.md`; symbol coverage and ABI-version alignment are machine-checked, and configuration/stats contracts are executable. Runtime enablement remains blocked. |
 | P8 | Blocked; contracts ready | Depends on X3/M6 plus P5/P7. The process/database ownership matrix is in `P8-PROCESS-DB-OWNERSHIP.md`; duplicate request-ID rejection, timeout unknown-outcome, idempotent retry and bridge/lease contracts are executable. Implementation remains blocked. |
 
 The detailed entry gates, first slices and required evidence for P2-P8 are in
@@ -85,7 +85,7 @@ availability claim.
 | Current P1 `WorkerContext` is a single global `Mutex`, not TLS/registered-per-worker | Resolved for the N=1 slice | `WorkerContext` is now TLS with a stable local identity under ADR 0055; the P2 registry remains open |
 | TLS does not enforce one managed thread | Resolved for P1 N=1 | The first managed heap, root or task operation claims an immutable process-global owner. Integration tests prove helper-thread GC, root pop and task await exit 70 before touching managed state. |
 | Resumable and checkpoint entry points could bypass owner-thread rejection | Resolved for P1 N=1 | Thread-affinity tests cover `task_await_into` and `task_checkpoint`; both exit 70 with the deterministic foreign-thread diagnostic before parent or dispatch lookup. |
-| Resource cleanup could be bypassed by nesting a resource in an aggregate | Resolved under ADR 0068 | Type tests reject `ReadFile` in record fields and generic arguments with `E4003`. ADR 0068 (owner-approved 2026-11-29, commit `96f7d9a`) rejects any affine resource value live at an eligible checkpoint: an ordinary direct resource or `Result<ReadFile, FsError>` cannot remain live across `await` or across a loop in an async function (`E4002`); `using` at an async loop header stays accepted because ADR 0054 closes it. |
+| Resource cleanup could be bypassed by nesting a resource in an aggregate | Resolved under ADR 0068 | Type tests reject `ReadFile` in record fields and generic arguments with `E4003`. ADR 0068 (owner-approved 2026-11-29, commit `96f7d9a`) rejects affine resource values live at an eligible checkpoint: ordinary direct resources or `Result<ReadFile, FsError>` remain `E4002` across `await` and async loop checkpoints, while `using` at an async loop header is closed by ADR 0054. Accepted ADR 0093/D131 adds one narrow exception: a direct `HttpSession` owned by the active task may cross `await` because the runtime records and closes it on task completion, cancellation or task removal; it does not enable other resource types or aggregates. |
 | The new `Response` resource kind has no reviewed close path | Guard landed; per-kind close symbol pending (P1/P7, M4.3a) | S1a (`88e4d6c`) adds `ResourceKind::Response` as an 8-byte opaque handle, and `is_direct_resource` admits it for `using`. The MIR verifier accepts any `TypeKind::Resource(_)` for `ResourceClose`, and the Cranelift backend always calls `scatto_rt_fs_close_read`, which decodes the handle against the ReadFile table. A `using` binding of `Response` - or ADR 0054 checkpoint cleanup on one - would close a foreign handle. Not reachable yet: S1b (`3a5d31d`) recognises the builtins but stops them in MIR with "not yet executable". The fail-closed closable-kind guard landed in `af09400`: only `ReadFile` is closable (`is_closable_resource`), `using` on any other resource kind is `E4003` and MIR `ResourceClose` on a non-closable resource fails verification. Remaining for the reactor slice: a per-kind close symbol. ADR 0068 coverage of `Result<Response, HttpError>` is automatic. |
 | `PollRequest` output is still a native stack destination | Resolved for source suspension | The legacy root `task_await` still copies into the root caller's native frame by design. `task_await_into` stores only a descriptor-validated parent-frame offset and result size; internal child polls use no caller-stack destination. |
 | No waiter edge or retained terminal result for resumable await | Resolved | ADR 0039 adds one generation-checked waiter edge, retained `Complete` payload, one-wake handoff, consume-once and rejection of self/multiple/cyclic waiters. ADR 0042 connects it to compiler-generated Pending/resume. |
@@ -119,7 +119,7 @@ Result: pass.
 This is a correctness baseline only. No timing in this ledger is a multicore
 performance claim.
 
-Adapter inventory coverage check: all 54 `scatto_rt_*` symbols referenced by
+Adapter inventory coverage check: all 89 `scatto_rt_*` symbols referenced by
 `crates/scatto-abi/src/lib.rs` are represented in
 `docs/22-native-adapter-inventory.md`; no extra runtime symbol is claimed by
 the inventory.
@@ -142,7 +142,7 @@ worker/epoch/task state, 256 seeded task and 256 seeded worker/epoch
 interleavings, the 128-unit budget contract, bounded local deque/injector
 fallback, finite-probe stealing, P4 group/capability/MPSC
 contracts, P5 chunking/ordered output, P6 closure/allocator contracts, P7
-configuration/stats contracts, P8 bridge/DB ownership and the 54-symbol P7
+configuration/stats contracts, P8 bridge/DB ownership and the 89-symbol P7
 classification. The P2 model also checks a frozen external-root graph through
 a task frame to a retained result and rejects a root published after the
 freeze. This is not T-P runtime evidence and does not enable N > 1.

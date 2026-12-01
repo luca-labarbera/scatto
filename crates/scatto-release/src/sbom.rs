@@ -17,6 +17,11 @@ const NOASSERTION: &str = "NOASSERTION";
 const DATA_LICENSE: &str = "CC0-1.0";
 const SCATTO_LICENSE: &str = "MIT OR Apache-2.0";
 const MAX_METADATA_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_VENDORED_BYTES: u64 = 1_048_576;
+const PUBLIC_SUFFIX_LIST_PATH: &str = "crates/scatto-net/data/public_suffix_list.dat";
+const PUBLIC_SUFFIX_LIST_README: &str = "crates/scatto-net/data/README.md";
+const PUBLIC_SUFFIX_LIST_LICENSE: &str = "crates/scatto-net/data/MPL-2.0.txt";
+const PUBLIC_SUFFIX_LIST_NAME: &str = "public-suffix-list";
 
 /// The release roots whose dependency closure describes the packaged toolchain.
 const TOOLCHAIN_ROOTS: [&str; 2] = ["scatto-cli", "scatto-runtime"];
@@ -26,6 +31,16 @@ pub(crate) struct GeneratedSbom {
     pub bytes: Vec<u8>,
     pub packages: usize,
     pub license_noassertion: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct VendoredPsl {
+    pub(crate) path: &'static str,
+    pub(crate) source: String,
+    pub(crate) commit: String,
+    pub(crate) sha256: String,
+    pub(crate) license_sha256: String,
+    pub(crate) license_text: Vec<u8>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -226,6 +241,114 @@ pub(crate) fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseErro
         .map_err(|error| ReleaseError::new(format!("parse Cargo.lock {}: {error}", path.display())))
 }
 
+pub(crate) fn read_public_suffix_list(
+    source_root: &Path,
+) -> Result<Option<VendoredPsl>, ReleaseError> {
+    let asset_path = source_root.join(PUBLIC_SUFFIX_LIST_PATH);
+    if !asset_path.exists() {
+        return Ok(None);
+    }
+    let asset = read_vendored_file(&asset_path, PUBLIC_SUFFIX_LIST_PATH)?;
+    let readme_path = source_root.join(PUBLIC_SUFFIX_LIST_README);
+    let readme = read_vendored_file(&readme_path, PUBLIC_SUFFIX_LIST_README)?;
+    let readme = std::str::from_utf8(&readme)
+        .map_err(|_| ReleaseError::new("vendored PSL README is not valid UTF-8"))?;
+
+    if !asset.starts_with(
+        b"// This Source Code Form is subject to the terms of the Mozilla Public\n// License, v. 2.0.",
+    ) {
+        return Err(ReleaseError::new(
+            "vendored PSL does not carry the expected Mozilla Public License 2.0 header",
+        ));
+    }
+    let source = provenance_value(readme, "Source:").ok_or_else(|| {
+        ReleaseError::new("vendored PSL README does not record the upstream source")
+    })?;
+    let commit = provenance_value(readme, "Commit:").ok_or_else(|| {
+        ReleaseError::new("vendored PSL README does not record the source commit")
+    })?;
+    let declared_sha256 = provenance_value(readme, "SHA-256:")
+        .ok_or_else(|| ReleaseError::new("vendored PSL README does not record the file SHA-256"))?;
+    let declared_license = provenance_value(readme, "License:")
+        .ok_or_else(|| ReleaseError::new("vendored PSL README does not record the license"))?;
+    let declared_license_sha256 =
+        provenance_value(readme, "License text SHA-256:").ok_or_else(|| {
+            ReleaseError::new("vendored PSL README does not record the MPL text SHA-256")
+        })?;
+    if !declared_license.starts_with("Mozilla Public License 2.0") {
+        return Err(ReleaseError::new(format!(
+            "vendored PSL README license is not Mozilla Public License 2.0: `{declared_license}`"
+        )));
+    }
+    if !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) || commit.len() != 40 {
+        return Err(ReleaseError::new(format!(
+            "vendored PSL commit must be a 40-hex revision, found `{commit}`"
+        )));
+    }
+    let actual_sha256 = crate::sha256(&asset);
+    if actual_sha256 != declared_sha256 {
+        return Err(ReleaseError::new(format!(
+            "vendored PSL SHA-256 mismatch: README records {declared_sha256}, file hashes to {actual_sha256}"
+        )));
+    }
+    let license_text = read_vendored_file(
+        &source_root.join(PUBLIC_SUFFIX_LIST_LICENSE),
+        PUBLIC_SUFFIX_LIST_LICENSE,
+    )?;
+    if !license_text.starts_with(b"Mozilla Public License Version 2.0\n") {
+        return Err(ReleaseError::new(
+            "vendored MPL text is not the Mozilla Public License Version 2.0 text",
+        ));
+    }
+    let license_sha256 = crate::sha256(&license_text);
+    if license_sha256 != declared_license_sha256 {
+        return Err(ReleaseError::new(format!(
+            "vendored MPL text SHA-256 mismatch: README records {declared_license_sha256}, file hashes to {license_sha256}"
+        )));
+    }
+
+    Ok(Some(VendoredPsl {
+        path: PUBLIC_SUFFIX_LIST_PATH,
+        source: source.to_owned(),
+        commit: commit.to_owned(),
+        sha256: actual_sha256,
+        license_sha256,
+        license_text,
+    }))
+}
+
+fn read_vendored_file(path: &Path, relative: &str) -> Result<Vec<u8>, ReleaseError> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| ReleaseError::io("inspect vendored release asset", path, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(ReleaseError::new(format!(
+            "vendored release asset must be a regular file: {relative}"
+        )));
+    }
+    if metadata.len() > MAX_VENDORED_BYTES {
+        return Err(ReleaseError::new(format!(
+            "vendored release asset exceeds {MAX_VENDORED_BYTES} bytes: {relative}"
+        )));
+    }
+    let bytes = fs::read(path)
+        .map_err(|error| ReleaseError::io("read vendored release asset", path, error))?;
+    if bytes.len() as u64 > MAX_VENDORED_BYTES {
+        return Err(ReleaseError::new(format!(
+            "vendored release asset exceeds {MAX_VENDORED_BYTES} bytes: {relative}"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn provenance_value<'a>(readme: &'a str, key: &str) -> Option<&'a str> {
+    readme.lines().find_map(|line| {
+        let line = line.trim().strip_prefix("- ").unwrap_or(line.trim());
+        let value = line.strip_prefix(key)?.trim();
+        let value = value.trim_matches('`').trim();
+        (!value.is_empty()).then_some(value)
+    })
+}
+
 pub(crate) fn build(
     metadata: &CargoMetadata,
     lock: &CargoLock,
@@ -236,6 +359,18 @@ pub(crate) fn build(
     adapter_packages: &[&str],
 ) -> Result<GeneratedSbom, ReleaseError> {
     let checksums = lock_checksums(lock)?;
+    let vendored_psl = if adapter_packages.contains(&"scatto-net-adapter") {
+        let asset =
+            read_public_suffix_list(Path::new(&metadata.workspace_root))?.ok_or_else(|| {
+                ReleaseError::new(
+                    "network adapter release requires the vendored Public Suffix List at \
+                 crates/scatto-net/data/public_suffix_list.dat",
+                )
+            })?;
+        Some(asset)
+    } else {
+        None
+    };
     let mut ordered = metadata.packages.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         (
@@ -254,7 +389,7 @@ pub(crate) fn build(
 
     let mut used_ids = BTreeSet::new();
     let mut ids_by_package = BTreeMap::new();
-    let mut packages = Vec::with_capacity(ordered.len() + 1);
+    let mut packages = Vec::with_capacity(ordered.len() + 2);
     let mut license_noassertion = Vec::new();
     packages.push(bundle_package(target, product_version, source_commit));
 
@@ -304,6 +439,19 @@ pub(crate) fn build(
         });
     }
 
+    let vendored_psl_id = if let Some(asset) = &vendored_psl {
+        let spdxid = format!("SPDXRef-Package-{PUBLIC_SUFFIX_LIST_NAME}");
+        if !used_ids.insert(spdxid.clone()) {
+            return Err(ReleaseError::new(
+                "vendored Public Suffix List SPDX identity collides with a Cargo package",
+            ));
+        }
+        packages.push(vendored_package(asset, spdxid.clone()));
+        Some(spdxid)
+    } else {
+        None
+    };
+
     license_noassertion.sort();
     license_noassertion.dedup();
 
@@ -323,6 +471,13 @@ pub(crate) fn build(
             BUNDLE_SPDXID.to_owned(),
             "DEPENDS_ON".to_owned(),
             root.clone(),
+        ));
+    }
+    if let Some(vendored_psl_id) = vendored_psl_id {
+        edges.insert((
+            BUNDLE_SPDXID.to_owned(),
+            "DEPENDS_ON".to_owned(),
+            vendored_psl_id,
         ));
     }
     for node in &metadata.resolve.nodes {
@@ -375,9 +530,11 @@ pub(crate) fn build(
         comment: format!(
             "Generated by scatto-release {} from Cargo.lock and `cargo metadata \
              --locked --filter-platform {target}` for source commit {source_commit}. \
-             It covers the full locked dependency inventory of the workspace and does \
-             not list archive file contents. licenseDeclared reproduces Cargo metadata \
-             declarations only; missing or non-SPDX declarations are NOASSERTION. \
+             It covers the full locked dependency inventory of the workspace plus \
+             explicitly declared non-Cargo assets and does not list all archive file \
+             contents. licenseDeclared reproduces Cargo metadata declarations or the \
+             validated provenance of a vendored asset; missing or non-SPDX declarations \
+             are NOASSERTION. \
              licenseConcluded and copyrightText are NOASSERTION, so this document does \
              not conclude license terms or verify third-party notice completeness. \
              Public publication stays blocked until a separate notice/license \
@@ -413,6 +570,35 @@ fn bundle_package(target: &str, product_version: &str, source_commit: &str) -> S
         checksums: Vec::new(),
         external_refs: Vec::new(),
         comment: None,
+    }
+}
+
+fn vendored_package(asset: &VendoredPsl, spdxid: String) -> SpdxPackage {
+    SpdxPackage {
+        spdxid,
+        name: PUBLIC_SUFFIX_LIST_NAME.to_owned(),
+        version_info: Some(asset.commit.clone()),
+        supplier: NOASSERTION,
+        download_location: format!("{}/tree/{}", asset.source, asset.commit),
+        files_analyzed: false,
+        license_concluded: NOASSERTION,
+        license_declared: "MPL-2.0".to_owned(),
+        copyright_text: NOASSERTION,
+        primary_package_purpose: "FILE",
+        source_info: Some(format!(
+            "Vendored asset {}; provenance record {}; license text {} (SHA-256 {})",
+            asset.path, PUBLIC_SUFFIX_LIST_README, PUBLIC_SUFFIX_LIST_LICENSE, asset.license_sha256
+        )),
+        checksums: vec![SpdxChecksum {
+            algorithm: "SHA256",
+            checksum_value: asset.sha256.clone(),
+        }],
+        external_refs: Vec::new(),
+        comment: Some(
+            "Embedded in the optional network adapter. No independent NOTICE/COPYRIGHT text is \
+             bundled for this asset, so notice completeness remains unresolved."
+                .to_owned(),
+        ),
     }
 }
 
@@ -965,6 +1151,86 @@ mod tests {
         .expect("build fixture document")
     }
 
+    fn fixture_metadata_with_adapter() -> CargoMetadata {
+        let mut metadata = fixture_metadata();
+        let id = "path+file:///workspace/scatto-net-adapter#0.1.0".to_owned();
+        metadata.packages.push(CargoPackage {
+            id: id.clone(),
+            name: "scatto-net-adapter".to_owned(),
+            version: "0.1.0".to_owned(),
+            license: Some("MIT OR Apache-2.0".to_owned()),
+            license_file: None,
+            source: None,
+            manifest_path: "/workspace/scatto-net-adapter/Cargo.toml".to_owned(),
+        });
+        metadata.resolve.nodes.push(CargoNode {
+            id,
+            deps: Vec::new(),
+        });
+        metadata.workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .to_string_lossy()
+            .into_owned();
+        metadata
+    }
+
+    fn fixture_document_with_adapter() -> GeneratedSbom {
+        build(
+            &fixture_metadata_with_adapter(),
+            &fixture_lock(),
+            "aarch64-apple-darwin",
+            "0.1.0",
+            &"b".repeat(40),
+            "2026-11-29T00:00:00Z",
+            &["scatto-net-adapter"],
+        )
+        .expect("build fixture adapter SBOM")
+    }
+
+    #[test]
+    fn vendored_psl_provenance_matches_asset_and_official_license_text() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let asset = read_public_suffix_list(&root)
+            .expect("validate vendored PSL provenance")
+            .expect("vendored PSL must exist");
+        assert_eq!(asset.commit, "38e0f384d199f2c98b7417f699adfbe1df144e49");
+        assert_eq!(
+            asset.sha256,
+            "fae00e78fd8220aff6b470d9f5504627712405712ae6122fa83cb6bd0c80406b"
+        );
+        assert_eq!(
+            asset.license_sha256,
+            "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+        );
+        assert!(
+            asset
+                .license_text
+                .starts_with(b"Mozilla Public License Version 2.0\n")
+        );
+    }
+
+    #[test]
+    fn optional_adapter_sbom_includes_vendored_psl_without_license_conclusions() {
+        let generated = fixture_document_with_adapter();
+        let document: serde_json::Value =
+            serde_json::from_slice(&generated.bytes).expect("SPDX JSON");
+        assert_eq!(generated.packages, 6);
+        let psl = document["packages"]
+            .as_array()
+            .expect("package array")
+            .iter()
+            .find(|package| package["name"] == PUBLIC_SUFFIX_LIST_NAME)
+            .expect("vendored PSL component");
+        assert_eq!(psl["licenseDeclared"], "MPL-2.0");
+        assert_eq!(psl["licenseConcluded"], NOASSERTION);
+        assert_eq!(psl["copyrightText"], NOASSERTION);
+        assert_eq!(psl["primaryPackagePurpose"], "FILE");
+        assert_eq!(
+            psl["checksums"][0]["checksumValue"],
+            "fae00e78fd8220aff6b470d9f5504627712405712ae6122fa83cb6bd0c80406b"
+        );
+    }
+
     #[test]
     fn document_is_deterministic_and_records_unknown_licenses() {
         let first = fixture_document();
@@ -1031,17 +1297,19 @@ mod tests {
         );
         let schema: serde_json::Value = serde_json::from_slice(&schema_bytes).expect("schema JSON");
         let validator = jsonschema::validator_for(&schema).expect("compile SPDX schema");
-        let document: serde_json::Value =
-            serde_json::from_slice(&fixture_document().bytes).expect("SPDX JSON");
-        let errors = validator
-            .iter_errors(&document)
-            .map(|error| error.to_string())
-            .collect::<Vec<_>>();
-        assert!(
-            errors.is_empty(),
-            "SPDX document does not match the 2.3.1 schema:\n{}",
-            errors.join("\n")
-        );
+        for generated in [fixture_document(), fixture_document_with_adapter()] {
+            let document: serde_json::Value =
+                serde_json::from_slice(&generated.bytes).expect("SPDX JSON");
+            let errors = validator
+                .iter_errors(&document)
+                .map(|error| error.to_string())
+                .collect::<Vec<_>>();
+            assert!(
+                errors.is_empty(),
+                "SPDX document does not match the 2.3.1 schema:\n{}",
+                errors.join("\n")
+            );
+        }
     }
 
     #[test]

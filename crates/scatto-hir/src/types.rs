@@ -96,6 +96,12 @@ impl Type {
     pub const SqliteRowsDbResult: Self = Self(82);
     pub const SqliteUnitDbResult: Self = Self(83);
     pub const SqliteBoolDbResult: Self = Self(84);
+    pub const HttpSession: Self = Self(85);
+    pub const HttpSessionResult: Self = Self(86);
+    pub const ResponseStream: Self = Self(87);
+    pub const ResponseStreamHttpResult: Self = Self(88);
+    pub const OptionBytes: Self = Self(89);
+    pub const StreamChunkHttpResult: Self = Self(90);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -226,6 +232,8 @@ pub enum ResourceKind {
     Response,
     Server,
     SqliteConnection,
+    HttpSession,
+    ResponseStream,
 }
 
 /// Opaque http values without a general source constructor.
@@ -556,6 +564,27 @@ impl Default for TypeTable {
                 Type::SqliteBoolDbResult,
                 TypeKind::Result(Type::Bool, Type::DbError),
             ),
+            (
+                Type::HttpSession,
+                TypeKind::Resource(ResourceKind::HttpSession),
+            ),
+            (
+                Type::HttpSessionResult,
+                TypeKind::Result(Type::HttpSession, Type::HttpError),
+            ),
+            (
+                Type::ResponseStream,
+                TypeKind::Resource(ResourceKind::ResponseStream),
+            ),
+            (
+                Type::ResponseStreamHttpResult,
+                TypeKind::Result(Type::ResponseStream, Type::HttpError),
+            ),
+            (Type::OptionBytes, TypeKind::Option(Type::Bytes)),
+            (
+                Type::StreamChunkHttpResult,
+                TypeKind::Result(Type::OptionBytes, Type::HttpError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -658,14 +687,22 @@ impl TypeTable {
 
     /// Whether this resource has a reviewed runtime close path.
     ///
-    /// `Response` remains affine but has no per-kind close symbol in this
-    /// slice, so it is deliberately not closable. Files and SQLite connections
-    /// have distinct reviewed close paths.
+    /// Only resource kinds with dedicated, verifier-checked close lowering are
+    /// accepted by `using`; generic ResourceClose remains ReadFile-only.
     pub fn is_closable_resource(&self, ty: Type) -> bool {
         matches!(
             self.kind(ty),
-            TypeKind::Resource(ResourceKind::ReadFile | ResourceKind::SqliteConnection)
+            TypeKind::Resource(
+                ResourceKind::ReadFile
+                    | ResourceKind::SqliteConnection
+                    | ResourceKind::HttpSession
+                    | ResourceKind::ResponseStream
+            )
         )
+    }
+
+    pub fn is_generic_resource_close(&self, ty: Type) -> bool {
+        matches!(self.kind(ty), TypeKind::Resource(ResourceKind::ReadFile))
     }
 
     pub fn task_payload(&self, ty: Type) -> Option<Type> {
@@ -895,6 +932,8 @@ impl TypeTable {
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
             TypeKind::Resource(ResourceKind::Server) => "Server".to_owned(),
             TypeKind::Resource(ResourceKind::SqliteConnection) => "Connection".to_owned(),
+            TypeKind::Resource(ResourceKind::HttpSession) => "HttpSession".to_owned(),
+            TypeKind::Resource(ResourceKind::ResponseStream) => "ResponseStream".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::RandomError => "RandomError".to_owned(),
@@ -1021,11 +1060,27 @@ mod tests {
         assert!(table.is_direct_resource(Type::Response));
         assert!(table.is_closable_resource(Type::ReadFile));
         assert!(!table.is_closable_resource(Type::Response));
+        assert!(table.is_closable_resource(Type::HttpSession));
+        assert!(table.is_direct_resource(Type::HttpSession));
+        assert!(table.is_closable_resource(Type::ResponseStream));
+        assert!(table.is_direct_resource(Type::ResponseStream));
+        assert!(table.is_generic_resource_close(Type::ReadFile));
+        assert!(!table.is_generic_resource_close(Type::HttpSession));
+        assert!(!table.is_generic_resource_close(Type::ResponseStream));
+        assert!(table.contains_resource(Type::HttpSessionResult));
         assert!(table.contains_resource(Type::ResponseHttpResult));
+        assert!(table.contains_resource(Type::ResponseStreamHttpResult));
+        assert!(!table.contains_resource(Type::StreamChunkHttpResult));
+        assert_eq!(
+            table.kind(Type::OptionBytes),
+            &TypeKind::Option(Type::Bytes)
+        );
         assert!(!table.contains_resource(Type::RequestOptions));
         assert_eq!(table.name(Type::RequestOptions), "RequestOptions");
         assert_eq!(table.name(Type::Header), "Header");
         assert_eq!(table.name(Type::Response), "Response");
+        assert_eq!(table.name(Type::HttpSession), "HttpSession");
+        assert_eq!(table.name(Type::ResponseStream), "ResponseStream");
         assert_eq!(table.name(Type::HttpError), "HttpError");
         assert_eq!(
             table.name(Type::ResponseHttpResult),
@@ -1034,6 +1089,15 @@ mod tests {
         assert_eq!(
             table.name(Type::BytesHttpResult),
             "Result<Bytes, HttpError>"
+        );
+        assert_eq!(table.name(Type::OptionBytes), "Option<Bytes>");
+        assert_eq!(
+            table.name(Type::ResponseStreamHttpResult),
+            "Result<ResponseStream, HttpError>"
+        );
+        assert_eq!(
+            table.name(Type::StreamChunkHttpResult),
+            "Result<Option<Bytes>, HttpError>"
         );
         let task = table.task(Type::ResponseHttpResult);
         assert!(table.contains_task(task));

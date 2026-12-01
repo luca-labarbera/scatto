@@ -62,6 +62,12 @@ at the end of its lexical scope. Loop bodies and loop conditions may not change
 the ownership state of resources declared outside the loop, because execution
 count is not proven statically.
 
+M4.3c/ADR 0103 is a narrow exception: a direct `ResponseStream` owned by the
+active async task may remain live at `await` and generated async `while`
+checkpoints. Budget Yield preserves it; cancellation closes it through its
+per-kind cleanup. This does not allow parameters, aggregate storage or other
+affine resources across those suspension points.
+
 Calls to user-defined functions consume every resource-bearing argument. Only
 trusted built-in metadata may declare a borrowed resource parameter; M3.4
 exposes exactly one, `std.fs.read_chunk`. There is no user-written borrow

@@ -21,7 +21,7 @@ transition quiescence for the current blocking filesystem and entropy
 adapters. ADR 0054 adds ordered affine-resource cleanup to
 cancellation/deadline checkpoints, so loops with live `using` bindings no
 longer skip the checkpoint. ADR 0060 supplies the public structured
-`std.task.timeout` surface used by end-user tasks. Composite ownership, a real
+`std.task.timeout` surface used by end-user tasks. ADR 0102/D140 permits only a direct task-owned `HttpSession` local to cross `await`; its close callback is retained with the runtime handle and consumed outside the task-table lock on completion or removal. Other affine resources retain the ADR 0068 rejection. Composite ownership, a real
 concurrent GC rendezvous, the multi-worker registry, reactor I/O and N>1
 scheduling remain open.
 

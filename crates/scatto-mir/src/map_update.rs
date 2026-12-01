@@ -274,6 +274,15 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
         | Inst::SqliteCall { result, .. }
+        | Inst::HttpResponseHeaderValues { result, .. }
+        | Inst::HttpSessionCreate { result, .. }
+        | Inst::HttpSessionGet { result, .. }
+        | Inst::HttpSessionStream { result, .. }
+        | Inst::HttpStreamNext { result, .. }
+        | Inst::HttpStreamStatus { result, .. }
+        | Inst::HttpStreamHeaderValues { result, .. }
+        | Inst::HttpStreamClose { result, .. }
+        | Inst::HttpSessionClose { result, .. }
         | Inst::HttpServerValue { result, .. }
         | Inst::HttpServerStartTask { result, .. }
         | Inst::HttpServerStopTask { result, .. }
@@ -373,6 +382,29 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
+        Inst::HttpResponseHeaderValues { response, name, .. } => vec![*response, *name],
+        Inst::HttpSessionCreate { options, .. } => vec![*options],
+        Inst::HttpSessionGet {
+            session,
+            url,
+            options,
+            ..
+        } => vec![*session, *url, *options],
+        Inst::HttpSessionStream {
+            session,
+            url,
+            options,
+            ..
+        } => vec![*session, *url, *options],
+        Inst::HttpStreamNext {
+            stream,
+            max_chunk_bytes,
+            ..
+        } => vec![*stream, *max_chunk_bytes],
+        Inst::HttpStreamStatus { stream, .. } => vec![*stream],
+        Inst::HttpStreamHeaderValues { stream, name, .. } => vec![*stream, *name],
+        Inst::HttpStreamClose { stream, .. } => vec![*stream],
+        Inst::HttpSessionClose { session, .. } => vec![*session],
         Inst::HttpServerValue { arguments, .. } => arguments.clone(),
         Inst::HttpServerStartTask {
             options, routes, ..

@@ -3310,7 +3310,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             return ExprKindDraft::Invalid;
         }
 
-        let first = self.check_expression(&arguments[0], reachable);
+        let first = self.check_task_operand(&arguments[0], reachable);
         let second = self.check_expression(&arguments[1], reachable);
         let Some(first_type) = first.ty.public() else {
             return ExprKindDraft::Invalid;
@@ -3419,14 +3419,6 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             );
             return ExprKindDraft::Invalid;
         };
-        if !type_arguments.is_empty() {
-            self.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::E2006,
-                format!("{} does not accept type arguments", intrinsic.name()),
-                Some(span.clone()),
-            ));
-            return ExprKindDraft::Invalid;
-        }
         if !self.is_async {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E5003,
@@ -3436,6 +3428,66 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
         // Argument checking runs first so a `Response` consumed by this call is
         // moved before the live-resource-across-await rule runs.
+        let call = self.check_http_task_call(intrinsic, type_arguments, arguments, reachable, span);
+        if reachable {
+            self.reject_resources_across_await(span);
+        }
+        ExprKindDraft::Await {
+            operand: Box::new(call),
+            ty: Ty::Known(result_type),
+        }
+    }
+
+    fn check_task_operand(&mut self, expression: &HirExpr, reachable: bool) -> ExprDraft {
+        if let HirExprKind::Call {
+            target: Some(CallTarget::Builtin(intrinsic)),
+            type_arguments,
+            arguments,
+        } = &expression.kind
+            && intrinsic.is_http_task()
+        {
+            return self.check_http_task_call(
+                *intrinsic,
+                type_arguments,
+                arguments,
+                reachable,
+                &expression.span,
+            );
+        }
+        self.check_expression(expression, reachable)
+    }
+
+    fn check_http_task_call(
+        &mut self,
+        intrinsic: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprDraft {
+        let Some(result_type) = intrinsic.http_awaited_result() else {
+            self.internal_error(
+                "http task handling requires a Task-returning intrinsic",
+                span,
+            );
+            return ExprDraft {
+                kind: ExprKindDraft::Invalid,
+                ty: Ty::Error,
+                span: span.clone(),
+            };
+        };
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("{} does not accept type arguments", intrinsic.name()),
+                Some(span.clone()),
+            ));
+            return ExprDraft {
+                kind: ExprKindDraft::Invalid,
+                ty: Ty::Error,
+                span: span.clone(),
+            };
+        }
         let call = self.check_concrete_call(
             CallTarget::Builtin(intrinsic),
             intrinsic.parameter_types(),
@@ -3448,17 +3500,11 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             reachable,
             span,
         );
-        if reachable {
-            self.reject_resources_across_await(span);
-        }
         let task_type = self.types.task(result_type);
-        ExprKindDraft::Await {
-            operand: Box::new(ExprDraft {
-                kind: call,
-                ty: Ty::Known(task_type),
-                span: span.clone(),
-            }),
-            ty: Ty::Known(result_type),
+        ExprDraft {
+            kind: call,
+            ty: Ty::Known(task_type),
+            span: span.clone(),
         }
     }
 
@@ -6499,6 +6545,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             })
             .filter_map(|(id, using)| {
                 let local = self.local(id)?;
+                let task_owned_stream = self.is_async
+                    && local.kind != LocalKind::Parameter
+                    && local.ty == Some(Ty::Known(Type::ResponseStream));
+                if local.ty == Some(Ty::Known(Type::HttpSession)) || task_owned_stream {
+                    return None;
+                }
                 (local.ownership == Ownership::Live)
                     .then(|| (local.name.clone(), local.span.clone(), using))
             })
@@ -6532,7 +6584,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             .flat_map(|scope| scope.ordinary_resources.iter().copied())
             .filter_map(|id| {
                 let local = self.local(id)?;
-                (local.ownership == Ownership::Live)
+                let task_owned_stream = local.kind != LocalKind::Parameter
+                    && local.ty == Some(Ty::Known(Type::ResponseStream));
+                (local.ownership == Ownership::Live && !task_owned_stream)
                     .then(|| (local.name.clone(), local.span.clone()))
             })
             .collect::<Vec<_>>();

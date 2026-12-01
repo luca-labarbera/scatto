@@ -684,6 +684,17 @@ fn infer_value_types(
                 .get(target.as_u32() as usize)
                 .filter(|function| function.id == *target)
                 .map(|function| function.signature.return_type),
+            Inst::HttpSessionCreate { .. } => Some(Type::HttpSessionResult),
+            Inst::HttpSessionGet { .. } => program.types.task_type(Type::ResponseHttpResult),
+            Inst::HttpSessionStream { .. } => {
+                program.types.task_type(Type::ResponseStreamHttpResult)
+            }
+            Inst::HttpStreamNext { .. } => program.types.task_type(Type::StreamChunkHttpResult),
+            Inst::HttpStreamStatus { .. } => Some(Type::Int),
+            Inst::HttpStreamHeaderValues { .. } | Inst::HttpResponseHeaderValues { .. } => {
+                Some(Type::StringArray)
+            }
+            Inst::HttpStreamClose { .. } | Inst::HttpSessionClose { .. } => Some(Type::Unit),
             Inst::SqliteCall { result_type, .. } => Some(*result_type),
             _ => None,
         };
@@ -733,6 +744,15 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
+        | Inst::HttpSessionCreate { result, .. }
+        | Inst::HttpSessionGet { result, .. }
+        | Inst::HttpSessionStream { result, .. }
+        | Inst::HttpStreamNext { result, .. }
+        | Inst::HttpStreamStatus { result, .. }
+        | Inst::HttpStreamHeaderValues { result, .. }
+        | Inst::HttpStreamClose { result, .. }
+        | Inst::HttpSessionClose { result, .. }
+        | Inst::HttpResponseHeaderValues { result, .. }
         | Inst::SqliteCall { result, .. }
         | Inst::HttpServerValue { result, .. }
         | Inst::HttpServerStartTask { result, .. }
@@ -834,6 +854,30 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
+        Inst::HttpSessionCreate { options, .. } => vec![*options],
+        Inst::HttpSessionGet {
+            session,
+            url,
+            options,
+            ..
+        }
+        | Inst::HttpSessionStream {
+            session,
+            url,
+            options,
+            ..
+        } => vec![*session, *url, *options],
+        Inst::HttpStreamNext {
+            stream,
+            max_chunk_bytes,
+            ..
+        } => vec![*stream, *max_chunk_bytes],
+        Inst::HttpStreamStatus { stream, .. } | Inst::HttpStreamClose { stream, .. } => {
+            vec![*stream]
+        }
+        Inst::HttpStreamHeaderValues { stream, name, .. } => vec![*stream, *name],
+        Inst::HttpSessionClose { session, .. } => vec![*session],
+        Inst::HttpResponseHeaderValues { response, name, .. } => vec![*response, *name],
         Inst::SqliteCall { arguments, .. } => arguments.clone(),
         Inst::HttpServerValue { arguments, .. } => arguments.clone(),
         Inst::HttpServerStartTask {
@@ -986,6 +1030,43 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(max_bytes);
         }
         Inst::HttpClose { response, .. } => apply(response),
+        Inst::HttpSessionCreate { options, .. } => apply(options),
+        Inst::HttpSessionGet {
+            session,
+            url,
+            options,
+            ..
+        }
+        | Inst::HttpSessionStream {
+            session,
+            url,
+            options,
+            ..
+        } => {
+            apply(session);
+            apply(url);
+            apply(options);
+        }
+        Inst::HttpStreamNext {
+            stream,
+            max_chunk_bytes,
+            ..
+        } => {
+            apply(stream);
+            apply(max_chunk_bytes);
+        }
+        Inst::HttpStreamStatus { stream, .. } | Inst::HttpStreamClose { stream, .. } => {
+            apply(stream)
+        }
+        Inst::HttpStreamHeaderValues { stream, name, .. } => {
+            apply(stream);
+            apply(name);
+        }
+        Inst::HttpSessionClose { session, .. } => apply(session),
+        Inst::HttpResponseHeaderValues { response, name, .. } => {
+            apply(response);
+            apply(name);
+        }
         Inst::SqliteCall { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerValue { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerStartTask {

@@ -858,6 +858,15 @@ pub enum BuiltinFunction {
     HttpBodyBytes,
     HttpBodyText,
     HttpClose,
+    HttpResponseHeaderValues,
+    HttpSessionCreate,
+    HttpSessionGet,
+    HttpSessionStream,
+    HttpSessionClose,
+    HttpStreamNext,
+    HttpStreamStatus,
+    HttpStreamHeaderValues,
+    HttpStreamClose,
     HttpServerDefaults,
     HttpServerOptions,
     HttpServerRoute,
@@ -959,6 +968,15 @@ impl BuiltinFunction {
         Self::HttpBodyBytes,
         Self::HttpBodyText,
         Self::HttpClose,
+        Self::HttpResponseHeaderValues,
+        Self::HttpSessionCreate,
+        Self::HttpSessionGet,
+        Self::HttpSessionStream,
+        Self::HttpSessionClose,
+        Self::HttpStreamNext,
+        Self::HttpStreamStatus,
+        Self::HttpStreamHeaderValues,
+        Self::HttpStreamClose,
         Self::HttpServerDefaults,
         Self::HttpServerOptions,
         Self::HttpServerRoute,
@@ -1054,6 +1072,15 @@ impl BuiltinFunction {
             Self::HttpBodyBytes => "body_bytes",
             Self::HttpBodyText => "body_text",
             Self::HttpClose => "close",
+            Self::HttpResponseHeaderValues => "response_header_values",
+            Self::HttpSessionCreate => "session",
+            Self::HttpSessionGet => "session_get",
+            Self::HttpSessionStream => "session_stream",
+            Self::HttpSessionClose => "session_close",
+            Self::HttpStreamNext => "stream_next",
+            Self::HttpStreamStatus => "stream_status",
+            Self::HttpStreamHeaderValues => "stream_header_values",
+            Self::HttpStreamClose => "stream_close",
             Self::HttpServerDefaults => "defaults",
             Self::HttpServerOptions => "options",
             Self::HttpServerRoute => "route",
@@ -1144,7 +1171,16 @@ impl BuiltinFunction {
             | Self::HttpWithRedirectOrigin
             | Self::HttpBodyBytes
             | Self::HttpBodyText
-            | Self::HttpClose => BuiltinModule::StdHttp,
+            | Self::HttpClose
+            | Self::HttpResponseHeaderValues
+            | Self::HttpSessionCreate
+            | Self::HttpSessionGet
+            | Self::HttpSessionStream
+            | Self::HttpSessionClose
+            | Self::HttpStreamNext
+            | Self::HttpStreamStatus
+            | Self::HttpStreamHeaderValues
+            | Self::HttpStreamClose => BuiltinModule::StdHttp,
             Self::HttpServerDefaults
             | Self::HttpServerOptions
             | Self::HttpServerRoute
@@ -1255,6 +1291,15 @@ impl BuiltinFunction {
             Self::HttpWithRedirectOrigin => &[Type::SessionOptions, Type::String],
             Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
             Self::HttpClose => &[Type::Response],
+            Self::HttpResponseHeaderValues => &[Type::Response, Type::String],
+            Self::HttpSessionCreate => &[Type::SessionOptions],
+            Self::HttpSessionGet => &[Type::HttpSession, Type::String, Type::RequestOptions],
+            Self::HttpSessionStream => &[Type::HttpSession, Type::String, Type::RequestOptions],
+            Self::HttpSessionClose => &[Type::HttpSession],
+            Self::HttpStreamNext => &[Type::ResponseStream, Type::Int],
+            Self::HttpStreamStatus => &[Type::ResponseStream],
+            Self::HttpStreamHeaderValues => &[Type::ResponseStream, Type::String],
+            Self::HttpStreamClose => &[Type::ResponseStream],
             Self::HttpServerDefaults => &[Type::Int],
             Self::HttpServerOptions => &[
                 Type::Int,
@@ -1343,10 +1388,17 @@ impl BuiltinFunction {
             | Self::TestAssertEqInt
             | Self::TestAssertBool => Type::Unit,
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
+            Self::HttpResponseHeaderValues => Type::StringArray,
+            Self::HttpSessionCreate => Type::HttpSessionResult,
+            Self::HttpSessionGet | Self::HttpSessionStream | Self::HttpStreamNext => Type::Error,
             Self::HttpDefaults | Self::HttpOptions | Self::HttpWithHeader => Type::RequestOptions,
             Self::HttpHeader => Type::Header,
             Self::HttpSessionOptions | Self::HttpWithRedirectOrigin => Type::SessionOptionsResult,
             Self::HttpClose => Type::Unit,
+            Self::HttpSessionClose => Type::Unit,
+            Self::HttpStreamStatus => Type::Int,
+            Self::HttpStreamHeaderValues => Type::StringArray,
+            Self::HttpStreamClose => Type::Unit,
             Self::HttpServerDefaults | Self::HttpServerOptions => Type::ServerOptionsResult,
             Self::HttpServerRoute => Type::ServerRouteResult,
             Self::HttpServerHeader => Type::ServerHeaderResult,
@@ -1414,6 +1466,9 @@ impl BuiltinFunction {
             | Self::HttpWithHeader
             | Self::HttpSessionOptions
             | Self::HttpWithRedirectOrigin
+            | Self::HttpResponseHeaderValues
+            | Self::HttpStreamStatus
+            | Self::HttpStreamHeaderValues
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
@@ -1432,8 +1487,14 @@ impl BuiltinFunction {
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => {
                 &[Effect::Network, Effect::Task]
             }
+            Self::HttpSessionGet | Self::HttpSessionStream | Self::HttpStreamNext => {
+                &[Effect::Network, Effect::Task]
+            }
             Self::HttpDefaults => &[],
-            Self::HttpClose => &[Effect::Network],
+            Self::HttpClose
+            | Self::HttpSessionCreate
+            | Self::HttpSessionClose
+            | Self::HttpStreamClose => &[Effect::Network],
             Self::HttpServerDefaults
             | Self::HttpServerOptions
             | Self::HttpServerRoute
@@ -1483,6 +1544,23 @@ impl BuiltinFunction {
                 &[ParameterMode::Consume, ParameterMode::Value]
             }
             Self::HttpClose => &[ParameterMode::Consume],
+            Self::HttpSessionCreate => &[ParameterMode::Value],
+            Self::HttpSessionGet => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::HttpSessionStream => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::HttpSessionClose => &[ParameterMode::Consume],
+            Self::HttpResponseHeaderValues => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::HttpStreamNext => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::HttpStreamStatus => &[ParameterMode::Borrow],
+            Self::HttpStreamHeaderValues => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::HttpStreamClose => &[ParameterMode::Consume],
             Self::HttpServerRun | Self::HttpServerStop => &[ParameterMode::Consume],
             Self::SqliteQuery | Self::SqliteQueryInt | Self::SqliteExecute => &[
                 ParameterMode::Borrow,
@@ -1560,6 +1638,17 @@ impl BuiltinFunction {
             (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
             (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
             (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),
+            (BuiltinModule::StdHttp, "session") => Some(Self::HttpSessionCreate),
+            (BuiltinModule::StdHttp, "session_get") => Some(Self::HttpSessionGet),
+            (BuiltinModule::StdHttp, "session_stream") => Some(Self::HttpSessionStream),
+            (BuiltinModule::StdHttp, "session_close") => Some(Self::HttpSessionClose),
+            (BuiltinModule::StdHttp, "stream_next") => Some(Self::HttpStreamNext),
+            (BuiltinModule::StdHttp, "stream_status") => Some(Self::HttpStreamStatus),
+            (BuiltinModule::StdHttp, "stream_header_values") => Some(Self::HttpStreamHeaderValues),
+            (BuiltinModule::StdHttp, "stream_close") => Some(Self::HttpStreamClose),
+            (BuiltinModule::StdHttp, "response_header_values") => {
+                Some(Self::HttpResponseHeaderValues)
+            }
             (BuiltinModule::StdHttpServer, "defaults") => Some(Self::HttpServerDefaults),
             (BuiltinModule::StdHttpServer, "options") => Some(Self::HttpServerOptions),
             (BuiltinModule::StdHttpServer, "route") => Some(Self::HttpServerRoute),
@@ -1611,11 +1700,16 @@ impl BuiltinFunction {
         }
     }
 
-    /// The three Task-returning `std.http` intrinsics.
+    /// Task-returning `std.http` intrinsics.
     pub const fn is_http_task(self) -> bool {
         matches!(
             self,
-            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText
+            Self::HttpGet
+                | Self::HttpBodyBytes
+                | Self::HttpBodyText
+                | Self::HttpSessionGet
+                | Self::HttpSessionStream
+                | Self::HttpStreamNext
         )
     }
 
@@ -1625,6 +1719,9 @@ impl BuiltinFunction {
     pub const fn http_awaited_result(self) -> Option<Type> {
         match self {
             Self::HttpGet => Some(Type::ResponseHttpResult),
+            Self::HttpSessionGet => Some(Type::ResponseHttpResult),
+            Self::HttpSessionStream => Some(Type::ResponseStreamHttpResult),
+            Self::HttpStreamNext => Some(Type::StreamChunkHttpResult),
             Self::HttpBodyBytes => Some(Type::BytesHttpResult),
             Self::HttpBodyText => Some(Type::StringHttpResult),
             _ => None,

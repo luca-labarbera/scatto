@@ -5,12 +5,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use cookie_store::{CookieStore, RawCookie};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use url::Url;
 
 use crate::{
-    Client, ClientConfig, HttpError, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS, MAX_REDIRECTS, Origin,
-    PoolOptions, RedirectPolicy, RequestOptions, body_text,
+    Client, ClientConfig, CookieJar, HttpError, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS,
+    MAX_REDIRECTS, MAX_SESSION_COOKIES, Origin, PoolOptions, RedirectPolicy, RequestOptions,
+    body_text, cookie_header_for_request, lock_cookie_jar, public_suffix_list, store_cookie_values,
 };
 
 /// One self-signed certificate shared by every test server in a run.
@@ -400,6 +403,86 @@ fn local_tls_request_is_verified_and_bounded() {
 }
 
 #[test]
+fn response_retains_repeated_header_values_in_wire_order() {
+    let server = TlsServer::start(vec![Reply::BytesWithHeaders(
+        b"body",
+        &[("X-Multi", "first"), ("X-Multi", "second")],
+    )]);
+    let response = server.client().get(&server.url, options()).unwrap();
+    let values = response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("x-multi"))
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(values, ["first", "second"]);
+}
+
+#[test]
+fn session_cookie_jar_caps_count_and_bytes_atomically() {
+    let url = Url::parse("https://example.com/").unwrap();
+    let jar = Arc::new(Mutex::new(CookieJar {
+        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        closed: false,
+    }));
+    let cookies = (0..MAX_SESSION_COOKIES)
+        .map(|index| RawCookie::parse(format!("c{index}=v")).unwrap())
+        .collect::<Vec<_>>();
+    store_cookie_values(&jar, &url, cookies).expect("cookies fit the jar quota");
+    assert_eq!(
+        lock_cookie_jar(&jar).cookies.iter_any().count(),
+        MAX_SESSION_COOKIES
+    );
+
+    let overflow = vec![RawCookie::parse("overflow=v".to_owned()).unwrap()];
+    assert_eq!(
+        store_cookie_values(&jar, &url, overflow),
+        Err(HttpError::Protocol)
+    );
+    assert_eq!(
+        lock_cookie_jar(&jar).cookies.iter_any().count(),
+        MAX_SESSION_COOKIES
+    );
+
+    let byte_jar = Arc::new(Mutex::new(CookieJar {
+        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        closed: false,
+    }));
+    let large_value = "x".repeat(4_000);
+    let too_large = (0..70)
+        .map(|index| RawCookie::parse(format!("large{index}={large_value}")).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        store_cookie_values(&byte_jar, &url, too_large),
+        Err(HttpError::Protocol)
+    );
+    assert!(
+        lock_cookie_jar(&byte_jar)
+            .cookies
+            .iter_any()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn session_cookie_request_header_has_a_protocol_bound() {
+    let url = Url::parse("https://example.com/").unwrap();
+    let jar = Arc::new(Mutex::new(CookieJar {
+        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        closed: false,
+    }));
+    let cookies = (0..5)
+        .map(|index| RawCookie::parse(format!("c{index}={}", "x".repeat(850))).unwrap())
+        .collect();
+    store_cookie_values(&jar, &url, cookies).expect("cookies fit the jar quota");
+    assert_eq!(
+        cookie_header_for_request(&Some(jar), url.as_str()),
+        Err(HttpError::Protocol)
+    );
+}
+
+#[test]
 fn wrong_hostname_is_rejected_by_the_real_client() {
     let server = TlsServer::start(vec![Reply::Bytes(b"never")]);
     let error = server
@@ -421,6 +504,48 @@ fn body_limit_is_enforced() {
     let server = TlsServer::start(vec![Reply::Bytes(&[b'x'; 2048])]);
     let error = server.client().get(&server.url, options()).unwrap_err();
     assert_eq!(error, HttpError::BodyLimit);
+}
+
+#[test]
+fn streaming_body_limit_is_cumulative_across_pull_boundaries() {
+    let server = TlsServer::start(vec![Reply::Bytes(&[b'x'; 2048])]);
+    let client = server.client();
+    let stream = client
+        .stream_client()
+        .get(
+            &server.url,
+            RequestOptions {
+                max_body_bytes: 3,
+                ..options()
+            },
+        )
+        .expect("open bounded stream");
+    let mut body = stream.body;
+    assert_eq!(body.next_chunk(2).unwrap().unwrap(), b"xx");
+    assert_eq!(body.next_chunk(2).unwrap().unwrap(), b"x");
+    assert_eq!(body.next_chunk(2), Err(HttpError::BodyLimit));
+    assert_eq!(body.next_chunk(2), Err(HttpError::BodyLimit));
+    assert_eq!(body.next_chunk(0), Err(HttpError::Protocol));
+}
+
+#[test]
+fn stream_pull_sizes_are_bounded_and_eof_is_stable() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"abc")]);
+    let client = server.client();
+    let response = client
+        .stream_client()
+        .get(&server.url, options())
+        .expect("open stream response");
+    let mut body = response.body;
+    assert_eq!(body.next_chunk(0), Err(HttpError::Protocol));
+    assert_eq!(
+        body.next_chunk(crate::MAX_STREAM_CHUNK_BYTES + 1),
+        Err(HttpError::Protocol)
+    );
+    assert_eq!(body.next_chunk(2).unwrap().unwrap(), b"ab");
+    assert_eq!(body.next_chunk(2).unwrap().unwrap(), b"c");
+    assert_eq!(body.next_chunk(2).unwrap(), None);
+    assert_eq!(body.next_chunk(2).unwrap(), None);
 }
 
 #[test]
@@ -873,9 +998,10 @@ fn shutdown_cancels_an_in_flight_request() {
     let result = receiver
         .recv_timeout(Duration::from_secs(2))
         .expect("shutdown must unblock an in-flight request before its timeout");
-    assert!(
-        result.is_err(),
-        "a request interrupted by shutdown must fail, got {result:?}"
+    assert_eq!(
+        result,
+        Err(HttpError::Cancelled),
+        "an in-flight request interrupted by shutdown is cancellation"
     );
     release.store(true, Ordering::Relaxed);
     let _ = worker.join();
@@ -918,7 +1044,7 @@ fn shutdown_cancels_an_in_flight_request_and_clears_the_cookie_jar() {
     let result = receiver
         .recv_timeout(Duration::from_secs(2))
         .expect("shutdown must unblock the in-flight request");
-    assert!(result.is_err());
+    assert_eq!(result, Err(HttpError::Cancelled));
     assert_eq!(client.stored_cookie_count(), 0);
     release.store(true, Ordering::Relaxed);
     let _ = worker.join();
@@ -951,6 +1077,11 @@ fn shutdown_closes_idle_pool_and_refuses_new_requests() {
         client.get(&server.url, options()),
         Err(HttpError::Connect),
         "a shut-down client must fail closed"
+    );
+    assert_eq!(
+        client.get_session(&server.url, options()),
+        Err(HttpError::Cancelled),
+        "a session operation accepted before close must resolve as cancelled"
     );
 }
 

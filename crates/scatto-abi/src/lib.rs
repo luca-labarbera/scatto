@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.25.0";
+pub const ABI_VERSION: &str = "0.29.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -11,8 +11,14 @@ pub const NET_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_net_adapter.a";
 ///
 /// Adapter-owned symbols use the `scatto_net_` prefix and are deliberately
 /// excluded from [`ALL_RUNTIME_SYMBOLS`], which inventories the base runtime.
-pub const NET_ADAPTER_ABI_VERSION: u64 = 3;
+pub const NET_ADAPTER_ABI_VERSION: u64 = 5;
 pub const NET_ADAPTER_SUBMIT_SYMBOL: &str = "scatto_net_adapter_submit";
+pub const NET_ADAPTER_SESSION_OPEN_SYMBOL: &str = "scatto_net_adapter_session_open";
+pub const NET_ADAPTER_SESSION_CLOSE_SYMBOL: &str = "scatto_net_adapter_session_close";
+pub const NET_ADAPTER_SESSION_SUBMIT_SYMBOL: &str = "scatto_net_adapter_session_submit";
+pub const NET_ADAPTER_SESSION_STREAM_OPEN_SYMBOL: &str = "scatto_net_adapter_session_stream_open";
+pub const NET_ADAPTER_STREAM_NEXT_SYMBOL: &str = "scatto_net_adapter_stream_next";
+pub const NET_ADAPTER_STREAM_CLOSE_SYMBOL: &str = "scatto_net_adapter_stream_close";
 
 pub const ENTRYPOINT_SYMBOL: &str = "main";
 pub const RUNTIME_CONSOLE_PRINT_I64_SYMBOL: &str = "scatto_rt_console_print_i64";
@@ -71,6 +77,16 @@ pub const RUNTIME_HTTP_HEADER_SYMBOL: &str = "scatto_rt_http_header";
 pub const RUNTIME_HTTP_WITH_HEADER_SYMBOL: &str = "scatto_rt_http_with_header";
 pub const RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL: &str = "scatto_rt_http_session_options";
 pub const RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL: &str = "scatto_rt_http_with_redirect_origin";
+pub const RUNTIME_HTTP_SESSION_SYMBOL: &str = "scatto_rt_http_session";
+pub const RUNTIME_HTTP_SESSION_GET_TASK_SYMBOL: &str = "scatto_rt_http_session_get_task";
+pub const RUNTIME_HTTP_SESSION_CLOSE_SYMBOL: &str = "scatto_rt_http_session_close";
+pub const RUNTIME_HTTP_SESSION_STREAM_TASK_SYMBOL: &str = "scatto_rt_http_session_stream_task";
+pub const RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL: &str = "scatto_rt_http_stream_next_task";
+pub const RUNTIME_HTTP_STREAM_STATUS_SYMBOL: &str = "scatto_rt_http_stream_status";
+pub const RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL: &str = "scatto_rt_http_stream_header_values";
+pub const RUNTIME_HTTP_STREAM_CLOSE_SYMBOL: &str = "scatto_rt_http_stream_close";
+pub const RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL: &str =
+    "scatto_rt_http_response_header_values";
 pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
 pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
 pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
@@ -177,10 +193,24 @@ pub const HTTP_SESSION_MAX_REDIRECT_ORIGINS: usize = 32;
 pub const HTTP_SESSION_MAX_ORIGIN_BYTES: usize = 2 * 1024;
 pub const HTTP_SESSION_MAX_PAYLOAD_BYTES: usize = HTTP_SESSION_OPTIONS_SIZE
     + HTTP_SESSION_MAX_REDIRECT_ORIGINS * (2 + HTTP_SESSION_MAX_ORIGIN_BYTES);
+/// Bound for simultaneously live affine HTTP session handles in one process.
+pub const HTTP_MAX_SESSIONS: usize = 4_096;
+/// Total live streams across all sessions in one process (D141).
+pub const HTTP_MAX_STREAMS: usize = 64;
+/// Live streams admitted in one HTTP session (ADR 0090/D126).
+pub const HTTP_MAX_STREAMS_PER_SESSION: usize = 64;
+pub const HTTP_MAX_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
+pub const HTTP_MAX_SESSION_COOKIES: usize = 300;
+pub const HTTP_MAX_SESSION_COOKIE_BYTES: usize = 256 * 1024;
+pub const HTTP_MAX_SESSION_COOKIE_HEADER_BYTES: usize = HTTP_MAX_HEADER_VALUE_BYTES;
 pub const HTTP_MAX_REQUEST_HEADERS: usize = 64;
 pub const HTTP_MAX_HEADER_NAME_BYTES: usize = 128;
 pub const HTTP_MAX_HEADER_VALUE_BYTES: usize = 4_096;
 pub const HTTP_MAX_HEADER_TOTAL_BYTES: usize = 16 * 1024;
+pub const HTTP_MAX_RESPONSE_HEADERS: usize = HTTP_MAX_REQUEST_HEADERS;
+pub const HTTP_MAX_RESPONSE_HEADER_NAME_BYTES: usize = HTTP_MAX_HEADER_NAME_BYTES;
+pub const HTTP_MAX_RESPONSE_HEADER_VALUE_BYTES: usize = HTTP_MAX_HEADER_VALUE_BYTES;
+pub const HTTP_MAX_RESPONSE_HEADER_TOTAL_BYTES: usize = HTTP_MAX_HEADER_TOTAL_BYTES;
 pub const HTTP_DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const HTTP_DEFAULT_MAX_REDIRECTS: u32 = 5;
 pub const HTTP_DEFAULT_MAX_BODY_BYTES: u32 = 8 * 1024 * 1024;
@@ -193,6 +223,14 @@ pub const HTTP_RESULT_TAG_OFFSET: usize = 0;
 pub const HTTP_RESULT_PAYLOAD_OFFSET: usize = 8;
 pub const HTTP_TASK_PAYLOAD_SIZE: usize = 24;
 pub const HTTP_TASK_REQUEST_ID_OFFSET: usize = 16;
+/// Result layout for Task<Result<Option<Bytes>, HttpError>> stream pulls.
+pub const HTTP_STREAM_NEXT_RESULT_SIZE: usize = 24;
+pub const HTTP_STREAM_TASK_PAYLOAD_SIZE: usize = 32;
+pub const HTTP_STREAM_TASK_REQUEST_ID_OFFSET: usize = 24;
+pub const HTTP_STREAM_NEXT_OPTION_TAG_OFFSET: usize = 8;
+pub const HTTP_STREAM_NEXT_BYTES_OFFSET: usize = 16;
+pub const HTTP_OPTION_NONE: u32 = 0;
+pub const HTTP_OPTION_SOME: u32 = 1;
 pub const HTTP_RESULT_ERR: u32 = 0;
 pub const HTTP_RESULT_OK: u32 = 1;
 
@@ -208,6 +246,13 @@ pub const HTTP_ERROR_BODY_LIMIT: u32 = 7;
 pub const HTTP_ERROR_INVALID_UTF8: u32 = 8;
 pub const HTTP_ERROR_CANCELLED: u32 = 9;
 pub const HTTP_COMPLETION_OK: u32 = u32::MAX;
+/// Internal second phase of a successful completion; stores bounded response
+/// header records before the body completion makes the request ready.
+pub const HTTP_COMPLETION_HEADERS: u32 = u32::MAX - 1;
+/// A session stream has opened; the body remains owned by the adapter.
+pub const HTTP_COMPLETION_STREAM_OPEN: u32 = u32::MAX - 2;
+/// The current pull reached stable EOF.
+pub const HTTP_COMPLETION_STREAM_EOF: u32 = u32::MAX - 3;
 
 /// Adapter submit outcomes. `HTTP_SUBMIT_OK` means the reactor thread owns the
 /// request; every other value completes the task immediately with the mapped
@@ -265,7 +310,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.25.0`.
+/// Complete native runtime entry-point inventory for ABI `0.29.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -298,6 +343,15 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_HEADER_SYMBOL,
     RUNTIME_HTTP_OPTIONS_SYMBOL,
     RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL,
+    RUNTIME_HTTP_SESSION_SYMBOL,
+    RUNTIME_HTTP_SESSION_CLOSE_SYMBOL,
+    RUNTIME_HTTP_SESSION_GET_TASK_SYMBOL,
+    RUNTIME_HTTP_SESSION_STREAM_TASK_SYMBOL,
+    RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL,
+    RUNTIME_HTTP_STREAM_CLOSE_SYMBOL,
+    RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL,
+    RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL,
+    RUNTIME_HTTP_STREAM_STATUS_SYMBOL,
     RUNTIME_HTTP_WITH_HEADER_SYMBOL,
     RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL,
     RUNTIME_HTTP_GET_TASK_SYMBOL,

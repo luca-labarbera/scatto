@@ -529,8 +529,106 @@ userinfo, wildcards, other paths, queries, fragments and malformed ports return
 distinct origins of 2048 bytes each are accepted. The runtime revalidates every
 stored origin and the reserved word, so a forged managed payload fails closed.
 
-The optional network adapter remains ABI `3` in this slice: these builders only
+At this slice the optional network adapter remains ABI `3`: these builders only
 create immutable values and add no adapter symbol or session I/O.
+
+## M4.3c adapter-owned session lifecycle (adapter ABI 4)
+
+The optional `libscatto_net_adapter.a` advances to adapter ABI `4` and adds:
+
+```text
+scatto_net_adapter_session_open(session_id: u64,
+                                options: *const u8, options_len: usize) -> i32
+scatto_net_adapter_session_close(session_id: u64) -> i32
+scatto_net_adapter_session_submit(session_id: u64, request_id: u64,
+                                  url: *const u8, url_len: usize,
+                                  timeout_ms: u64, max_redirects: u32,
+                                  max_body_bytes: usize,
+                                  headers: *const u8, headers_len: usize,
+                                  complete: usize) -> i32
+```
+
+The adapter reparses the versioned `SessionOptions` payload, rejects invalid
+pool bounds, reserved fields, malformed origins and trailing bytes, then owns
+one configured `scatto_net::Client` per session. Its persistent bounded pool,
+redirect allowlist and optional RFC 6265 cookie jar are scoped to that client.
+Session requests use the same bounded reactor as ordinary requests; closing a
+session shuts down its client, cancels in-flight requests and clears its cookie
+jar. Adapter-owned symbols remain outside `ALL_RUNTIME_SYMBOLS`.
+
+## M4.3c source session handles (runtime ABI 0.26.0)
+
+Runtime ABI `0.26.0` adds the compiler-recognised session lifecycle:
+
+```text
+scatto_rt_http_session(options: i64, adapter_open: usize,
+                       output: *mut u8) -> i32
+scatto_rt_http_session_get_task(session: i64, url: i64, options: i64,
+                                adapter_submit: usize,
+                                root_descriptor: usize) -> i64
+scatto_rt_http_session_close(session: i64,
+                             adapter_close: usize) -> i32
+```
+
+
+## M4.3c response headers (runtime ABI 0.27.0)
+
+Runtime ABI `0.27.0` added a non-consuming response-header accessor:
+
+```text
+scatto_rt_http_response_header_values(response: i64, name: i64,
+                                      array_descriptor: usize) -> i64
+```
+
+The opt-in adapter reports response headers in a first completion phase using
+the existing callback ABI, then publishes the bounded body completion. The
+runtime copies and validates up to 64 response header records, each with a
+128-byte name and 4096-byte value, under a 16 KiB aggregate cap. The accessor
+matches names case-insensitively and preserves repeated values in observed
+order. It returns an `Array<String>` allocated with the exact compiler
+descriptor; pointer slots are zeroed before allocation, and the array is rooted
+while strings are materialized. `Response` remains live and can then be
+consumed by `body_bytes`, `body_text` or `close`.
+
+## M4.3c task-owned session cleanup (runtime ABI 0.28.0)
+
+Runtime ABI `0.28.0` adds the adapter close callback to session creation so
+the runtime can register it with the active async task. Each generation-checked
+session is task-owned; explicit close, generated checkpoint cleanup, task
+completion and deferred task removal consume the handle once. Adapter shutdown
+runs outside the task-table lock. The process cap is 4096 live sessions. An
+enabled cookie jar is capped at 300 cookies and 256 KiB estimated storage;
+overflow returns `HttpError.Protocol` without committing response cookies. The
+generated Cookie header cap is 4096 bytes. Client-adapter ABI remains `4`.
+
+## M4.3c bounded ResponseStream (runtime ABI 0.29.0)
+
+Runtime ABI `0.29.0` adds the compiler-emitted entries
+`scatto_rt_http_session_stream_task`, `scatto_rt_http_stream_next_task`,
+`scatto_rt_http_stream_status`, `scatto_rt_http_stream_header_values` and
+`scatto_rt_http_stream_close`. Adapter ABI `5` adds the matching stream-open,
+stream-next and stream-close callbacks. The runtime keeps only generation-
+checked stream/session/request IDs and copies callback bytes before waking the
+task. The 32-byte task payload stores the request ID after the 24-byte
+`Result<Option<Bytes>, HttpError>` result layout.
+
+The optional adapter admits at most 64 streams per process and per session.
+Each stream uses its own bounded worker and isolated transport agent; session
+cookie/redirect state is shared, while closing one stream interrupts only its
+read and leaves sibling requests usable. Each stream has at most one pending
+pull; chunks are bounded to 1 MiB and the existing cumulative body limit still
+applies. EOF remains stable and does not implicitly consume the affine handle.
+ADR 0103/D141 permits only a direct task-owned ResponseStream local across
+await and generated async `while` checkpoints. Budget Yield preserves it;
+cancellation cleanup uses the per-kind close entry. Runtime cleanup removes
+task/request ownership under locks, then closes and joins the adapter worker
+outside the task-table and stream-table locks. Stream-cap overflow completes
+the lazy task with `HttpError.Protocol`.
+
+This slice remains N=1 and TLS-free in the base runtime. The workspace gates
+and a WIP extracted-package smoke pass on macOS arm64. Linux x86_64 and a
+clean-commit release-package replay/provenance remain required before M4.3c can
+be marked verified.
 
 ## M4.4 HTTP server adapter ABI 1
 

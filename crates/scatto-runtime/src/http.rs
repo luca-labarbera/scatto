@@ -10,18 +10,24 @@ use scatto_abi as abi;
 
 const MAX_HTTP_REQUESTS: usize = 4_096;
 const MAX_HTTP_RESPONSES: usize = 4_096;
+const MAX_HTTP_SESSIONS: usize = abi::HTTP_MAX_SESSIONS;
+const MAX_HTTP_STREAMS: usize = abi::HTTP_MAX_STREAMS;
+type HeaderRecords = Vec<(String, String)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestMode {
     Get,
     BodyBytes { max_bytes: usize },
     BodyText { max_bytes: usize },
+    StreamOpen { stream: i64 },
+    StreamNext { stream: i64, max_chunk_bytes: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Outcome {
     error: Option<u32>,
     status: u16,
+    headers: HeaderRecords,
     body: Vec<u8>,
 }
 
@@ -30,6 +36,7 @@ impl Outcome {
         Self {
             error: Some(error),
             status: 0,
+            headers: Vec::new(),
             body: Vec::new(),
         }
     }
@@ -40,6 +47,8 @@ struct RequestRecord {
     handle: i64,
     generation: u32,
     mode: RequestMode,
+    response_headers: HeaderRecords,
+    response_header_error: Option<u32>,
     outcome: Option<Outcome>,
 }
 
@@ -47,7 +56,26 @@ struct RequestRecord {
 struct ResponseRecord {
     generation: u32,
     status: u16,
+    headers: HeaderRecords,
     body: Vec<u8>,
+}
+
+#[derive(Debug)]
+struct SessionRecord {
+    generation: u32,
+    owner_task: Option<i64>,
+    adapter_close: usize,
+}
+
+#[derive(Debug)]
+struct StreamRecord {
+    generation: u32,
+    owner_task: i64,
+    session: i64,
+    adapter_close: usize,
+    status: Option<u16>,
+    headers: HeaderRecords,
+    pending_pull: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -56,6 +84,10 @@ struct HttpState {
     requests: BTreeMap<u64, RequestRecord>,
     responses: Vec<Option<ResponseRecord>>,
     response_generations: Vec<u32>,
+    sessions: Vec<Option<SessionRecord>>,
+    session_generations: Vec<u32>,
+    streams: Vec<Option<StreamRecord>>,
+    stream_generations: Vec<u32>,
 }
 
 static HTTP_STATE: Mutex<HttpState> = Mutex::new(HttpState {
@@ -63,6 +95,10 @@ static HTTP_STATE: Mutex<HttpState> = Mutex::new(HttpState {
     requests: BTreeMap::new(),
     responses: Vec::new(),
     response_generations: Vec::new(),
+    sessions: Vec::new(),
+    session_generations: Vec::new(),
+    streams: Vec::new(),
+    stream_generations: Vec::new(),
 });
 
 fn http_state() -> MutexGuard<'static, HttpState> {
@@ -101,6 +137,8 @@ fn allocate_request(mode: RequestMode, outcome: Option<Outcome>) -> Option<u64> 
                 handle: 0,
                 generation: 0,
                 mode,
+                response_headers: Vec::new(),
+                response_header_error: None,
                 outcome,
             },
         );
@@ -125,12 +163,57 @@ fn request_target(id: u64) -> Option<(i64, u32)> {
 
 fn complete_request(id: u64, outcome: Outcome) -> Option<(i64, u32)> {
     let mut state = http_state();
-    let record = state.requests.get_mut(&id)?;
-    if record.outcome.is_some() || record.handle == 0 || record.generation == 0 {
-        return None;
+    let (target, mode) = {
+        let record = state.requests.get_mut(&id)?;
+        if record.outcome.is_some() || record.handle == 0 || record.generation == 0 {
+            return None;
+        }
+        let mut outcome = outcome;
+        if let Some(error) = record.response_header_error {
+            outcome = Outcome::failure(error);
+        } else {
+            outcome.headers = std::mem::take(&mut record.response_headers);
+        }
+        record.outcome = Some(outcome);
+        ((record.handle, record.generation), record.mode)
+    };
+    let active_stream = match mode {
+        RequestMode::StreamOpen { stream } => {
+            handle_parts(stream).is_some_and(|(index, generation)| {
+                state
+                    .streams
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|record| record.generation == generation)
+            })
+        }
+        RequestMode::StreamNext { stream, .. } => {
+            let Some((index, generation)) = handle_parts(stream) else {
+                return Some(target);
+            };
+            let Some(record) = state.streams.get_mut(index).and_then(Option::as_mut) else {
+                if let Some(record) = state.requests.get_mut(&id) {
+                    record.outcome = Some(Outcome::failure(abi::HTTP_ERROR_CANCELLED));
+                }
+                return Some(target);
+            };
+            if record.generation != generation || record.pending_pull != Some(id) {
+                if let Some(record) = state.requests.get_mut(&id) {
+                    record.outcome = Some(Outcome::failure(abi::HTTP_ERROR_CANCELLED));
+                }
+                return Some(target);
+            }
+            record.pending_pull = None;
+            true
+        }
+        _ => true,
+    };
+    if !active_stream && let Some(record) = state.requests.get_mut(&id) {
+        // A close/cancel may win the race with a queued adapter completion.
+        // Never publish an open result for a stream whose generation is gone.
+        record.outcome = Some(Outcome::failure(abi::HTTP_ERROR_CANCELLED));
     }
-    record.outcome = Some(outcome);
-    Some((record.handle, record.generation))
+    Some(target)
 }
 
 enum PollRecord {
@@ -153,11 +236,31 @@ fn take_completed_request(id: u64) -> PollRecord {
     PollRecord::Ready(record.mode, record.outcome.expect("checked outcome"))
 }
 
-pub(crate) fn release_request(id: u64) {
-    http_state().requests.remove(&id);
+pub(crate) fn release_request_for_task(id: u64) -> Option<i64> {
+    let mut state = http_state();
+    let record = state.requests.remove(&id)?;
+    if let RequestMode::StreamNext { stream, .. } = record.mode
+        && let Some((index, generation)) = handle_parts(stream)
+        && let Some(record) = state.streams.get_mut(index).and_then(Option::as_mut)
+        && record.generation == generation
+        && record.pending_pull == Some(id)
+    {
+        record.pending_pull = None;
+    }
+    match record.mode {
+        // A cancelled pending pull closes the stream as well: the transport
+        // reader is a one-way blocking read and cannot be safely resumed after
+        // the awaited child has been removed.
+        RequestMode::StreamOpen { stream } | RequestMode::StreamNext { stream, .. } => Some(stream),
+        _ => None,
+    }
 }
 
-fn allocate_response(status: u16, body: Vec<u8>) -> Option<i64> {
+pub(crate) fn release_request(id: u64) {
+    let _ = release_request_for_task(id);
+}
+
+fn allocate_response(status: u16, headers: HeaderRecords, body: Vec<u8>) -> Option<i64> {
     let mut state = http_state();
     if state.responses.len() >= MAX_HTTP_RESPONSES && state.responses.iter().all(Option::is_some) {
         return None;
@@ -185,13 +288,14 @@ fn allocate_response(status: u16, body: Vec<u8>) -> Option<i64> {
     state.responses[index] = Some(ResponseRecord {
         generation,
         status,
+        headers,
         body,
     });
     let slot = u32::try_from(index).ok()?.checked_add(1)?;
     Some((i64::from(generation) << 32) | i64::from(slot))
 }
 
-fn take_response(handle: i64) -> Option<(u16, Vec<u8>)> {
+fn take_response(handle: i64) -> Option<(u16, HeaderRecords, Vec<u8>)> {
     let (index, generation) = handle_parts(handle)?;
     let mut state = http_state();
     let record = state.responses.get(index)?.as_ref()?;
@@ -199,7 +303,396 @@ fn take_response(handle: i64) -> Option<(u16, Vec<u8>)> {
         return None;
     }
     let record = state.responses[index].take()?;
-    Some((record.status, record.body))
+    Some((record.status, record.headers, record.body))
+}
+
+fn response_header_records(bytes: &[u8]) -> Result<HeaderRecords, u32> {
+    let mut headers = Vec::new();
+    let mut cursor = 0usize;
+    let mut total_bytes = 0usize;
+    while cursor < bytes.len() {
+        if headers.len() >= abi::HTTP_MAX_RESPONSE_HEADERS {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        let name_len = u32::from_le_bytes(
+            bytes
+                .get(cursor..cursor + 4)
+                .ok_or(abi::HTTP_ERROR_PROTOCOL)?
+                .try_into()
+                .map_err(|_| abi::HTTP_ERROR_PROTOCOL)?,
+        ) as usize;
+        let value_len = u32::from_le_bytes(
+            bytes
+                .get(cursor + 4..cursor + 8)
+                .ok_or(abi::HTTP_ERROR_PROTOCOL)?
+                .try_into()
+                .map_err(|_| abi::HTTP_ERROR_PROTOCOL)?,
+        ) as usize;
+        let name_start = cursor.checked_add(8).ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        let value_start = name_start
+            .checked_add(name_len)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        let next = value_start
+            .checked_add(value_len)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        let name = bytes
+            .get(name_start..value_start)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        let value = bytes
+            .get(value_start..next)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        if name.is_empty()
+            || name.len() > abi::HTTP_MAX_RESPONSE_HEADER_NAME_BYTES
+            || value.len() > abi::HTTP_MAX_RESPONSE_HEADER_VALUE_BYTES
+            || !valid_response_header_name(name)
+            || !valid_header_value(value)
+        {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        total_bytes = total_bytes
+            .checked_add(8)
+            .and_then(|total| total.checked_add(name.len()))
+            .and_then(|total| total.checked_add(value.len()))
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        if total_bytes > abi::HTTP_MAX_RESPONSE_HEADER_TOTAL_BYTES {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        let name = std::str::from_utf8(name).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+        let value = std::str::from_utf8(value).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+        headers.push((name.to_owned(), value.to_owned()));
+        cursor = next;
+    }
+    Ok(headers)
+}
+
+fn allocate_session(owner_task: Option<i64>, adapter_close: usize) -> Option<i64> {
+    if adapter_close == 0 {
+        return None;
+    }
+    let mut state = http_state();
+    if state.sessions.len() >= MAX_HTTP_SESSIONS && state.sessions.iter().all(Option::is_some) {
+        return None;
+    }
+    let index = state
+        .sessions
+        .iter()
+        .position(Option::is_none)
+        .unwrap_or_else(|| {
+            state.sessions.push(None);
+            state.sessions.len() - 1
+        });
+    let generation = state
+        .session_generations
+        .get(index)
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1)
+        .max(1);
+    if index == state.session_generations.len() {
+        state.session_generations.push(generation);
+    } else {
+        state.session_generations[index] = generation;
+    }
+    state.sessions[index] = Some(SessionRecord {
+        generation,
+        owner_task,
+        adapter_close,
+    });
+    let slot = u32::try_from(index).ok()?.checked_add(1)?;
+    Some((i64::from(generation) << 32) | i64::from(slot))
+}
+
+fn allocate_stream(owner_task: i64, session: i64, adapter_close: usize) -> Option<i64> {
+    if owner_task <= 0 || adapter_close == 0 {
+        return None;
+    }
+    let (session_index, session_generation) = handle_parts(session)?;
+    let mut state = http_state();
+    let session_record = state
+        .sessions
+        .get(session_index)?
+        .as_ref()
+        .filter(|record| {
+            record.generation == session_generation && record.owner_task == Some(owner_task)
+        })?;
+    let _ = session_record;
+    if state.streams.iter().flatten().count() >= MAX_HTTP_STREAMS
+        || state
+            .streams
+            .iter()
+            .flatten()
+            .filter(|record| record.session == session)
+            .count()
+            >= abi::HTTP_MAX_STREAMS_PER_SESSION
+    {
+        return None;
+    }
+    let index = state
+        .streams
+        .iter()
+        .position(Option::is_none)
+        .unwrap_or_else(|| {
+            state.streams.push(None);
+            state.streams.len() - 1
+        });
+    let generation = state
+        .stream_generations
+        .get(index)
+        .copied()
+        .unwrap_or(0)
+        .wrapping_add(1)
+        .max(1);
+    if index == state.stream_generations.len() {
+        state.stream_generations.push(generation);
+    } else {
+        state.stream_generations[index] = generation;
+    }
+    state.streams[index] = Some(StreamRecord {
+        generation,
+        owner_task,
+        session,
+        adapter_close,
+        status: None,
+        headers: Vec::new(),
+        pending_pull: None,
+    });
+    let slot = u32::try_from(index).ok()?.checked_add(1)?;
+    Some((i64::from(generation) << 32) | i64::from(slot))
+}
+
+fn take_stream(handle: i64, owner_task: Option<i64>) -> Option<StreamRecord> {
+    let (index, generation) = handle_parts(handle)?;
+    let mut state = http_state();
+    let record = state.streams.get(index)?.as_ref()?;
+    if record.generation != generation || owner_task.is_some_and(|owner| record.owner_task != owner)
+    {
+        return None;
+    }
+    state.streams[index].take()
+}
+
+fn take_stream_with_callback(
+    handle: i64,
+    owner_task: Option<i64>,
+    adapter_close: usize,
+) -> Result<Option<StreamRecord>, ()> {
+    let (index, generation) = handle_parts(handle).ok_or(())?;
+    let mut state = http_state();
+    let current_generation = *state.stream_generations.get(index).ok_or(())?;
+    let Some(record) = state.streams.get(index).ok_or(())?.as_ref() else {
+        return (generation <= current_generation).then_some(None).ok_or(());
+    };
+    if record.generation != generation {
+        return (generation < record.generation).then_some(None).ok_or(());
+    }
+    if record.adapter_close != adapter_close
+        || owner_task.is_some_and(|owner| record.owner_task != owner)
+    {
+        return Err(());
+    }
+    Ok(state.streams[index].take())
+}
+
+fn stream_is_owned_by_current_task(handle: i64) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let current_task = crate::worker::current_task();
+    let state = http_state();
+    state
+        .streams
+        .get(index)
+        .and_then(Option::as_ref)
+        .is_some_and(|record| {
+            record.generation == generation && Some(record.owner_task) == current_task
+        })
+}
+
+fn mark_stream_open(handle: i64, status: u16, headers: HeaderRecords) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let mut state = http_state();
+    let Some(record) = state.streams.get_mut(index).and_then(Option::as_mut) else {
+        return false;
+    };
+    if record.generation != generation || record.status.is_some() {
+        return false;
+    }
+    record.status = Some(status);
+    record.headers = headers;
+    true
+}
+
+fn mark_stream_pull_pending(handle: i64, request_id: u64) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let mut state = http_state();
+    let Some(record) = state.streams.get_mut(index).and_then(Option::as_mut) else {
+        return false;
+    };
+    if record.generation != generation || record.status.is_none() || record.pending_pull.is_some() {
+        return false;
+    }
+    record.pending_pull = Some(request_id);
+    true
+}
+
+fn stream_status_and_headers(handle: i64) -> Option<(u16, HeaderRecords)> {
+    let (index, generation) = handle_parts(handle)?;
+    let state = http_state();
+    let record = state.streams.get(index)?.as_ref()?;
+    if record.generation != generation || Some(record.owner_task) != crate::worker::current_task() {
+        return None;
+    }
+    Some((record.status?, record.headers.clone()))
+}
+
+fn close_stream_callback(handle: i64, adapter_close: usize) {
+    if adapter_close == 0 {
+        return;
+    }
+    // The adapter closes an isolated HTTP agent and joins its worker. Publish
+    // roots before crossing that blocking native boundary.
+    let _native = crate::worker::NativeBoundary::enter();
+    // SAFETY: every stored callback comes from the compiler-generated adapter
+    // import and is paired with this stream generation before it is stored.
+    let close: extern "C" fn(u64) -> i32 = unsafe { std::mem::transmute(adapter_close) };
+    if close(handle as u64) != abi::HTTP_SUBMIT_OK {
+        crate::runtime_failure("scatto runtime: HTTP stream cleanup failed\n");
+    }
+}
+
+fn consume_stream(handle: i64, owner_task: Option<i64>) {
+    if let Some(record) = take_stream(handle, owner_task) {
+        crate::task::clear_http_stream(record.owner_task, handle);
+        close_stream_callback(handle, record.adapter_close);
+    }
+}
+
+fn discard_reserved_stream(handle: i64) {
+    if let Some(record) = take_stream(handle, None) {
+        crate::task::clear_http_stream(record.owner_task, handle);
+    }
+}
+
+pub(crate) fn cleanup_owned_stream(handle: i64) {
+    consume_stream(handle, None);
+}
+
+pub(crate) fn cleanup_session_streams(session: i64) {
+    let streams = {
+        let mut state = http_state();
+        state
+            .streams
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let record = slot.as_ref()?;
+                (record.session == session).then(|| {
+                    let record = slot.take().expect("stream slot was present");
+                    let handle = (i64::from(record.generation) << 32)
+                        | i64::try_from(index + 1).expect("stream slot index fits i64");
+                    (handle, record)
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    for (handle, record) in streams {
+        crate::task::clear_http_stream(record.owner_task, handle);
+        close_stream_callback(handle, record.adapter_close);
+    }
+}
+
+#[cfg(test)]
+fn has_session(handle: i64) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let state = http_state();
+    state
+        .sessions
+        .get(index)
+        .and_then(Option::as_ref)
+        .is_some_and(|record| record.generation == generation)
+}
+
+fn release_session(handle: i64) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let mut state = http_state();
+    if !state
+        .sessions
+        .get(index)
+        .and_then(Option::as_ref)
+        .is_some_and(|record| record.generation == generation)
+    {
+        return false;
+    }
+    state.sessions[index].take().is_some()
+}
+
+fn take_session(
+    handle: i64,
+    owner_task: Option<i64>,
+    adapter_close: usize,
+) -> Option<SessionRecord> {
+    let (index, generation) = handle_parts(handle)?;
+    let mut state = http_state();
+    let record = state.sessions.get(index)?.as_ref()?;
+    if record.generation != generation
+        || record.owner_task != owner_task
+        || record.adapter_close != adapter_close
+    {
+        return None;
+    }
+    state.sessions[index].take()
+}
+
+fn session_owned_by_current_task(handle: i64) -> bool {
+    let Some((index, generation)) = handle_parts(handle) else {
+        return false;
+    };
+    let current_task = crate::worker::current_task();
+    let state = http_state();
+    state
+        .sessions
+        .get(index)
+        .and_then(Option::as_ref)
+        .is_some_and(|record| {
+            record.generation == generation
+                && record.owner_task.is_some()
+                && record.owner_task == current_task
+        })
+}
+
+/// Closes every session owned by a task after the task table lock is released.
+pub(crate) fn cleanup_owned_session(handle: i64) {
+    let Some(record) = take_session_by_handle(handle) else {
+        return;
+    };
+    close_session_callback(handle, record.adapter_close);
+}
+
+fn take_session_by_handle(handle: i64) -> Option<SessionRecord> {
+    let (index, generation) = handle_parts(handle)?;
+    let mut state = http_state();
+    if state.sessions.get(index)?.as_ref()?.generation != generation {
+        return None;
+    }
+    state.sessions[index].take()
+}
+
+fn close_session_callback(handle: i64, adapter_close: usize) {
+    // SAFETY: the close callback was captured from the compiler-generated
+    // entry point at session creation and stored with this generation.
+    let close: extern "C" fn(u64) -> i32 = unsafe { std::mem::transmute(adapter_close) };
+    let status = close(handle as u64);
+    if status != abi::HTTP_SUBMIT_OK {
+        crate::runtime_failure("scatto runtime: owned HTTP session cleanup failed\n");
+    }
 }
 
 fn write_error_result(payload: *mut u8, error: u32) {
@@ -232,14 +725,55 @@ fn write_ok_scalar(payload: *mut u8, value: i64) {
     }
 }
 
-extern "C" fn http_task_poll(payload: *mut u8) -> i32 {
+fn write_stream_next_error(payload: *mut u8, error: u32) {
+    unsafe {
+        ptr::write_bytes(payload, 0, abi::HTTP_STREAM_NEXT_RESULT_SIZE);
+        ptr::write_unaligned(
+            payload.add(abi::HTTP_RESULT_TAG_OFFSET) as *mut u32,
+            abi::HTTP_RESULT_ERR,
+        );
+        ptr::write_unaligned(
+            payload.add(abi::HTTP_RESULT_PAYLOAD_OFFSET) as *mut u32,
+            error,
+        );
+    }
+}
+
+fn write_stream_next_value(payload: *mut u8, bytes: Option<usize>) {
+    unsafe {
+        ptr::write_bytes(payload, 0, abi::HTTP_STREAM_NEXT_RESULT_SIZE);
+        ptr::write_unaligned(
+            payload.add(abi::HTTP_RESULT_TAG_OFFSET) as *mut u32,
+            abi::HTTP_RESULT_OK,
+        );
+        match bytes {
+            Some(bytes) => {
+                ptr::write_unaligned(
+                    payload.add(abi::HTTP_STREAM_NEXT_OPTION_TAG_OFFSET) as *mut u32,
+                    abi::HTTP_OPTION_SOME,
+                );
+                ptr::write_unaligned(
+                    payload.add(abi::HTTP_STREAM_NEXT_BYTES_OFFSET) as *mut usize,
+                    bytes,
+                );
+            }
+            None => {
+                ptr::write_unaligned(
+                    payload.add(abi::HTTP_STREAM_NEXT_OPTION_TAG_OFFSET) as *mut u32,
+                    abi::HTTP_OPTION_NONE,
+                );
+            }
+        }
+    }
+}
+
+fn poll_http_request(payload: *mut u8, request_id_offset: usize) -> i32 {
     if payload.is_null() {
         return abi::TASK_STATUS_FAILURE;
     }
     // SAFETY: the runtime copied the compiler-declared HTTP payload before the
     // poll and keeps it alive for the duration of this call.
-    let request_id =
-        unsafe { ptr::read_unaligned(payload.add(abi::HTTP_TASK_REQUEST_ID_OFFSET) as *const u64) };
+    let request_id = unsafe { ptr::read_unaligned(payload.add(request_id_offset) as *const u64) };
     match take_completed_request(request_id) {
         PollRecord::Pending => abi::TASK_STATUS_PENDING,
         PollRecord::Missing => {
@@ -250,7 +784,9 @@ extern "C" fn http_task_poll(payload: *mut u8) -> i32 {
             let Some(error) = outcome.error else {
                 match mode {
                     RequestMode::Get => {
-                        let Some(response) = allocate_response(outcome.status, outcome.body) else {
+                        let Some(response) =
+                            allocate_response(outcome.status, outcome.headers, outcome.body)
+                        else {
                             return abi::TASK_STATUS_FAILURE;
                         };
                         write_ok_scalar(payload, response);
@@ -284,9 +820,75 @@ extern "C" fn http_task_poll(payload: *mut u8) -> i32 {
                         );
                         return abi::TASK_STATUS_READY;
                     }
+                    RequestMode::StreamOpen { stream } => {
+                        if !mark_stream_open(stream, outcome.status, outcome.headers) {
+                            cleanup_owned_stream(stream);
+                            write_error_result(payload, abi::HTTP_ERROR_PROTOCOL);
+                            return abi::TASK_STATUS_READY;
+                        }
+                        write_ok_scalar(payload, stream);
+                        return abi::TASK_STATUS_READY;
+                    }
+                    RequestMode::StreamNext { .. } => {
+                        return abi::TASK_STATUS_FAILURE;
+                    }
                 }
             };
+            if let RequestMode::StreamOpen { stream } = mode {
+                cleanup_owned_stream(stream);
+            }
             write_error_result(payload, error);
+            abi::TASK_STATUS_READY
+        }
+    }
+}
+
+extern "C" fn http_task_poll(payload: *mut u8) -> i32 {
+    poll_http_request(payload, abi::HTTP_TASK_REQUEST_ID_OFFSET)
+}
+
+extern "C" fn http_stream_open_poll(payload: *mut u8) -> i32 {
+    poll_http_request(payload, abi::HTTP_STREAM_TASK_REQUEST_ID_OFFSET)
+}
+
+extern "C" fn http_stream_next_poll(payload: *mut u8) -> i32 {
+    if payload.is_null() {
+        return abi::TASK_STATUS_FAILURE;
+    }
+    let request_id = unsafe {
+        ptr::read_unaligned(payload.add(abi::HTTP_STREAM_TASK_REQUEST_ID_OFFSET) as *const u64)
+    };
+    match take_completed_request(request_id) {
+        PollRecord::Pending => abi::TASK_STATUS_PENDING,
+        PollRecord::Missing => {
+            write_stream_next_error(payload, abi::HTTP_ERROR_PROTOCOL);
+            abi::TASK_STATUS_READY
+        }
+        PollRecord::Ready(
+            RequestMode::StreamNext {
+                stream: _,
+                max_chunk_bytes,
+            },
+            outcome,
+        ) => {
+            if outcome.error == Some(abi::HTTP_COMPLETION_STREAM_EOF) {
+                write_stream_next_value(payload, None);
+                return abi::TASK_STATUS_READY;
+            }
+            if let Some(error) = outcome.error {
+                write_stream_next_error(payload, error);
+                return abi::TASK_STATUS_READY;
+            }
+            if outcome.body.len() > max_chunk_bytes {
+                write_stream_next_error(payload, abi::HTTP_ERROR_PROTOCOL);
+                return abi::TASK_STATUS_READY;
+            }
+            let bytes = crate::alloc_text(crate::OBJECT_KIND_BYTES, &outcome.body);
+            write_stream_next_value(payload, Some(bytes));
+            abi::TASK_STATUS_READY
+        }
+        PollRecord::Ready(_, _) => {
+            write_stream_next_error(payload, abi::HTTP_ERROR_PROTOCOL);
             abi::TASK_STATUS_READY
         }
     }
@@ -422,9 +1024,12 @@ fn parse_header_record(bytes: &[u8], cursor: usize) -> Option<(&[u8], &[u8], usi
 }
 
 fn valid_header_name(name: &[u8]) -> bool {
+    valid_response_header_name(name) && !is_forbidden_header_name(name)
+}
+
+fn valid_response_header_name(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= abi::HTTP_MAX_HEADER_NAME_BYTES
-        && !is_forbidden_header_name(name)
         && name.iter().all(|byte| {
             byte.is_ascii_alphanumeric()
                 || matches!(
@@ -507,13 +1112,66 @@ fn signal_ready(id: u64) {
 }
 
 fn immediate_failure(id: u64, error: u32) {
-    let _ = complete_request(id, Outcome::failure(error));
+    {
+        let mut state = http_state();
+        let Some(request) = state.requests.get(&id) else {
+            return;
+        };
+        if request.outcome.is_some() || request.handle == 0 || request.generation == 0 {
+            return;
+        }
+        let mode = request.mode;
+        if let RequestMode::StreamNext { stream, .. } = mode
+            && let Some((index, generation)) = handle_parts(stream)
+            && let Some(record) = state.streams.get_mut(index).and_then(Option::as_mut)
+            && record.generation == generation
+            && record.pending_pull == Some(id)
+        {
+            record.pending_pull = None;
+        }
+        if let Some(request) = state.requests.get_mut(&id) {
+            request.outcome = Some(Outcome::failure(error));
+        }
+    }
     signal_ready(id);
 }
 
 fn create_payload(request_id: u64) -> [u8; abi::HTTP_TASK_PAYLOAD_SIZE] {
     let mut payload = [0u8; abi::HTTP_TASK_PAYLOAD_SIZE];
     payload[abi::HTTP_TASK_REQUEST_ID_OFFSET..].copy_from_slice(&request_id.to_ne_bytes());
+    payload
+}
+
+fn immediate_http_stream_failure_task(error: u32, root_descriptor: usize) -> i64 {
+    let Some(id) = allocate_request(RequestMode::StreamOpen { stream: 0 }, None) else {
+        return 0;
+    };
+    let payload = create_stream_payload(id);
+    // SAFETY: this is the compiler-declared stream task payload, including its
+    // trailing request id; the result descriptor covers the first 24 bytes.
+    let task = unsafe {
+        crate::task::task_new_with_context(
+            http_stream_open_poll as *const () as usize,
+            payload.as_ptr(),
+            payload.len(),
+            8,
+            root_descriptor,
+            Some(id),
+            true,
+        )
+    };
+    if task == 0 {
+        release_request(id);
+        return 0;
+    }
+    attach_request(id, task);
+    immediate_failure(id, error);
+    task
+}
+
+fn create_stream_payload(request_id: u64) -> [u8; abi::HTTP_STREAM_TASK_PAYLOAD_SIZE] {
+    let mut payload = [0u8; abi::HTTP_STREAM_TASK_PAYLOAD_SIZE];
+    payload[abi::HTTP_STREAM_TASK_REQUEST_ID_OFFSET..].copy_from_slice(&request_id.to_ne_bytes());
     payload
 }
 
@@ -1026,6 +1684,345 @@ pub unsafe extern "C" fn scatto_rt_http_with_redirect_origin(
 }
 
 #[unsafe(no_mangle)]
+/// Creates an affine `HttpSession` from a checked, versioned options payload.
+///
+/// # Safety
+///
+/// `adapter_open` must be the adapter ABI callback. `output` must point to
+/// `HTTP_RESULT_SIZE` writable bytes.
+pub unsafe extern "C" fn scatto_rt_http_session(
+    options: i64,
+    adapter_open: usize,
+    adapter_close: usize,
+    output: *mut u8,
+) -> i32 {
+    crate::worker::claim_managed_thread();
+    let mut options_root = usize::try_from(options).unwrap_or(0);
+    let _roots = ManagedRootGuard::new(if options > 0 {
+        vec![managed_root(&mut options_root)]
+    } else {
+        Vec::new()
+    });
+    let result = (|| {
+        if options <= 0 || adapter_open == 0 || adapter_close == 0 {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        let bytes = crate::validate_text_object(options as usize, crate::OBJECT_KIND_BYTES);
+        let (payload, _) = parse_session_options(bytes)?;
+        let session = allocate_session(crate::worker::current_task(), adapter_close)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        // SAFETY: this callback is supplied by the compiler-generated adapter import.
+        let open: unsafe extern "C" fn(u64, *const u8, usize) -> i32 =
+            unsafe { std::mem::transmute(adapter_open) };
+        let status = unsafe { open(session as u64, payload.as_ptr(), payload.len()) };
+        if status != abi::HTTP_SUBMIT_OK {
+            release_session(session);
+            return Err(submit_error(status));
+        }
+        if let Some(owner_task) = crate::worker::current_task()
+            && !crate::task::register_http_session(owner_task, session)
+        {
+            cleanup_owned_session(session);
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        Ok(session)
+    })();
+    write_http_result(output, result);
+    0
+}
+
+#[unsafe(no_mangle)]
+/// Closes an affine session, its pooled connections and its cookie jar.
+///
+/// # Safety
+///
+/// `adapter_close` must be the matching adapter ABI callback.
+pub unsafe extern "C" fn scatto_rt_http_session_close(session: i64, adapter_close: usize) -> i32 {
+    crate::worker::claim_managed_thread();
+    if adapter_close == 0 {
+        return 1;
+    }
+    let owner_task = crate::worker::current_task();
+    let Some(record) = take_session(session, owner_task, adapter_close) else {
+        return 1;
+    };
+    if let Some(owner_task) = record.owner_task {
+        crate::task::clear_http_session(owner_task, session);
+    }
+    cleanup_session_streams(session);
+    close_session_callback(session, record.adapter_close);
+    0
+}
+
+#[unsafe(no_mangle)]
+/// Creates a lazy GET task that opens a pull-based response stream.
+///
+/// # Safety
+///
+/// Callback addresses and the payload descriptor must be compiler supplied.
+pub unsafe extern "C" fn scatto_rt_http_session_stream_task(
+    session: i64,
+    url: i64,
+    options: i64,
+    adapter_open: usize,
+    adapter_close: usize,
+    root_descriptor: usize,
+) -> i64 {
+    crate::worker::claim_managed_thread();
+    let Some(owner_task) = crate::worker::current_task() else {
+        return 0;
+    };
+    if !session_owned_by_current_task(session) || adapter_open == 0 || adapter_close == 0 {
+        return 0;
+    }
+    let Some(stream) = allocate_stream(owner_task, session, adapter_close) else {
+        return immediate_http_stream_failure_task(abi::HTTP_ERROR_PROTOCOL, root_descriptor);
+    };
+    if !crate::task::register_http_stream(owner_task, stream) {
+        discard_reserved_stream(stream);
+        return 0;
+    }
+    let Some(id) = allocate_request(RequestMode::StreamOpen { stream }, None) else {
+        discard_reserved_stream(stream);
+        return 0;
+    };
+    let payload = create_payload(id);
+    // SAFETY: the compiler supplies the exact HTTP task root descriptor.
+    let task = unsafe {
+        crate::task::task_new_with_context(
+            http_task_poll as *const () as usize,
+            payload.as_ptr(),
+            payload.len(),
+            8,
+            root_descriptor,
+            Some(id),
+            true,
+        )
+    };
+    if task == 0 {
+        let _ = release_request_for_task(id);
+        discard_reserved_stream(stream);
+        return 0;
+    }
+    attach_request(id, task);
+
+    let Some(url_bytes) = managed_string(url) else {
+        discard_reserved_stream(stream);
+        immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
+        return task;
+    };
+    let options = match options_from_managed(options) {
+        Ok(options) => options,
+        Err(OptionsError::Invalid) => {
+            discard_reserved_stream(stream);
+            immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
+            return task;
+        }
+        Err(OptionsError::Protocol) => {
+            discard_reserved_stream(stream);
+            immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+            return task;
+        }
+    };
+    // SAFETY: the adapter copies all request bytes before returning. It retains
+    // only generation-checked IDs and the runtime completion callback.
+    let open: unsafe extern "C" fn(
+        u64,
+        u64,
+        u64,
+        *const u8,
+        usize,
+        u64,
+        u32,
+        usize,
+        *const u8,
+        usize,
+        usize,
+    ) -> i32 = unsafe { std::mem::transmute(adapter_open) };
+    let complete = scatto_rt_http_complete as AdapterComplete as usize;
+    let status = unsafe {
+        open(
+            session as u64,
+            stream as u64,
+            id,
+            url_bytes.as_ptr(),
+            url_bytes.len(),
+            options.timeout_ms,
+            options.max_redirects,
+            usize::try_from(options.max_body_bytes).unwrap_or(usize::MAX),
+            options.header_records.as_ptr(),
+            options.header_records.len(),
+            complete,
+        )
+    };
+    if status != abi::HTTP_SUBMIT_OK {
+        cleanup_owned_stream(stream);
+        immediate_failure(id, submit_error(status));
+    }
+    task
+}
+
+#[unsafe(no_mangle)]
+/// Creates a lazy task that pulls one bounded chunk from a response stream.
+///
+/// # Safety
+///
+/// The adapter callback and payload root descriptor must be compiler supplied.
+pub unsafe extern "C" fn scatto_rt_http_stream_next_task(
+    stream: i64,
+    max_chunk_bytes: i64,
+    adapter_next: usize,
+    root_descriptor: usize,
+) -> i64 {
+    crate::worker::claim_managed_thread();
+    let chunk_size = usize::try_from(max_chunk_bytes).unwrap_or(0);
+    let Some(id) = allocate_request(
+        RequestMode::StreamNext {
+            stream,
+            max_chunk_bytes: chunk_size,
+        },
+        None,
+    ) else {
+        return 0;
+    };
+    let payload = create_stream_payload(id);
+    // SAFETY: the compiler supplies the descriptor for the 32-byte stream task.
+    let task = unsafe {
+        crate::task::task_new_with_context(
+            http_stream_next_poll as *const () as usize,
+            payload.as_ptr(),
+            payload.len(),
+            8,
+            root_descriptor,
+            Some(id),
+            true,
+        )
+    };
+    if task == 0 {
+        release_request(id);
+        return 0;
+    }
+    attach_request(id, task);
+    if !stream_is_owned_by_current_task(stream) {
+        immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+        return task;
+    }
+    if !(1..=abi::HTTP_MAX_STREAM_CHUNK_BYTES).contains(&chunk_size) || adapter_next == 0 {
+        immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+        return task;
+    }
+    if !mark_stream_pull_pending(stream, id) {
+        immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+        return task;
+    }
+    // SAFETY: this callback receives only opaque IDs, a bounded length and the
+    // runtime completion entry point.
+    let next: unsafe extern "C" fn(u64, u64, usize, usize) -> i32 =
+        unsafe { std::mem::transmute(adapter_next) };
+    let complete = scatto_rt_http_complete as AdapterComplete as usize;
+    let status = unsafe { next(stream as u64, id, chunk_size, complete) };
+    if status != abi::HTTP_SUBMIT_OK {
+        immediate_failure(id, submit_error(status));
+    }
+    task
+}
+
+#[unsafe(no_mangle)]
+/// Creates a lazy GET task using the bounded client owned by `session`.
+///
+/// # Safety
+///
+/// `adapter_submit` must be the session-submit callback and `root_descriptor`
+/// the compiler descriptor for the 24-byte HTTP task payload.
+pub unsafe extern "C" fn scatto_rt_http_session_get_task(
+    session: i64,
+    url: i64,
+    options: i64,
+    adapter_submit: usize,
+    root_descriptor: usize,
+) -> i64 {
+    crate::worker::claim_managed_thread();
+    let Some(id) = allocate_request(RequestMode::Get, None) else {
+        return 0;
+    };
+    let payload = create_payload(id);
+    // SAFETY: the compiler supplies the descriptor for the exact HTTP payload.
+    let task = unsafe {
+        crate::task::task_new_with_context(
+            http_task_poll as *const () as usize,
+            payload.as_ptr(),
+            payload.len(),
+            8,
+            root_descriptor,
+            Some(id),
+            true,
+        )
+    };
+    if task == 0 {
+        release_request(id);
+        return 0;
+    }
+    attach_request(id, task);
+
+    if !session_owned_by_current_task(session) {
+        immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+        return task;
+    }
+    let Some(url_bytes) = managed_string(url) else {
+        immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
+        return task;
+    };
+    let options = match options_from_managed(options) {
+        Ok(options) => options,
+        Err(OptionsError::Invalid) => {
+            immediate_failure(id, abi::HTTP_ERROR_INVALID_URL);
+            return task;
+        }
+        Err(OptionsError::Protocol) => {
+            immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+            return task;
+        }
+    };
+    if adapter_submit == 0 {
+        immediate_failure(id, abi::HTTP_ERROR_PROTOCOL);
+        return task;
+    }
+    // SAFETY: the callback follows the adapter ABI and copies all input bytes
+    // before returning; the session handle is generation-checked by the adapter.
+    let submit: unsafe extern "C" fn(
+        u64,
+        u64,
+        *const u8,
+        usize,
+        u64,
+        u32,
+        usize,
+        *const u8,
+        usize,
+        usize,
+    ) -> i32 = unsafe { std::mem::transmute(adapter_submit) };
+    let complete = scatto_rt_http_complete as AdapterComplete as usize;
+    let status = unsafe {
+        submit(
+            session as u64,
+            id,
+            url_bytes.as_ptr(),
+            url_bytes.len(),
+            options.timeout_ms,
+            options.max_redirects,
+            usize::try_from(options.max_body_bytes).unwrap_or(usize::MAX),
+            options.header_records.as_ptr(),
+            options.header_records.len(),
+            complete,
+        )
+    };
+    if status != abi::HTTP_SUBMIT_OK {
+        immediate_failure(id, submit_error(status));
+    }
+    task
+}
+
+#[unsafe(no_mangle)]
 /// Creates the lazy `std.http.get` task.
 ///
 /// # Safety
@@ -1137,26 +2134,30 @@ pub extern "C" fn scatto_rt_http_body_task(
     };
     let outcome = match take_response(response) {
         None => Outcome::failure(abi::HTTP_ERROR_PROTOCOL),
-        Some((_, _body)) if max_bytes < 0 || max_bytes as u64 > abi::HTTP_MAX_BODY_BYTES as u64 => {
+        Some((_, _, _body))
+            if max_bytes < 0 || max_bytes as u64 > abi::HTTP_MAX_BODY_BYTES as u64 =>
+        {
             Outcome::failure(abi::HTTP_ERROR_BODY_LIMIT)
         }
-        Some((_, body)) if body.len() > usize::try_from(max_bytes).unwrap_or(usize::MAX) => {
+        Some((_, _, body)) if body.len() > usize::try_from(max_bytes).unwrap_or(usize::MAX) => {
             Outcome::failure(abi::HTTP_ERROR_BODY_LIMIT)
         }
-        Some((status, body)) if mode == abi::HTTP_BODY_MODE_TEXT => {
+        Some((status, _, body)) if mode == abi::HTTP_BODY_MODE_TEXT => {
             if std::str::from_utf8(&body).is_err() {
                 Outcome::failure(abi::HTTP_ERROR_INVALID_UTF8)
             } else {
                 Outcome {
                     error: None,
                     status,
+                    headers: Vec::new(),
                     body,
                 }
             }
         }
-        Some((status, body)) => Outcome {
+        Some((status, _, body)) => Outcome {
             error: None,
             status,
+            headers: Vec::new(),
             body,
         },
     };
@@ -1183,6 +2184,233 @@ pub extern "C" fn scatto_rt_http_body_task(
     task
 }
 
+/// Returns response header values in wire order without consuming the response.
+///
+/// # Safety
+///
+/// `array_descriptor` must be the compiler descriptor for `Array<String>`.
+fn response_header_values_impl(response: i64, name: i64, array_descriptor: usize) -> i64 {
+    crate::worker::claim_managed_thread();
+    let mut name_root = usize::try_from(name).unwrap_or(0);
+    let _roots = ManagedRootGuard::new(if name > 0 {
+        vec![managed_root(&mut name_root)]
+    } else {
+        Vec::new()
+    });
+    if response <= 0 {
+        crate::runtime_failure("scatto runtime: invalid HTTP response handle\n");
+    }
+    let name_bytes = if name > 0 {
+        crate::validate_text_object(name as usize, crate::OBJECT_KIND_STRING)
+    } else {
+        crate::runtime_failure("scatto runtime: invalid response header name\n");
+    };
+    let Ok(name) = std::str::from_utf8(name_bytes) else {
+        crate::runtime_failure("scatto runtime: invalid response header name UTF-8\n");
+    };
+    let values = if name.len() <= abi::HTTP_MAX_HEADER_NAME_BYTES
+        && valid_response_header_name(name.as_bytes())
+    {
+        let Some((index, generation)) = handle_parts(response) else {
+            crate::runtime_failure("scatto runtime: invalid HTTP response handle\n");
+        };
+        let state = http_state();
+        let Some(record) = state
+            .responses
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|record| record.generation == generation)
+        else {
+            crate::runtime_failure("scatto runtime: stale HTTP response handle\n");
+        };
+        record
+            .headers
+            .iter()
+            .filter(|(header_name, _)| header_name.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    let descriptor = crate::validate_object_descriptor(array_descriptor);
+    if descriptor.kind != crate::OBJECT_KIND_ARRAY {
+        crate::runtime_failure(
+            "scatto runtime: response header result descriptor is not an array\n",
+        );
+    }
+    let blob = descriptor.root_blob;
+    let (array_size, array_align, child_offset) =
+        crate::validate_root_descriptor_header(blob, crate::ROOT_KIND_ARRAY);
+    let child = blob.checked_add(child_offset).unwrap_or_else(|| {
+        crate::runtime_failure("scatto runtime: response array descriptor overflow\n")
+    });
+    let (data_offset, element_size, element_align, stride) = crate::array_layout(descriptor);
+    if array_size != std::mem::size_of::<usize>()
+        || array_align != std::mem::align_of::<usize>()
+        || crate::read_descriptor_u16(child, 6) != crate::ROOT_KIND_POINTER
+        || crate::read_descriptor_u32(child, 8) != std::mem::size_of::<usize>() as u32
+        || crate::read_descriptor_u32(child, 12) != std::mem::align_of::<usize>() as u32
+        || element_size != std::mem::size_of::<usize>()
+        || element_align != std::mem::align_of::<usize>()
+        || stride != std::mem::size_of::<usize>()
+    {
+        crate::runtime_failure("scatto runtime: response header descriptor is not Array<String>\n");
+    }
+    let array = crate::allocate_array(descriptor, values.len());
+    let mut array_root = array;
+    let _array_roots = ManagedRootGuard::new(vec![managed_root(&mut array_root)]);
+    for (index, value) in values.iter().enumerate() {
+        let string = crate::alloc_text(crate::OBJECT_KIND_STRING, value.as_bytes());
+        let address = array
+            .checked_add(data_offset)
+            .and_then(|base| base.checked_add(index.checked_mul(stride)?))
+            .unwrap_or_else(|| {
+                crate::runtime_failure("scatto runtime: response header array overflow\n")
+            });
+        // SAFETY: the verified String array descriptor reserves an eight-byte
+        // managed pointer slot and allocate_array zeroed every slot first.
+        unsafe { ptr::write_unaligned(address as *mut usize, string) };
+    }
+    i64::try_from(array)
+        .unwrap_or_else(|_| crate::runtime_failure("scatto runtime: Array handle exceeds Int\n"))
+}
+
+#[unsafe(no_mangle)]
+/// Returns matching response header values in their observed order.
+///
+/// # Safety
+///
+/// `array_descriptor` must be the compiler descriptor for `Array<String>`.
+pub unsafe extern "C" fn scatto_rt_http_response_header_values(
+    response: i64,
+    name: i64,
+    array_descriptor: usize,
+) -> i64 {
+    crate::worker::claim_managed_thread();
+    response_header_values_impl(response, name, array_descriptor)
+}
+
+#[unsafe(no_mangle)]
+/// Returns the status of an open response stream.
+pub extern "C" fn scatto_rt_http_stream_status(stream: i64) -> i64 {
+    crate::worker::claim_managed_thread();
+    stream_status_and_headers(stream)
+        .map(|(status, _)| i64::from(status))
+        .unwrap_or_else(|| {
+            crate::runtime_failure("scatto runtime: invalid or unopened response stream\n")
+        })
+}
+
+fn stream_header_values_impl(stream: i64, name: i64, array_descriptor: usize) -> i64 {
+    crate::worker::claim_managed_thread();
+    let mut name_root = usize::try_from(name).unwrap_or(0);
+    let _roots = ManagedRootGuard::new(if name > 0 {
+        vec![managed_root(&mut name_root)]
+    } else {
+        Vec::new()
+    });
+    if name <= 0 {
+        crate::runtime_failure("scatto runtime: invalid stream header name\n");
+    }
+    let name_bytes = crate::validate_text_object(name as usize, crate::OBJECT_KIND_STRING);
+    let Ok(name) = std::str::from_utf8(name_bytes) else {
+        crate::runtime_failure("scatto runtime: invalid stream header name UTF-8\n");
+    };
+    let Some((_, headers)) = stream_status_and_headers(stream) else {
+        crate::runtime_failure("scatto runtime: invalid or unopened response stream\n");
+    };
+    let values = if name.len() <= abi::HTTP_MAX_HEADER_NAME_BYTES
+        && valid_response_header_name(name.as_bytes())
+    {
+        headers
+            .iter()
+            .filter(|(header_name, _)| header_name.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    let descriptor = crate::validate_object_descriptor(array_descriptor);
+    if descriptor.kind != crate::OBJECT_KIND_ARRAY {
+        crate::runtime_failure("scatto runtime: stream header descriptor is not an array\n");
+    }
+    let blob = descriptor.root_blob;
+    let (array_size, array_align, child_offset) =
+        crate::validate_root_descriptor_header(blob, crate::ROOT_KIND_ARRAY);
+    let child = blob.checked_add(child_offset).unwrap_or_else(|| {
+        crate::runtime_failure("scatto runtime: stream array descriptor overflow\n")
+    });
+    let (data_offset, element_size, element_align, stride) = crate::array_layout(descriptor);
+    if array_size != std::mem::size_of::<usize>()
+        || array_align != std::mem::align_of::<usize>()
+        || crate::read_descriptor_u16(child, 6) != crate::ROOT_KIND_POINTER
+        || crate::read_descriptor_u32(child, 8) != std::mem::size_of::<usize>() as u32
+        || crate::read_descriptor_u32(child, 12) != std::mem::align_of::<usize>() as u32
+        || element_size != std::mem::size_of::<usize>()
+        || element_align != std::mem::align_of::<usize>()
+        || stride != std::mem::size_of::<usize>()
+    {
+        crate::runtime_failure("scatto runtime: stream header descriptor is not Array<String>\n");
+    }
+    let array = crate::allocate_array(descriptor, values.len());
+    let mut array_root = array;
+    let _array_roots = ManagedRootGuard::new(vec![managed_root(&mut array_root)]);
+    for (index, value) in values.iter().enumerate() {
+        let string = crate::alloc_text(crate::OBJECT_KIND_STRING, value.as_bytes());
+        let address = array
+            .checked_add(data_offset)
+            .and_then(|base| base.checked_add(index.checked_mul(stride)?))
+            .unwrap_or_else(|| {
+                crate::runtime_failure("scatto runtime: stream header array overflow\n")
+            });
+        unsafe { ptr::write_unaligned(address as *mut usize, string) };
+    }
+    i64::try_from(array)
+        .unwrap_or_else(|_| crate::runtime_failure("scatto runtime: Array handle exceeds Int\n"))
+}
+
+#[unsafe(no_mangle)]
+/// Returns matching response stream header values in wire order.
+///
+/// # Safety
+///
+/// array_descriptor must be the compiler descriptor for Array<String>.
+pub unsafe extern "C" fn scatto_rt_http_stream_header_values(
+    stream: i64,
+    name: i64,
+    array_descriptor: usize,
+) -> i64 {
+    stream_header_values_impl(stream, name, array_descriptor)
+}
+
+#[unsafe(no_mangle)]
+/// Closes one response stream and interrupts its outstanding pull, if any.
+///
+/// # Safety
+///
+/// `adapter_close` must be the matching stream-close callback supplied by the
+/// compiler for this stream's network adapter ABI.
+pub unsafe extern "C" fn scatto_rt_http_stream_close(stream: i64, adapter_close: usize) -> i32 {
+    crate::worker::claim_managed_thread();
+    if adapter_close == 0 {
+        return 1;
+    }
+    let owner = crate::worker::current_task();
+    let record = match take_stream_with_callback(stream, owner, adapter_close) {
+        Ok(Some(record)) => record,
+        // A timeout/removal may already have consumed the stream while its
+        // lexical `using` cleanup is still pending. The generation check makes
+        // that second cleanup a no-op without reaching a recycled stream.
+        Ok(None) => return 0,
+        Err(()) => return 1,
+    };
+    crate::task::clear_http_stream(record.owner_task, stream);
+    close_stream_callback(stream, record.adapter_close);
+    0
+}
+
 #[unsafe(no_mangle)]
 /// Consumes one response handle. Returns 0 on success and 1 for a stale handle.
 pub extern "C" fn scatto_rt_http_close(response: i64) -> i32 {
@@ -1201,10 +2429,62 @@ pub extern "C" fn scatto_rt_http_complete(
     body: *const u8,
     body_len: usize,
 ) -> i32 {
-    if error != abi::HTTP_COMPLETION_OK && error > abi::HTTP_ERROR_CANCELLED {
+    if error == abi::HTTP_COMPLETION_HEADERS {
+        let parsed = if http_status != 0
+            || body_len > abi::HTTP_MAX_RESPONSE_HEADER_TOTAL_BYTES
+            || (body_len != 0 && body.is_null())
+        {
+            Err(abi::HTTP_ERROR_PROTOCOL)
+        } else if body_len == 0 {
+            Ok(Vec::new())
+        } else {
+            // SAFETY: the adapter owns a readable header record buffer until
+            // this callback returns.
+            response_header_records(unsafe { slice::from_raw_parts(body, body_len) })
+        };
+        let mut state = http_state();
+        let Some(record) = state.requests.get_mut(&request_id) else {
+            return 1;
+        };
+        if record.outcome.is_some() || record.response_header_error.is_some() {
+            return 2;
+        }
+        match parsed {
+            Ok(headers) => record.response_headers = headers,
+            Err(error) => record.response_header_error = Some(error),
+        }
+        return 0;
+    }
+    let mode = http_state()
+        .requests
+        .get(&request_id)
+        .map(|record| record.mode);
+    if error == abi::HTTP_COMPLETION_STREAM_OPEN
+        && !mode.is_some_and(|mode| matches!(mode, RequestMode::StreamOpen { .. }))
+    {
+        return 2;
+    }
+    if error == abi::HTTP_COMPLETION_STREAM_EOF
+        && !mode.is_some_and(|mode| matches!(mode, RequestMode::StreamNext { .. }))
+    {
+        return 2;
+    }
+    if error != abi::HTTP_COMPLETION_OK
+        && error != abi::HTTP_COMPLETION_STREAM_OPEN
+        && error != abi::HTTP_COMPLETION_STREAM_EOF
+        && error > abi::HTTP_ERROR_CANCELLED
+    {
         return 2;
     }
     if body_len > abi::HTTP_MAX_BODY_BYTES || (body_len != 0 && body.is_null()) {
+        return 2;
+    }
+    if error == abi::HTTP_COMPLETION_STREAM_OPEN
+        && (body_len != 0 || !(100..=599).contains(&http_status))
+    {
+        return 2;
+    }
+    if error == abi::HTTP_COMPLETION_STREAM_EOF && (body_len != 0 || http_status != 0) {
         return 2;
     }
     // SAFETY: the adapter owns a readable body buffer for `body_len` bytes and
@@ -1214,26 +2494,43 @@ pub extern "C" fn scatto_rt_http_complete(
     } else {
         unsafe { slice::from_raw_parts(body, body_len) }.to_vec()
     };
-    let outcome = if error == abi::HTTP_COMPLETION_OK {
+    let outcome = if error == abi::HTTP_COMPLETION_OK || error == abi::HTTP_COMPLETION_STREAM_OPEN {
         let Ok(status) = u16::try_from(http_status) else {
             return 2;
         };
         Outcome {
             error: None,
             status,
+            headers: Vec::new(),
             body,
+        }
+    } else if error == abi::HTTP_COMPLETION_STREAM_EOF {
+        Outcome {
+            error: Some(abi::HTTP_COMPLETION_STREAM_EOF),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
         }
     } else {
         Outcome {
             error: Some(error),
             status: 0,
+            headers: Vec::new(),
             body: Vec::new(),
         }
     };
     let Some((handle, generation)) = complete_request(request_id, outcome) else {
         return 1;
     };
-    match crate::task::scatto_rt_reactor_post(handle, generation, error) {
+    let reactor_status = if matches!(
+        error,
+        abi::HTTP_COMPLETION_STREAM_OPEN | abi::HTTP_COMPLETION_STREAM_EOF
+    ) {
+        abi::HTTP_COMPLETION_OK
+    } else {
+        error
+    };
+    match crate::task::scatto_rt_reactor_post(handle, generation, reactor_status) {
         0 => 0,
         _ => 3,
     }
@@ -1243,8 +2540,10 @@ pub extern "C" fn scatto_rt_http_complete(
 mod tests {
     use super::*;
     use crate::task::{
-        TASK_STATUS_READY, scatto_rt_reactor_drain, scatto_rt_task_await, scatto_rt_task_cancel,
+        TASK_STATUS_FAILURE, TASK_STATUS_PENDING, TASK_STATUS_READY, scatto_rt_reactor_drain,
+        scatto_rt_task_await, scatto_rt_task_cancel, scatto_rt_task_new,
     };
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
     fn test_lock() -> crate::tests::TestGuard {
         crate::tests::test_lock()
@@ -1480,7 +2779,8 @@ mod tests {
     #[test]
     fn body_tasks_consume_the_response_and_enforce_limits_and_utf8() {
         let _guard = test_lock();
-        let response = allocate_response(200, b"hello".to_vec()).expect("response handle");
+        let response =
+            allocate_response(200, Vec::new(), b"hello".to_vec()).expect("response handle");
         let task = scatto_rt_http_body_task(response, 5, abi::HTTP_BODY_MODE_BYTES, 0);
         assert_ne!(task, 0);
         let mut result = [0u64; 2];
@@ -1498,7 +2798,8 @@ mod tests {
         assert_eq!(crate::object_bytes(bytes), b"hello");
         assert_eq!(scatto_rt_http_close(response), 1);
 
-        let invalid = allocate_response(200, vec![0xff]).expect("invalid UTF-8 response");
+        let invalid =
+            allocate_response(200, Vec::new(), vec![0xff]).expect("invalid UTF-8 response");
         let task = scatto_rt_http_body_task(invalid, 8, abi::HTTP_BODY_MODE_TEXT, 0);
         let mut result = [0u64; 2];
         assert_eq!(
@@ -1512,7 +2813,8 @@ mod tests {
             abi::HTTP_ERROR_INVALID_UTF8
         );
 
-        let limited = allocate_response(200, b"too long".to_vec()).expect("limited response");
+        let limited =
+            allocate_response(200, Vec::new(), b"too long".to_vec()).expect("limited response");
         let task = scatto_rt_http_body_task(limited, 2, abi::HTTP_BODY_MODE_BYTES, 0);
         let mut result = [0u64; 2];
         assert_eq!(
@@ -1536,6 +2838,332 @@ mod tests {
 
     fn session_options(handle: i64) -> &'static [u8] {
         crate::validate_text_object(handle as usize, crate::OBJECT_KIND_BYTES)
+    }
+
+    unsafe extern "C" fn adapter_session_open_ok(
+        session_id: u64,
+        options: *const u8,
+        options_len: usize,
+    ) -> i32 {
+        if session_id == 0 || options.is_null() || options_len < abi::HTTP_SESSION_OPTIONS_SIZE {
+            abi::HTTP_SUBMIT_PROTOCOL
+        } else {
+            abi::HTTP_SUBMIT_OK
+        }
+    }
+
+    extern "C" fn adapter_session_close_ok(_session_id: u64) -> i32 {
+        abi::HTTP_SUBMIT_OK
+    }
+
+    static SESSION_CLEANUP_CLOSES: AtomicUsize = AtomicUsize::new(0);
+    static SESSION_CLEANUP_OWNER: AtomicI64 = AtomicI64::new(0);
+    static SESSION_CLEANUP_HANDLE: AtomicI64 = AtomicI64::new(0);
+    static STREAM_CLEANUP_CLOSES: AtomicUsize = AtomicUsize::new(0);
+    static STREAM_CLEANUP_HANDLE: AtomicI64 = AtomicI64::new(0);
+    static STREAM_CLEANUP_SESSION: AtomicI64 = AtomicI64::new(0);
+    static STREAM_TASK_ACTION: AtomicUsize = AtomicUsize::new(0);
+    static STREAM_PENDING_CHILD: AtomicI64 = AtomicI64::new(0);
+    static STREAM_PENDING_REQUEST: AtomicUsize = AtomicUsize::new(0);
+    static STREAM_CAP_FAILURE_TASK: AtomicI64 = AtomicI64::new(0);
+
+    extern "C" fn adapter_session_close_counted(session_id: u64) -> i32 {
+        let owner = SESSION_CLEANUP_OWNER.load(Ordering::Acquire);
+        assert_ne!(session_id, 0);
+        assert!(crate::task::task_state(owner).is_some());
+        SESSION_CLEANUP_CLOSES.fetch_add(1, Ordering::AcqRel);
+        abi::HTTP_SUBMIT_OK
+    }
+
+    extern "C" fn adapter_session_close_after_task_removed(session_id: u64) -> i32 {
+        let owner = SESSION_CLEANUP_OWNER.load(Ordering::Acquire);
+        assert_ne!(session_id, 0);
+        assert_eq!(crate::task::task_state(owner), None);
+        SESSION_CLEANUP_CLOSES.fetch_add(1, Ordering::AcqRel);
+        abi::HTTP_SUBMIT_OK
+    }
+
+    extern "C" fn adapter_stream_close_counted(stream_id: u64) -> i32 {
+        assert!(crate::worker::is_native_quiescent());
+        assert_eq!(
+            i64::try_from(stream_id).ok(),
+            Some(STREAM_CLEANUP_HANDLE.load(Ordering::Acquire))
+        );
+        STREAM_CLEANUP_CLOSES.fetch_add(1, Ordering::AcqRel);
+        abi::HTTP_SUBMIT_OK
+    }
+
+    extern "C" fn adapter_stream_close_ok(_stream_id: u64) -> i32 {
+        abi::HTTP_SUBMIT_OK
+    }
+
+    unsafe extern "C" fn adapter_stream_open_never(
+        _session_id: u64,
+        _stream_id: u64,
+        _request_id: u64,
+        _url: *const u8,
+        _url_len: usize,
+        _timeout_ms: u64,
+        _max_redirects: u32,
+        _max_body_bytes: usize,
+        _headers: *const u8,
+        _headers_len: usize,
+        _complete: usize,
+    ) -> i32 {
+        abi::HTTP_SUBMIT_PROTOCOL
+    }
+
+    extern "C" fn create_owned_stream_with_action(_payload: *mut u8) -> i32 {
+        let Some(owner) = crate::worker::current_task() else {
+            return TASK_STATUS_FAILURE;
+        };
+        let Some(session) =
+            allocate_session(Some(owner), adapter_session_close_ok as *const () as usize)
+        else {
+            return TASK_STATUS_FAILURE;
+        };
+        let Some(stream) = allocate_stream(
+            owner,
+            session,
+            adapter_stream_close_counted as *const () as usize,
+        ) else {
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        };
+        if !crate::task::register_http_stream(owner, stream) {
+            discard_reserved_stream(stream);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        }
+        STREAM_CLEANUP_HANDLE.store(stream, Ordering::Release);
+        STREAM_CLEANUP_SESSION.store(session, Ordering::Release);
+
+        match STREAM_TASK_ACTION.load(Ordering::Acquire) {
+            0 => TASK_STATUS_PENDING,
+            1 => {
+                // SAFETY: this test registered the matching adapter close
+                // callback with the generation-checked stream record.
+                let status = unsafe {
+                    scatto_rt_http_stream_close(
+                        stream,
+                        adapter_stream_close_counted as *const () as usize,
+                    )
+                };
+                if status == 0 {
+                    TASK_STATUS_READY
+                } else {
+                    TASK_STATUS_FAILURE
+                }
+            }
+            2 => {
+                // SAFETY: the session and its matching close callback were
+                // created in this active task for the test.
+                if unsafe {
+                    scatto_rt_http_session_close(
+                        session,
+                        adapter_session_close_ok as *const () as usize,
+                    )
+                } == 0
+                {
+                    TASK_STATUS_READY
+                } else {
+                    TASK_STATUS_FAILURE
+                }
+            }
+            _ => TASK_STATUS_FAILURE,
+        }
+    }
+
+    extern "C" fn create_stream_then_cancel_pending_pull(_payload: *mut u8) -> i32 {
+        let Some(owner) = crate::worker::current_task() else {
+            return TASK_STATUS_FAILURE;
+        };
+        let Some(session) =
+            allocate_session(Some(owner), adapter_session_close_ok as *const () as usize)
+        else {
+            return TASK_STATUS_FAILURE;
+        };
+        let Some(stream) = allocate_stream(
+            owner,
+            session,
+            adapter_stream_close_counted as *const () as usize,
+        ) else {
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        };
+        if !crate::task::register_http_stream(owner, stream) {
+            discard_reserved_stream(stream);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        }
+        STREAM_CLEANUP_HANDLE.store(stream, Ordering::Release);
+        STREAM_CLEANUP_SESSION.store(session, Ordering::Release);
+        let Some(request_id) = allocate_request(
+            RequestMode::StreamNext {
+                stream,
+                max_chunk_bytes: 1,
+            },
+            None,
+        ) else {
+            cleanup_owned_stream(stream);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        };
+        let payload = create_stream_payload(request_id);
+        let child = unsafe {
+            crate::task::task_new_with_context(
+                http_stream_next_poll as *const () as usize,
+                payload.as_ptr(),
+                payload.len(),
+                8,
+                0,
+                Some(request_id),
+                true,
+            )
+        };
+        if child == 0 {
+            release_request(request_id);
+            cleanup_owned_stream(stream);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        }
+        attach_request(request_id, child);
+        STREAM_PENDING_REQUEST.store(request_id as usize, Ordering::Release);
+        if !mark_stream_open(stream, 200, Vec::new()) {
+            let _ = crate::task::scatto_rt_task_cancel(child);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        }
+        if !mark_stream_pull_pending(stream, request_id) {
+            let _ = crate::task::scatto_rt_task_cancel(child);
+            cleanup_owned_session(session);
+            return TASK_STATUS_FAILURE;
+        }
+        STREAM_PENDING_CHILD.store(child, Ordering::Release);
+        let cancel_status = crate::task::scatto_rt_task_cancel(child);
+        if cancel_status != 0 {
+            return TASK_STATUS_FAILURE;
+        }
+        TASK_STATUS_READY
+    }
+
+    extern "C" fn create_stream_cap_failure(_payload: *mut u8) -> i32 {
+        let Some(owner) = crate::worker::current_task() else {
+            return TASK_STATUS_FAILURE;
+        };
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        let (tag, options) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        if unsafe {
+            scatto_rt_http_session(
+                options as i64,
+                adapter_session_open_ok as *const () as usize,
+                adapter_session_close_ok as *const () as usize,
+                result.as_mut_ptr().cast(),
+            )
+        } != 0
+        {
+            return TASK_STATUS_FAILURE;
+        }
+        let (tag, session) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        let session = session as i64;
+        for _ in 0..abi::HTTP_MAX_STREAMS {
+            let Some(stream) = allocate_stream(
+                owner,
+                session,
+                adapter_stream_close_ok as *const () as usize,
+            ) else {
+                return TASK_STATUS_FAILURE;
+            };
+            if !crate::task::register_http_stream(owner, stream) {
+                discard_reserved_stream(stream);
+                return TASK_STATUS_FAILURE;
+            }
+        }
+        let mut url_root = managed(b"https://example.com/") as usize;
+        let _url_roots = ManagedRootGuard::new(vec![managed_root(&mut url_root)]);
+        let mut options_root = scatto_rt_http_defaults() as usize;
+        let _options_roots = ManagedRootGuard::new(vec![managed_root(&mut options_root)]);
+        let failure = unsafe {
+            scatto_rt_http_session_stream_task(
+                session,
+                url_root as i64,
+                options_root as i64,
+                adapter_stream_open_never as *const () as usize,
+                adapter_stream_close_ok as *const () as usize,
+                0,
+            )
+        };
+        STREAM_CAP_FAILURE_TASK.store(failure, Ordering::Release);
+        if failure == 0 {
+            TASK_STATUS_FAILURE
+        } else {
+            TASK_STATUS_READY
+        }
+    }
+
+    extern "C" fn create_owned_session_then_pending(_payload: *mut u8) -> i32 {
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        let (tag, options) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        if unsafe {
+            scatto_rt_http_session(
+                options as i64,
+                adapter_session_open_ok as *const () as usize,
+                adapter_session_close_after_task_removed as *const () as usize,
+                result.as_mut_ptr().cast(),
+            )
+        } != 0
+        {
+            return TASK_STATUS_FAILURE;
+        }
+        let (tag, session) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        SESSION_CLEANUP_HANDLE.store(session as i64, Ordering::Release);
+        TASK_STATUS_PENDING
+    }
+
+    extern "C" fn create_owned_session_then_return(_payload: *mut u8) -> i32 {
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        let (tag, options) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        if unsafe {
+            scatto_rt_http_session(
+                options as i64,
+                adapter_session_open_ok as *const () as usize,
+                adapter_session_close_counted as *const () as usize,
+                result.as_mut_ptr().cast(),
+            )
+        } != 0
+        {
+            return TASK_STATUS_FAILURE;
+        }
+        let (tag, session) = session_result(&mut result);
+        if tag != abi::HTTP_RESULT_OK {
+            return TASK_STATUS_FAILURE;
+        }
+        SESSION_CLEANUP_HANDLE.store(session as i64, Ordering::Release);
+        TASK_STATUS_READY
     }
 
     #[test]
@@ -1605,6 +3233,283 @@ mod tests {
             session_result(&mut result).1,
             abi::HTTP_ERROR_PROTOCOL as u64
         );
+    }
+
+    #[test]
+    fn session_handles_open_close_and_failed_open_release_exactly_once() {
+        let _guard = test_lock();
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 1, result.as_mut_ptr().cast());
+        }
+        let (tag, options) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+
+        assert_eq!(
+            unsafe {
+                scatto_rt_http_session(
+                    options as i64,
+                    adapter_session_open_ok as *const () as usize,
+                    adapter_session_close_ok as *const () as usize,
+                    result.as_mut_ptr().cast(),
+                )
+            },
+            0
+        );
+        let (tag, session) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+        assert!(has_session(session as i64));
+        assert_eq!(
+            unsafe {
+                scatto_rt_http_session_close(
+                    session as i64,
+                    adapter_session_close_ok as *const () as usize,
+                )
+            },
+            0
+        );
+        assert!(!has_session(session as i64));
+        assert_eq!(
+            unsafe {
+                scatto_rt_http_session_close(
+                    session as i64,
+                    adapter_session_close_ok as *const () as usize,
+                )
+            },
+            1
+        );
+
+        let live_before = http_state().sessions.iter().flatten().count();
+        let options = options as i64;
+        assert_eq!(
+            unsafe {
+                scatto_rt_http_session(
+                    options,
+                    adapter_session_open_fail as *const () as usize,
+                    adapter_session_close_ok as *const () as usize,
+                    result.as_mut_ptr().cast(),
+                )
+            },
+            0
+        );
+        assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+        assert_eq!(http_state().sessions.iter().flatten().count(), live_before);
+    }
+
+    #[test]
+    fn task_removal_closes_its_owned_session_once_after_unlocking_task_table() {
+        let _guard = test_lock();
+        SESSION_CLEANUP_CLOSES.store(0, Ordering::Release);
+        SESSION_CLEANUP_HANDLE.store(0, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_owned_session_then_return as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_ne!(task, 0);
+        SESSION_CLEANUP_OWNER.store(task, Ordering::Release);
+        assert_eq!(
+            unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_READY
+        );
+        let session = SESSION_CLEANUP_HANDLE.load(Ordering::Acquire);
+        assert_ne!(session, 0);
+        assert!(!has_session(session));
+        assert_eq!(SESSION_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+        cleanup_owned_session(session);
+        assert_eq!(SESSION_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn removing_a_parked_task_closes_its_owned_session_after_task_removal() {
+        let _guard = test_lock();
+        SESSION_CLEANUP_CLOSES.store(0, Ordering::Release);
+        SESSION_CLEANUP_HANDLE.store(0, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_owned_session_then_pending as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_ne!(task, 0);
+        SESSION_CLEANUP_OWNER.store(task, Ordering::Release);
+        assert_eq!(
+            unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_FAILURE
+        );
+        let session = SESSION_CLEANUP_HANDLE.load(Ordering::Acquire);
+        assert_ne!(session, 0);
+        assert!(!has_session(session));
+        assert_eq!(crate::task::task_state(task), None);
+        assert_eq!(SESSION_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+        cleanup_owned_session(session);
+        assert_eq!(SESSION_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn response_stream_cleanup_is_exactly_once_on_close_session_and_task_removal() {
+        let _guard = test_lock();
+        STREAM_CLEANUP_CLOSES.store(0, Ordering::Release);
+        STREAM_TASK_ACTION.store(1, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_owned_stream_with_action as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_eq!(
+            unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_READY
+        );
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+        assert_eq!(
+            unsafe {
+                scatto_rt_http_stream_close(
+                    STREAM_CLEANUP_HANDLE.load(Ordering::Acquire),
+                    adapter_stream_close_counted as *const () as usize,
+                )
+            },
+            0
+        );
+        cleanup_owned_session(STREAM_CLEANUP_SESSION.load(Ordering::Acquire));
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+
+        STREAM_TASK_ACTION.store(2, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_owned_stream_with_action as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_eq!(
+            unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_READY
+        );
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 2);
+        cleanup_owned_session(STREAM_CLEANUP_SESSION.load(Ordering::Acquire));
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 2);
+
+        STREAM_TASK_ACTION.store(0, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_owned_stream_with_action as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_eq!(
+            unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_FAILURE
+        );
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 3);
+        cleanup_owned_session(STREAM_CLEANUP_SESSION.load(Ordering::Acquire));
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 3);
+    }
+
+    #[test]
+    fn cancelling_a_pending_pull_closes_its_stream_and_discards_late_completion() {
+        let _guard = test_lock();
+        STREAM_CLEANUP_CLOSES.store(0, Ordering::Release);
+        let task = unsafe {
+            scatto_rt_task_new(
+                create_stream_then_cancel_pending_pull as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        let status = unsafe { scatto_rt_task_await(task, ptr::null_mut(), 0, 0) };
+        assert_eq!(status, TASK_STATUS_READY);
+        let stream = STREAM_CLEANUP_HANDLE.load(Ordering::Acquire);
+        let session = STREAM_CLEANUP_SESSION.load(Ordering::Acquire);
+        let child = STREAM_PENDING_CHILD.load(Ordering::Acquire);
+        assert_ne!(child, 0);
+        assert_eq!(crate::task::task_state(child), None);
+        assert!(stream_status_and_headers(stream).is_none());
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+        assert_eq!(
+            scatto_rt_http_complete(
+                STREAM_PENDING_REQUEST.load(Ordering::Acquire) as u64,
+                abi::HTTP_ERROR_CANCELLED,
+                0,
+                ptr::null(),
+                0,
+            ),
+            1,
+            "a completion after request removal must be stale"
+        );
+        cleanup_owned_session(session);
+        assert_eq!(STREAM_CLEANUP_CLOSES.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn response_stream_cap_returns_protocol_error_as_a_task_result() {
+        let _guard = test_lock();
+        STREAM_CAP_FAILURE_TASK.store(0, Ordering::Release);
+        let owner = unsafe {
+            scatto_rt_task_new(
+                create_stream_cap_failure as *const () as usize,
+                ptr::null(),
+                0,
+                8,
+                0,
+            )
+        };
+        assert_eq!(
+            unsafe { scatto_rt_task_await(owner, ptr::null_mut(), 0, 0) },
+            TASK_STATUS_READY
+        );
+        assert_eq!(
+            http_state().streams.iter().flatten().count(),
+            0,
+            "owner completion must clean all admitted streams"
+        );
+        let failure = STREAM_CAP_FAILURE_TASK.load(Ordering::Acquire);
+        assert_ne!(failure, 0);
+        let mut result = [0u64; 2];
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(
+                    failure,
+                    result.as_mut_ptr().cast(),
+                    0,
+                    abi::HTTP_RESULT_SIZE,
+                )
+            },
+            TASK_STATUS_READY
+        );
+        assert_eq!(
+            session_result(&mut result),
+            (abi::HTTP_RESULT_ERR, abi::HTTP_ERROR_PROTOCOL as u64)
+        );
+    }
+
+    unsafe extern "C" fn adapter_session_open_fail(
+        _session_id: u64,
+        _options: *const u8,
+        _options_len: usize,
+    ) -> i32 {
+        abi::HTTP_SUBMIT_LIMIT
     }
 
     #[test]

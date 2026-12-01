@@ -221,6 +221,15 @@ struct RuntimeIds {
     http_with_header: FuncId,
     http_session_options: FuncId,
     http_with_redirect_origin: FuncId,
+    http_session: FuncId,
+    http_session_get_task: FuncId,
+    http_session_close: FuncId,
+    http_session_stream_task: FuncId,
+    http_stream_next_task: FuncId,
+    http_stream_status: FuncId,
+    http_stream_header_values: FuncId,
+    http_stream_close: FuncId,
+    http_response_header_values: FuncId,
     http_get_task: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
@@ -229,6 +238,12 @@ struct RuntimeIds {
     http_server_stop_task: FuncId,
     http_server_run_task: FuncId,
     http_adapter_submit: FuncId,
+    http_adapter_session_open: FuncId,
+    http_adapter_session_close: FuncId,
+    http_adapter_session_submit: FuncId,
+    http_adapter_session_stream_open: FuncId,
+    http_adapter_stream_next: FuncId,
+    http_adapter_stream_close: FuncId,
     http_server_adapter_submit: FuncId,
     sqlite_call: FuncId,
 }
@@ -290,6 +305,15 @@ struct RuntimeRefs {
     http_with_header: FuncRef,
     http_session_options: FuncRef,
     http_with_redirect_origin: FuncRef,
+    http_session: FuncRef,
+    http_session_get_task: FuncRef,
+    http_session_close: FuncRef,
+    http_session_stream_task: FuncRef,
+    http_stream_next_task: FuncRef,
+    http_stream_status: FuncRef,
+    http_stream_header_values: FuncRef,
+    http_stream_close: FuncRef,
+    http_response_header_values: FuncRef,
     http_get_task: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
@@ -298,6 +322,12 @@ struct RuntimeRefs {
     http_server_stop_task: FuncRef,
     http_server_run_task: FuncRef,
     http_adapter_submit: FuncRef,
+    http_adapter_session_open: FuncRef,
+    http_adapter_session_close: FuncRef,
+    http_adapter_session_submit: FuncRef,
+    http_adapter_session_stream_open: FuncRef,
+    http_adapter_stream_next: FuncRef,
+    http_adapter_stream_close: FuncRef,
     http_server_adapter_submit: FuncRef,
     sqlite_call: FuncRef,
 }
@@ -625,6 +655,23 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_session_options, builder.func),
             http_with_redirect_origin: module
                 .declare_func_in_func(runtime_ids.http_with_redirect_origin, builder.func),
+            http_session: module.declare_func_in_func(runtime_ids.http_session, builder.func),
+            http_session_get_task: module
+                .declare_func_in_func(runtime_ids.http_session_get_task, builder.func),
+            http_session_close: module
+                .declare_func_in_func(runtime_ids.http_session_close, builder.func),
+            http_session_stream_task: module
+                .declare_func_in_func(runtime_ids.http_session_stream_task, builder.func),
+            http_stream_next_task: module
+                .declare_func_in_func(runtime_ids.http_stream_next_task, builder.func),
+            http_stream_status: module
+                .declare_func_in_func(runtime_ids.http_stream_status, builder.func),
+            http_stream_header_values: module
+                .declare_func_in_func(runtime_ids.http_stream_header_values, builder.func),
+            http_stream_close: module
+                .declare_func_in_func(runtime_ids.http_stream_close, builder.func),
+            http_response_header_values: module
+                .declare_func_in_func(runtime_ids.http_response_header_values, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -638,6 +685,18 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_server_run_task, builder.func),
             http_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
+            http_adapter_session_open: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_open, builder.func),
+            http_adapter_session_close: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_close, builder.func),
+            http_adapter_session_submit: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_submit, builder.func),
+            http_adapter_session_stream_open: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_stream_open, builder.func),
+            http_adapter_stream_next: module
+                .declare_func_in_func(runtime_ids.http_adapter_stream_next, builder.func),
+            http_adapter_stream_close: module
+                .declare_func_in_func(runtime_ids.http_adapter_stream_close, builder.func),
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
@@ -1223,6 +1282,9 @@ fn prepare_function_roots(
         for instruction in &block.instructions {
             let payload = match instruction {
                 Inst::HttpGet { payload, .. }
+                | Inst::HttpSessionGet { payload, .. }
+                | Inst::HttpSessionStream { payload, .. }
+                | Inst::HttpStreamNext { payload, .. }
                 | Inst::HttpBody { payload, .. }
                 | Inst::HttpServerStartTask { payload, .. }
                 | Inst::HttpServerStopTask { payload, .. }
@@ -1418,6 +1480,9 @@ fn collect_function_root_types(
         for instruction in &block.instructions {
             if let Inst::TaskCreate { payload, .. }
             | Inst::HttpGet { payload, .. }
+            | Inst::HttpSessionGet { payload, .. }
+            | Inst::HttpSessionStream { payload, .. }
+            | Inst::HttpStreamNext { payload, .. }
             | Inst::HttpBody { payload, .. }
             | Inst::HttpServerStartTask { payload, .. }
             | Inst::HttpServerStopTask { payload, .. }
@@ -1806,6 +1871,39 @@ fn instruction_result_type(
             result_type,
             ..
         } => (*result, *result_type),
+        Inst::HttpSessionCreate { result, .. } => (*result, Type::HttpSessionResult),
+        Inst::HttpSessionGet { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ResponseHttpResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http.session_get Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpSessionStream { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::ResponseStreamHttpResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http.session_stream Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpStreamNext { result, .. } => {
+            let ty = program
+                .types
+                .task_type(Type::StreamChunkHttpResult)
+                .ok_or_else(|| {
+                    CodegenError::Internal("http.stream_next Task type is missing".to_owned())
+                })?;
+            (*result, ty)
+        }
+        Inst::HttpStreamStatus { result, .. } => (*result, Type::Int),
+        Inst::HttpStreamHeaderValues { result, .. } => (*result, Type::StringArray),
+        Inst::HttpStreamClose { result, .. } => (*result, Type::Unit),
+        Inst::HttpSessionClose { result, .. } => (*result, Type::Unit),
+        Inst::HttpResponseHeaderValues { result, .. } => (*result, Type::StringArray),
         Inst::HttpServerValue { result, op, .. } => (*result, op.result_type()),
         Inst::HttpServerStartTask { result, .. } => {
             let ty = program
@@ -2518,6 +2616,23 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_session_options, builder.func),
             http_with_redirect_origin: module
                 .declare_func_in_func(runtime_ids.http_with_redirect_origin, builder.func),
+            http_session: module.declare_func_in_func(runtime_ids.http_session, builder.func),
+            http_session_get_task: module
+                .declare_func_in_func(runtime_ids.http_session_get_task, builder.func),
+            http_session_close: module
+                .declare_func_in_func(runtime_ids.http_session_close, builder.func),
+            http_session_stream_task: module
+                .declare_func_in_func(runtime_ids.http_session_stream_task, builder.func),
+            http_stream_next_task: module
+                .declare_func_in_func(runtime_ids.http_stream_next_task, builder.func),
+            http_stream_status: module
+                .declare_func_in_func(runtime_ids.http_stream_status, builder.func),
+            http_stream_header_values: module
+                .declare_func_in_func(runtime_ids.http_stream_header_values, builder.func),
+            http_stream_close: module
+                .declare_func_in_func(runtime_ids.http_stream_close, builder.func),
+            http_response_header_values: module
+                .declare_func_in_func(runtime_ids.http_response_header_values, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -2531,6 +2646,18 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_server_run_task, builder.func),
             http_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
+            http_adapter_session_open: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_open, builder.func),
+            http_adapter_session_close: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_close, builder.func),
+            http_adapter_session_submit: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_submit, builder.func),
+            http_adapter_session_stream_open: module
+                .declare_func_in_func(runtime_ids.http_adapter_session_stream_open, builder.func),
+            http_adapter_stream_next: module
+                .declare_func_in_func(runtime_ids.http_adapter_stream_next, builder.func),
+            http_adapter_stream_close: module
+                .declare_func_in_func(runtime_ids.http_adapter_stream_close, builder.func),
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
@@ -3554,6 +3681,208 @@ impl FunctionEmitter<'_, '_> {
                     .builder
                     .ins()
                     .call(self.runtime_refs.http_close, &[response]);
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+                self.define(*result, MachineValue::Unit, Type::Unit)
+            }
+            Inst::HttpSessionCreate { result, options } => {
+                let options = self.scalar(*options)?;
+                let adapter_open = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_session_open);
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_session_close);
+                let slot = self.text_result_slot(Type::HttpSessionResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder.ins().call(
+                    self.runtime_refs.http_session,
+                    &[options, adapter_open, adapter_close, output],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::HttpSessionResult,
+                )
+            }
+            Inst::HttpSessionGet {
+                result,
+                session,
+                url,
+                options,
+                payload,
+            } => {
+                let session = self.scalar(*session)?;
+                let url = self.scalar(*url)?;
+                let options = self.scalar(*options)?;
+                let adapter_submit = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_session_submit);
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_session_get_task,
+                    &[session, url, options, adapter_submit, descriptor],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ResponseHttpResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http.session_get Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpSessionStream {
+                result,
+                session,
+                url,
+                options,
+                payload,
+            } => {
+                let session = self.scalar(*session)?;
+                let url = self.scalar(*url)?;
+                let options = self.scalar(*options)?;
+                let adapter_open = self.builder.ins().func_addr(
+                    types::I64,
+                    self.runtime_refs.http_adapter_session_stream_open,
+                );
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_stream_close);
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_session_stream_task,
+                    &[
+                        session,
+                        url,
+                        options,
+                        adapter_open,
+                        adapter_close,
+                        descriptor,
+                    ],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::ResponseStreamHttpResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "http.session_stream Task type is missing".to_owned(),
+                        )
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpStreamNext {
+                result,
+                stream,
+                max_chunk_bytes,
+                payload,
+            } => {
+                let stream = self.scalar(*stream)?;
+                let max_chunk_bytes = self.scalar(*max_chunk_bytes)?;
+                let adapter_next = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_stream_next);
+                let descriptor = self.http_payload_descriptor(*payload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_stream_next_task,
+                    &[stream, max_chunk_bytes, adapter_next, descriptor],
+                );
+                let value = self.call_result(call)?;
+                let task_type = self
+                    .program
+                    .types
+                    .task_type(Type::StreamChunkHttpResult)
+                    .ok_or_else(|| {
+                        CodegenError::Internal("http.stream_next Task type is missing".to_owned())
+                    })?;
+                self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::HttpSessionClose { result, session } => {
+                let session = self.scalar(*session)?;
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_session_close);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_session_close,
+                    &[session, adapter_close],
+                );
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+                self.define(*result, MachineValue::Unit, Type::Unit)
+            }
+            Inst::HttpResponseHeaderValues {
+                result,
+                response,
+                name,
+            } => {
+                let response = self.scalar(*response)?;
+                let name = self.scalar(*name)?;
+                let descriptor = self.container_descriptor(Type::StringArray)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_response_header_values,
+                    &[response, name, descriptor],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::StringArray)
+            }
+            Inst::HttpStreamStatus { result, stream } => {
+                let stream = self.scalar(*stream)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_stream_status, &[stream]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
+            }
+            Inst::HttpStreamHeaderValues {
+                result,
+                stream,
+                name,
+            } => {
+                let stream = self.scalar(*stream)?;
+                let name = self.scalar(*name)?;
+                let descriptor = self.container_descriptor(Type::StringArray)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_stream_header_values,
+                    &[stream, name, descriptor],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::StringArray)
+            }
+            Inst::HttpStreamClose { result, stream } => {
+                let stream = self.scalar(*stream)?;
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_stream_close);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_stream_close,
+                    &[stream, adapter_close],
+                );
                 let status = self.call_result(call)?;
                 let ok = self.builder.create_block();
                 let fail = self.builder.create_block();
@@ -4770,9 +5099,52 @@ impl FunctionEmitter<'_, '_> {
                 self.builder
                     .ins()
                     .load(machine_type, MemFlagsData::trusted(), address, 0);
-            self.builder
-                .ins()
-                .call(self.runtime_refs.fs_close_read, &[resource]);
+            if target.ty == Type::HttpSession {
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_session_close);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_session_close,
+                    &[resource, adapter_close],
+                );
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+            } else if target.ty == Type::ReadFile {
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.fs_close_read, &[resource]);
+            } else if target.ty == Type::ResponseStream {
+                let adapter_close = self
+                    .builder
+                    .ins()
+                    .func_addr(types::I64, self.runtime_refs.http_adapter_stream_close);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.http_stream_close,
+                    &[resource, adapter_close],
+                );
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+            } else {
+                return Err(CodegenError::Internal(format!(
+                    "async checkpoint cleanup local {} has no per-kind close path",
+                    local.as_u32()
+                )));
+            }
         }
         Ok(())
     }
@@ -6812,6 +7184,76 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64],
             Some(types::I32),
         )?,
+        http_session: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SESSION_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_session_get_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SESSION_GET_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_session_close: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SESSION_CLOSE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_session_stream_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SESSION_STREAM_TASK_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I64),
+        )?,
+        http_stream_next_task: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_stream_status: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_STREAM_STATUS_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
+        http_stream_header_values: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_stream_close: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_STREAM_CLOSE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_response_header_values: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
         http_get_task: import(
             module,
             scatto_abi::RUNTIME_HTTP_GET_TASK_SYMBOL,
@@ -6898,6 +7340,71 @@ fn declare_runtime_imports(
                 types::I64,
                 types::I64,
             ],
+            Some(types::I32),
+        )?,
+        http_adapter_session_open: import(
+            module,
+            scatto_abi::NET_ADAPTER_SESSION_OPEN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_adapter_session_close: import(
+            module,
+            scatto_abi::NET_ADAPTER_SESSION_CLOSE_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I32),
+        )?,
+        http_adapter_session_submit: import(
+            module,
+            scatto_abi::NET_ADAPTER_SESSION_SUBMIT_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
+        http_adapter_session_stream_open: import(
+            module,
+            scatto_abi::NET_ADAPTER_SESSION_STREAM_OPEN_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
+        http_adapter_stream_next: import(
+            module,
+            scatto_abi::NET_ADAPTER_STREAM_NEXT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_adapter_stream_close: import(
+            module,
+            scatto_abi::NET_ADAPTER_STREAM_CLOSE_SYMBOL,
+            call_conv,
+            &[types::I64],
             Some(types::I32),
         )?,
         http_server_adapter_submit: import(

@@ -4,6 +4,8 @@
 //! types to Scatto and it is not yet wired into generated code.
 
 use std::fmt;
+use std::io::{self, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,14 @@ pub const MAX_MAX_IDLE_AGE_MS: u64 = 300_000;
 pub const MAX_REDIRECTS: u32 = 20;
 pub const MAX_REDIRECT_ORIGINS: usize = 32;
 pub const MAX_ORIGIN_BYTES: usize = 2 * 1024;
+pub const MAX_SESSIONS: usize = scatto_abi::HTTP_MAX_SESSIONS;
+pub const MAX_SESSION_COOKIES: usize = scatto_abi::HTTP_MAX_SESSION_COOKIES;
+pub const MAX_SESSION_COOKIE_BYTES: usize = scatto_abi::HTTP_MAX_SESSION_COOKIE_BYTES;
+pub const MAX_RESPONSE_HEADERS: usize = 64;
+pub const MAX_RESPONSE_HEADER_NAME_BYTES: usize = 128;
+pub const MAX_RESPONSE_HEADER_VALUE_BYTES: usize = 4 * 1024;
+pub const MAX_RESPONSE_HEADER_TOTAL_BYTES: usize = 16 * 1024;
+pub const MAX_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
 
 #[cfg(test)]
 mod tls_tests;
@@ -277,6 +287,7 @@ impl std::error::Error for HttpError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -285,8 +296,100 @@ pub struct Client {
     agent: Agent,
     redirects: RedirectPolicy,
     cookie_jar: Option<Arc<Mutex<CookieJar>>>,
+    closed: Arc<AtomicBool>,
     #[cfg(any(test, feature = "test-support"))]
     tls_error: Option<HttpError>,
+}
+
+/// A transport-only view of a client with an independent connection pool.
+///
+/// It shares the parent's cookie jar and redirect policy, while shutdown only
+/// interrupts requests and response bodies issued through this view.
+#[derive(Debug, Clone)]
+pub struct StreamClient {
+    agent: Agent,
+    redirects: RedirectPolicy,
+    cookie_jar: Option<Arc<Mutex<CookieJar>>>,
+    closed: Arc<AtomicBool>,
+    #[cfg(any(test, feature = "test-support"))]
+    tls_error: Option<HttpError>,
+}
+
+/// Response metadata and an owned pull-based body reader.
+pub struct StreamResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: StreamBody,
+}
+
+/// Owned response body that yields at most one bounded chunk per read.
+pub struct StreamBody {
+    reader: ureq::BodyReader<'static>,
+    limit: usize,
+    consumed: usize,
+    eof: bool,
+    terminal_error: Option<HttpError>,
+    closed: Arc<AtomicBool>,
+}
+
+impl StreamBody {
+    fn new(body: ureq::Body, limit: usize, closed: Arc<AtomicBool>) -> Self {
+        Self {
+            reader: body.into_reader(),
+            limit,
+            consumed: 0,
+            eof: false,
+            terminal_error: None,
+            closed,
+        }
+    }
+
+    /// Pull one chunk of `1..=MAX_STREAM_CHUNK_BYTES` bytes.
+    ///
+    /// The request's `max_body_bytes` is enforced cumulatively across calls.
+    /// `None` is terminal and is returned for every later call.
+    pub fn next_chunk(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, HttpError> {
+        if !(1..=MAX_STREAM_CHUNK_BYTES).contains(&max_bytes) {
+            return Err(HttpError::Protocol);
+        }
+        if self.eof {
+            return Ok(None);
+        }
+        if let Some(error) = self.terminal_error {
+            return Err(error);
+        }
+        if self.closed.load(Ordering::Acquire) {
+            self.terminal_error = Some(HttpError::Cancelled);
+            return Err(HttpError::Cancelled);
+        }
+
+        let remaining = self.limit.saturating_sub(self.consumed);
+        let capacity = max_bytes.min(remaining.max(1));
+        let mut buffer = vec![0_u8; capacity];
+        let read = match self.reader.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) => {
+                let error = if self.closed.load(Ordering::Acquire) {
+                    HttpError::Cancelled
+                } else {
+                    map_read_error(error)
+                };
+                self.terminal_error = Some(error);
+                return Err(error);
+            }
+        };
+        if read == 0 {
+            self.eof = true;
+            return Ok(None);
+        }
+        if remaining == 0 {
+            self.terminal_error = Some(HttpError::BodyLimit);
+            return Err(HttpError::BodyLimit);
+        }
+        self.consumed = self.consumed.checked_add(read).ok_or(HttpError::Protocol)?;
+        buffer.truncate(read);
+        Ok(Some(buffer))
+    }
 }
 
 #[derive(Debug)]
@@ -383,6 +486,7 @@ impl Client {
                     closed: false,
                 }))
             }),
+            closed: Arc::new(AtomicBool::new(false)),
             #[cfg(any(test, feature = "test-support"))]
             tls_error,
         })
@@ -392,6 +496,7 @@ impl Client {
     /// in flight on clones, which share the same pool. New requests fail with
     /// `HttpError::Connect`.
     pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
         if let Some(jar) = &self.cookie_jar {
             let mut jar = lock_cookie_jar(jar);
             jar.cookies.clear();
@@ -408,98 +513,266 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, options: RequestOptions) -> Result<Response, HttpError> {
+        self.get_inner(url, options, false)
+    }
+
+    /// Performs a request accepted by an explicit session. If the owner closes
+    /// the session before dispatch starts, the accepted operation is cancelled.
+    pub fn get_session(&self, url: &str, options: RequestOptions) -> Result<Response, HttpError> {
+        self.get_inner(url, options, true)
+    }
+
+    /// Create a transport-only client with a separate connection pool.
+    ///
+    /// Cookie state and redirect policy are shared with this client. The
+    /// returned view can be shut down without closing the parent client or its
+    /// cookie jar.
+    pub fn stream_client(&self) -> StreamClient {
+        StreamClient {
+            agent: self.agent.config().new_agent(),
+            redirects: self.redirects.clone(),
+            cookie_jar: self.cookie_jar.clone(),
+            closed: Arc::new(AtomicBool::new(self.is_closed())),
+            #[cfg(any(test, feature = "test-support"))]
+            tls_error: self.tls_error,
+        }
+    }
+
+    fn get_inner(
+        &self,
+        url: &str,
+        options: RequestOptions,
+        accepted_by_session: bool,
+    ) -> Result<Response, HttpError> {
+        let initial_closed_error = if accepted_by_session {
+            HttpError::Cancelled
+        } else {
+            HttpError::Connect
+        };
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(error) = self.tls_error {
-            return Err(error);
+        let tls_error = self.tls_error;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let tls_error = None;
+        let mut response = request_response(
+            RequestContext {
+                agent: &self.agent,
+                redirects: &self.redirects,
+                cookie_jar: &self.cookie_jar,
+                closed: &self.closed,
+                initial_closed_error,
+                tls_error,
+            },
+            url,
+            &options,
+        )?;
+        let body = read_bounded(&mut response.body, options.max_body_bytes)
+            .map_err(|error| self.active_error(error))?;
+        if self.is_closed() {
+            return Err(HttpError::Cancelled);
         }
-        validate_url(url)?;
-        validate_options(&options)?;
-        // The whole chain shares one global timeout budget, matching the
-        // documented single-request timeout.
-        let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-        let initial_origin = Origin::parse_request_url(url)?;
-        let mut current_url = url.to_owned();
-        let mut current_origin = initial_origin.clone();
-        let mut followed = 0_u32;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(HttpError::Timeout);
-            }
-            // Caller headers belong to the original origin. A cross-origin hop
-            // carries transport defaults plus only jar cookies whose RFC 6265
-            // domain/path/secure scope matches the target.
-            let forward_caller_headers = current_origin == initial_origin;
-            // Per-request config only: the agent's bounded pool settings stay
-            // fixed for the lifetime of the client. Redirects are followed
-            // manually so every target can be checked before any socket opens.
-            let request = self
-                .agent
-                .get(&current_url)
-                .config()
-                .timeout_global(Some(remaining))
-                .max_redirects(0)
-                .https_only(true)
-                .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
-                .http_status_as_error(false)
-                .build();
-            let mut request = request.header("Accept", "*/*");
-            let mut explicit_cookies = Vec::new();
-            if forward_caller_headers {
-                for (name, value) in &options.headers {
-                    if name.eq_ignore_ascii_case("cookie") {
-                        explicit_cookies.push(value.as_str());
-                    } else {
-                        request = request.header(name, value);
-                    }
+        Ok(Response {
+            status: response.status,
+            headers: response.headers,
+            body,
+        })
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn active_error(&self, error: HttpError) -> HttpError {
+        if self.is_closed() {
+            HttpError::Cancelled
+        } else {
+            error
+        }
+    }
+}
+
+impl StreamClient {
+    /// Interrupt requests and body reads issued through this stream client.
+    ///
+    /// The parent client's pool and cookie jar are not shut down.
+    pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.agent.clone().shutdown();
+    }
+
+    /// Start a GET request without buffering its response body.
+    pub fn get(&self, url: &str, options: RequestOptions) -> Result<StreamResponse, HttpError> {
+        #[cfg(any(test, feature = "test-support"))]
+        let tls_error = self.tls_error;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let tls_error = None;
+        let response = request_response(
+            RequestContext {
+                agent: &self.agent,
+                redirects: &self.redirects,
+                cookie_jar: &self.cookie_jar,
+                closed: &self.closed,
+                initial_closed_error: HttpError::Cancelled,
+                tls_error,
+            },
+            url,
+            &options,
+        )?;
+        Ok(StreamResponse {
+            status: response.status,
+            headers: response.headers,
+            body: StreamBody::new(
+                response.body,
+                options.max_body_bytes,
+                Arc::clone(&self.closed),
+            ),
+        })
+    }
+}
+
+struct ResponseParts {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: ureq::Body,
+}
+
+struct RequestContext<'a> {
+    agent: &'a Agent,
+    redirects: &'a RedirectPolicy,
+    cookie_jar: &'a Option<Arc<Mutex<CookieJar>>>,
+    closed: &'a AtomicBool,
+    initial_closed_error: HttpError,
+    tls_error: Option<HttpError>,
+}
+
+fn request_response(
+    context: RequestContext<'_>,
+    url: &str,
+    options: &RequestOptions,
+) -> Result<ResponseParts, HttpError> {
+    let RequestContext {
+        agent,
+        redirects,
+        cookie_jar,
+        closed,
+        initial_closed_error,
+        tls_error,
+    } = context;
+    if closed.load(Ordering::Acquire) {
+        return Err(initial_closed_error);
+    }
+    if let Some(error) = tls_error {
+        return Err(error);
+    }
+    validate_url(url)?;
+    validate_options(options)?;
+    // The whole chain shares one global timeout budget, matching the
+    // documented single-request timeout.
+    let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
+    let initial_origin = Origin::parse_request_url(url)?;
+    let mut current_url = url.to_owned();
+    let mut current_origin = initial_origin.clone();
+    let mut followed = 0_u32;
+    loop {
+        if closed.load(Ordering::Acquire) {
+            return Err(HttpError::Cancelled);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(HttpError::Timeout);
+        }
+        // Caller headers belong to the original origin. A cross-origin hop
+        // carries transport defaults plus only jar cookies whose RFC 6265
+        // domain/path/secure scope matches the target.
+        let forward_caller_headers = current_origin == initial_origin;
+        // Per-request config only: the agent's bounded pool settings stay
+        // fixed for the lifetime of the client. Redirects are followed
+        // manually so every target can be checked before any socket opens.
+        let request = agent
+            .get(&current_url)
+            .config()
+            .timeout_global(Some(remaining))
+            .max_redirects(0)
+            .https_only(true)
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
+            .http_status_as_error(false)
+            .build();
+        let mut request = request.header("Accept", "*/*");
+        let mut explicit_cookies = Vec::new();
+        if forward_caller_headers {
+            for (name, value) in &options.headers {
+                if name.eq_ignore_ascii_case("cookie") {
+                    explicit_cookies.push(value.as_str());
+                } else {
+                    request = request.header(name, value);
                 }
             }
-            let jar_cookie = cookie_header_for_request(&self.cookie_jar, &current_url);
-            let mut cookie_header = String::new();
-            for value in explicit_cookies
-                .iter()
-                .copied()
-                .chain(jar_cookie.as_deref())
-            {
-                if !cookie_header.is_empty() {
-                    cookie_header.push_str("; ");
-                }
-                cookie_header.push_str(value);
-            }
+        }
+        let jar_cookie = cookie_header_for_request(cookie_jar, &current_url)?;
+        let mut cookie_header = String::new();
+        for value in explicit_cookies
+            .iter()
+            .copied()
+            .chain(jar_cookie.as_deref())
+        {
             if !cookie_header.is_empty() {
-                request = request.header("Cookie", cookie_header);
+                cookie_header.push_str("; ");
             }
-            let mut response = request.call().map_err(map_ureq_error)?;
-            store_response_cookies(&self.cookie_jar, &current_url, &response);
-            let status = response.status().as_u16();
-            if !is_redirect_status(status) || options.max_redirects == 0 {
-                let body = read_bounded(&mut response, options.max_body_bytes)?;
-                return Ok(Response { status, body });
-            }
-            if followed >= options.max_redirects {
-                return Err(HttpError::Protocol);
-            }
-            let location = single_location(&response)?;
-            let next_url = resolve_location(&current_url, &location)?;
-            let next_origin = Origin::parse_request_url(&next_url)?;
-            // The initial origin and same-origin hops are implicit; any other
-            // origin must be allowlisted explicitly.
-            if !redirect_target_is_admitted(
-                &self.redirects,
-                &initial_origin,
-                &current_origin,
-                &next_origin,
-            ) {
-                return Err(HttpError::Denied);
-            }
-            // Discard the redirect body under the same body limit and deadline.
-            // An error here (timeout, cancellation, oversized body) is not a
-            // success: it surfaces instead of allowing another hop.
-            let _discarded = read_bounded(&mut response, options.max_body_bytes)?;
-            followed += 1;
-            current_url = next_url;
-            current_origin = next_origin;
+            cookie_header.push_str(value);
         }
+        if !cookie_header.is_empty() {
+            request = request.header("Cookie", cookie_header);
+        }
+        let mut response = request.call().map_err(|error| {
+            if closed.load(Ordering::Acquire) {
+                HttpError::Cancelled
+            } else {
+                map_ureq_error(error)
+            }
+        })?;
+        if closed.load(Ordering::Acquire) {
+            return Err(HttpError::Cancelled);
+        }
+        store_response_cookies(cookie_jar, &current_url, &response).map_err(|error| {
+            if closed.load(Ordering::Acquire) {
+                HttpError::Cancelled
+            } else {
+                error
+            }
+        })?;
+        let status = response.status().as_u16();
+        if !is_redirect_status(status) || options.max_redirects == 0 {
+            let headers = collect_response_headers(&response)?;
+            return Ok(ResponseParts {
+                status,
+                headers,
+                body: response.into_body(),
+            });
+        }
+        if followed >= options.max_redirects {
+            return Err(HttpError::Protocol);
+        }
+        let location = single_location(&response)?;
+        let next_url = resolve_location(&current_url, &location)?;
+        let next_origin = Origin::parse_request_url(&next_url)?;
+        // The initial origin and same-origin hops are implicit; any other
+        // origin must be allowlisted explicitly.
+        if !redirect_target_is_admitted(redirects, &initial_origin, &current_origin, &next_origin) {
+            return Err(HttpError::Denied);
+        }
+        // Discard the redirect body under the same body limit and deadline.
+        // An error here (timeout, cancellation, oversized body) is not a
+        // success: it surfaces instead of allowing another hop.
+        let _discarded =
+            read_bounded(response.body_mut(), options.max_body_bytes).map_err(|error| {
+                if closed.load(Ordering::Acquire) {
+                    HttpError::Cancelled
+                } else {
+                    error
+                }
+            })?;
+        followed += 1;
+        current_url = next_url;
+        current_origin = next_origin;
     }
 }
 
@@ -519,36 +792,42 @@ fn public_suffix_list() -> &'static PublicSuffixList {
 fn cookie_header_for_request(
     jar: &Option<Arc<Mutex<CookieJar>>>,
     request_url: &str,
-) -> Option<String> {
-    let jar = jar.as_ref()?;
-    let request_url = Url::parse(request_url).ok()?;
+) -> Result<Option<String>, HttpError> {
+    let Some(jar) = jar else {
+        return Ok(None);
+    };
+    let request_url = Url::parse(request_url).map_err(|_| HttpError::InvalidUrl)?;
     let jar = lock_cookie_jar(jar);
     if jar.closed {
-        return None;
+        return Err(HttpError::Cancelled);
     }
     let mut pairs = jar
         .cookies
         .get_request_values(&request_url)
         .map(|(name, value)| format!("{name}={value}"));
-    let first = pairs.next()?;
-    Some(pairs.fold(first, |mut header, pair| {
+    let Some(first) = pairs.next() else {
+        return Ok(None);
+    };
+    let header = pairs.fold(first, |mut header, pair| {
         header.push_str("; ");
         header.push_str(&pair);
         header
-    }))
+    });
+    if header.len() > scatto_abi::HTTP_MAX_SESSION_COOKIE_HEADER_BYTES {
+        return Err(HttpError::Protocol);
+    }
+    Ok(Some(header))
 }
 
 fn store_response_cookies(
     jar: &Option<Arc<Mutex<CookieJar>>>,
     request_url: &str,
     response: &ureq::http::Response<ureq::Body>,
-) {
-    let Some(jar) = jar else {
-        return;
+) -> Result<(), HttpError> {
+    let Some(jar_ref) = jar else {
+        return Ok(());
     };
-    let Ok(request_url) = Url::parse(request_url) else {
-        return;
-    };
+    let request_url = Url::parse(request_url).map_err(|_| HttpError::InvalidUrl)?;
     let cookies = response
         .headers()
         .get_all("set-cookie")
@@ -556,33 +835,93 @@ fn store_response_cookies(
         .filter_map(|value| value.to_str().ok())
         .filter_map(|value| RawCookie::parse(value.to_owned()).ok())
         .collect::<Vec<_>>();
-    if cookies.is_empty() {
-        return;
+    store_cookie_values(jar_ref, &request_url, cookies)
+}
+
+fn store_cookie_values(
+    jar_ref: &Arc<Mutex<CookieJar>>,
+    request_url: &Url,
+    cookies: Vec<RawCookie<'static>>,
+) -> Result<(), HttpError> {
+    let mut jar = lock_cookie_jar(jar_ref);
+    if jar.closed {
+        return Err(HttpError::Cancelled);
     }
-    let mut jar = lock_cookie_jar(jar);
-    if !jar.closed {
-        jar.cookies
-            .store_response_cookies(cookies.into_iter(), &request_url);
+    let active_cookies = jar
+        .cookies
+        .iter_unexpired()
+        .cloned()
+        .map(Ok::<_, std::convert::Infallible>);
+    jar.cookies = CookieStore::from_cookies(active_cookies, false)
+        .expect("infallible cookie iterator")
+        .with_suffix_list(public_suffix_list().clone());
+    let previous = jar.cookies.clone();
+    jar.cookies
+        .store_response_cookies(cookies.into_iter(), request_url);
+    let (count, bytes) = cookie_store_usage(&jar.cookies);
+    if count > MAX_SESSION_COOKIES || bytes > MAX_SESSION_COOKIE_BYTES {
+        jar.cookies = previous;
+        return Err(HttpError::Protocol);
     }
+    Ok(())
+}
+
+fn cookie_store_usage(store: &CookieStore) -> (usize, usize) {
+    store
+        .iter_any()
+        .fold((0usize, 0usize), |(count, bytes), cookie| {
+            let weight = cookie.to_string().len().saturating_add(128);
+            (count.saturating_add(1), bytes.saturating_add(weight))
+        })
 }
 
 pub fn get(url: &str, options: RequestOptions) -> Result<Response, HttpError> {
     Client::system().get(url, options)
 }
 
-fn read_bounded(
-    response: &mut ureq::http::Response<ureq::Body>,
-    limit: usize,
-) -> Result<Vec<u8>, HttpError> {
-    response
-        .body_mut()
-        .with_config()
+fn read_bounded(body: &mut ureq::Body, limit: usize) -> Result<Vec<u8>, HttpError> {
+    body.with_config()
         .limit(limit as u64)
         .read_to_vec()
         .map_err(|error| match error {
             ureq::Error::BodyExceedsLimit(_) => HttpError::BodyLimit,
             other => map_ureq_error(other),
         })
+}
+
+fn map_read_error(error: io::Error) -> HttpError {
+    map_ureq_error(ureq::Error::from(error))
+}
+
+fn collect_response_headers(
+    response: &ureq::http::Response<ureq::Body>,
+) -> Result<Vec<(String, String)>, HttpError> {
+    let mut headers = Vec::new();
+    let mut total_bytes = 0usize;
+    for (name, value) in response.headers().iter() {
+        let name = name.as_str();
+        if headers.len() >= MAX_RESPONSE_HEADERS
+            || name.is_empty()
+            || name.len() > MAX_RESPONSE_HEADER_NAME_BYTES
+            || !valid_response_header_name(name.as_bytes())
+        {
+            return Err(HttpError::Protocol);
+        }
+        let value = value.to_str().map_err(|_| HttpError::Protocol)?;
+        if value.len() > MAX_RESPONSE_HEADER_VALUE_BYTES {
+            return Err(HttpError::Protocol);
+        }
+        total_bytes = total_bytes
+            .checked_add(8)
+            .and_then(|total| total.checked_add(name.len()))
+            .and_then(|total| total.checked_add(value.len()))
+            .ok_or(HttpError::Protocol)?;
+        if total_bytes > MAX_RESPONSE_HEADER_TOTAL_BYTES {
+            return Err(HttpError::Protocol);
+        }
+        headers.push((name.to_owned(), value.to_owned()));
+    }
+    Ok(headers)
 }
 
 /// Redirect statuses are the five HTTP redirect codes this transport follows.
@@ -744,9 +1083,12 @@ fn validate_options(options: &RequestOptions) -> Result<(), HttpError> {
 }
 
 fn valid_header_name(name: &[u8]) -> bool {
+    valid_response_header_name(name) && !is_forbidden_header_name(name)
+}
+
+fn valid_response_header_name(name: &[u8]) -> bool {
     !name.is_empty()
-        && name.len() <= 128
-        && !is_forbidden_header_name(name)
+        && name.len() <= MAX_RESPONSE_HEADER_NAME_BYTES
         && name.iter().all(|byte| {
             byte.is_ascii_alphanumeric()
                 || matches!(

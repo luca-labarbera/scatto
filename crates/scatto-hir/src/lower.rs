@@ -838,6 +838,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Connection"
             | "DbError"
             | "SqlValue"
+            | "HttpSession"
+            | "ResponseStream"
             | "FsError"
             | "EnvError"
             | "RandomError"
@@ -1473,6 +1475,8 @@ fn builtin_type(name: &str) -> Option<Type> {
         "SessionOptions" => Some(Type::SessionOptions),
         "Response" => Some(Type::Response),
         "HttpError" => Some(Type::HttpError),
+        "HttpSession" => Some(Type::HttpSession),
+        "ResponseStream" => Some(Type::ResponseStream),
         "RefinementError" => Some(Type::RefinementError),
         "ServerOptions" => Some(Type::ServerOptions),
         "ServerRoute" => Some(Type::ServerRoute),

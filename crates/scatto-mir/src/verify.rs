@@ -1401,6 +1401,263 @@ fn verify_instruction(
             }
             define_value(function, block, *result, *result_type, values, seen_values)
         }
+        Inst::HttpResponseHeaderValues {
+            result,
+            response,
+            name,
+        } => {
+            if value_type(function, block, *response, values)? != Type::Response {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.response_header_values argument must be Response",
+                ));
+            }
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.response_header_values name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringArray,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpSessionCreate { result, options } => {
+            if value_type(function, block, *options, values)? != Type::SessionOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session options must be SessionOptions",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::HttpSessionResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpSessionGet {
+            result,
+            session,
+            url,
+            options,
+            payload,
+        } => {
+            if value_type(function, block, *session, values)? != Type::HttpSession {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_get session must be HttpSession",
+                ));
+            }
+            if value_type(function, block, *url, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_get URL must be String",
+                ));
+            }
+            if value_type(function, block, *options, values)? != Type::RequestOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_get options must be RequestOptions",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http.session_get payload has no aggregate layout",
+                )
+            })?;
+            if fields != [Type::ResponseHttpResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_get payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ResponseHttpResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http.session_get awaited Result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpSessionStream {
+            result,
+            session,
+            url,
+            options,
+            payload,
+        } => {
+            if value_type(function, block, *session, values)? != Type::HttpSession {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_stream session must be HttpSession",
+                ));
+            }
+            if value_type(function, block, *url, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_stream URL must be String",
+                ));
+            }
+            if value_type(function, block, *options, values)? != Type::RequestOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_stream options must be RequestOptions",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http.session_stream payload has no aggregate layout",
+                )
+            })?;
+            if fields != [Type::ResponseStreamHttpResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_stream payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::ResponseStreamHttpResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http.session_stream awaited Result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpStreamNext {
+            result,
+            stream,
+            max_chunk_bytes,
+            payload,
+        } => {
+            if value_type(function, block, *stream, values)? != Type::ResponseStream {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_next stream must be ResponseStream",
+                ));
+            }
+            if value_type(function, block, *max_chunk_bytes, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_next chunk limit must be Int",
+                ));
+            }
+            let fields = layouts.fields(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "http.stream_next payload has no aggregate layout",
+                )
+            })?;
+            if fields != [Type::StreamChunkHttpResult, Type::U64] {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_next payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program
+                .types
+                .task_type(Type::StreamChunkHttpResult)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "http.stream_next awaited Result has no Task type",
+                    )
+                })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpStreamStatus { result, stream } => {
+            if value_type(function, block, *stream, values)? != Type::ResponseStream {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_status argument must be ResponseStream",
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
+        }
+        Inst::HttpStreamHeaderValues {
+            result,
+            stream,
+            name,
+        } => {
+            if value_type(function, block, *stream, values)? != Type::ResponseStream {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_header_values stream must be ResponseStream",
+                ));
+            }
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_header_values name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringArray,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpStreamClose { result, stream } => {
+            if value_type(function, block, *stream, values)? != Type::ResponseStream {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.stream_close argument must be ResponseStream",
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
+        Inst::HttpSessionClose { result, session } => {
+            if value_type(function, block, *session, values)? != Type::HttpSession {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_close argument must be HttpSession",
+                ));
+            }
+            define_value(function, block, *result, Type::Unit, values, seen_values)
+        }
         Inst::HttpServerValue {
             result,
             op,
@@ -2003,7 +2260,7 @@ fn verify_instruction(
         }
         Inst::ResourceClose { result, resource } => {
             let resource_type = value_type(function, block, *resource, values)?;
-            if !program.types.is_closable_resource(resource_type) {
+            if !program.types.is_generic_resource_close(resource_type) {
                 return Err(function_error(
                     function,
                     Some(block),
@@ -2347,12 +2604,12 @@ fn verify_terminator(
                         ),
                     ));
                 }
-                if !program.types.is_direct_resource(target.ty) {
+                if !program.types.is_closable_resource(target.ty) {
                     return Err(function_error(
                         function,
                         Some(block),
                         format!(
-                            "checkpoint cleanup local {} is not a direct resource",
+                            "checkpoint cleanup local {} has no reviewed close path",
                             local.as_u32()
                         ),
                     ));

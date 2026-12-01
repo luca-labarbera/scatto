@@ -2161,6 +2161,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-pemfile",
+ "scatto-abi",
  "ureq",
  "url",
 ]
@@ -2169,6 +2170,8 @@ dependencies = [
 name = "scatto-net-adapter"
 version = "0.1.0"
 dependencies = [
+ "rcgen",
+ "rustls",
  "scatto-abi",
  "scatto-net",
 ]

@@ -1495,6 +1495,13 @@ mod tests {
         fs::write(root.join("LICENSE-MIT"), "MIT\n").expect("MIT");
         fs::write(root.join("LICENSE-APACHE"), "Apache\n").expect("Apache");
         fs::write(root.join("THIRD_PARTY_NOTICES.md"), "notices\n").expect("notices");
+        let vendored_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scatto-net/data");
+        let vendored_destination = root.join("crates/scatto-net/data");
+        fs::create_dir_all(&vendored_destination).expect("vendored PSL fixture");
+        for name in ["public_suffix_list.dat", "README.md", "MPL-2.0.txt"] {
+            fs::copy(vendored_source.join(name), vendored_destination.join(name))
+                .unwrap_or_else(|error| panic!("copy vendored PSL fixture {name}: {error}"));
+        }
         fs::write(
             root.join("Cargo.toml"),
             "[workspace]\nmembers = [\"scatto-cli\", \"scatto-runtime\", \"scatto-net-adapter\", \"scatto-http-server-adapter\"]\nresolver = \"2\"\n",
@@ -1609,7 +1616,7 @@ mod tests {
         assert_eq!(outcome.archives.len(), 2);
         assert_eq!(outcome.sbom.file, "SBOM.spdx.json");
         assert_eq!(outcome.sbom.format, "SPDX-2.3");
-        assert_eq!(outcome.sbom.packages, 5);
+        assert_eq!(outcome.sbom.packages, 6);
         assert!(
             outcome
                 .sbom
@@ -1653,15 +1660,20 @@ mod tests {
                 .contains("Public publication stays blocked")
         );
         assert_eq!(outcome.notices.file, "THIRD_PARTY_NOTICES.md");
-        assert_eq!(outcome.notices.packages, 0);
-        assert!(outcome.notices.complete);
-        assert!(outcome.notices.unresolved.is_empty());
+        assert_eq!(outcome.notices.packages, 1);
+        assert!(!outcome.notices.complete);
+        assert_eq!(outcome.notices.unresolved.len(), 1);
+        assert_eq!(outcome.notices.unresolved[0].reason, "missing-notice-file");
         let notices_bytes =
             fs::read(output.join("THIRD_PARTY_NOTICES.md")).expect("generated notices");
         assert_eq!(sha256(&notices_bytes), outcome.notices.sha256);
         let notices_text = String::from_utf8(notices_bytes).expect("notices text");
         assert!(notices_text.contains("Generated third-party license and notice inventory"));
-        assert!(notices_text.contains("the locked inventory has no third-party packages"));
+        assert!(
+            notices_text.contains("public-suffix-list@38e0f384d199f2c98b7417f699adfbe1df144e49")
+        );
+        assert!(notices_text.contains("missing-notice-file"));
+        assert!(notices_text.contains("MPL-2.0"));
         assert!(
             output
                 .join(format!("{}.sha256", outcome.archives[0].file))
@@ -1677,10 +1689,11 @@ mod tests {
         assert_eq!(manifest["sbom"]["file"], "SBOM.spdx.json");
         assert_eq!(manifest["sbom"]["sha256"], outcome.sbom.sha256);
         assert_eq!(manifest["notices"]["file"], "THIRD_PARTY_NOTICES.md");
-        assert_eq!(manifest["notices"]["complete"], true);
-        assert_eq!(manifest["notices"]["packages"], 0);
+        assert_eq!(manifest["notices"]["complete"], false);
+        assert_eq!(manifest["notices"]["packages"], 1);
         assert_eq!(manifest["notices"]["notice_files"], 0);
-        assert_eq!(manifest["notices"]["bundled_bytes"], 0);
+        assert_eq!(manifest["notices"]["license_texts"], 1);
+        assert_eq!(manifest["notices"]["bundled_bytes"], 16_726);
         assert_eq!(
             manifest["sbom"]["license_noassertion"]
                 .as_array()
@@ -1706,6 +1719,16 @@ mod tests {
         );
         assert!(extracted.join("SBOM.spdx.json").is_file());
         assert!(extracted.join("THIRD_PARTY_NOTICES.md").is_file());
+        let extracted_licenses = fs::read_dir(extracted.join("L"))
+            .expect("bundled license directory")
+            .map(|entry| entry.expect("license entry").path())
+            .collect::<Vec<_>>();
+        assert_eq!(extracted_licenses.len(), 1);
+        assert!(
+            fs::read(&extracted_licenses[0])
+                .expect("extracted MPL license")
+                .starts_with(b"Mozilla Public License Version 2.0\n")
+        );
         let release = fs::read_to_string(extracted.join("release.json")).expect("release manifest");
         assert!(release.contains("SBOM.spdx.json"));
         assert!(release.contains("THIRD_PARTY_NOTICES.md"));
@@ -1718,6 +1741,16 @@ mod tests {
                 .expect("extract target kit");
         assert!(target_extracted.join("SBOM.spdx.json").is_file());
         assert!(target_extracted.join("THIRD_PARTY_NOTICES.md").is_file());
+        let extracted_target_licenses = fs::read_dir(target_extracted.join("L"))
+            .expect("target kit license directory")
+            .map(|entry| entry.expect("target license entry").path())
+            .collect::<Vec<_>>();
+        assert_eq!(extracted_target_licenses.len(), 1);
+        assert!(
+            fs::read(&extracted_target_licenses[0])
+                .expect("target kit MPL license")
+                .starts_with(b"Mozilla Public License Version 2.0\n")
+        );
         fs::remove_dir_all(directory).expect("cleanup");
     }
 

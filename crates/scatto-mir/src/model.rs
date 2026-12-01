@@ -414,6 +414,52 @@ pub enum Inst {
         arguments: Vec<ValueId>,
         result_type: Type,
     },
+    HttpResponseHeaderValues {
+        result: ValueId,
+        response: ValueId,
+        name: ValueId,
+    },
+    HttpSessionCreate {
+        result: ValueId,
+        options: ValueId,
+    },
+    HttpSessionGet {
+        result: ValueId,
+        session: ValueId,
+        url: ValueId,
+        options: ValueId,
+        payload: Type,
+    },
+    HttpSessionStream {
+        result: ValueId,
+        session: ValueId,
+        url: ValueId,
+        options: ValueId,
+        payload: Type,
+    },
+    HttpStreamNext {
+        result: ValueId,
+        stream: ValueId,
+        max_chunk_bytes: ValueId,
+        payload: Type,
+    },
+    HttpStreamStatus {
+        result: ValueId,
+        stream: ValueId,
+    },
+    HttpStreamHeaderValues {
+        result: ValueId,
+        stream: ValueId,
+        name: ValueId,
+    },
+    HttpStreamClose {
+        result: ValueId,
+        stream: ValueId,
+    },
+    HttpSessionClose {
+        result: ValueId,
+        session: ValueId,
+    },
     HttpServerValue {
         result: ValueId,
         op: HttpServerValueOp,

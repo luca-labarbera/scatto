@@ -1722,6 +1722,160 @@ impl<'a> FunctionLowerer<'a> {
                             response: *response,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::HttpResponseHeaderValues) => {
+                        let [response, name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.response_header_values requires a response and a name",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpResponseHeaderValues {
+                            result,
+                            response: *response,
+                            name: *name,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpSessionCreate) => {
+                        let [options] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.session requires session options",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpSessionCreate {
+                            result,
+                            options: *options,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpSessionGet) => {
+                        let [session, url, options] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.session_get requires a session, a URL and options",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let awaited = BuiltinFunction::HttpSessionGet
+                            .http_awaited_result()
+                            .ok_or_else(|| {
+                                self.invalid(
+                                    "http.session_get has no awaited result type",
+                                    Some(expression.span.clone()),
+                                )
+                            })?;
+                        let payload = self.http_task_payload(awaited);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpSessionGet {
+                            result,
+                            session: *session,
+                            url: *url,
+                            options: *options,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpSessionStream) => {
+                        let [session, url, options] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.session_stream requires a session, a URL and options",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let awaited = BuiltinFunction::HttpSessionStream
+                            .http_awaited_result()
+                            .ok_or_else(|| {
+                                self.invalid(
+                                    "http.session_stream has no awaited result type",
+                                    Some(expression.span.clone()),
+                                )
+                            })?;
+                        let payload = self.http_task_payload(awaited);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpSessionStream {
+                            result,
+                            session: *session,
+                            url: *url,
+                            options: *options,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpStreamNext) => {
+                        let [stream, max_chunk_bytes] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.stream_next requires a stream and a chunk limit",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let awaited = BuiltinFunction::HttpStreamNext
+                            .http_awaited_result()
+                            .ok_or_else(|| {
+                                self.invalid(
+                                    "http.stream_next has no awaited result type",
+                                    Some(expression.span.clone()),
+                                )
+                            })?;
+                        let payload = self.http_task_payload(awaited);
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpStreamNext {
+                            result,
+                            stream: *stream,
+                            max_chunk_bytes: *max_chunk_bytes,
+                            payload,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpStreamStatus) => {
+                        let [stream] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.stream_status requires one stream",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpStreamStatus {
+                            result,
+                            stream: *stream,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpStreamHeaderValues) => {
+                        let [stream, name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.stream_header_values requires a stream and a header name",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpStreamHeaderValues {
+                            result,
+                            stream: *stream,
+                            name: *name,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpStreamClose) => {
+                        let [stream] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.stream_close requires one stream",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpStreamClose {
+                            result,
+                            stream: *stream,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpSessionClose) => {
+                        let [session] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.session_close requires one session",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpSessionClose {
+                            result,
+                            session: *session,
+                        })
+                    }
                     CallTarget::Builtin(
                         builtin @ (BuiltinFunction::SqliteOpenReadOnly
                         | BuiltinFunction::SqliteOpenReadWrite
@@ -2554,8 +2708,28 @@ impl<'a> FunctionLowerer<'a> {
             result: resource,
             local,
         })?;
+        let local_type = self
+            .locals
+            .get(local.as_u32() as usize)
+            .map(|local| local.ty)
+            .ok_or_else(|| LowerError::InvalidCheckedAst {
+                message: "cleanup local is missing".to_owned(),
+                span: None,
+            })?;
         let result = self.new_value();
-        self.emit_value(Inst::ResourceClose { result, resource })?;
+        if local_type == Type::HttpSession {
+            self.emit_value(Inst::HttpSessionClose {
+                result,
+                session: resource,
+            })?;
+        } else if local_type == Type::ResponseStream {
+            self.emit_value(Inst::HttpStreamClose {
+                result,
+                stream: resource,
+            })?;
+        } else {
+            self.emit_value(Inst::ResourceClose { result, resource })?;
+        }
         Ok(())
     }
 
@@ -2641,6 +2815,15 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }
             | Inst::SqliteCall { result, .. }
+            | Inst::HttpResponseHeaderValues { result, .. }
+            | Inst::HttpSessionCreate { result, .. }
+            | Inst::HttpSessionGet { result, .. }
+            | Inst::HttpSessionStream { result, .. }
+            | Inst::HttpStreamNext { result, .. }
+            | Inst::HttpStreamStatus { result, .. }
+            | Inst::HttpStreamHeaderValues { result, .. }
+            | Inst::HttpStreamClose { result, .. }
+            | Inst::HttpSessionClose { result, .. }
             | Inst::HttpServerValue { result, .. }
             | Inst::HttpServerStartTask { result, .. }
             | Inst::HttpServerStopTask { result, .. }

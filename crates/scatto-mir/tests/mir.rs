@@ -201,6 +201,15 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::HttpGet { result, .. }
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }
+                | Inst::HttpResponseHeaderValues { result, .. }
+                | Inst::HttpSessionCreate { result, .. }
+                | Inst::HttpSessionGet { result, .. }
+                | Inst::HttpSessionStream { result, .. }
+                | Inst::HttpStreamNext { result, .. }
+                | Inst::HttpStreamStatus { result, .. }
+                | Inst::HttpStreamHeaderValues { result, .. }
+                | Inst::HttpStreamClose { result, .. }
+                | Inst::HttpSessionClose { result, .. }
                 | Inst::HttpServerValue { result, .. }
                 | Inst::HttpServerStartTask { result, .. }
                 | Inst::HttpServerStopTask { result, .. }
@@ -1771,7 +1780,7 @@ fn main() -> Unit {
             && verify(&wrong_type)
                 .unwrap_err()
                 .to_string()
-                .contains("is not a direct resource")
+                .contains("has no reviewed close path")
     );
 
     let late_resource = lower_source(

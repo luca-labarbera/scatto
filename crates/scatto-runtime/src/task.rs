@@ -176,6 +176,8 @@ struct TaskRecord {
     // driver must wait on the reactor inbox instead of treating it as lost wake.
     awaiting_external: bool,
     http_server_context: Option<crate::http_server::TaskContext>,
+    owned_http_sessions: Vec<i64>,
+    owned_http_streams: Vec<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,6 +330,8 @@ struct TaskTable {
     next_timer_sequence: u64,
     live: usize,
     pending_server_cleanups: Vec<crate::http_server::TaskContext>,
+    pending_http_session_cleanups: Vec<i64>,
+    pending_http_stream_cleanups: Vec<i64>,
 }
 
 impl TaskTable {
@@ -348,6 +352,8 @@ impl TaskTable {
             next_timer_sequence: 0,
             live: 0,
             pending_server_cleanups: Vec::new(),
+            pending_http_session_cleanups: Vec::new(),
+            pending_http_stream_cleanups: Vec::new(),
         }
     }
 
@@ -1404,12 +1410,18 @@ impl TaskTable {
             self.slots[index] = Some(record);
             return None;
         }
-        if let Some(context) = record.native_context {
-            crate::http::release_request(context);
+        if let Some(context) = record.native_context
+            && let Some(stream) = crate::http::release_request_for_task(context)
+        {
+            self.pending_http_stream_cleanups.push(stream);
         }
         if let Some(context) = record.http_server_context.take() {
             self.pending_server_cleanups.push(context);
         }
+        self.pending_http_session_cleanups
+            .append(&mut record.owned_http_sessions);
+        self.pending_http_stream_cleanups
+            .append(&mut record.owned_http_streams);
         if record.queued {
             self.remove_queued(handle);
         }
@@ -1483,6 +1495,8 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     let before = guard.activity_generation;
     let result = operation(&mut guard);
     let cleanups = std::mem::take(&mut guard.pending_server_cleanups);
+    let session_cleanups = std::mem::take(&mut guard.pending_http_session_cleanups);
+    let stream_cleanups = std::mem::take(&mut guard.pending_http_stream_cleanups);
     let changed = guard.activity_generation != before;
     drop(guard);
     if changed {
@@ -1490,6 +1504,12 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     }
     for context in cleanups {
         crate::http_server::cleanup_task_context(context);
+    }
+    for handle in stream_cleanups {
+        crate::http::cleanup_owned_stream(handle);
+    }
+    for handle in session_cleanups {
+        crate::http::cleanup_owned_session(handle);
     }
     result
 }
@@ -1509,6 +1529,54 @@ pub(crate) fn clear_http_server_context(handle: i64) {
     with_tasks(|tasks| {
         if let Some(record) = tasks.record_mut(handle) {
             record.http_server_context = None;
+        }
+    });
+}
+
+pub(crate) fn register_http_session(owner: i64, session: i64) -> bool {
+    with_tasks(|tasks| {
+        if !tasks.active_contains(owner) {
+            return false;
+        }
+        let Some(record) = tasks.record_mut(owner) else {
+            return false;
+        };
+        if record.state != TaskState::Running || record.owned_http_sessions.contains(&session) {
+            return false;
+        }
+        record.owned_http_sessions.push(session);
+        true
+    })
+}
+
+pub(crate) fn clear_http_session(owner: i64, session: i64) {
+    with_tasks(|tasks| {
+        if let Some(record) = tasks.record_mut(owner) {
+            record.owned_http_sessions.retain(|owned| *owned != session);
+        }
+    });
+}
+
+pub(crate) fn register_http_stream(owner: i64, stream: i64) -> bool {
+    with_tasks(|tasks| {
+        if !tasks.active_contains(owner) {
+            return false;
+        }
+        let Some(record) = tasks.record_mut(owner) else {
+            return false;
+        };
+        if record.state != TaskState::Running || record.owned_http_streams.contains(&stream) {
+            return false;
+        }
+        record.owned_http_streams.push(stream);
+        true
+    })
+}
+
+pub(crate) fn clear_http_stream(owner: i64, stream: i64) {
+    with_tasks(|tasks| {
+        if let Some(record) = tasks.record_mut(owner) {
+            record.owned_http_streams.retain(|owned| *owned != stream);
         }
     });
 }
@@ -1760,6 +1828,8 @@ pub(crate) unsafe fn task_new_with_context(
                 native_context,
                 awaiting_external,
                 http_server_context: None,
+                owned_http_sessions: Vec::new(),
+                owned_http_streams: Vec::new(),
             })
             .unwrap_or(0)
     })
@@ -2044,7 +2114,19 @@ unsafe fn poll_running_for(
                     .is_some_and(|record| record.waiter.is_some());
                 if retained {
                     return match tasks.retain_completion(handle) {
-                        Ok(Some(parent)) => (PollOutcome::Retained(parent), false),
+                        Ok(Some(parent)) => {
+                            let owned = tasks
+                                .record_mut(handle)
+                                .map(|record| std::mem::take(&mut record.owned_http_sessions))
+                                .unwrap_or_default();
+                            tasks.pending_http_session_cleanups.extend(owned);
+                            let owned_streams = tasks
+                                .record_mut(handle)
+                                .map(|record| std::mem::take(&mut record.owned_http_streams))
+                                .unwrap_or_default();
+                            tasks.pending_http_stream_cleanups.extend(owned_streams);
+                            (PollOutcome::Retained(parent), false)
+                        }
                         Ok(None) => {
                             runtime_failure("scatto runtime: lost retained waiter\n");
                         }
@@ -2058,33 +2140,41 @@ unsafe fn poll_running_for(
                         Err(_) => (PollOutcome::Failure, true),
                     };
                 }
-                let Some(record) = tasks.record_mut(handle) else {
-                    return (PollOutcome::Invalid, true);
-                };
-                if request.copy_result {
-                    let Some(binding) = record.result_binding else {
-                        runtime_failure("scatto runtime: missing bound task result request\n");
+                let (owned, owned_streams) = {
+                    let Some(record) = tasks.record_mut(handle) else {
+                        return (PollOutcome::Invalid, true);
                     };
-                    if request.binding != Some(binding) {
-                        runtime_failure("scatto runtime: mismatched task result request\n");
-                    }
-                    if binding.size > 0 {
-                        debug_assert!(binding.is_valid_for(record.payload_size));
-                        // SAFETY: The request output and result range were
-                        // validated and bound before the first poll. The caller
-                        // reuses the same request, and the payload record remains
-                        // live until after this copy.
-                        unsafe {
-                            ptr::copy(
-                                record.payload.as_ptr().add(binding.offset),
-                                request.output,
-                                binding.size,
-                            );
+                    if request.copy_result {
+                        let Some(binding) = record.result_binding else {
+                            runtime_failure("scatto runtime: missing bound task result request\n");
+                        };
+                        if request.binding != Some(binding) {
+                            runtime_failure("scatto runtime: mismatched task result request\n");
+                        }
+                        if binding.size > 0 {
+                            debug_assert!(binding.is_valid_for(record.payload_size));
+                            // SAFETY: The request output and result range were
+                            // validated and bound before the first poll. The caller
+                            // reuses the same request, and the payload record remains
+                            // live until after this copy.
+                            unsafe {
+                                ptr::copy(
+                                    record.payload.as_ptr().add(binding.offset),
+                                    request.output,
+                                    binding.size,
+                                );
+                            }
                         }
                     }
-                }
-                record.state = TaskState::Complete;
-                record.dispatch_owner = None;
+                    record.state = TaskState::Complete;
+                    record.dispatch_owner = None;
+                    (
+                        std::mem::take(&mut record.owned_http_sessions),
+                        std::mem::take(&mut record.owned_http_streams),
+                    )
+                };
+                tasks.pending_http_session_cleanups.extend(owned);
+                tasks.pending_http_stream_cleanups.extend(owned_streams);
                 // Complete is retained only for a structured waiter. Without
                 // one, no later operation can consume this record.
                 (PollOutcome::Ready, true)
@@ -3496,6 +3586,8 @@ mod tests {
                 native_context: None,
                 awaiting_external: false,
                 http_server_context: None,
+                owned_http_sessions: Vec::new(),
+                owned_http_streams: Vec::new(),
             })
             .expect("test task slot")
     }
@@ -3528,6 +3620,8 @@ mod tests {
                 native_context: None,
                 awaiting_external: false,
                 http_server_context: None,
+                owned_http_sessions: Vec::new(),
+                owned_http_streams: Vec::new(),
             })
             .expect("test value task slot")
     }
@@ -3562,6 +3656,8 @@ mod tests {
                 native_context: None,
                 awaiting_external: false,
                 http_server_context: None,
+                owned_http_sessions: Vec::new(),
+                owned_http_streams: Vec::new(),
             })
             .expect("test frame task slot")
     }

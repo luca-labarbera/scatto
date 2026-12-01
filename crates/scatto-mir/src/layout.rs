@@ -169,9 +169,23 @@ impl Layouts {
                         crate::Inst::TaskCreate { payload, .. }
                         | crate::Inst::HttpGet { payload, .. }
                         | crate::Inst::HttpBody { payload, .. }
+                        | crate::Inst::HttpSessionGet { payload, .. }
                         | crate::Inst::HttpServerStartTask { payload, .. }
                         | crate::Inst::HttpServerStopTask { payload, .. } => {
                             roots.insert(*payload);
+                        }
+                        crate::Inst::HttpSessionStream { payload, .. } => {
+                            roots.insert(*payload);
+                            roots.insert(crate::Type::ResponseStream);
+                        }
+                        crate::Inst::HttpStreamNext { payload, .. } => {
+                            roots.insert(*payload);
+                            roots.insert(crate::Type::ResponseStream);
+                        }
+                        crate::Inst::HttpStreamStatus { .. }
+                        | crate::Inst::HttpStreamHeaderValues { .. }
+                        | crate::Inst::HttpStreamClose { .. } => {
+                            roots.insert(crate::Type::ResponseStream);
                         }
                         crate::Inst::HttpServerRunTask {
                             payload,
@@ -192,6 +206,10 @@ impl Layouts {
                         crate::Inst::HttpSessionOptions { .. }
                         | crate::Inst::HttpWithRedirectOrigin { .. } => {
                             roots.insert(crate::Type::SessionOptionsResult);
+                        }
+                        crate::Inst::HttpSessionCreate { .. } => {
+                            roots.insert(crate::Type::HttpSession);
+                            roots.insert(crate::Type::HttpSessionResult);
                         }
                         crate::Inst::HttpHeader { .. } => {
                             roots.insert(crate::Type::Header);

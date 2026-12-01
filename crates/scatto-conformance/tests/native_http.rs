@@ -28,6 +28,8 @@ mod common;
 #[derive(Clone, Copy)]
 enum ServerMode {
     Respond(&'static [u8]),
+    RespondWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
+    BodyStall(&'static [u8], usize, Duration),
     Stall(Duration),
 }
 
@@ -36,6 +38,7 @@ struct TlsServer {
     ca_path: PathBuf,
     stop: Arc<AtomicBool>,
     last_request: Arc<Mutex<Vec<u8>>>,
+    peer_closed: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -64,6 +67,8 @@ impl TlsServer {
         let thread_stop = Arc::clone(&stop);
         let last_request = Arc::new(Mutex::new(Vec::new()));
         let thread_request = Arc::clone(&last_request);
+        let peer_closed = Arc::new(AtomicBool::new(false));
+        let thread_peer_closed = Arc::clone(&peer_closed);
         let handle = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -73,6 +78,7 @@ impl TlsServer {
                             Arc::clone(&config),
                             mode,
                             Arc::clone(&thread_request),
+                            Arc::clone(&thread_peer_closed),
                         ) {
                             eprintln!("native-http server: {error}");
                         }
@@ -89,6 +95,7 @@ impl TlsServer {
             ca_path,
             stop,
             last_request,
+            peer_closed,
             handle: Some(handle),
         }
     }
@@ -118,6 +125,7 @@ fn serve(
     config: Arc<ServerConfig>,
     mode: ServerMode,
     last_request: Arc<Mutex<Vec<u8>>>,
+    peer_closed: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
@@ -129,17 +137,69 @@ fn serve(
     *last_request
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = request[..read].to_vec();
-    let body = match mode {
-        ServerMode::Respond(body) => body,
+    if let ServerMode::BodyStall(prefix, content_length, delay) = mode {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {content_length}\r\nX-Stream: stalled\r\nConnection: close\r\n\r\n"
+        );
+        tls.write_all(head.as_bytes())?;
+        tls.write_all(prefix)?;
+        tls.flush()?;
+        tls.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(10)))?;
+        let started = Instant::now();
+        let mut probe = [0_u8; 1];
+        while started.elapsed() < delay {
+            match tls.read(&mut probe) {
+                Ok(0) => {
+                    peer_closed.store(true, Ordering::Release);
+                    return Ok(());
+                }
+                Ok(_) => return Err(std::io::Error::other("unexpected client data after GET")),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::BrokenPipe
+                            | std::io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    peer_closed.store(true, Ordering::Release);
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        return Ok(());
+    }
+    let (body, headers) = match mode {
+        ServerMode::Respond(body) => (body, &[][..]),
+        ServerMode::RespondWithHeaders(body, headers) => (body, headers),
+        ServerMode::BodyStall(_, _, _) => unreachable!("handled above"),
         ServerMode::Stall(delay) => {
             thread::sleep(delay);
             return Ok(());
         }
     };
-    let head = format!(
+    let mut head = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
+    if !headers.is_empty() {
+        head = format!(
+            "HTTP/1.1 200 OK\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}\r\n"))
+                .collect::<String>(),
+            body.len()
+        );
+    }
     tls.write_all(head.as_bytes())?;
     tls.write_all(body)?;
     tls.flush()
@@ -455,6 +515,423 @@ fn main() -> Unit effects [Console] {
         String::from_utf8_lossy(&output.stderr)
     );
     fs::remove_dir_all(directory).expect("remove session options directory");
+}
+
+#[test]
+fn native_http_session_creates_and_closes_a_real_adapter_client() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("session-lifecycle");
+    fs::create_dir_all(&directory).expect("create HTTP session directory");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"unused"));
+    let source = "\
+import std.http
+import std.io
+
+fn create_session() -> Result<Int, HttpError> effects [Network] {
+    let options = (http.session_options(10, 3, 15000, true))?
+    let redirected_options = (http.with_redirect_origin(options, \"https://example.com\"))?
+    using _session = (http.session(redirected_options))?
+    return Ok(0)
+}
+
+fn main() -> Unit effects [Console, Network] {
+    let _status = match create_session() {
+        Ok(code) => io.print_int(code),
+        Err(_) => io.print_int(1),
+    }
+    return
+}
+";
+    let output = compile_and_run(
+        source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert!(server.request_text().is_empty(), "session creation did I/O");
+    fs::remove_dir_all(directory).expect("remove HTTP session directory");
+}
+
+#[test]
+fn native_http_session_get_serves_a_real_local_tls_request() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("session-get");
+    fs::create_dir_all(&directory).expect("create HTTP session directory");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"session-body"));
+    let source = format!(
+        r#"import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let session_options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(session_options))?
+    let response = (await http.session_get(session, url, http.defaults()))?
+    let body = (await http.body_text(response, 1024))?
+    io.print(body)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await fetch("{}")
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '0', Some("session-body"));
+    let request = server.request_text();
+    assert!(request.contains("GET /ok HTTP/1.1"), "{request:?}");
+    fs::remove_dir_all(directory).expect("remove HTTP session directory");
+}
+
+#[test]
+fn native_http_response_stream_pulls_chunks_and_repeats_eof() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::RespondWithHeaders(b"ab", &[("X-Stream", "ready")]),
+    );
+    let source = format!(
+        r#"import std.array
+import std.http
+import std.io
+import std.text
+
+fn print_bytes(bytes: Bytes) -> Unit effects [Console] {{
+    let decoded = text.from_utf8(bytes)
+    let _ = match decoded {{
+        Ok(value) => io.print(value),
+        Err(_) => io.print("invalid"),
+    }}
+}}
+
+fn print_chunk(item: Option<Bytes>) -> Unit effects [Console] {{
+    let _ = match item {{
+        Some(bytes) => print_bytes(bytes),
+        None => io.print("unexpected-eof"),
+    }}
+}}
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(options))?
+    using stream = (await http.session_stream(session, url, http.defaults()))?
+    io.print_int(http.stream_status(stream))
+    let headers = http.stream_header_values(stream, "x-stream")
+    let _header = match array.get(headers, 0) {{
+        Some(value) => io.print(value),
+        None => io.print("missing"),
+    }}
+
+    let first = (await http.stream_next(stream, 1))?
+    print_chunk(first)
+    let second = (await http.stream_next(stream, 1))?
+    print_chunk(second)
+    let first_eof = (await http.stream_next(stream, 1))?
+    let _first_eof = match first_eof {{
+        Some(_) => io.print("not-eof"),
+        None => io.print("eof"),
+    }}
+    let second_eof = (await http.stream_next(stream, 1))?
+    let _second_eof = match second_eof {{
+        Some(_) => io.print("not-eof"),
+        None => io.print("eof"),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await fetch("{}")
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "200\nready\na\nb\neof\neof\n0\n"
+    );
+    assert!(server.request_text().contains("GET /ok HTTP/1.1"));
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_stream_timeout_cancels_the_blocked_read_and_closes_scope() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream-timeout");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::BodyStall(b"a", 2, Duration::from_millis(1_000)),
+    );
+    let source = format!(
+        r#"import std.http
+import std.io
+import std.task
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(options))?
+    using stream = (await http.session_stream(session, url, http.defaults()))?
+    let outcome = await task.timeout(http.stream_next(stream, 1024), 50)
+    let _status = match outcome {{
+        Err(TaskError.Timeout) => io.print("timeout"),
+        Ok(Ok(Some(_))) => io.print("unexpected-chunk"),
+        Ok(Ok(None)) => io.print("unexpected-eof"),
+        Ok(Err(_)) => io.print("stream-error"),
+        Err(_) => io.print("other-error"),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let result = await fetch("{}")
+    let _status = match result {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "timeout\n0\n");
+    assert!(
+        server.peer_closed.load(Ordering::Acquire),
+        "task.timeout must close the stalled stream before the server deadline"
+    );
+    assert!(server.request_text().contains("GET /ok HTTP/1.1"));
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_stream_loop_checkpoint_cancellation_closes_the_task_owned_stream() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream-checkpoint-cancel");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"body"));
+    let source = format!(
+        r#"import std.http
+import std.io
+import std.task
+
+async fn spin(url: String) -> Result<Unit, HttpError> effects [Network, Task] {{
+    let options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(options))?
+    using stream = (await http.session_stream(session, url, http.defaults()))?
+    while true {{
+        let _chunk = (await http.stream_next(stream, 1024))?
+    }}
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await task.timeout(spin("{}"), 50)
+    let _status = match outcome {{
+        Err(TaskError.Timeout) => io.print_int(0),
+        _ => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n");
+    assert!(server.request_text().contains("GET /ok HTTP/1.1"));
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_session_timeout_closes_the_task_owned_session() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("session-timeout");
+    fs::create_dir_all(&directory).expect("create HTTP session directory");
+    let server = TlsServer::start(&directory, ServerMode::Stall(Duration::from_millis(1_000)));
+    let source = format!(
+        r#"import std.http
+import std.io
+import std.task
+
+fn close_response(response: Response) -> Int effects [Network] {{
+    http.close(response)
+    return 1
+}}
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(options))?
+    let outcome = await task.timeout(
+        http.session_get(session, url, http.defaults()),
+        100
+    )
+    let _status = match outcome {{
+        Err(TaskError.Timeout) => io.print_int(0),
+        Ok(Ok(response)) => io.print_int(close_response(response)),
+        Ok(Err(_)) => io.print_int(2),
+        Err(_) => io.print_int(3),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await fetch("{}")
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
+    assert_success_with_status(&output, '0', None);
+    fs::remove_dir_all(directory).expect("remove HTTP session directory");
+}
+
+#[test]
+fn using_http_session_closes_on_async_checkpoint_cancellation() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("session-checkpoint-cleanup");
+    fs::create_dir_all(&directory).expect("create HTTP session directory");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"unused"));
+    let source = "\
+import std.http
+import std.io
+import std.task
+
+async fn spin() -> Result<Unit, HttpError> effects [Network] {
+    let options = (http.session_options(10, 3, 15000, true))?
+    using _session = (http.session(options))?
+    while true {
+    }
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let outcome = await task.timeout(spin(), 50)
+    let _status = match outcome {
+        Err(TaskError.Timeout) => io.print_int(0),
+        _ => io.print_int(1),
+    }
+    return
+}
+";
+    let output = compile_and_run(
+        source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert!(
+        server.request_text().is_empty(),
+        "session cleanup did network I/O"
+    );
+    fs::remove_dir_all(directory).expect("remove HTTP session directory");
+}
+
+#[test]
+fn native_response_header_values_preserve_repeated_fields_under_gc_stress() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-headers");
+    fs::create_dir_all(&directory).expect("create response header directory");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::RespondWithHeaders(b"body", &[("X-Multi", "first"), ("X-Multi", "second")]),
+    );
+    let source = format!(
+        "\
+import std.http
+import std.array
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let response = (await http.get(url, http.defaults()))?
+    let values = http.response_header_values(response, \"x-multi\")
+    let _count = io.print_int(array.len(values))
+    let body = (await http.body_text(response, 1024))?
+    let _body = io.print(body)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await fetch(\"{}\")
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+",
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', Some("body"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).starts_with("2\n"),
+        "expected two repeated response headers, got {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    fs::remove_dir_all(directory).expect("remove response header directory");
 }
 
 #[test]

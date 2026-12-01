@@ -3687,6 +3687,24 @@ exit 0; all enabled tests passed, including native HTTP 7/7,
 native HTTP server 4/4 and runtime 183 passed, 22 ignored by design
 ```
 
+## M4.3c sessions and ResponseStream (rebased implementation; gates pending)
+
+The implementation rebased from the SSD M4.3c worktree adds per-session
+clients/cookie jars/pooling and task-owned `HttpSession` cleanup (runtime ABI
+`0.26.0` / `0.28.0`, client adapter ABI `4`), repeated response headers
+(runtime ABI `0.27.0`), and bounded pull-based `ResponseStream` (runtime ABI
+`0.29.0`, adapter ABI `5`). ADR 0102/D140 and ADR 0103/D141 record the owner-
+approved task ownership exceptions. Compiler lowering, verifier, Cranelift,
+runtime and adapter code cover session create/get/close, stream open/pull/status/
+headers/close, per-stream cancellation and async while-checkpoint cleanup.
+
+Limits: 4096 sessions per process, 300 cookies and 256 KiB estimated storage
+per jar, a 4096-byte generated Cookie header, 64 streams per session/process,
+one pending pull per stream, 1 MiB maximum chunk, and cumulative body limits.
+The base runtime remains free of HTTP/TLS client dependencies and N>1 remains
+disabled. Post-rebase tests, Linux conformance and clean extracted-package
+smoke must be rerun before this slice is marked verified.
+
 ## M4.3b Request options and custom headers
 
 Status: VERIFIED on macOS arm64 and Linux x86_64 for the approved ADR 0083/D120
@@ -3715,16 +3733,16 @@ Linux x86_64 verification used archive SHA-256
 green with the test-support network adapter and server adapter; `native_http`
 passed 6/6 and `native_http_server` passed 4/4.
 
-## M4.3 advanced-net adapter spike
+## M4.3 advanced-net adapter spike (historical feasibility evidence)
 
 Owner approved the high-level policy on 2026-12-01: safe defaults must not
 remove capabilities; users may explicitly configure HTTPS redirect origins,
 cookie/session behavior, bounded cancellable pull streaming, and bounded
 connection pooling with explicit shutdown. Exact source signatures, resource
 bounds and the redirect credential policy are now locked under ADR 0090/D126.
-Slice 1 lands the pure `SessionOptions` builders at runtime ABI `0.25.0`.
-Client-adapter ABI `4`, session I/O, cookies and source-level streaming remain
-staged.
+At spike time, client-adapter ABI `4`, session I/O, cookies and source-level
+streaming remained staged. The current implementation is recorded in the M4.3c
+section above.
 
 The test-only adapter spike landed locally in `5dc6275` and `1897801`; the
 bounded persistent-Agent slice is `fa1fb22`, and pull-stream feasibility test
@@ -3747,11 +3765,11 @@ remain final responses. This policy is not yet carried in the Scatto
 production and test builders.
 
 `Body::into_reader` tests prove pull reads, incremental byte limits and prompt
-connection release on drop. They are test-only feasibility evidence; there is
-still no Scatto streaming API or adapter streaming ABI, no public session API,
-cookie jar, explicit redirect-origin option or response-header accessor. Raw
-TCP/UDP socket APIs also remain undefined pending an owner contract; the
-existing “Socket affine” extension describes adapter-owned native connections.
+connection release on drop; those tests were transport feasibility evidence
+before source-level support landed. The current session/stream API and its gates
+are recorded above. Raw TCP/UDP socket APIs remain undefined pending a separate
+owner contract; the existing “Socket affine” extension describes adapter-owned
+native connections.
 
 Verification on macOS arm64: `./scripts/cargo fmt -p scatto-net -- --check`,
 `./scripts/cargo test -p scatto-net --locked --offline` (23 unit + 2 stream + 4 validation
@@ -4757,7 +4775,7 @@ separate benchmark runner; no speed claim is made here.
 
 ## M6.2 SQLite direct two-integer scalar query
 
-Ticket: D138 / ADR 0100. Adapter ABI 3 adds
+Ticket: D139 / ADR 0101. Adapter ABI 3 adds
 `std.sqlite.query_int2(connection, sql, first, second) -> Result<Int, DbError>`.
 It accepts exactly two integer bind parameters and returns the first row's one
 SQLite INTEGER column using a direct two-i64 adapter ABI call. It preserves
