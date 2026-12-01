@@ -522,7 +522,7 @@ def main() -> None:
             "cache_profile_semantics": (
                 {
                     "cache_capacity": 1,
-                    "scatto": "std.sqlite.query_int uses adapter's one-entry per-connection LRU; first prepare miss occurs inside timed point-read loop",
+                    "scatto": "std.sqlite.query_int2 binds two Int values directly and uses adapter's one-entry per-connection LRU; first prepare miss occurs inside timed point-read loop",
                     "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
                     "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
                     "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",

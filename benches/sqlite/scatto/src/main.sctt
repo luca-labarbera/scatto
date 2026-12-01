@@ -85,8 +85,7 @@ fn run_database(path: String, include_compile_options: Bool, scalar_read: Bool) 
     let mut read_checksum = 0
     while index < 2000 {
         let id = (index * 7919) % 10000 + 1
-        let params = int_params(id, id % 17)
-        let value = sqlite.query_int(database, "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?", params)?
+        let value = sqlite.query_int2(database, "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?", id, id % 17)?
         read_checksum = read_checksum + value
         index = index + 1
     }

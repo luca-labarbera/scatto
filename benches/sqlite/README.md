@@ -105,8 +105,10 @@ The variants are separate result rows: `rust` is uncached `query_row`,
 `rust_cached` calls `prepare_cached` per point read with rusqlite cache
 capacity 1, `go` uses `DB.QueryRow`, `go_prepared` prepares one `Stmt` then
 reuses `Stmt.QueryRow`, `python` uses `cached_statements=0`, and
-`python_cached` uses `cached_statements=1`. Scatto's `scatto` row uses
-`std.sqlite.query_int` and its one-entry per-connection LRU. The languages use
+`python_cached` uses `cached_statements=1`. The latest Scatto `scatto` row uses
+`std.sqlite.query_int2(connection, sql, id, id % 17)` and its one-entry
+per-connection LRU, binding both integers directly. The first recorded run
+used the earlier `query_int` parameter-array API. The languages use
 idiomatic but different lookup paths: Rust and Scatto look up the cached
 statement on each call, Go does one `DB.Prepare` then reuses a persistent
 statement, and Python's sqlite3 connection performs its internal lookup on
@@ -119,7 +121,8 @@ The mixed `autocommit-v1` workload remains a separate profile with inserts and
 updates. The read-only cached profile deliberately excludes them so the native
 drivers' insert-cache behavior cannot affect this comparison.
 
-The first full `cached-scalar-v1` run is summarized in
+The first full `cached-scalar-v1` run, using Scatto's original `query_int`
+path, is summarized in
 [`results/cached-scalar-full-2026-12-01.json`](results/cached-scalar-full-2026-12-01.json).
 Each variant has 20 warmups and 10 measured samples, all passing checksum,
 SQLite-identity, and read-only checks:
@@ -134,10 +137,36 @@ SQLite-identity, and read-only checks:
 | Python cache disabled | 73.527 ms |
 | Python `cached_statements=1` | 70.646 ms |
 
-On this run Scatto is 1.1% below Rust's uncached path and 15.5% above Rust's
-cached path. This is a workload-specific observation; it is not a general
-performance claim. The raw sample file remains in the temporary run directory
-and is not committed.
+That first run measured Scatto 1.1% below Rust's uncached path and 15.5% above
+Rust's cached path. It is retained as a historical baseline; the raw sample
+file remains temporary and is not committed.
+
+### Follow-up with `query_int2`
+
+After adding the direct two-integer binding API (adapter ABI 3), the same
+profile was rebuilt from Release artifacts and rerun with the same database,
+SQL, bound value sequence, SQLite engine, cache settings, and timing boundary.
+The detailed summary is in
+[`results/cached-scalar-query-int2-full-2026-12-01.json`](results/cached-scalar-query-int2-full-2026-12-01.json).
+All seven variants completed 20 warmups and 10 measured samples. The runtime
+oracle and read-only hash checks passed; all drivers reported SQLite 3.54.1,
+the same source ID, and the same 51 compile options.
+
+| Variant | Median wall time |
+| --- | ---: |
+| Scatto `query_int2` cached | 12.895 ms |
+| Rust `query_row` uncached | 14.550 ms |
+| Rust `prepare_cached`, capacity 1 | 12.672 ms |
+| Go `QueryRow` | 35.430 ms |
+| Go prepared `Stmt.QueryRow` | 31.952 ms |
+| Python cache disabled | 74.268 ms |
+| Python `cached_statements=1` | 71.612 ms |
+
+In this run Scatto measured 11.4% below Rust's uncached `query_row` and 1.8%
+above Rust's `prepare_cached` path. These figures describe this point-read
+workload only; they do not establish a general language performance claim.
+Raw per-sample data remains in the temporary run directory and is not
+committed.
 
 The initial quick run is recorded in
 [`results/quick-2026-12-01.json`](results/quick-2026-12-01.json). It is a

@@ -1,0 +1,144 @@
+{
+  "artifacts_sha256": {
+    "go_executable": "cdc5ddca10f919dc2910b10893b0d4ea996c17ba2a52ebf7af2e6195cd8b48e6",
+    "python_executable": "87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634",
+    "rust_executable": "149419cc9f69f20ca1e2292f1c00bb7bfd1490df23e219f2734a9232706d7fd6",
+    "scatto_program": "b899e1138e4d44a769207521d77863d216b0e2be92872d87d96ce61728ba8877",
+    "scatto_runtime_archive": "52c615817a75dd047b505588b4ed27d83da6e51beb585ee4806d048e2349eb97",
+    "scatto_sqlite_adapter_archive": "30dd46fb89bcc863e8c71bcfffdab25d68ea89610f203b3df2363858eb259e63"
+  },
+  "benchmark": "cached-scalar-v1-query-int2",
+  "benchmark_commit_before_result": "4baa5e1",
+  "classification": "single point-read workload observation; no general language performance claim",
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "machine": "arm64",
+    "memory_bytes": 25769803776,
+    "power_source_observation": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=36765795)\t100%; charged; 0:00 remaining present: true",
+    "processor": "arm",
+    "system": "macOS-27.3-arm64-arm-64bit-Mach-O"
+  },
+  "preflight": {
+    "all_measured_runs_ok": true,
+    "all_sample_sqlite_identity_exact": true,
+    "database_unchanged": true,
+    "no_env_grant_denied": true,
+    "outside_filesystem_root_denied": true,
+    "permitted_fixture_oracle_passed": true,
+    "scalar_checksum_oracle_passed": true
+  },
+  "raw_samples": "temporary only; not committed",
+  "recorded_at_utc": "2026-12-01T15:26:12.410393+00:00",
+  "relative_median_wall_time": {
+    "go": 0.36397104533314384,
+    "go_prepared": 0.40358990582966725,
+    "python": 0.17363317033208694,
+    "python_cached": 0.18007384351173417,
+    "rust": 0.8862522709303153,
+    "rust_cached": 1.0176006367877666
+  },
+  "results": {
+    "go": {
+      "max_wall_seconds": 0.037862959,
+      "median_cpu_seconds": 0.033773,
+      "median_peak_rss_bytes": 11763712.0,
+      "median_wall_seconds": 0.035429729,
+      "min_wall_seconds": 0.034111,
+      "p95_wall_seconds_nearest_rank": 0.037862959,
+      "samples": 10,
+      "status": "ok"
+    },
+    "go_prepared": {
+      "max_wall_seconds": 0.032718709,
+      "median_cpu_seconds": 0.0305625,
+      "median_peak_rss_bytes": 11558912.0,
+      "median_wall_seconds": 0.0319517295,
+      "min_wall_seconds": 0.031366917,
+      "p95_wall_seconds_nearest_rank": 0.032718709,
+      "samples": 10,
+      "status": "ok"
+    },
+    "python": {
+      "max_wall_seconds": 0.076431667,
+      "median_cpu_seconds": 0.071891,
+      "median_peak_rss_bytes": 25821184.0,
+      "median_wall_seconds": 0.07426804149999999,
+      "min_wall_seconds": 0.073946209,
+      "p95_wall_seconds_nearest_rank": 0.076431667,
+      "samples": 10,
+      "status": "ok"
+    },
+    "python_cached": {
+      "max_wall_seconds": 0.074493167,
+      "median_cpu_seconds": 0.06890949999999998,
+      "median_peak_rss_bytes": 25755648.0,
+      "median_wall_seconds": 0.071611708,
+      "min_wall_seconds": 0.07038125,
+      "p95_wall_seconds_nearest_rank": 0.074493167,
+      "samples": 10,
+      "status": "ok"
+    },
+    "rust": {
+      "max_wall_seconds": 0.016154958,
+      "median_cpu_seconds": 0.0129915,
+      "median_peak_rss_bytes": 3719168.0,
+      "median_wall_seconds": 0.014550479500000001,
+      "min_wall_seconds": 0.014137042,
+      "p95_wall_seconds_nearest_rank": 0.016154958,
+      "samples": 10,
+      "status": "ok"
+    },
+    "rust_cached": {
+      "max_wall_seconds": 0.013814208,
+      "median_cpu_seconds": 0.0111685,
+      "median_peak_rss_bytes": 3735552.0,
+      "median_wall_seconds": 0.012672354,
+      "min_wall_seconds": 0.0121305,
+      "p95_wall_seconds_nearest_rank": 0.013814208,
+      "samples": 10,
+      "status": "ok"
+    },
+    "scatto": {
+      "max_wall_seconds": 0.013216333,
+      "median_cpu_seconds": 0.011358,
+      "median_peak_rss_bytes": 3964928.0,
+      "median_wall_seconds": 0.0128953955,
+      "min_wall_seconds": 0.012554542,
+      "p95_wall_seconds_nearest_rank": 0.013216333,
+      "samples": 10,
+      "status": "ok"
+    }
+  },
+  "sampling": {
+    "measured_samples_per_language": 10,
+    "warmups_per_language": 20
+  },
+  "scatto_adapter_abi": 3,
+  "source_commit": "e5e2fb5 feat(sqlite): add direct two-int scalar query",
+  "sqlite": {
+    "compile_options_count": 51,
+    "identical_all_languages": true,
+    "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "version": "3.54.1"
+  },
+  "workload": {
+    "binding_sequence": "(id, id % 17) where id = (index * 7919) % 10000 + 1",
+    "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
+    "database_bytes": 258048,
+    "other_api_variants": {
+      "cache_capacity": 1,
+      "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
+      "lookup_differences": "Idiomatic lookup paths differ: Rust per-call prepare_cached, Go persistent Stmt after one Prepare, Python/Scatto per-call cache lookup",
+      "prepare_cost": "Connection startup and first point-query preparation/cache miss are timed; no statement is warmed across processes or samples",
+      "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
+      "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
+      "scatto": "std.sqlite.query_int2 binds two Int values directly and uses adapter's one-entry per-connection LRU; first prepare miss occurs inside timed point-read loop"
+    },
+    "point_reads": 2000,
+    "read_only": true,
+    "scatto_api": "std.sqlite.query_int2(connection, sql, id, id % 17)",
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "sql": "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?",
+    "timing_scope": "single executable startup, read-only SQLite open, version/source query, 2000 parameterized point reads, close; database copy and compiler/build excluded"
+  }
+}
