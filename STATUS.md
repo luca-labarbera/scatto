@@ -4288,6 +4288,16 @@ exit 0
 
 The full workspace test suite has not been run for this slice.
 
+## M5.5 SQL typed values and validation
+
+Status: IN PROGRESS (contract proposed); no M5.5 code has been implemented.
+ADR 0105/D143 proposes a first driver-independent `std.sql` codec namespace
+over the existing closed `SqlValue` representation, retaining current
+`std.sqlite` codec names. It explicitly avoids schema inference and reflection.
+A generic driver interface and row-schema validation remain design work until
+their source-level representation is agreed. No tests were run for this
+documentation-only proposal.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On

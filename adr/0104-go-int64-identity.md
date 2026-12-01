@@ -1,4 +1,4 @@
-# ADR 0100: GO-012 pure Int64 identity
+# ADR 0104: GO-012 pure Int64 identity
 
 Status: PROPOSED
 
