@@ -5195,3 +5195,38 @@ exit 0
 cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
 exit 0
 ```
+
+## Proposed bounded CFG loop proofs (ADR 0116/D154)
+
+Status: OPEN; owner approval required. No implementation was merged.
+
+The proposal would extend O5 range facts across a narrow set of synchronous
+CFG edges and guarded loops. It conflicts with D147/ADR 0109 and D152/ADR 0114,
+which currently exclude branch and loop facts. Checked lowering remains the
+mainline behavior until the owner approves the proposal.
+
+## Reuse validated UTF-8 slices in JSON parsing (ADR 0117/D155)
+
+Status: IMPLEMENTED in `af7f3f0`.
+
+`scatto_rt_json_parse` continues to validate the full input at its boundary,
+then passes that validated `&str` to the parser. Raw chunks use safe `str::get`
+on byte offsets; no `unsafe` was added. The checked test path still reports
+invalid nested UTF-8 at `/bad`. No current A/B result is available, so no speed
+claim is made.
+
+Verification on macOS arm64:
+
+```text
+cargo test -p scatto-runtime json::tests --locked --offline
+exit 0; 9 passed, 1 ignored (manual benchmark).
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
+exit 0
+
+git diff --check HEAD^ HEAD
+exit 0
+```
