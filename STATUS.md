@@ -4231,7 +4231,8 @@ of a mismatched snapshot.
 
 Status: IN PROGRESS; the first deterministic verifier slice is implemented on
 branch `m5.4/rewrite-verify`, implementation commit `9315d8c`. ADR 0095/D133
-was owner-approved on 2026-12-01.
+was owner-approved on 2026-12-01. Follow-up commit `f4e645a` adds structured
+JSON evidence when a harness stage fails.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
@@ -4242,13 +4243,14 @@ harnesses under a temporary directory on the same volume. It never runs the
 source project's entrypoint, test suite, imports, generators or build scripts.
 The report separates compile/type-check/run status from per-input results and
 marks the original suite `not_run`; `fixture_passed` covers only the finite
-recorded inputs and is not a proof of universal equivalence.
+recorded inputs and is not a proof of universal equivalence. With `--json`,
+failed compile/type-check/run stages now return a structured failure report.
 
 Verification on macOS arm64:
 
 ```text
 CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, checks structured Go compile-failure evidence, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
 CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --locked -p scatto-cli --all-targets -- -D warnings
 exit 0
