@@ -4220,8 +4220,8 @@ of a mismatched snapshot.
 ## M5.4 Go differential fixture verification
 
 Status: IN PROGRESS; the first deterministic verifier slice is implemented on
-branch `m5.4/rewrite-verify`, implementation commit `fe3044e`. ADR 0093 and
-D131 remain PROPOSED/OPEN for owner review.
+branch `m5.4/rewrite-verify`, implementation commit `9315d8c`. ADR 0095/D133
+was owner-approved on 2026-12-01.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full

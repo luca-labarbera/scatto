@@ -1,6 +1,6 @@
-# ADR 0093: Bounded Go differential fixtures
+# ADR 0095: Bounded Go differential fixtures
 
-Status: PROPOSED
+Status: ACCEPTED (owner-approved 2026-12-01)
 
 ## Context
 
