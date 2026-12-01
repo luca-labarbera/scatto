@@ -1,6 +1,9 @@
 # ADR 0092: bounded Go type facts and preview rule
 
-Status: PROPOSED; protocol-2 implementation is staged pending owner review.
+Status: ACCEPTED at the owner's direction on 2026-12-01 for the bounded
+protocol-2 type-facts and GO-008 through GO-012 subset. Broader Go package
+resolution, ownership/effect modelling and differential equivalence remain
+open.
 
 Date: 2026-12-01
 
@@ -109,7 +112,9 @@ and shadowed builtin types being blocked. Rust tests type-check the generated
 library, validate snapshot
 freshness, and ensure the conversion report cannot claim equivalence. The
 conversion command does not execute the Go source or generated program.
-`STATUS.md` records exact commands and outcomes.
+`STATUS.md` records exact commands and outcomes. The importer suite, targeted
+conversion/verification CLI tests and integration smoke passed on macOS arm64;
+they do not establish equivalence beyond the listed fixtures.
 
 References: [Go importer](https://pkg.go.dev/go/importer#Default),
 [Go type checker](https://pkg.go.dev/go/types#Config).
