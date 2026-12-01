@@ -5242,9 +5242,9 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     let custom_fixtures = serde_json::json!({
         "schema": 1,
         "fixtures": [
-            {"symbol":"IsAdult", "cases":[{"id":"below_boundary", "inputs":[17]}]},
-            {"symbol":"ready", "cases":[{"id":"false_value", "inputs":[false]}]},
-            {"symbol":"Less", "cases":[{"id":"signed_extrema", "inputs":[i64::MIN, i64::MAX]}]}
+            {"symbol":"IsAdult", "cases":[{"id":"below_boundary", "inputs":[17], "expected":false}]},
+            {"symbol":"ready", "cases":[{"id":"false_value", "inputs":[false], "expected":false}]},
+            {"symbol":"Less", "cases":[{"id":"signed_extrema", "inputs":[i64::MIN, i64::MAX], "expected":true}]}
         ]
     });
     validate_schema(
@@ -5290,14 +5290,53 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     assert!(custom_cases.iter().any(|case| {
         case["id"] == "custom-is_adult-below_boundary"
             && case["inputs"] == serde_json::json!(["17"])
+            && case["expected_result"] == false
     }));
     assert!(custom_cases.iter().any(|case| {
-        case["id"] == "custom-ready-false_value" && case["inputs"] == serde_json::json!(["false"])
+        case["id"] == "custom-ready-false_value"
+            && case["inputs"] == serde_json::json!(["false"])
+            && case["expected_result"] == false
     }));
     assert!(custom_cases.iter().any(|case| {
         case["id"] == "custom-less-signed_extrema"
             && case["inputs"] == serde_json::json!([i64::MIN.to_string(), i64::MAX.to_string()])
+            && case["expected_result"] == true
     }));
+
+    let incorrect_expectation = serde_json::json!({
+        "schema": 1,
+        "fixtures": [{
+            "symbol": "ready",
+            "cases": [{"id": "wrong_oracle", "inputs": [false], "expected": true}]
+        }]
+    });
+    fs::write(
+        fixtures_path,
+        serde_json::to_vec(&incorrect_expectation).unwrap(),
+    )
+    .unwrap();
+    let mismatch = project.command_with_env(&custom_args, &verify_env);
+    assert_eq!(mismatch.status.code(), Some(1));
+    let mismatch_report: Value = serde_json::from_slice(&mismatch.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &mismatch_report,
+        "Go expected-result mismatch report",
+    );
+    assert_eq!(mismatch_report["status"], "fixture_failed");
+    assert_eq!(
+        mismatch_report["symbols"][1]["cases"][2]["source_result"],
+        false
+    );
+    assert_eq!(
+        mismatch_report["symbols"][1]["cases"][2]["target_result"],
+        false
+    );
+    assert_eq!(
+        mismatch_report["symbols"][1]["cases"][2]["expected_result"],
+        true
+    );
+    assert_eq!(mismatch_report["symbols"][1]["cases"][2]["matched"], false);
 
     let unsafe_custom_fixtures = serde_json::json!({
         "schema": 1,

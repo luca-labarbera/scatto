@@ -49,8 +49,9 @@ Optional `--fixtures CASES.json` adds typed input cases to the automatic edge
 and truth-table matrix. The file follows
 `schemas/extensions/go-verification-fixtures.schema.json`; each case names one
 fresh-scan candidate and supplies only JSON booleans or signed 64-bit integers
-matching its parameters. IDs are restricted to ASCII letters, digits, `_` and
-`-`. The file contains no expressions or source code. Per-symbol and total
+matching its parameters; an optional boolean `expected` value lets the report
+check both source and target against an explicit oracle. IDs are restricted to
+ASCII letters, digits, `_` and `-`. The file contains no expressions or source code. Per-symbol and total
 case counts are bounded, and the report marks every case as `automatic` or
 `custom`.
 
@@ -66,9 +67,9 @@ scatto rewrite verify ./migration --module example.test/app --source ./legacy-go
 {
   "schema": 1,
   "fixtures": [
-    {"symbol": "IsAdult", "cases": [{"id": "age_17", "inputs": [17]}]},
-    {"symbol": "ready", "cases": [{"id": "disabled", "inputs": [false]}]},
-    {"symbol": "Less", "cases": [{"id": "signed_extrema", "inputs": [-9223372036854775808, 9223372036854775807]}]}
+    {"symbol": "IsAdult", "cases": [{"id": "age_17", "inputs": [17], "expected": false}]},
+    {"symbol": "ready", "cases": [{"id": "disabled", "inputs": [false], "expected": false}]},
+    {"symbol": "Less", "cases": [{"id": "signed_extrema", "inputs": [-9223372036854775808, 9223372036854775807], "expected": true}]}
   ]
 }
 ```

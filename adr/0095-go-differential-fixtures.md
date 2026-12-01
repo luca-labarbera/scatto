@@ -33,6 +33,8 @@ typed JSON Bool/Int64 inputs. Their schema is separate from the report schema;
 the verifier validates exact arity/type and case limits before rendering any
 source. They add rows to the automatic matrix and do not replace it. The report
 counts automatic and custom cases separately and tags each row with its origin.
+An optional expected Bool provides an independent oracle; a case passes only
+when Go and Scatto agree with each other and with that value.
 Input is limited to 1 MiB, 512 custom cases overall, 256 per candidate, and
 48 ASCII alphanumeric/underscore/hyphen bytes per case ID.
 
@@ -66,8 +68,8 @@ removed on exit.
 ## Tests and migration
 
 Test consent and offline gates, stale snapshots, tampered conversion output,
-GO-008/009/010 fixture matrices, typed custom input validation, mismatch
-evidence, and unchanged source and converted directories. The command adds
+GO-008/009/010 fixture matrices, typed custom input/expectation validation,
+mismatch evidence and unchanged source and converted directories. The command adds
 schema-v1 verification report and fixture-input schemas; it does not change
 source syntax, runtime ABI or existing migration artifacts.
 

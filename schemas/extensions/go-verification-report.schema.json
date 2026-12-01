@@ -61,6 +61,7 @@
         "id": { "type": "string", "minLength": 1 },
         "kind": { "enum": ["automatic", "custom"] },
         "inputs": { "type": "array", "items": { "type": "string" } },
+        "expected_result": { "type": "boolean" },
         "source_result": { "type": "boolean" },
         "target_result": { "type": "boolean" },
         "matched": { "type": "boolean" }

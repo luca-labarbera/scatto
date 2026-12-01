@@ -4244,7 +4244,8 @@ The report separates compile/type-check/run status from per-input results and
 marks the original suite `not_run`; `fixture_passed` covers only the finite
 recorded inputs and is not a proof of universal equivalence. Optional
 `--fixtures CASES.json` adds validated Bool/Int64 inputs to the automatic
-matrix; the end-to-end report shows 35 automatic plus 3 custom cases. Unsafe
+matrix; an optional expected Bool checks both runtimes against an independent
+oracle. The end-to-end report shows 35 automatic plus 3 custom cases. Unsafe
 IDs and inputs with the wrong parameter type are rejected before harness
 generation. With `--json`, failed compile/type-check/run stages return a
 structured failure report.
@@ -4253,7 +4254,7 @@ Verification on macOS arm64:
 
 ```text
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, adds three custom typed cases, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, adds three custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
 exit 0

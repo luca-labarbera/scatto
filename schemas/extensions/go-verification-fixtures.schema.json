@@ -35,6 +35,7 @@
       "required": ["id", "inputs"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,48}$" },
+        "expected": { "type": "boolean" },
         "inputs": {
           "type": "array",
           "items": {

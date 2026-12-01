@@ -958,14 +958,20 @@ pub(super) fn verify(
             for symbol in report["symbols"].as_array().into_iter().flatten() {
                 for case in symbol["cases"].as_array().into_iter().flatten() {
                     if case["matched"] == false {
+                        let expected = case
+                            .get("expected_result")
+                            .and_then(Value::as_bool)
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| "unspecified".to_owned());
                         writeln!(
                             stderr,
-                            "  {} {} on {:?}: Go={}, Scatto={}",
+                            "  {} {} on {:?}: Go={}, Scatto={}, expected={}",
                             symbol["rule_id"].as_str().unwrap_or("unknown rule"),
                             symbol["symbol"].as_str().unwrap_or("unknown symbol"),
                             case["inputs"],
                             case["source_result"],
-                            case["target_result"]
+                            case["target_result"],
+                            expected
                         )?;
                     }
                 }
@@ -997,6 +1003,7 @@ struct VerifyFixture {
     id: String,
     inputs: Vec<String>,
     kind: &'static str,
+    expected_result: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -1381,6 +1388,7 @@ fn build_verify_fixtures(
             ),
             inputs,
             kind: "automatic",
+            expected_result: None,
         })
         .collect())
 }
@@ -1441,9 +1449,14 @@ fn append_custom_fixtures(
             })?;
         let mut seen_ids = std::collections::BTreeSet::new();
         for case in cases {
-            if !has_exact_json_keys(case, &["id", "inputs"]) {
+            let has_expected = case
+                .as_object()
+                .is_some_and(|object| object.contains_key("expected"));
+            if !(has_exact_json_keys(case, &["id", "inputs"])
+                || has_exact_json_keys(case, &["id", "inputs", "expected"]))
+            {
                 return Err(format!(
-                    "each custom case for {symbol} needs exactly `id` and `inputs`"
+                    "each custom case for {symbol} needs `id`, `inputs`, and optional boolean `expected` only"
                 ));
             }
             let id = case
@@ -1464,6 +1477,17 @@ fn append_custom_fixtures(
             if !seen_ids.insert(id.to_owned()) {
                 return Err(format!("custom fixtures repeat case id {id} for {symbol}"));
             }
+            let expected_result = if has_expected {
+                Some(
+                    case.get("expected")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| {
+                            format!("custom case {id} expected result must be a JSON boolean")
+                        })?,
+                )
+            } else {
+                None
+            };
             let values = case
                 .get("inputs")
                 .and_then(Value::as_array)
@@ -1499,6 +1523,7 @@ fn append_custom_fixtures(
                 id: format!("custom-{}-{id}", candidate.candidate.target_name),
                 inputs,
                 kind: "custom",
+                expected_result,
             });
         }
     }
@@ -1885,16 +1910,23 @@ fn build_verification_report(
         for fixture in &candidate.fixtures {
             let source_result = parse_boolean_result(source_lines[line_index], &fixture.id)?;
             let target_result = parse_boolean_result(target_lines[line_index], &fixture.id)?;
-            let matched = source_result == target_result;
+            let matched = source_result == target_result
+                && fixture
+                    .expected_result
+                    .is_none_or(|expected| source_result == expected);
             failed |= !matched;
-            cases.push(json!({
+            let mut case = json!({
                 "id": fixture.id,
                 "kind": fixture.kind,
                 "inputs": fixture.inputs,
                 "source_result": source_result,
                 "target_result": target_result,
                 "matched": matched,
-            }));
+            });
+            if let Some(expected) = fixture.expected_result {
+                case["expected_result"] = json!(expected);
+            }
+            cases.push(case);
             line_index += 1;
         }
         let candidate_failed = cases.iter().any(|case| case["matched"] == false);
@@ -2918,6 +2950,7 @@ mod tests {
                 id: "go-010-less-0000".to_owned(),
                 inputs: vec!["0".to_owned(), "1".to_owned()],
                 kind: "automatic",
+                expected_result: None,
             }],
         }];
         let report = build_verification_report(
