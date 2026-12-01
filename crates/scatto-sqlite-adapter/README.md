@@ -18,12 +18,15 @@ for a later adapter boundary; it does not make handles affine in Scatto and
 does not define a C ABI. The registry receives already-open `Database` values,
 so it does not perform manifest path authorization.
 
-The optional static archive now exposes SQLite adapter ABI v1 for opening and
-closing opaque `repr(C)` handles. Its symbols are intentionally separate from
-the base runtime ABI inventory. Runtime call sites must validate filesystem
-permissions before calling the adapter. Query/execute transport and the
-source-level Scatto builtin are still staged; this archive alone does not make
-SQLite available to Scatto programs.
+The optional static archive exposes SQLite adapter ABI v1 for opening,
+closing, executing, and querying with copied typed parameter records. Query
+results use an adapter-owned buffer with an explicit matching free function;
+buffers never retain Scatto managed pointers. The global handle table lock is
+released before SQL runs; a per-connection mutex serializes rusqlite calls and
+close. Its symbols are separate from the base runtime ABI inventory. Runtime
+call sites must validate filesystem permissions before calling the adapter.
+The source-level Scatto builtin and linkage selection are still staged; this
+archive alone does not make SQLite available to Scatto programs.
 
 SQL text is trusted application input. Value parameters are always bound, and
 the authorizer blocks the listed SQLite actions, but this crate is not an SQL

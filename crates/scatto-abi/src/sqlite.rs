@@ -6,6 +6,29 @@ pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 1;
 pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
 pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
 pub const SQLITE_ADAPTER_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_close";
+pub const SQLITE_ADAPTER_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_execute";
+pub const SQLITE_ADAPTER_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_query";
+pub const SQLITE_ADAPTER_FREE_BUFFER_SYMBOL: &str = "scatto_sqlite_adapter_free_buffer";
+
+pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
+pub const SQLITE_MAX_PARAMETERS: usize = 256;
+pub const SQLITE_MAX_ROWS: usize = 10_000;
+pub const SQLITE_MAX_COLUMNS: usize = 256;
+pub const SQLITE_MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
+pub const SQLITE_MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
+
+/// Input/output value tags in the adapter's copied value wire format.
+pub const SQLITE_VALUE_NULL: u32 = 0;
+pub const SQLITE_VALUE_INT: u32 = 1;
+pub const SQLITE_VALUE_FLOAT: u32 = 2;
+pub const SQLITE_VALUE_TEXT: u32 = 3;
+pub const SQLITE_VALUE_BLOB: u32 = 4;
+pub const SQLITE_VALUE_BOOL: u32 = 5;
+/// Each record is `tag:u32 LE, payload_len:u32 LE, payload:[u8]`.
+pub const SQLITE_VALUE_RECORD_HEADER_SIZE: usize = 8;
+/// Query result starts `columns:u32 LE, rows:u32 LE`, then column-name records
+/// (`length:u32 LE, utf8 bytes`) followed by row-major value records.
+pub const SQLITE_QUERY_RESULT_HEADER_SIZE: usize = 8;
 
 pub const SQLITE_OPEN_READ_ONLY: u32 = 0;
 pub const SQLITE_OPEN_READ_WRITE: u32 = 1;
@@ -31,6 +54,11 @@ pub struct SqliteHandle {
     pub slot: u32,
     pub generation: u32,
 }
+
+/// C ABI for bounded copied parameter records. Variable values are UTF-8 bytes
+/// for `TEXT` and arbitrary bytes for `BLOB`; scalar payloads are LE bytes.
+/// The returned query buffer belongs to the adapter and must be released with
+/// `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 #[cfg(test)]
 mod tests {
