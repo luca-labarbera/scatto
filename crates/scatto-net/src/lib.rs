@@ -4,7 +4,7 @@
 //! types to Scatto and it is not yet wired into generated code.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::Agent;
 
@@ -22,6 +22,10 @@ pub const MAX_IDLE_CONNECTIONS_CAP: usize = 64;
 pub const MAX_IDLE_CONNECTIONS_PER_HOST_CAP: usize = 16;
 pub const MIN_MAX_IDLE_AGE_MS: u64 = 1_000;
 pub const MAX_MAX_IDLE_AGE_MS: u64 = 300_000;
+
+pub const MAX_REDIRECTS: u32 = 20;
+pub const MAX_REDIRECT_ORIGINS: usize = 32;
+pub const MAX_ORIGIN_BYTES: usize = 2 * 1024;
 
 #[cfg(test)]
 mod tls_tests;
@@ -91,6 +95,137 @@ impl PoolOptions {
     }
 }
 
+/// One canonical HTTPS origin: lowercased host and an explicit non-default port.
+///
+/// Origins carry no path, query, fragment or userinfo. The default port `443`
+/// is normalized away so `https://example.com` and `https://example.com:443`
+/// compare equal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    host: String,
+    port: Option<u16>,
+}
+
+impl Origin {
+    fn from_uri(uri: &ureq::http::Uri, strict: bool) -> Result<Self, ()> {
+        if uri.scheme_str() != Some("https") {
+            return Err(());
+        }
+        let authority = uri.authority().ok_or(())?;
+        if authority.as_str().contains('@') {
+            return Err(());
+        }
+        if strict {
+            let path = uri.path();
+            if !path.is_empty() && path != "/" {
+                return Err(());
+            }
+            if uri.query().is_some() {
+                return Err(());
+            }
+        }
+        let host = authority.host().to_ascii_lowercase();
+        if host.is_empty() {
+            return Err(());
+        }
+        let port = match authority.port_u16() {
+            None | Some(443) => None,
+            Some(port) => Some(port),
+        };
+        Ok(Self { host, port })
+    }
+
+    fn parse_request_url(url: &str) -> Result<Self, HttpError> {
+        let uri: ureq::http::Uri = url.parse().map_err(|_| HttpError::InvalidUrl)?;
+        Self::from_uri(&uri, false).map_err(|_| HttpError::InvalidUrl)
+    }
+
+    fn parse_config(origin: &str) -> Result<Self, RedirectPolicyError> {
+        if origin.len() > MAX_ORIGIN_BYTES {
+            return Err(RedirectPolicyError("origin exceeds 2 KiB"));
+        }
+        if origin.contains('#') {
+            return Err(RedirectPolicyError("origin must be an exact HTTPS origin"));
+        }
+        let uri: ureq::http::Uri = origin
+            .parse()
+            .map_err(|_| RedirectPolicyError("origin is not a valid URI"))?;
+        Self::from_uri(&uri, true)
+            .map_err(|_| RedirectPolicyError("origin must be an exact HTTPS origin"))
+    }
+
+    pub fn as_str(&self) -> String {
+        match self.port {
+            Some(port) => format!("https://{}:{}", self.host, port),
+            None => format!("https://{}", self.host),
+        }
+    }
+}
+
+/// Bounded redirect policy for one [`Client`].
+///
+/// The initial request origin and same-origin hops are always admitted. Any
+/// other HTTPS origin must be listed explicitly; a target is checked before the
+/// next socket is opened. At most 32 origins of 2 KiB each are accepted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RedirectPolicy {
+    origins: Vec<Origin>,
+}
+
+impl RedirectPolicy {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Admit one exact HTTPS origin, e.g. `https://api.example.com`.
+    pub fn allow_origin(mut self, origin: &str) -> Result<Self, RedirectPolicyError> {
+        let parsed = Origin::parse_config(origin)?;
+        if !self.origins.contains(&parsed) {
+            if self.origins.len() >= MAX_REDIRECT_ORIGINS {
+                return Err(RedirectPolicyError(
+                    "at most 32 redirect origins are allowed",
+                ));
+            }
+            self.origins.push(parsed);
+        }
+        Ok(self)
+    }
+
+    pub fn allows(&self, origin: &Origin) -> bool {
+        self.origins.contains(origin)
+    }
+
+    pub fn len(&self) -> usize {
+        self.origins.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.origins.is_empty()
+    }
+
+    pub fn origins(&self) -> Vec<String> {
+        self.origins.iter().map(Origin::as_str).collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RedirectPolicyError(&'static str);
+
+impl fmt::Display for RedirectPolicyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for RedirectPolicyError {}
+
+/// Complete client configuration: bounded pool plus redirect allowlist.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientConfig {
+    pub pool: PoolOptions,
+    pub redirects: RedirectPolicy,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpError {
     InvalidUrl,
@@ -139,6 +274,7 @@ pub struct Response {
 #[derive(Debug, Clone)]
 pub struct Client {
     agent: Agent,
+    redirects: RedirectPolicy,
     #[cfg(any(test, feature = "test-support"))]
     tls_error: Option<HttpError>,
 }
@@ -153,28 +289,50 @@ enum Trust {
 #[cfg(any(test, feature = "test-support"))]
 impl Client {
     pub fn test_ca(pem: &[u8]) -> Self {
-        Self::from_trust(Trust::TestCa(pem.to_vec()), &PoolOptions::default())
+        Self::from_config(Trust::TestCa(pem.to_vec()), &ClientConfig::default())
             .expect("default pool options are valid")
     }
 
     pub fn test_ca_with_pool(pem: &[u8], pool: PoolOptions) -> Result<Self, PoolOptionsError> {
-        Self::from_trust(Trust::TestCa(pem.to_vec()), &pool)
+        Self::from_config(
+            Trust::TestCa(pem.to_vec()),
+            &ClientConfig {
+                pool,
+                ..ClientConfig::default()
+            },
+        )
+    }
+
+    pub fn test_ca_with_config(pem: &[u8], config: ClientConfig) -> Result<Self, PoolOptionsError> {
+        Self::from_config(Trust::TestCa(pem.to_vec()), &config)
     }
 }
 
 impl Client {
     pub fn system() -> Self {
-        Self::from_trust(Trust::System, &PoolOptions::default())
+        Self::from_config(Trust::System, &ClientConfig::default())
             .expect("default pool options are valid")
     }
 
     /// Build a client with explicitly bounded idle-pool settings.
     pub fn system_with_pool(pool: PoolOptions) -> Result<Self, PoolOptionsError> {
-        Self::from_trust(Trust::System, &pool)
+        Self::from_config(
+            Trust::System,
+            &ClientConfig {
+                pool,
+                ..ClientConfig::default()
+            },
+        )
     }
 
-    fn from_trust(trust: Trust, pool: &PoolOptions) -> Result<Self, PoolOptionsError> {
-        pool.validate()?;
+    /// Build a client from an explicit pool and redirect policy.
+    pub fn with_config(config: ClientConfig) -> Result<Self, PoolOptionsError> {
+        Self::from_config(Trust::System, &config)
+    }
+
+    fn from_config(trust: Trust, config: &ClientConfig) -> Result<Self, PoolOptionsError> {
+        config.pool.validate()?;
+        let pool = &config.pool;
         let builder = Agent::config_builder()
             .max_idle_connections(pool.max_idle_connections)
             .max_idle_connections_per_host(pool.max_idle_connections_per_host)
@@ -200,6 +358,7 @@ impl Client {
         let _ = &trust;
         Ok(Self {
             agent: builder.build().into(),
+            redirects: config.redirects.clone(),
             #[cfg(any(test, feature = "test-support"))]
             tls_error,
         })
@@ -219,41 +378,217 @@ impl Client {
         }
         validate_url(url)?;
         validate_options(&options)?;
-        // Per-request config only: the agent's bounded pool settings stay fixed
-        // for the lifetime of the client.
-        let request = self
-            .agent
-            .get(url)
-            .config()
-            .timeout_global(Some(Duration::from_millis(options.timeout_ms)))
-            .max_redirects(options.max_redirects)
-            .https_only(true)
-            // docs/17: never forward credentials to a redirect target. Initial
-            // request headers are still sent normally.
-            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
-            .http_status_as_error(false)
-            .build();
-        let mut request = request.header("Accept", "*/*");
-        for (name, value) in &options.headers {
-            request = request.header(name, value);
+        // The whole chain shares one global timeout budget, matching the
+        // documented single-request timeout.
+        let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
+        let initial_origin = Origin::parse_request_url(url)?;
+        let mut current_url = url.to_owned();
+        let mut current_origin = initial_origin.clone();
+        let mut followed = 0_u32;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(HttpError::Timeout);
+            }
+            // Caller headers belong to the original origin. A cross-origin hop
+            // carries only transport-generated defaults (Accept), so
+            // Authorization, Cookie and any custom credential header cannot
+            // leak automatically.
+            let forward_caller_headers = current_origin == initial_origin;
+            // Per-request config only: the agent's bounded pool settings stay
+            // fixed for the lifetime of the client. Redirects are followed
+            // manually so every target can be checked before any socket opens.
+            let request = self
+                .agent
+                .get(&current_url)
+                .config()
+                .timeout_global(Some(remaining))
+                .max_redirects(0)
+                .https_only(true)
+                .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
+                .http_status_as_error(false)
+                .build();
+            let mut request = request.header("Accept", "*/*");
+            if forward_caller_headers {
+                for (name, value) in &options.headers {
+                    request = request.header(name, value);
+                }
+            }
+            let mut response = request.call().map_err(map_ureq_error)?;
+            let status = response.status().as_u16();
+            if !is_redirect_status(status) || options.max_redirects == 0 {
+                let body = read_bounded(&mut response, options.max_body_bytes)?;
+                return Ok(Response { status, body });
+            }
+            if followed >= options.max_redirects {
+                return Err(HttpError::Protocol);
+            }
+            let location = single_location(&response)?;
+            let next_url = resolve_location(&current_url, &location)?;
+            let next_origin = Origin::parse_request_url(&next_url)?;
+            // The initial origin and same-origin hops are implicit; any other
+            // origin must be allowlisted explicitly.
+            if !redirect_target_is_admitted(
+                &self.redirects,
+                &initial_origin,
+                &current_origin,
+                &next_origin,
+            ) {
+                return Err(HttpError::Denied);
+            }
+            // Discard the redirect body under the same body limit and deadline.
+            // An error here (timeout, cancellation, oversized body) is not a
+            // success: it surfaces instead of allowing another hop.
+            let _discarded = read_bounded(&mut response, options.max_body_bytes)?;
+            followed += 1;
+            current_url = next_url;
+            current_origin = next_origin;
         }
-        let mut response = request.call().map_err(map_ureq_error)?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(options.max_body_bytes as u64)
-            .read_to_vec()
-            .map_err(|error| match error {
-                ureq::Error::BodyExceedsLimit(_) => HttpError::BodyLimit,
-                other => map_ureq_error(other),
-            })?;
-        Ok(Response { status, body })
     }
 }
 
 pub fn get(url: &str, options: RequestOptions) -> Result<Response, HttpError> {
     Client::system().get(url, options)
+}
+
+fn read_bounded(
+    response: &mut ureq::http::Response<ureq::Body>,
+    limit: usize,
+) -> Result<Vec<u8>, HttpError> {
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit as u64)
+        .read_to_vec()
+        .map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(_) => HttpError::BodyLimit,
+            other => map_ureq_error(other),
+        })
+}
+
+/// Redirect statuses are the five HTTP redirect codes this transport follows.
+/// Other 3xx responses (300, 304, 305, 306) are returned as final responses.
+fn is_redirect_status(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+/// The initial origin and same-origin hops are always admitted; every other
+/// origin needs an explicit allowlist entry.
+fn redirect_target_is_admitted(
+    policy: &RedirectPolicy,
+    initial: &Origin,
+    current: &Origin,
+    next: &Origin,
+) -> bool {
+    next == initial || next == current || policy.allows(next)
+}
+
+/// A redirect must carry exactly one usable `Location` value. Duplicate headers
+/// are ambiguous and rejected rather than silently taking the first one.
+fn single_location(response: &ureq::http::Response<ureq::Body>) -> Result<String, HttpError> {
+    let mut values = response.headers().get_all("location").iter();
+    let value = values.next().ok_or(HttpError::Protocol)?;
+    if values.next().is_some() {
+        return Err(HttpError::Protocol);
+    }
+    value
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| HttpError::Protocol)
+}
+
+/// Resolve a `Location` reference against the current absolute URL and return a
+/// canonical HTTPS URL with dot segments removed. Fragments are never sent.
+///
+/// ureq exposes no per-origin redirect hook, so the transport follows hops
+/// itself; this function is the RFC 3986 subset needed for that.
+fn resolve_location(base: &str, location: &str) -> Result<String, HttpError> {
+    let location = location.split('#').next().unwrap_or("");
+    if location.len() > MAX_URL_BYTES {
+        return Err(HttpError::InvalidUrl);
+    }
+    let base_uri: ureq::http::Uri = base.parse().map_err(|_| HttpError::InvalidUrl)?;
+    let scheme = base_uri.scheme_str().ok_or(HttpError::InvalidUrl)?;
+    let authority = base_uri.authority().ok_or(HttpError::InvalidUrl)?;
+    let joined = if location.is_empty() {
+        let mut out = format!("{scheme}://{authority}{}", base_uri.path());
+        if let Some(query) = base_uri.query() {
+            out.push('?');
+            out.push_str(query);
+        }
+        out
+    } else if let Some(rest) = location.strip_prefix("//") {
+        format!("{scheme}://{rest}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{authority}{location}")
+    } else if location.starts_with('?') {
+        format!("{scheme}://{authority}{}{location}", base_uri.path())
+    } else if has_uri_scheme(location) {
+        // Absolute reference; validation below rejects anything but HTTPS.
+        location.to_owned()
+    } else {
+        let path = base_uri.path();
+        let directory = match path.rfind('/') {
+            Some(index) => &path[..=index],
+            None => "/",
+        };
+        format!("{scheme}://{authority}{directory}{location}")
+    };
+    let joined: ureq::http::Uri = joined.parse().map_err(|_| HttpError::Protocol)?;
+    if joined.scheme_str() != Some("https") {
+        return Err(HttpError::Protocol);
+    }
+    let authority = joined.authority().ok_or(HttpError::Protocol)?;
+    if authority.as_str().contains('@') {
+        return Err(HttpError::Protocol);
+    }
+    let normalized = remove_dot_segments(joined.path());
+    let mut out = format!(
+        "{}://{authority}{normalized}",
+        joined.scheme_str().unwrap_or("https")
+    );
+    if let Some(query) = joined.query() {
+        out.push('?');
+        out.push_str(query);
+    }
+    validate_url(&out)?;
+    Ok(out)
+}
+
+fn has_uri_scheme(reference: &str) -> bool {
+    let Some((candidate, _)) = reference.split_once(':') else {
+        return false;
+    };
+    let mut chars = candidate.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+}
+
+fn remove_dot_segments(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let trailing = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    let mut result = String::new();
+    if absolute {
+        result.push('/');
+    }
+    result.push_str(&segments.join("/"));
+    if trailing && !result.ends_with('/') {
+        result.push('/');
+    }
+    result
 }
 
 pub fn body_text(response: &Response) -> Result<String, HttpError> {
@@ -266,6 +601,9 @@ fn validate_options(options: &RequestOptions) -> Result<(), HttpError> {
     }
     if options.max_body_bytes > MAX_BODY_BYTES {
         return Err(HttpError::BodyLimit);
+    }
+    if options.max_redirects > MAX_REDIRECTS {
+        return Err(HttpError::InvalidUrl);
     }
     if options.headers.len() > 64 {
         return Err(HttpError::Protocol);

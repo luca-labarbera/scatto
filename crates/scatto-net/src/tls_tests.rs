@@ -8,7 +8,10 @@ use std::time::Duration;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use crate::{Client, HttpError, PoolOptions, RequestOptions, body_text};
+use crate::{
+    Client, ClientConfig, HttpError, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS, MAX_REDIRECTS, Origin,
+    PoolOptions, RedirectPolicy, RequestOptions, body_text,
+};
 
 /// One self-signed certificate shared by every test server in a run.
 ///
@@ -51,6 +54,9 @@ enum Reply {
     Bytes(&'static [u8]),
     BytesWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
     Redirect(String),
+    RedirectWithBody(String, &'static [u8]),
+    DuplicateRedirect(String, String),
+    StatusWithLocation(u16, String),
     Delay,
     Hold(Arc<AtomicBool>),
 }
@@ -161,6 +167,17 @@ impl TlsServer {
         Client::test_ca(&self.ca_pem)
     }
 
+    fn origin(&self) -> String {
+        format!(
+            "https://{}",
+            self.url
+                .trim_start_matches("https://")
+                .split('/')
+                .next()
+                .unwrap()
+        )
+    }
+
     fn captured(&self) -> Vec<CapturedRequest> {
         self.captured.lock().unwrap().clone()
     }
@@ -230,6 +247,25 @@ fn serve_connection(
             Reply::Redirect(location) => {
                 let location = location.replace("{PORT}", &port.to_string());
                 write_response(&mut tls, 302, &[("Location", &location)], b"", mode)?;
+            }
+            Reply::RedirectWithBody(location, body) => {
+                let location = location.replace("{PORT}", &port.to_string());
+                write_response(&mut tls, 302, &[("Location", &location)], body, mode)?;
+            }
+            Reply::DuplicateRedirect(first, second) => {
+                let first = first.replace("{PORT}", &port.to_string());
+                let second = second.replace("{PORT}", &port.to_string());
+                write_response(
+                    &mut tls,
+                    302,
+                    &[("Location", &first), ("Location", &second)],
+                    b"",
+                    mode,
+                )?;
+            }
+            Reply::StatusWithLocation(status, location) => {
+                let location = location.replace("{PORT}", &port.to_string());
+                write_response(&mut tls, status, &[("Location", &location)], b"", mode)?;
             }
             Reply::Delay => {
                 thread::sleep(Duration::from_millis(400));
@@ -396,20 +432,26 @@ fn timeout_is_reported_without_waiting_for_the_full_server_turn() {
     server.wait_for_requests(1);
 }
 
-/// Characterization: a redirect crossing to another origin drops credentials.
-///
-/// `docs/17-library-api.md` requires "no implicit credential forwarding across
-/// origins". The transport relies on ureq's default
-/// `RedirectAuthHeaders::Never` and on ureq always stripping `Cookie` on a
-/// redirect hop. This test locks that in against a second TLS origin (a
-/// different port on the same host, so the certificate still matches) and uses
-/// an ordinary header as a positive control, proving the capture itself works.
+/// A cross-origin redirect hop carries no caller-supplied header at all: only
+/// the transport's own `Accept` default is sent. `docs/17-library-api.md`
+/// requires that no credential crosses origins, and a custom header such as
+/// `X-API-Key` is a credential too.
 #[test]
-fn cross_origin_redirect_does_not_forward_authorization_or_cookie() {
+fn cross_origin_redirect_forwards_no_caller_headers() {
     let pki = TestPki::generate();
     let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
     let origin = TlsServer::start_with_pki(&pki, vec![Reply::Redirect(landing.url.clone())]);
-    let client = pki.client();
+    let policy = RedirectPolicy::default()
+        .allow_origin(&landing.origin())
+        .unwrap();
+    let client = Client::test_ca_with_config(
+        &pki.ca_pem,
+        ClientConfig {
+            redirects: policy,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
 
     let response = client
         .get(
@@ -418,6 +460,7 @@ fn cross_origin_redirect_does_not_forward_authorization_or_cookie() {
                 headers: vec![
                     ("Authorization".to_owned(), "Bearer spike-secret".to_owned()),
                     ("Cookie".to_owned(), "session=spike".to_owned()),
+                    ("X-Api-Key".to_owned(), "spike-key".to_owned()),
                     ("X-Probe".to_owned(), "present".to_owned()),
                 ],
                 ..options()
@@ -434,6 +477,8 @@ fn cross_origin_redirect_does_not_forward_authorization_or_cookie() {
         Some("Bearer spike-secret")
     );
     assert_eq!(origin_requests[0].header("cookie"), Some("session=spike"));
+    assert_eq!(origin_requests[0].header("x-api-key"), Some("spike-key"));
+    assert_eq!(origin_requests[0].header("x-probe"), Some("present"));
 
     let landing_requests = landing.captured();
     assert_eq!(landing_requests.len(), 1);
@@ -456,8 +501,15 @@ fn cross_origin_redirect_does_not_forward_authorization_or_cookie() {
     );
     assert_eq!(
         landing_requests[0].header("x-probe"),
-        Some("present"),
-        "ordinary headers are still forwarded, so the capture is meaningful"
+        None,
+        "custom caller headers must not cross origins: {:?}",
+        landing_requests[0]
+    );
+    assert_eq!(
+        landing_requests[0].header("x-api-key"),
+        None,
+        "custom credential headers must not cross origins: {:?}",
+        landing_requests[0]
     );
 }
 
@@ -683,7 +735,17 @@ fn per_request_limits_do_not_stick_across_calls() {
     let pki = TestPki::generate();
     let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
     let origin = TlsServer::start_with_pki(&pki, vec![Reply::Redirect(landing.url.clone())]);
-    let client = pki.client();
+    let policy = RedirectPolicy::default()
+        .allow_origin(&landing.origin())
+        .unwrap();
+    let client = Client::test_ca_with_config(
+        &pki.ca_pem,
+        ClientConfig {
+            redirects: policy,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
 
     let unfollowed = client
         .get(
@@ -727,5 +789,250 @@ fn per_request_limits_do_not_stick_across_calls() {
             .body
             .len(),
         2048
+    );
+}
+
+/// Same-origin redirects are implicit (no allowlist entry needed) and relative
+/// `Location` values resolve against the current URL. Credentials stay on their
+/// own origin.
+#[test]
+fn same_origin_relative_redirect_keeps_credentials() {
+    let server = TlsServer::start(vec![
+        Reply::Redirect("/final".to_owned()),
+        Reply::Bytes(b"final"),
+    ]);
+    let client = server.client();
+    let response = client
+        .get(
+            &server.url,
+            RequestOptions {
+                headers: vec![
+                    ("Authorization".to_owned(), "Bearer same-origin".to_owned()),
+                    ("Cookie".to_owned(), "session=same-origin".to_owned()),
+                    ("X-Api-Key".to_owned(), "same-origin-key".to_owned()),
+                    ("X-Probe".to_owned(), "ok".to_owned()),
+                ],
+                ..options()
+            },
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "same-origin redirect failed: {error:?}; captured={:?}",
+                server.captured()
+            )
+        });
+    assert_eq!(response.status, 200);
+    assert_eq!(body_text(&response).unwrap(), "final");
+    server.wait_for_requests(2);
+    let captured = server.captured();
+    assert_eq!(captured.len(), 2);
+    assert!(
+        captured[1].request_line.starts_with("GET /final "),
+        "relative Location resolved wrong: {:?}",
+        captured[1].request_line
+    );
+    assert_eq!(
+        captured[1].header("authorization"),
+        Some("Bearer same-origin")
+    );
+    assert_eq!(captured[1].header("cookie"), Some("session=same-origin"));
+    assert_eq!(captured[1].header("x-api-key"), Some("same-origin-key"));
+    assert_eq!(captured[1].header("x-probe"), Some("ok"));
+}
+
+/// A path-relative `Location` with dot segments is merged and normalized before
+/// the origin check, so the request goes to the canonical target.
+#[test]
+fn path_relative_redirect_is_normalized() {
+    let server = TlsServer::start(vec![
+        Reply::Redirect("../final".to_owned()),
+        Reply::Bytes(b"final"),
+    ]);
+    let response = server.client().get(&server.url, options()).unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(body_text(&response).unwrap(), "final");
+    server.wait_for_requests(2);
+    let captured = server.captured();
+    assert!(
+        captured[1].request_line.starts_with("GET /final "),
+        "dot segments not normalized: {:?}",
+        captured[1].request_line
+    );
+}
+
+/// A cross-origin target that is not on the allowlist is refused before the
+/// second server is contacted: zero connections, zero requests.
+#[test]
+fn off_list_redirect_is_refused_before_contact() {
+    let pki = TestPki::generate();
+    let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"never")]);
+    let origin = TlsServer::start_with_pki(&pki, vec![Reply::Redirect(landing.url.clone())]);
+    let client = pki.client();
+
+    let error = client.get(&origin.url, options()).unwrap_err();
+    assert_eq!(error, HttpError::Denied);
+    origin.wait_for_requests(1);
+    assert_eq!(origin.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        landing.requests.load(Ordering::Relaxed),
+        0,
+        "off-list target must not receive a request"
+    );
+    assert_eq!(
+        landing.connections.load(Ordering::Relaxed),
+        0,
+        "off-list target must not even see a TCP connection"
+    );
+}
+
+#[test]
+fn redirect_origin_policy_rejects_malformed_or_oversized_origins() {
+    for invalid in [
+        "",
+        "not a url",
+        "http://example.com",
+        "https://example.com/path",
+        "https://example.com?query=1",
+        "https://example.com#fragment",
+        "https://user:secret@example.com",
+        "https://",
+    ] {
+        assert!(
+            RedirectPolicy::default().allow_origin(invalid).is_err(),
+            "accepted invalid origin {invalid:?}"
+        );
+    }
+
+    let oversized = format!("https://{}.example", "a".repeat(MAX_ORIGIN_BYTES));
+    assert!(RedirectPolicy::default().allow_origin(&oversized).is_err());
+
+    let mut policy = RedirectPolicy::default();
+    for index in 0..MAX_REDIRECT_ORIGINS {
+        policy = policy
+            .allow_origin(&format!("https://origin{index}.example"))
+            .unwrap();
+    }
+    assert_eq!(policy.len(), MAX_REDIRECT_ORIGINS);
+    assert!(
+        policy
+            .clone()
+            .allow_origin("https://one-more.example")
+            .is_err()
+    );
+
+    let canonical = RedirectPolicy::default()
+        .allow_origin("https://EXAMPLE.com:443")
+        .unwrap();
+    assert_eq!(canonical.origins(), vec!["https://example.com".to_owned()]);
+}
+
+#[test]
+fn max_redirects_is_hard_capped_at_twenty() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"never")]);
+    let error = server
+        .client()
+        .get(
+            &server.url,
+            RequestOptions {
+                max_redirects: MAX_REDIRECTS + 1,
+                ..options()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error, HttpError::InvalidUrl);
+    assert_eq!(
+        server.requests.load(Ordering::Relaxed),
+        0,
+        "the cap is validated before any socket opens"
+    );
+}
+
+#[test]
+fn redirect_admission_is_initial_same_origin_or_allowlisted() {
+    let initial = Origin::parse_config("https://home.example").unwrap();
+    let equivalent = Origin::parse_config("https://HOME.example:443").unwrap();
+    let middle = Origin::parse_config("https://middle.example").unwrap();
+    let other = Origin::parse_config("https://other.example").unwrap();
+    let policy = RedirectPolicy::default()
+        .allow_origin("https://middle.example")
+        .unwrap();
+    assert_eq!(initial, equivalent, "default port and host case normalize");
+    assert!(
+        crate::redirect_target_is_admitted(&policy, &initial, &middle, &initial),
+        "the initial origin is implicitly admitted"
+    );
+    assert!(
+        crate::redirect_target_is_admitted(&policy, &initial, &middle, &middle),
+        "same-origin hops are implicitly admitted"
+    );
+    assert!(
+        crate::redirect_target_is_admitted(&policy, &initial, &initial, &middle),
+        "an allowlisted origin is admitted"
+    );
+    assert!(
+        !crate::redirect_target_is_admitted(&policy, &initial, &middle, &other),
+        "an off-list origin is refused"
+    );
+}
+
+#[test]
+fn duplicate_location_headers_are_rejected() {
+    let server = TlsServer::start(vec![Reply::DuplicateRedirect(
+        "/first".to_owned(),
+        "/second".to_owned(),
+    )]);
+    let error = server.client().get(&server.url, options()).unwrap_err();
+    assert_eq!(error, HttpError::Protocol);
+    server.wait_for_requests(1);
+    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        server.connections.load(Ordering::Relaxed),
+        1,
+        "an ambiguous redirect must not open a second connection"
+    );
+}
+
+/// A failed redirect-body discard (here the body exceeds the per-request body
+/// limit) must surface instead of being treated as success and followed.
+#[test]
+fn redirect_body_errors_are_not_ignored() {
+    let server = TlsServer::start(vec![Reply::RedirectWithBody(
+        "/next".to_owned(),
+        &[b'x'; 2048],
+    )]);
+    let error = server.client().get(&server.url, options()).unwrap_err();
+    assert_eq!(error, HttpError::BodyLimit);
+    server.wait_for_requests(1);
+    assert_eq!(
+        server.requests.load(Ordering::Relaxed),
+        1,
+        "no next hop after a failed redirect-body discard"
+    );
+}
+
+#[test]
+fn only_standard_redirect_codes_are_followed() {
+    let unfollowed = TlsServer::start(vec![Reply::StatusWithLocation(300, "/next".to_owned())]);
+    let response = unfollowed.client().get(&unfollowed.url, options()).unwrap();
+    assert_eq!(response.status, 300);
+    unfollowed.wait_for_requests(1);
+    assert_eq!(
+        unfollowed.requests.load(Ordering::Relaxed),
+        1,
+        "300 is returned as a final response"
+    );
+
+    let followed = TlsServer::start(vec![
+        Reply::StatusWithLocation(308, "/next".to_owned()),
+        Reply::Bytes(b"next"),
+    ]);
+    let response = followed.client().get(&followed.url, options()).unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(body_text(&response).unwrap(), "next");
+    followed.wait_for_requests(2);
+    assert_eq!(
+        followed.requests.load(Ordering::Relaxed),
+        2,
+        "308 is followed"
     );
 }
