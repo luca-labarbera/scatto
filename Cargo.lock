@@ -2032,6 +2032,7 @@ dependencies = [
  "scatto-contracts",
  "scatto-diagnostics",
  "scatto-effects",
+ "scatto-fmt",
  "scatto-lsp",
  "scatto-package",
  "scatto-types",

@@ -4216,14 +4216,50 @@ packages, dependencies first, with lexical tie-breaking; blocked packages and
 cycles are omitted. The helper remains optional and is not a compiler
 dependency.
 
-D146/ADR 0108 is owner-approved. Conversion report schema v2 adds a
-half-open generated UTF-8 byte range (`target_start_byte`,
-`target_end_byte`) for each converted symbol in `src/converted.sctt`. Ranges are
-computed from the exact emitted bytes; `rewrite verify` checks them against
-fresh candidates as well as the exact generated source. Version-1 conversion
-reports must be regenerated with `scatto rewrite convert`; source and scan
-snapshot remain unchanged. The finite fixture report still records
+D146/ADR 0108 is owner-approved. The converter formats each candidate with
+`scatto-fmt` before composing `src/converted.sctt`; schema-v2 reports record a
+half-open generated UTF-8 byte range (`target_start_byte`, `target_end_byte`)
+per converted symbol. `rewrite verify` reformats fresh candidates and checks
+the ranges against the exact generated source. Version-1 conversion reports
+must be regenerated with `scatto rewrite convert`; source and scan snapshot
+remain unchanged. The finite fixture report still records
 `equivalence: unverified`.
+
+Follow-up M5.3 slice implements the formatter requirement from `docs/08`: each
+candidate is independently passed through `scatto-fmt` before concatenation,
+and D146 target ranges are computed over those formatted bytes. Formatter
+errors fail conversion before publication. Added coverage checks a deliberately
+noncanonical two-function source, a multibyte `é`, disjoint byte ranges and
+formatter idempotence; the end-to-end GO-010 conversion and GO differential
+verifier continue to pass with the formatted output.
+
+Verification on macOS arm64 with Rust 1.97.1 and SSD-backed Cargo paths:
+
+```text
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo test --locked --offline -p scatto-cli --lib rewrite::tests::converted_source_is_formatted_before_utf8_ranges_are_recorded -- --exact
+exit 0; formatter canonicalizes both candidates, UTF-8 byte ranges slice the exact functions, and formatting the combined output is idempotent.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli go010_convert_cli_writes_and_type_checks_integer_predicate_library -- --exact
+exit 0
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures -- --exact
+exit 0; finite GO-008..012 fixtures pass and a tampered target range is rejected.
+
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+./scripts/cargo test --locked --offline -p scatto-net --lib
+exit 0; all 34 transport tests pass, including the TLS redirect case below.
+```
+
+The full workspace all-target run stopped in `scatto-net` at the unrelated
+`duplicate_location_headers_are_rejected` test with zero server requests.
+That exact test then passed in isolation and the complete 34-test `scatto-net`
+suite passed; this first full-workspace run is not recorded as green. The
+previous full-workspace pass predates only this formatter integration slice.
 
 Verification on macOS arm64:
 

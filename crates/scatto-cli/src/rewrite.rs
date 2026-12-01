@@ -758,7 +758,13 @@ pub(super) fn verify(
             return Ok(EXIT_DIAGNOSTIC);
         }
     };
-    let expected_target = converted_target_source(&candidates);
+    let (expected_target, _) = match converted_target_source_and_ranges(&candidates) {
+        Ok(source) => source,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite verify: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
     if converted_source != expected_target.as_bytes() {
         writeln!(
             stderr,
@@ -1062,7 +1068,7 @@ fn validate_conversion_for_verify(
             "conversion report candidate count differs from the fresh source scan".to_owned(),
         );
     }
-    let (_, target_ranges) = converted_target_source_and_ranges(candidates);
+    let (_, target_ranges) = converted_target_source_and_ranges(candidates)?;
     for ((record, candidate), target_range) in converted.iter().zip(candidates).zip(target_ranges) {
         if record.get("source_path").and_then(Value::as_str) != Some(candidate.source_path.as_str())
             || record.get("symbol").and_then(Value::as_str) != Some(candidate.symbol.as_str())
@@ -1086,20 +1092,22 @@ fn validate_conversion_for_verify(
     Ok(())
 }
 
-fn converted_target_source(candidates: &[RewriteCandidate]) -> String {
-    converted_target_source_and_ranges(candidates).0
-}
-
 fn converted_target_source_and_ranges(
     candidates: &[RewriteCandidate],
-) -> (String, Vec<TargetByteRange>) {
+) -> Result<(String, Vec<TargetByteRange>), String> {
     let mut source = String::new();
     let mut ranges = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         if !source.is_empty() {
             source.push_str("\n\n");
         }
-        let target = candidate.target_source.trim();
+        let formatted = scatto_fmt::format(candidate.target_source.trim()).map_err(|error| {
+            format!(
+                "formatter rejected generated candidate {}: {error}",
+                candidate.symbol
+            )
+        })?;
+        let target = formatted.trim_end_matches('\n');
         let start = source.len() as u64;
         source.push_str(target);
         ranges.push(TargetByteRange {
@@ -1108,7 +1116,7 @@ fn converted_target_source_and_ranges(
         });
     }
     source.push('\n');
-    (source, ranges)
+    Ok((source, ranges))
 }
 
 fn read_json_file(path: &Path, label: &str) -> Result<Value, String> {
@@ -2445,7 +2453,7 @@ fn build_converted_library(
     fs::write(staging.join("scatto.toml"), manifest).map_err(|error| error.to_string())?;
     let copied_license_files = copy_license_files(source_root, staging, source_manifest)?;
     fs::create_dir(staging.join("src")).map_err(|error| error.to_string())?;
-    let (source, target_ranges) = converted_target_source_and_ranges(candidates);
+    let (source, target_ranges) = converted_target_source_and_ranges(candidates)?;
     fs::write(staging.join("src/converted.sctt"), source).map_err(|error| error.to_string())?;
     let project = Project::open(staging).map_err(|error| error.to_string())?;
     let checked = project.check().map_err(|error| error.to_string())?;
@@ -3041,6 +3049,46 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"]
         );
+    }
+
+    #[test]
+    fn converted_source_is_formatted_before_utf8_ranges_are_recorded() {
+        let candidates = [
+            RewriteCandidate {
+                source_path: "first.go".to_owned(),
+                source_start: 0,
+                source_end: 1,
+                symbol: "First".to_owned(),
+                rule_id: "GO-008".to_owned(),
+                target_name: "first".to_owned(),
+                target_source: "pub fn first( ) -> String {\nreturn \"café\"\n}".to_owned(),
+            },
+            RewriteCandidate {
+                source_path: "second.go".to_owned(),
+                source_start: 0,
+                source_end: 1,
+                symbol: "Second".to_owned(),
+                rule_id: "GO-011".to_owned(),
+                target_name: "second".to_owned(),
+                target_source: "pub fn second( ) -> Bool { return true }".to_owned(),
+            },
+        ];
+
+        let (source, ranges) = converted_target_source_and_ranges(&candidates).unwrap();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[0].start, 0);
+        assert!(ranges[0].end < ranges[1].start);
+        assert_eq!(ranges[1].start, ranges[0].end + 2);
+        assert_eq!(ranges[1].end as usize, source.len() - 1);
+
+        let first = &source[ranges[0].start as usize..ranges[0].end as usize];
+        let second = &source[ranges[1].start as usize..ranges[1].end as usize];
+        let expected_first = scatto_fmt::format(&candidates[0].target_source).unwrap();
+        let expected_second = scatto_fmt::format(&candidates[1].target_source).unwrap();
+        assert_eq!(first, expected_first.trim_end_matches('\n'));
+        assert_eq!(second, expected_second.trim_end_matches('\n'));
+        assert!(first.contains("    return \"café\""));
+        assert_eq!(scatto_fmt::format(&source).unwrap(), source);
     }
 
     #[test]

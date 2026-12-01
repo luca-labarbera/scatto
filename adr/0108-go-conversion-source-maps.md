@@ -23,12 +23,13 @@ and adds `target_start_byte` and `target_end_byte`, a half-open byte range in
 transformation. Byte offsets are UTF-8 byte offsets, not line or Unicode-scalar
 columns.
 
-The converter calculates generated ranges from the exact deterministic source
-text it writes. `scatto rewrite verify` recomputes those ranges from the fresh
-source scan and supported candidates and rejects a report whose ranges do not
-match. It also retains the existing exact generated-source comparison. The map
-does not prove behavioral equivalence, execute source code, or change the
-source/runtime ABI.
+The converter runs each supported target candidate through the Scatto
+formatter before concatenating the generated library. It calculates generated
+ranges over the formatted UTF-8 bytes that it writes. `scatto rewrite verify`
+recomputes those formatted ranges from the fresh source scan and supported
+candidates and rejects a report whose ranges do not match. It also retains the
+existing exact generated-source comparison. The map does not prove behavioral
+equivalence, execute source code, or change the source/runtime ABI.
 
 Schema version 2 is intentionally incompatible with version 1 because the
 report schema rejects unknown properties. The converter emits only version 2;
@@ -47,9 +48,10 @@ the verifier accepts only the current version and requires the range fields.
 
 ## Tests and migration
 
-Validate the version-2 report schema, exact non-overlapping generated ranges
-for multiple candidates, and verifier rejection of a tampered target range.
-Existing conversion status remains `type_checked_equivalence_unverified`.
+Validate the version-2 report schema, formatter output, exact non-overlapping
+generated ranges over multibyte UTF-8, and verifier rejection of a tampered
+target range. Existing conversion status remains
+`type_checked_equivalence_unverified`.
 Existing version-1 reports must be regenerated with `scatto rewrite convert`
 before `verify`; the Go source and scanned migration snapshot do not need to be
 changed.
@@ -79,3 +81,12 @@ export CARGO_BUILD_JOBS=1
 ./scripts/cargo test --locked --offline -p scatto-cli --test cli rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures -- --exact
 ./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
 ```
+
+Follow-up formatter integration applies the Scatto formatter before computing
+target byte spans. The formatter/source-map unit test, GO-010 conversion and Go
+differential verifier passed; workspace Clippy passed with warnings denied. The
+combined workspace all-target run stopped once at the unrelated TLS transport
+test `duplicate_location_headers_are_rejected` because its server observed
+zero requests. The exact test passed in isolation and the full 34-test
+`scatto-net` suite passed on rerun. No green full-workspace claim is made for
+the formatter follow-up.

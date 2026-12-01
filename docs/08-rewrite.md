@@ -24,11 +24,12 @@ are listed in `migration-report.json`, which matches
 `schemas/extensions/go-conversion-report.schema.json`; behavior equivalence
 stays explicitly unverified. The original Go project is never modified or
 executed. D146/ADR 0108 locks conversion report schema version 2: each
-candidate records a half-open source byte span and the corresponding
-half-open generated UTF-8 byte span in `src/converted.sctt`, with the rewrite
-rule ID. The verifier recomputes and checks target spans against a fresh scan
-and the exact generated source. Version-1 conversion reports must be
-regenerated before verification; equivalence remains unverified.
+candidate is formatted with the Scatto formatter and records a half-open
+source byte span plus its corresponding half-open generated UTF-8 byte span in
+`src/converted.sctt`, with the rewrite rule ID. The verifier reapplies the
+formatter and checks target spans against a fresh scan and the exact generated
+source. Version-1 conversion reports must be regenerated before verification;
+equivalence remains unverified.
 
 `scatto rewrite report MIGRATION_DIR [--json]` reads and validates the same
 snapshot without modifying it. It summarizes package and symbol statuses,
