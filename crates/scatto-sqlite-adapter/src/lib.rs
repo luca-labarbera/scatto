@@ -100,20 +100,10 @@ pub struct ConnectionHandle {
 }
 
 impl ConnectionHandle {
-    fn from_abi(handle: scatto_abi::sqlite::SqliteHandle) -> Self {
-        Self {
-            registry: handle.registry_id,
-            slot: handle.slot,
-            generation: handle.generation,
-        }
-    }
-
     fn to_abi(self) -> scatto_abi::sqlite::SqliteHandle {
-        scatto_abi::sqlite::SqliteHandle {
-            registry_id: self.registry,
-            slot: self.slot,
-            generation: self.generation,
-        }
+        scatto_abi::sqlite::SqliteHandle(
+            (u64::from(self.generation) << 32) | (u64::from(self.slot) + 1),
+        )
     }
 }
 
@@ -196,6 +186,22 @@ impl ConnectionRegistry {
             registry: self.identity,
             slot: index,
             generation: 1,
+        })
+    }
+
+    fn decode_abi_handle(
+        &self,
+        handle: scatto_abi::sqlite::SqliteHandle,
+    ) -> Result<ConnectionHandle, Error> {
+        let index = u32::try_from(handle.0 & u64::from(u32::MAX)).map_err(|_| invalid_handle())?;
+        let generation = u32::try_from(handle.0 >> 32).map_err(|_| invalid_handle())?;
+        if index == 0 || generation == 0 {
+            return Err(invalid_handle());
+        }
+        Ok(ConnectionHandle {
+            registry: self.identity,
+            slot: index - 1,
+            generation,
         })
     }
 
@@ -349,10 +355,8 @@ fn ffi_connection(
     if guard.is_none() {
         *guard = Some(ConnectionRegistry::new()?);
     }
-    guard
-        .as_ref()
-        .expect("registry initialized")
-        .database_shared(ConnectionHandle::from_abi(handle))
+    let registry = guard.as_ref().expect("registry initialized");
+    registry.database_shared(registry.decode_abi_handle(handle)?)
 }
 
 fn with_ffi_database<T>(
@@ -445,7 +449,7 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_open(
 pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::SqliteHandle) -> u32 {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let database =
-            with_ffi_registry(|registry| registry.detach(ConnectionHandle::from_abi(handle)))?;
+            with_ffi_registry(|registry| registry.detach(registry.decode_abi_handle(handle)?))?;
         let mut connection = database
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -797,9 +801,17 @@ impl Database {
         }
 
         let flags = match mode {
-            OpenMode::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
-            OpenMode::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
-            OpenMode::Create => OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+            OpenMode::ReadOnly => {
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            }
+            OpenMode::ReadWrite => {
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            }
+            OpenMode::Create => {
+                OpenFlags::SQLITE_OPEN_READ_WRITE
+                    | OpenFlags::SQLITE_OPEN_CREATE
+                    | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            }
         };
         let mut connection = SqliteConnection::open_with_flags(path, flags)?;
         connection.busy_timeout(busy_timeout)?;
@@ -1396,8 +1408,8 @@ mod tests {
         };
         assert_eq!(scatto_sqlite_adapter_abi(), 1);
         assert_eq!(status, scatto_abi::sqlite::SQLITE_STATUS_OK);
-        assert_ne!(handle.registry_id, 0);
-        assert_eq!(handle.generation, 1);
+        assert_ne!(handle.0, 0);
+        assert_ne!(handle.0 >> 32, 0);
         assert_eq!(
             scatto_sqlite_adapter_close(handle),
             scatto_abi::sqlite::SQLITE_STATUS_OK
@@ -1410,11 +1422,7 @@ mod tests {
 
     #[test]
     fn c_abi_rejects_bad_open_arguments_without_mutating_output() {
-        let mut handle = scatto_abi::sqlite::SqliteHandle {
-            registry_id: 17,
-            slot: 2,
-            generation: 3,
-        };
+        let mut handle = scatto_abi::sqlite::SqliteHandle(17);
         // SAFETY: path is null only with a nonzero length; validation returns
         // before any pointer is read, and handle is valid output storage.
         let status = unsafe {
@@ -1427,9 +1435,7 @@ mod tests {
             )
         };
         assert_eq!(status, scatto_abi::sqlite::SQLITE_STATUS_INVALID_ARGUMENT);
-        assert_eq!(handle.registry_id, 17);
-        assert_eq!(handle.slot, 2);
-        assert_eq!(handle.generation, 3);
+        assert_eq!(handle.0, 17);
     }
 
     #[test]

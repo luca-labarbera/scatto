@@ -46,14 +46,14 @@ pub const SQLITE_STATUS_PANIC: u32 = 7;
 pub const SQLITE_MAX_PATH_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_BUSY_TIMEOUT_MS: u64 = 30_000;
 
-/// Opaque registry-scoped connection token. It is an ID, never a pointer.
-#[repr(C)]
+/// Opaque connection token for the singleton process-lifetime adapter registry.
+/// It packs a one-based slot index in the low word and a nonzero generation in
+/// the high word. Zero is reserved as invalid; this is never a pointer. The
+/// adapter exposes one process-lifetime registry, so registry identity is
+/// checked internally and need not be transported in the token.
+#[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct SqliteHandle {
-    pub registry_id: u64,
-    pub slot: u32,
-    pub generation: u32,
-}
+pub struct SqliteHandle(pub u64);
 
 /// C ABI for bounded copied parameter records. Variable values are UTF-8 bytes
 /// for `TEXT` and arbitrary bytes for `BLOB`; scalar payloads are LE bytes.
@@ -66,9 +66,7 @@ mod tests {
 
     #[test]
     fn handle_has_fixed_c_layout() {
-        assert_eq!(std::mem::size_of::<SqliteHandle>(), 16);
+        assert_eq!(std::mem::size_of::<SqliteHandle>(), 8);
         assert_eq!(std::mem::align_of::<SqliteHandle>(), 8);
-        assert_eq!(std::mem::offset_of!(SqliteHandle, slot), 8);
-        assert_eq!(std::mem::offset_of!(SqliteHandle, generation), 12);
     }
 }
