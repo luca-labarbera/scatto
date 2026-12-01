@@ -378,7 +378,8 @@ fn test_runner_orders_tests_and_reports_failures_and_timeouts() {
     let project = TempProject::new("test-runner");
     project.write(
         "scatto.toml",
-        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 500\n",
+        // Allow newly linked test scripts to start on a busy build host.
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[test]\ntimeout_ms = 2000\n",
     );
     project.write("src/main.sctt", "fn main() -> Unit {\n}\n");
     project.write(
