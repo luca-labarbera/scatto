@@ -4629,7 +4629,7 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
     let manifest = serde_json::json!({
         "schema": 1,
         "source_language": "go",
-        "importer": {"name": "scatto-go-importer", "version": "0.2.0", "protocol": 2},
+        "importer": {"name": "scatto-go-importer", "version": "0.3.0", "protocol": 2},
         "snapshot_hash": hash,
         "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
         "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
@@ -4764,7 +4764,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     fs::create_dir_all(&root).unwrap();
     let hash = "a".repeat(64);
     fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
-        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.2.0", "protocol":2},
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.3.0", "protocol":2},
         "snapshot_hash":hash, "modules":[{"path":"go.mod", "module_path":"example.test/leaf", "sha256":"b".repeat(64)}], "license_files":[]
     })).unwrap()).unwrap();
     fs::write(

@@ -4086,16 +4086,19 @@ files, 16 MiB per file and 512 MiB total.
 Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
-GO-008 emits one preview candidate for `func IsAdult(age int64) bool { return
-age >= 18 }`. `scatto rewrite convert` now writes only this exact candidate
-into a new Scatto library after checking that the Go source still matches the
-scanned snapshot and type-checking the generated project. Overflow-sensitive
-arithmetic and other unmatched symbols are listed as skipped/manual. The report
-explicitly says `equivalence: unverified`; neither Go nor generated Scatto
-programs are run by conversion. The IR records local `depends_on` edges and a
-deterministic `conversion_order` that topologically orders resolved packages,
-dependencies first, with lexical tie-breaking; blocked packages and cycles
-are omitted. The helper remains optional and is not a compiler dependency.
+GO-008 emits the exact pure `int64`/`bool` comparison candidate; GO-009 emits
+Bool identity/negation or a two-parameter `&&`, `||`, `==`, `!=` predicate.
+`scatto rewrite convert` stages these candidates into a new Scatto library
+after checking the scanned Go snapshot and type-checking the generated project.
+Calls, literals, comments, methods and other unmatched symbols remain
+manual/blocked. `scatto rewrite report` validates the same snapshot and reports
+package/symbol readiness without modifying migration artifacts. Neither Go nor
+generated Scatto programs are run by conversion; reports leave behavior
+equivalence explicitly unverified. The IR records local `depends_on` edges
+and a deterministic `conversion_order` that topologically orders resolved
+packages, dependencies first, with lexical tie-breaking; blocked packages and
+cycles are omitted. The helper remains optional and is not a compiler
+dependency.
 
 Verification on macOS arm64:
 

@@ -24,6 +24,11 @@ are listed in `migration-report.json`, which matches
 `schemas/extensions/go-conversion-report.schema.json`; behavior equivalence
 stays explicitly unverified. The original Go project is never modified or
 executed.
+
+`scatto rewrite report MIGRATION_DIR [--json]` reads and validates the same
+snapshot without modifying it. It summarizes package and symbol statuses,
+reasons, dependency order and deterministic rewrite candidates. JSON output
+matches `schemas/extensions/go-migration-report.schema.json`.
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
@@ -42,7 +47,8 @@ affected packages as blocked.
 
 GO-008 and GO-009 emit candidate snippets for the exact pure comparison and
 Bool predicate patterns in `docs/18-rewrite-recipes.md`. Candidates are
-recorded in the IR; `scan` does not write converted source. No Go code,
+recorded in the IR and can be staged by `convert`; `scan` does not write
+converted source. No Go code,
 tests, generators or build scripts are executed, and the candidate is not an
 equivalence claim. The IR also records local package dependency edges and a
 deterministic dependency-first order for resolved packages; blocked packages
