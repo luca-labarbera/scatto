@@ -3701,9 +3701,18 @@ headers/close, per-stream cancellation and async while-checkpoint cleanup.
 Limits: 4096 sessions per process, 300 cookies and 256 KiB estimated storage
 per jar, a 4096-byte generated Cookie header, 64 streams per session/process,
 one pending pull per stream, 1 MiB maximum chunk, and cumulative body limits.
-The base runtime remains free of HTTP/TLS client dependencies and N>1 remains
-disabled. Post-rebase tests, Linux conformance and clean extracted-package
-smoke must be rerun before this slice is marked verified.
+Session operations use adapter ABI `4`; stream entry points advance the shared
+adapter ABI to `5`. The base runtime remains free of HTTP/TLS client
+dependencies and N>1 remains disabled.
+
+Post-rebase macOS arm64 evidence: `cargo fmt --all -- --check` and the CLI,
+network-client and HTTP-server-adapter builds pass. The targeted package tests
+for net, net-adapter, runtime, MIR, types and conformance pass; conformance
+includes native HTTP/TLS 18/18 and native HTTP server 4/4. The server tests
+were rerun after building and setting both optional adapter archive paths.
+Release tests validate the vendored PSL provenance/license and SPDX SBOM
+inclusion. The full workspace suite, Linux conformance and clean
+extracted-package smoke remain pending before this slice is marked verified.
 
 ## M4.3b Request options and custom headers
 
