@@ -324,6 +324,24 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["writes_artifacts", "executes_importer"],
     },
     CatalogEntry {
+        path: &["rewrite", "verify"],
+        keywords: &[
+            "rewrite",
+            "verify",
+            "migration",
+            "fixtures",
+            "go",
+            "verifica",
+            "migrazione",
+        ],
+        aliases: &[
+            "compare Go and Scatto migration candidates on fixtures",
+            "verify converted Go functions",
+            "verifica la conversione Go con casi di prova",
+        ],
+        side_effects: &["writes_artifacts", "executes"],
+    },
+    CatalogEntry {
         path: &["rewrite", "scan"],
         keywords: &[
             "rewrite",
