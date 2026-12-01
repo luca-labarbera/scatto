@@ -27,11 +27,12 @@ import (
 )
 
 const (
-	importerVersion = "0.4.0"
-	protocolVersion = 2
-	maxSourceFiles  = 50_000
-	maxSourceBytes  = int64(512 << 20)
-	maxFileBytes    = int64(16 << 20)
+	importerVersion       = "0.5.0"
+	protocolVersion       = 2
+	maxSourceFiles        = 50_000
+	maxSourceBytes        = int64(512 << 20)
+	maxBoolPredicateDepth = 64
+	maxFileBytes          = int64(16 << 20)
 )
 
 type importerInfo struct {
@@ -925,26 +926,34 @@ func boolPredicateExpression(expression ast.Expr, parameters []string, info *typ
 	for _, parameter := range parameters {
 		parameterSet[parameter] = true
 	}
-	isParameter := func(expression ast.Expr) bool {
-		identifier, ok := expression.(*ast.Ident)
-		return ok && parameterSet[identifier.Name] && types.Identical(info.TypeOf(identifier), types.Typ[types.Bool])
+	return renderBoolPredicateExpression(expression, parameterSet, info, 0)
+}
+
+func renderBoolPredicateExpression(expression ast.Expr, parameters map[string]bool, info *types.Info, depth int) (string, bool) {
+	if depth > maxBoolPredicateDepth || !types.Identical(info.TypeOf(expression), types.Typ[types.Bool]) {
+		return "", false
 	}
 	switch node := expression.(type) {
 	case *ast.Ident:
-		if isParameter(node) {
+		if parameters[node.Name] {
 			return node.Name, true
 		}
+	case *ast.ParenExpr:
+		return renderBoolPredicateExpression(node.X, parameters, info, depth+1)
 	case *ast.UnaryExpr:
-		if node.Op == token.NOT && isParameter(node.X) {
-			return "!" + node.X.(*ast.Ident).Name, true
+		if node.Op == token.NOT {
+			operand, ok := renderBoolPredicateExpression(node.X, parameters, info, depth+1)
+			if ok {
+				return "!" + operand, true
+			}
 		}
 	case *ast.BinaryExpr:
-		if len(parameters) == 2 &&
-			(node.Op == token.LAND || node.Op == token.LOR || node.Op == token.EQL || node.Op == token.NEQ) &&
-			isParameter(node.X) && isParameter(node.Y) {
-			left := node.X.(*ast.Ident).Name
-			right := node.Y.(*ast.Ident).Name
-			return left + " " + node.Op.String() + " " + right, true
+		if node.Op == token.LAND || node.Op == token.LOR || node.Op == token.EQL || node.Op == token.NEQ {
+			left, leftOK := renderBoolPredicateExpression(node.X, parameters, info, depth+1)
+			right, rightOK := renderBoolPredicateExpression(node.Y, parameters, info, depth+1)
+			if leftOK && rightOK {
+				return "(" + left + " " + node.Op.String() + " " + right + ")", true
+			}
 		}
 	}
 	return "", false

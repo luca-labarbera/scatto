@@ -309,22 +309,27 @@ func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
 func TestMigrationIRProposesOnlyExactPureBoolPredicates(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/bool\n\ngo 1.26\n")
-	writeFixture(t, root, "predicates.go", `package bools
+	predicatesSource := `package bools
 func Enabled(flag bool) bool { return flag }
 func Disabled(flag bool) bool { return !flag }
 func Both(flag, allowed bool) bool { return flag && allowed }
 func Either(flag, allowed bool) bool { return flag || allowed }
 func Same(flag, other bool) bool { return flag == other }
 func Different(flag, other bool) bool { return flag != other }
+func Nested(left, right bool) bool { return left && !(right || !left) }
+func Grouped(left, right bool) bool { return (left || right) && !right }
+func LeftAssociated(a, b bool) bool { return a || b && a }
 func Probe() bool { return true }
 func HasProbe(flag bool) bool { return flag && Probe() }
 func Literal(flag bool) bool { return flag || true }
-`)
+`
+	predicatesSource += "\nfunc TooDeep(flag bool) bool { return " + strings.Repeat("!", maxBoolPredicateDepth+1) + "flag }\n"
+	writeFixture(t, root, "predicates.go", predicatesSource)
 	result, err := scan(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 6 {
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 9 {
 		t.Fatalf("unexpected bool predicate resolution: %+v", result.ir)
 	}
 	symbols := make(map[string]irSymbol)
@@ -332,12 +337,15 @@ func Literal(flag bool) bool { return flag || true }
 		symbols[symbol.Name] = symbol
 	}
 	want := map[string]string{
-		"Enabled":   "pub fn enabled(flag: Bool) -> Bool {\n    return flag\n}",
-		"Disabled":  "pub fn disabled(flag: Bool) -> Bool {\n    return !flag\n}",
-		"Both":      "pub fn both(flag: Bool, allowed: Bool) -> Bool {\n    return flag && allowed\n}",
-		"Either":    "pub fn either(flag: Bool, allowed: Bool) -> Bool {\n    return flag || allowed\n}",
-		"Same":      "pub fn same(flag: Bool, other: Bool) -> Bool {\n    return flag == other\n}",
-		"Different": "pub fn different(flag: Bool, other: Bool) -> Bool {\n    return flag != other\n}",
+		"Enabled":        "pub fn enabled(flag: Bool) -> Bool {\n    return flag\n}",
+		"Disabled":       "pub fn disabled(flag: Bool) -> Bool {\n    return !flag\n}",
+		"Both":           "pub fn both(flag: Bool, allowed: Bool) -> Bool {\n    return (flag && allowed)\n}",
+		"Either":         "pub fn either(flag: Bool, allowed: Bool) -> Bool {\n    return (flag || allowed)\n}",
+		"Same":           "pub fn same(flag: Bool, other: Bool) -> Bool {\n    return (flag == other)\n}",
+		"Different":      "pub fn different(flag: Bool, other: Bool) -> Bool {\n    return (flag != other)\n}",
+		"Nested":         "pub fn nested(left: Bool, right: Bool) -> Bool {\n    return (left && !(right || !left))\n}",
+		"Grouped":        "pub fn grouped(left: Bool, right: Bool) -> Bool {\n    return ((left || right) && !right)\n}",
+		"LeftAssociated": "pub fn left_associated(a: Bool, b: Bool) -> Bool {\n    return (a || (b && a))\n}",
 	}
 	for name, source := range want {
 		symbol := symbols[name]
@@ -345,7 +353,7 @@ func Literal(flag bool) bool { return flag || true }
 			t.Fatalf("unexpected GO-009 candidate for %s: %+v", name, symbol)
 		}
 	}
-	for _, name := range []string{"Probe", "HasProbe", "Literal"} {
+	for _, name := range []string{"Probe", "HasProbe", "Literal", "TooDeep"} {
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
 			t.Fatalf("non-matching bool function %s was proposed: %+v", name, symbols[name])
 		}

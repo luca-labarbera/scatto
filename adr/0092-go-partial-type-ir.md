@@ -44,12 +44,14 @@ overflow, but the snippet is still only a candidate. The deterministic
 `convert` slice may write this exact GO-008 candidate into a new Scatto
 staging project after rechecking the source snapshot and type-checking the
 output library. It never writes into the source project, and the conversion
-report leaves behavior equivalence explicitly unverified. GO-009 accepts
-one-parameter Bool identity/negation or a two-parameter Bool expression using
-`&&`, `||`, `==` or `!=`. Every operand must be a declared Bool parameter;
-calls, literals, extra statements, comments, methods and target-name collisions
-are manual. Since no candidate expression contains a call or other effect,
-the specified left-to-right short-circuit boolean behavior is preserved.
+report leaves behavior equivalence explicitly unverified. GO-009 accepts one or
+two built-in Bool parameters and a return expression composed only from those
+parameters, parentheses, unary `!` and binary `&&`, `||`, `==` or `!=`. The
+expression tree is limited to depth 64; calls, literals, extra statements,
+comments, methods and target-name collisions remain manual. The importer
+parenthesizes every binary node to preserve the Go AST grouping under Scatto's
+distinct operator precedence. The supported operators preserve left-to-right
+short-circuit behavior, and no candidate expression contains calls or effects.
 GO-010 accepts exactly two built-in `int64` parameters, one `bool` result and
 one returned comparison between the parameters using `<`, `<=`, `>`, `>=`,
 `==` or `!=`. No arithmetic occurs, so the comparison preserves signed

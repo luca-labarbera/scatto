@@ -4129,8 +4129,10 @@ Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
 GO-008 emits the exact pure comparison of an `int64` parameter against a
-decimal integer literal. GO-009 emits Bool identity/negation or a two-parameter
-`&&`, `||`, `==`, `!=` predicate. GO-010 compares two built-in `int64`
+decimal integer literal. Importer version 0.5.0 extends GO-009 to composed
+pure Bool predicates from one or two parameters with `!`, `&&`, `||`, `==` and
+`!=`, preserving Go AST grouping and limiting expression-tree depth to 64.
+GO-010 compares two built-in `int64`
 parameters with `<`, `<=`, `>`, `>=`, `==` or `!=`; it does no arithmetic and
 preserves operand order.
 `scatto rewrite convert` stages these candidates into a new Scatto library
@@ -4149,7 +4151,7 @@ Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
-exit 0; 16 tests passed, including GO-009/GO-010 candidates and near-misses, dependency-first ordering and cycle exclusion
+exit 0; 16 tests passed, including composed GO-009 candidates and near-misses, GO-010 candidates, dependency-first ordering and cycle exclusion
 
 python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
@@ -4254,7 +4256,7 @@ Verification on macOS arm64:
 
 ```text
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, adds three custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration type-checks a composed GO-009 function through conversion and verification, compares all three rule families, adds four custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
 exit 0
