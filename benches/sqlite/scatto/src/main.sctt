@@ -56,23 +56,25 @@ fn text_at(rows: Array<Array<SqlValue>>, row_index: Int, column_index: Int) -> R
     return sqlite.as_text(cell)
 }
 
-fn run_database(path: String) -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+fn run_database(path: String, include_compile_options: Bool) -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
     let connection = sqlite.open_readwrite(path)?
     using database = connection
     let version_rows = sqlite.query(database, "SELECT sqlite_version(), sqlite_source_id()", array.empty())?
     let version = text_at(version_rows, 0, 0)?
     let source_id = text_at(version_rows, 0, 1)?
     let mut compile_options: Array<String> = array.empty()
-    let mut option_index = 0
-    let mut reading_options = true
-    while reading_options {
-        let option_rows = sqlite.query(database, "SELECT coalesce(sqlite_compileoption_get(?), '')", one_int_param(option_index))?
-        let option = text_at(option_rows, 0, 0)?
-        if option == "" {
-            reading_options = false
-        } else {
-            compile_options = array.push(compile_options, option)
-            option_index = option_index + 1
+    if include_compile_options {
+        let mut option_index = 0
+        let mut reading_options = true
+        while reading_options {
+            let option_rows = sqlite.query(database, "SELECT coalesce(sqlite_compileoption_get(?), '')", one_int_param(option_index))?
+            let option = text_at(option_rows, 0, 0)?
+            if option == "" {
+                reading_options = false
+            } else {
+                compile_options = array.push(compile_options, option)
+                option_index = option_index + 1
+            }
         }
     }
 
@@ -124,8 +126,13 @@ fn run_database(path: String) -> Result<Unit, DbError> effects [Console, Databas
 fn main() -> Unit effects [Console, Database, Env, FileRead, FileWrite] {
     let args = env.args()
     let path_option = array.get(args, 0)
+    let timed_option = array.get(args, 1)
+    let include_compile_options = match timed_option {
+        Some(value) => value != "--timed",
+        None => true,
+    }
     let status = match path_option {
-        Some(path) => run_database(path),
+        Some(path) => run_database(path, include_compile_options),
         None => Err(DbError.NotFound),
     }
     let _reported = match status {

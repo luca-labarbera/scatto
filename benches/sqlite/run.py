@@ -454,8 +454,13 @@ def main() -> None:
                     shutil.copyfile(seed, db_path)
                     out_path = temp / "stdout.json"
                     err_path = temp / "stderr.txt"
+                    timed_argv = (
+                        [commands[lang][0], "./data/bench.db", "--timed"]
+                        if lang == "scatto"
+                        else [*commands[lang], "--timed"]
+                    )
                     measured = run_child(
-                        commands[lang], db_path, out_path, err_path,
+                        timed_argv, db_path, out_path, err_path,
                         language=lang, append_db_path=lang != "scatto",
                         cwd=scatto_project if lang == "scatto" else None,
                         extra_env=scatto_policy_env if lang == "scatto" else (sqlite_loader_env(sqlite) if lang in NATIVE_LANGS else {}),

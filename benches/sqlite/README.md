@@ -21,9 +21,10 @@ cache advantage.
 
 All implementations use the same schema, deterministic seed, SQL text,
 parameters, operation order, SQLite database file, and verification outputs.
-They also enumerate SQLite compile options with the same parameterized
-`sqlite_compileoption_get(?)` query path, one call per option, so the engine
-check adds the same query count to each timed run.
+SQLite identity and compile options are collected in untimed preflight runs;
+the 51 option-enumeration queries are excluded from every timed sample. Timed
+runs retain a single version/source-id query so the runner can verify engine
+identity for each sample.
 The verification oracle checks read checksum, final count, final sum, and a
 post-update row. A failed oracle invalidates the sample.
 

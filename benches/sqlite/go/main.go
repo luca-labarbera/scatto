@@ -37,15 +37,18 @@ func run(path string) (report, error) {
 	if err = db.QueryRow("SELECT sqlite_version(), sqlite_source_id()").Scan(&out.SQLiteVersion, &out.SQLiteSourceID); err != nil {
 		return out, err
 	}
-	for optionIndex := 0; ; optionIndex++ {
-		var option string
-		if err = db.QueryRow("SELECT coalesce(sqlite_compileoption_get(?), '')", optionIndex).Scan(&option); err != nil {
-			return out, err
+	timed := len(os.Args) > 1 && os.Args[1] == "--timed"
+	if !timed {
+		for optionIndex := 0; ; optionIndex++ {
+			var option string
+			if err = db.QueryRow("SELECT coalesce(sqlite_compileoption_get(?), '')", optionIndex).Scan(&option); err != nil {
+				return out, err
+			}
+			if option == "" {
+				break
+			}
+			out.CompileOptions = append(out.CompileOptions, option)
 		}
-		if option == "" {
-			break
-		}
-		out.CompileOptions = append(out.CompileOptions, option)
 	}
 	sort.Strings(out.CompileOptions)
 	for i := int64(0); i < reads; i++ {
@@ -76,11 +79,19 @@ func run(path string) (report, error) {
 }
 
 func main() {
-	if len(os.Args) != 2 {
+	if len(os.Args) < 2 || len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[1] != "--timed") {
 		fmt.Fprintln(os.Stderr, "expected database path")
 		os.Exit(2)
 	}
-	out, err := run(os.Args[1])
+	path := os.Args[1]
+	if path == "--timed" {
+		if len(os.Args) != 3 {
+			fmt.Fprintln(os.Stderr, "expected database path after --timed")
+			os.Exit(2)
+		}
+		path = os.Args[2]
+	}
+	out, err := run(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

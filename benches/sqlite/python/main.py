@@ -10,19 +10,20 @@ def amount(row_id):
     return (row_id * 37 + 11) % 10_007
 
 
-def main(path):
+def main(path, include_compile_options=True):
     db = sqlite3.connect(path, isolation_level=None, cached_statements=0)
     version, source_id = db.execute("SELECT sqlite_version(), sqlite_source_id()").fetchone()
     compile_options = []
-    option_index = 0
-    while True:
-        option = db.execute(
-            "SELECT coalesce(sqlite_compileoption_get(?), '')", (option_index,)
-        ).fetchone()[0]
-        if not option:
-            break
-        compile_options.append(option)
-        option_index += 1
+    if include_compile_options:
+        option_index = 0
+        while True:
+            option = db.execute(
+                "SELECT coalesce(sqlite_compileoption_get(?), '')", (option_index,)
+            ).fetchone()[0]
+            if not option:
+                break
+            compile_options.append(option)
+            option_index += 1
     compile_options.sort()
     read_checksum = 0
     for i in range(READS):
@@ -59,4 +60,8 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    arguments = sys.argv[1:]
+    timed = arguments[0] == "--timed" if arguments else False
+    if timed:
+        arguments = arguments[1:]
+    main(arguments[0], include_compile_options=not timed)

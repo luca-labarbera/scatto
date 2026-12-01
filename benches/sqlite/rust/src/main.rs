@@ -9,7 +9,14 @@ fn amount(id: i64) -> i64 {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = env::args().nth(1).ok_or("expected database path")?;
+    let mut args = env::args().skip(1);
+    let first = args.next().ok_or("expected database path")?;
+    let timed = first == "--timed";
+    let path = if timed {
+        args.next().ok_or("expected database path after --timed")?
+    } else {
+        first
+    };
     let db = Connection::open(path)?;
     let (sqlite_version, sqlite_source_id): (String, String) = db.query_row(
         "SELECT sqlite_version(), sqlite_source_id()",
@@ -47,18 +54,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut compile_options = Vec::new();
-    let mut option_index = 0;
-    loop {
-        let option: String = db.query_row(
-            "SELECT coalesce(sqlite_compileoption_get(?), '')",
-            [option_index],
-            |row| row.get(0),
-        )?;
-        if option.is_empty() {
-            break;
+    if !timed {
+        let mut option_index = 0;
+        loop {
+            let option: String = db.query_row(
+                "SELECT coalesce(sqlite_compileoption_get(?), '')",
+                [option_index],
+                |row| row.get(0),
+            )?;
+            if option.is_empty() {
+                break;
+            }
+            compile_options.push(option);
+            option_index += 1;
         }
-        compile_options.push(option);
-        option_index += 1;
     }
     compile_options.sort();
     let compile_options = compile_options
