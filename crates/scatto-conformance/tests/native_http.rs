@@ -581,7 +581,16 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     let outcome = await fetch("{}")
     let _status = match outcome {{
         Ok(_) => io.print_int(0),
-        Err(_) => io.print_int(1),
+        Err(HttpError.InvalidUrl) => io.print_int(1),
+        Err(HttpError.Denied) => io.print_int(2),
+        Err(HttpError.DNS) => io.print_int(3),
+        Err(HttpError.Connect) => io.print_int(4),
+        Err(HttpError.TLS) => io.print_int(5),
+        Err(HttpError.Timeout) => io.print_int(6),
+        Err(HttpError.Protocol) => io.print_int(7),
+        Err(HttpError.BodyLimit) => io.print_int(8),
+        Err(HttpError.InvalidUtf8) => io.print_int(9),
+        Err(HttpError.Cancelled) => io.print_int(10),
     }}
     return
 }}
@@ -757,9 +766,14 @@ import std.task
 async fn spin(url: String) -> Result<Unit, HttpError> effects [Network, Task] {{
     let options = (http.session_options(10, 3, 15000, false))?
     using session = (http.session(options))?
-    using stream = (await http.session_stream(session, url, http.defaults()))?
+    let stream = (await http.session_stream(session, url, http.defaults()))?
     while true {{
-        let _chunk = (await http.stream_next(stream, 1024))?
+        let chunk = await http.stream_next(stream, 1024)
+        let _handled = match chunk {{
+            Ok(Some(_)) => (),
+            Ok(None) => (),
+            Err(_) => (),
+        }}
     }}
 }}
 
@@ -784,6 +798,167 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     assert_success_with_status(&output, '0', None);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n");
     assert!(server.request_text().contains("GET /ok HTTP/1.1"));
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_stream_enforces_the_cumulative_body_limit_across_pulls() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream-body-limit");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(&directory, ServerMode::Respond(b"ab"));
+    let source = format!(
+        r#"import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let session_options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(session_options))?
+    let request_options = http.options(30000, 0, 1)
+    using stream = (await http.session_stream(session, url, request_options))?
+    let first = await http.stream_next(stream, 1)
+    let _first_status = match first {{
+        Ok(Some(_)) => io.print_int(1),
+        _ => io.print_int(2),
+    }}
+    let second = await http.stream_next(stream, 1)
+    let _second_status = match second {{
+        Err(HttpError.BodyLimit) => io.print_int(0),
+        Ok(Some(_)) => io.print_int(3),
+        Ok(None) => io.print_int(4),
+        Err(_) => io.print_int(5),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let result = await fetch("{}")
+    let _status = match result {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n0\n0\n");
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_stream_scope_close_interrupts_a_body_before_the_server_finishes() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream-early-close");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::BodyStall(b"a", 128, Duration::from_millis(1_000)),
+    );
+    let source = format!(
+        r#"import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let session_options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(session_options))?
+    using stream = (await http.session_stream(session, url, http.defaults()))?
+    let first = await http.stream_next(stream, 16)
+    let _status = match first {{
+        Ok(Some(_)) => io.print_int(0),
+        _ => io.print_int(1),
+    }}
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let result = await fetch("{}")
+    let _status = match result {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', None);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n0\n");
+    assert!(server.peer_closed.load(Ordering::Acquire));
+    fs::remove_dir_all(directory).expect("remove response stream directory");
+}
+
+#[test]
+fn native_http_stream_and_session_get_share_only_the_opt_in_cookie_jar() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-stream-cookie-jar");
+    fs::create_dir_all(&directory).expect("create response stream directory");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::RespondWithHeaders(b"body", &[("Set-Cookie", "stream=ok; Path=/; Secure")]),
+    );
+    let source = format!(
+        r#"import std.http
+import std.io
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let session_options = (http.session_options(10, 3, 15000, true))?
+    using session = (http.session(session_options))?
+    using stream = (await http.session_stream(session, url, http.defaults()))?
+    let _chunk = await http.stream_next(stream, 32)
+    let response = (await http.session_get(session, url, http.defaults()))?
+    let body = (await http.body_text(response, 1024))?
+    io.print(body)
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let result = await fetch("{}")
+    let _status = match result {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+    return
+}}
+"#,
+        server.url
+    );
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', Some("body"));
+    assert!(
+        server
+            .request_text()
+            .to_ascii_lowercase()
+            .contains("cookie: stream=ok"),
+        "expected the second request to reuse the opt-in session cookie"
+    );
     fs::remove_dir_all(directory).expect("remove response stream directory");
 }
 

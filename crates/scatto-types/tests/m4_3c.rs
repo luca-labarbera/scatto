@@ -532,12 +532,9 @@ async fn main() -> Result<Unit, HttpError> effects [Network, Task] {
     let options = (http.session_options(10, 3, 15000, false))?
     using session = (http.session(options))?
     let stream = (await http.session_stream(session, "https://example.com/", http.defaults()))?
-    let mut done = false
-    while !done {
-        done = true
+    while true {
+        let _chunk = (await http.stream_next(stream, 4096))?
     }
-    http.stream_close(stream)
-    return Ok(())
 }
 "#;
     let result = check_one(source);
@@ -550,6 +547,29 @@ async fn main() -> Result<Unit, HttpError> effects [Network, Task] {
         result.diagnostics
     );
     assert!(result.program.is_some());
+}
+
+#[test]
+fn task_owned_response_stream_is_released_when_question_mark_ends_the_task() {
+    let source = r#"import std.http
+
+async fn fetch() -> Result<Unit, HttpError> effects [Network, Task] {
+    let options = (http.session_options(10, 3, 15000, false))?
+    using session = (http.session(options))?
+    let stream = (await http.session_stream(session, "https://example.com/", http.defaults()))?
+    let _chunk = (await http.stream_next(stream, 4096))?
+    return Ok(())
+}
+"#;
+    let result = check_one(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 #[test]

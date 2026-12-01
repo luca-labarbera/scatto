@@ -1010,6 +1010,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 0,
                 &self.function.name_span,
                 "before the function returns",
+                true,
             );
             self.require_tasks_discharged_from(
                 0,
@@ -1420,7 +1421,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     self.move_expression(value, reachable);
                 }
                 if reachable {
-                    self.require_discharged_from(0, span, "before return");
+                    self.require_discharged_from(0, span, "before return", true);
                     self.require_tasks_discharged_from(0, span, "before return");
                 }
                 StatementResult {
@@ -1462,7 +1463,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         .iter()
                         .rposition(|scope| scope.loop_boundary)
                         .unwrap_or(0);
-                    self.require_discharged_from(boundary, span, "before `break`");
+                    self.require_discharged_from(boundary, span, "before `break`", false);
                     self.require_tasks_discharged_from(boundary, span, "before `break`");
                 }
                 StatementResult {
@@ -1486,7 +1487,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         .iter()
                         .rposition(|scope| scope.loop_boundary)
                         .unwrap_or(0);
-                    self.require_discharged_from(boundary, span, "before `continue`");
+                    self.require_discharged_from(boundary, span, "before `continue`", false);
                     self.require_tasks_discharged_from(boundary, span, "before `continue`");
                 }
                 StatementResult {
@@ -3713,7 +3714,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             if self.types.contains_resource(operand_type) {
                 self.move_expression(&operand, reachable);
             }
-            self.require_discharged_from(0, span, "on the `?` error path");
+            self.require_discharged_from(0, span, "on the `?` error path", true);
         }
         ExprKindDraft::Try {
             operand: Box::new(operand),
@@ -6422,7 +6423,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
     }
 
-    fn require_discharged_from(&mut self, from: usize, span: &Span, reason: &str) {
+    fn require_discharged_from(
+        &mut self,
+        from: usize,
+        span: &Span,
+        reason: &str,
+        task_terminates: bool,
+    ) {
         let resources = self
             .scopes
             .iter()
@@ -6430,6 +6437,19 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             .flat_map(|scope| scope.ordinary_resources.iter().copied())
             .collect::<BTreeSet<_>>();
         for local in resources {
+            if task_terminates
+                && self.is_async
+                && self.local(local).is_some_and(|state| {
+                    state.kind != LocalKind::Parameter
+                        && state.ty == Some(Ty::Known(Type::ResponseStream))
+                })
+            {
+                // ADR 0094 registers this direct stream with the task; normal
+                // completion or `?` error propagation releases it after the
+                // task record is removed. Scope exits and loop edges still
+                // require an explicit/using close while the task remains live.
+                continue;
+            }
             self.require_local_discharged(local, span, reason);
         }
     }
