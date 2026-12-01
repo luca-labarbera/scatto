@@ -26,6 +26,11 @@ use scatto_build::{
     resolve_net_adapter_archive, resolve_runtime_archive, resolve_sqlite_adapter_archive,
     test_plan, update_dependencies,
 };
+use scatto_contracts::{
+    ValidationReport, contract_hash, diff as contract_diff, emit_typescript_bundle,
+    output::{SdkOutputState, inspect_typescript, publish_openapi, publish_typescript},
+    parse_and_validate,
+};
 use scatto_effects::Capability;
 use scatto_package::ResolverEnvironment;
 
@@ -115,6 +120,9 @@ const COMMAND_PLAN: &str = "plan";
 const COMMAND_REPORT: &str = "report";
 const COMMAND_CONVERT: &str = "convert";
 const COMMAND_VERIFY: &str = "verify";
+const COMMAND_CONTRACT: &str = "contract";
+const ARG_OLD_CONTRACT: &str = "old-contract";
+const ARG_NEW_CONTRACT: &str = "new-contract";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -509,6 +517,47 @@ pub fn command() -> Command {
                         .long("verbose")
                         .action(ArgAction::SetTrue)
                         .help("Include detailed evidence in human output"),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_CONTRACT)
+                .about("Validate, compare and generate artifacts from portable service contracts")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    Command::new("validate")
+                        .about("Check an interface file against the portable service schema")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("FILE")),
+                )
+                .subcommand(
+                    Command::new("hash")
+                        .about("Print the canonical SHA-256 identity of a validated interface")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("FILE")),
+                )
+                .subcommand(
+                    Command::new("diff")
+                        .about("Check directional wire compatibility between old and new schemas")
+                        .arg(Arg::new(ARG_OLD_CONTRACT).required(true).value_name("OLD_FILE"))
+                        .arg(Arg::new(ARG_NEW_CONTRACT).required(true).value_name("NEW_FILE"))
+                        .arg(Arg::new(ARG_STRICT).long(ARG_STRICT).action(ArgAction::SetTrue)),
+                )
+                .subcommand(
+                    Command::new("openapi")
+                        .about("Publish OpenAPI JSON without replacing existing output")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("FILE"))
+                        .arg(Arg::new(ARG_OUTPUT).long("out").required(true).value_name("FILE")),
+                )
+                .subcommand(
+                    Command::new("sdk")
+                        .about("Publish a guarded TypeScript SDK bundle to a new directory")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("FILE"))
+                        .arg(Arg::new(ARG_OUTPUT).long("out").required(true).value_name("DIR")),
+                )
+                .subcommand(
+                    Command::new("check-sdk")
+                        .about("Report whether an SDK directory is fresh, stale, or user-owned")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("FILE"))
+                        .arg(Arg::new(ARG_OUTPUT).long("dir").required(true).value_name("DIR")),
                 ),
         )
         .subcommand(
@@ -927,6 +976,7 @@ where
         Some((COMMAND_REFERENCES, matches)) => run_references(matches, stdout, stderr),
         Some((COMMAND_IMPACT, matches)) => run_impact(matches, stdout, stderr),
         Some((COMMAND_MCP, _)) => run_mcp(stderr),
+        Some((COMMAND_CONTRACT, matches)) => run_contract(matches, stdout, stderr),
         Some((COMMAND_FIX, matches)) => run_fix(matches, stdout, stderr),
         Some((COMMAND_TEST_PLAN, matches)) => run_test_plan(matches, stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
@@ -1378,6 +1428,143 @@ fn format_bytes(bytes: u64) -> String {
         }
     }
     "0 B".to_owned()
+}
+
+fn run_contract(
+    matches: &clap::ArgMatches,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let read = |path: &str| -> io::Result<Vec<u8>> {
+        fs::read(path).map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
+    };
+    let mut validate = |bytes: &[u8]| -> io::Result<Result<_, u8>> {
+        match parse_and_validate(bytes) {
+            Ok(contract) => Ok(Ok(contract)),
+            Err(diagnostics) => {
+                let report = serde_json::to_string(&ValidationReport::new(&diagnostics)).map_err(
+                    |error| io::Error::other(format!("cannot serialize report: {error}")),
+                )?;
+                writeln!(stdout, "{report}")?;
+                Ok(Err(EXIT_DIAGNOSTIC))
+            }
+        }
+    };
+    let Some((action, args)) = matches.subcommand() else {
+        return Ok(EXIT_USAGE);
+    };
+    let source = if action == "diff" {
+        None
+    } else {
+        args.get_one::<String>(ARG_SOURCE).map(String::as_str)
+    };
+    let Some(source) = source else {
+        if action != "diff" {
+            return Ok(EXIT_USAGE);
+        }
+        let Some(old_path) = args.get_one::<String>(ARG_OLD_CONTRACT).map(String::as_str) else {
+            return Ok(EXIT_USAGE);
+        };
+        let Some(new_path) = args.get_one::<String>(ARG_NEW_CONTRACT).map(String::as_str) else {
+            return Ok(EXIT_USAGE);
+        };
+        let old_bytes = match read(old_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                writeln!(stderr, "scatto: cannot read old contract: {error}")?;
+                return Ok(EXIT_USAGE);
+            }
+        };
+        let new_bytes = match read(new_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                writeln!(stderr, "scatto: cannot read new contract: {error}")?;
+                return Ok(EXIT_USAGE);
+            }
+        };
+        let old = match validate(&old_bytes)? {
+            Ok(value) => value,
+            Err(code) => return Ok(code),
+        };
+        let new = match validate(&new_bytes)? {
+            Ok(value) => value,
+            Err(code) => return Ok(code),
+        };
+        let report = contract_diff(&old, &new);
+        let failed = args.get_flag(ARG_STRICT) && !report.passes_strict();
+        writeln!(
+            stdout,
+            "{}",
+            serde_json::to_string(&report).map_err(|error| io::Error::other(error.to_string()))?
+        )?;
+        return Ok(if failed { EXIT_DIAGNOSTIC } else { 0 });
+    };
+    let bytes = match read(source) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            writeln!(stderr, "scatto: cannot read contract: {error}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let contract = match validate(&bytes)? {
+        Ok(value) => value,
+        Err(code) => return Ok(code),
+    };
+    match action {
+        "validate" => writeln!(
+            stdout,
+            "{{\"schema_version\":1,\"success\":true,\"diagnostics\":[]}}"
+        )?,
+        "hash" => writeln!(stdout, "{}", contract_hash(&contract))?,
+        "openapi" => {
+            let path = args
+                .get_one::<String>(ARG_OUTPUT)
+                .expect("required by clap");
+            if let Err(error) = publish_openapi(path.as_ref(), &contract) {
+                writeln!(stderr, "scatto: cannot publish OpenAPI artifact: {error}")?;
+                return Ok(EXIT_USAGE);
+            }
+        }
+        "sdk" => {
+            let path = args
+                .get_one::<String>(ARG_OUTPUT)
+                .expect("required by clap");
+            let bundle = emit_typescript_bundle(&contract);
+            if let Err(error) = publish_typescript(path.as_ref(), &bundle) {
+                writeln!(stderr, "scatto: cannot publish TypeScript SDK: {error}")?;
+                return Ok(EXIT_USAGE);
+            }
+        }
+        "check-sdk" => {
+            let path = args
+                .get_one::<String>(ARG_OUTPUT)
+                .expect("required by clap");
+            let bundle = emit_typescript_bundle(&contract);
+            let state = match inspect_typescript(path.as_ref(), &bundle) {
+                Ok(state) => state,
+                Err(error) => {
+                    writeln!(stderr, "scatto: cannot inspect TypeScript SDK: {error}")?;
+                    return Ok(EXIT_USAGE);
+                }
+            };
+            let label = match state {
+                SdkOutputState::Missing => "missing",
+                SdkOutputState::Fresh => "fresh",
+                SdkOutputState::Stale => "stale",
+                SdkOutputState::UnownedOrModified => "unowned_or_modified",
+            };
+            writeln!(stdout, "{{\"schema_version\":1,\"state\":\"{label}\"}}")?;
+            return Ok(if state == SdkOutputState::Fresh {
+                0
+            } else {
+                EXIT_DIAGNOSTIC
+            });
+        }
+        _ => {
+            return Ok(EXIT_USAGE);
+        }
+    }
+    Ok(0)
 }
 
 fn run_lsp(stderr: &mut impl Write) -> io::Result<u8> {

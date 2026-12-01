@@ -2010,6 +2010,7 @@ dependencies = [
  "scatto-abi",
  "scatto-build",
  "scatto-cache",
+ "scatto-contracts",
  "scatto-diagnostics",
  "scatto-effects",
  "scatto-lsp",
@@ -2042,6 +2043,17 @@ dependencies = [
  "scatto-syntax",
  "scatto-types",
  "serde_json",
+]
+
+[[package]]
+name = "scatto-contracts"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

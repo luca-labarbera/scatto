@@ -103,6 +103,152 @@ fn isolated_compiler_dir(name: &str) -> PathBuf {
     ))
 }
 
+#[test]
+fn contract_commands_validate_hash_and_publish_sdk_idempotently() {
+    let project = TempProject::new("portable-contract-cli");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/backend-production-track/contracts/example.service.json");
+    let original_contract = fs::read_to_string(fixture).unwrap();
+    project.write("service.json", &original_contract);
+
+    let validate = project.command(&["contract", "validate", "service.json"]);
+    assert_eq!(
+        validate.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&validate.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&validate.stdout).unwrap()["success"],
+        true
+    );
+
+    let hash = project.command(&["contract", "hash", "service.json"]);
+    assert_eq!(
+        hash.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&hash.stderr)
+    );
+    let hash_text = String::from_utf8(hash.stdout).unwrap();
+    assert_eq!(hash_text.trim().len(), 64);
+    assert!(
+        hash_text
+            .trim()
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    );
+
+    let mut breaking_contract: Value = serde_json::from_str(&original_contract).unwrap();
+    breaking_contract["operations"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    project.write(
+        "service-v2.json",
+        &serde_json::to_string(&breaking_contract).unwrap(),
+    );
+    let diff = project.command(&[
+        "contract",
+        "diff",
+        "service.json",
+        "service-v2.json",
+        "--strict",
+    ]);
+    assert_eq!(
+        diff.status.code(),
+        Some(1),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&diff.stdout),
+        String::from_utf8_lossy(&diff.stderr)
+    );
+    let diff_report: Value = serde_json::from_slice(&diff.stdout).unwrap();
+    assert_eq!(diff_report["schema_version"], 1);
+    assert!(!diff_report["changes"].as_array().unwrap().is_empty());
+
+    let openapi = project.command(&[
+        "contract",
+        "openapi",
+        "service.json",
+        "--out",
+        "service.openapi.json",
+    ]);
+    assert_eq!(
+        openapi.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&openapi.stderr)
+    );
+    let openapi_document: Value =
+        serde_json::from_slice(&fs::read(project.root.join("service.openapi.json")).unwrap())
+            .unwrap();
+    assert_eq!(openapi_document["openapi"], "3.1.0");
+
+    let first = project.command(&["contract", "sdk", "service.json", "--out", "generated"]);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let sdk_before = fs::read(project.root.join("generated/sdk.ts")).unwrap();
+    let fresh = project.command(&[
+        "contract",
+        "check-sdk",
+        "service.json",
+        "--dir",
+        "generated",
+    ]);
+    assert_eq!(
+        fresh.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&fresh.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fresh.stdout).unwrap()["state"],
+        "fresh"
+    );
+
+    let mut changed_contract: Value = serde_json::from_str(&original_contract).unwrap();
+    changed_contract["version"] = serde_json::json!("2.0.0");
+    fs::write(
+        project.root.join("service.json"),
+        serde_json::to_vec(&changed_contract).unwrap(),
+    )
+    .unwrap();
+    let stale = project.command(&[
+        "contract",
+        "check-sdk",
+        "service.json",
+        "--dir",
+        "generated",
+    ]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stale.stdout).unwrap()["state"],
+        "stale"
+    );
+    fs::write(project.root.join("service.json"), original_contract).unwrap();
+
+    let second = project.command(&["contract", "sdk", "service.json", "--out", "generated"]);
+    assert_eq!(
+        second.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(
+        fs::read(project.root.join("generated/sdk.ts")).unwrap(),
+        sdk_before
+    );
+
+    fs::write(project.root.join("generated/sdk.ts"), b"edited").unwrap();
+    let rejected = project.command(&["contract", "sdk", "service.json", "--out", "generated"]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("modified files"));
+}
+
 fn runtime_archive() -> &'static Path {
     static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
     ARCHIVE.get_or_init(|| {
