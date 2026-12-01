@@ -4129,9 +4129,10 @@ Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
 GO-008 emits the exact pure comparison of an `int64` parameter against a
-decimal integer literal. Importer version 0.5.0 extends GO-009 to composed
-pure Bool predicates from one or two parameters with `!`, `&&`, `||`, `==` and
-`!=`, preserving Go AST grouping and limiting expression-tree depth to 64.
+decimal integer literal. Importer version 0.6.0 extends GO-009 to composed
+pure Bool predicates from one to four parameters with `!`, `&&`, `||`, `==` and
+`!=`, preserving Go AST grouping and limiting expression-tree depth to 64. The
+verifier enumerates all Bool combinations, up to 16 per four-parameter function.
 GO-010 compares two built-in `int64`
 parameters with `<`, `<=`, `>`, `>=`, `==` or `!=`; it does no arithmetic and
 preserves operand order.
@@ -4151,7 +4152,7 @@ Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
-exit 0; 16 tests passed, including composed GO-009 candidates and near-misses, GO-010 candidates, dependency-first ordering and cycle exclusion
+exit 0; 16 tests passed, including composed one-to-four-parameter GO-009 candidates, the depth bound and near-misses, GO-010 candidates, dependency-first ordering and cycle exclusion
 
 python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
@@ -4247,7 +4248,7 @@ marks the original suite `not_run`; `fixture_passed` covers only the finite
 recorded inputs and is not a proof of universal equivalence. Optional
 `--fixtures CASES.json` adds validated Bool/Int64 inputs to the automatic
 matrix; an optional expected Bool checks both runtimes against an independent
-oracle. The end-to-end report shows 35 automatic plus 3 custom cases. Unsafe
+oracle. The end-to-end report shows 51 automatic plus 4 custom cases. Unsafe
 IDs and inputs with the wrong parameter type are rejected before harness
 generation. With `--json`, failed compile/type-check/run stages return a
 structured failure report.
@@ -4256,7 +4257,7 @@ Verification on macOS arm64:
 
 ```text
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration type-checks a composed GO-009 function through conversion and verification, compares all three rule families, adds four custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration type-checks and differentially verifies a four-parameter GO-009 function across all 16 Bool inputs, adds four custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
 CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
 exit 0

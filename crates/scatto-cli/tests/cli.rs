@@ -4676,7 +4676,7 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
     let manifest = serde_json::json!({
         "schema": 1,
         "source_language": "go",
-        "importer": {"name": "scatto-go-importer", "version": "0.5.0", "protocol": 2},
+        "importer": {"name": "scatto-go-importer", "version": "0.6.0", "protocol": 2},
         "snapshot_hash": hash,
         "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
         "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
@@ -4811,7 +4811,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     fs::create_dir_all(&root).unwrap();
     let hash = "a".repeat(64);
     fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
-        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.5.0", "protocol":2},
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.6.0", "protocol":2},
         "snapshot_hash":hash, "modules":[{"path":"go.mod", "module_path":"example.test/leaf", "sha256":"b".repeat(64)}], "license_files":[]
     })).unwrap()).unwrap();
     fs::write(
@@ -4998,7 +4998,7 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
         "module example.test/app\n\ngo 1.26.1\n",
     )
     .unwrap();
-    let go_source = "package app\n\nfunc Ready(value bool) bool { return value }\n\nfunc Complex(left, right bool) bool { return left && !(right || !left) }\n\nfunc Less(left, right int64) bool { return left < right }\n";
+    let go_source = "package app\n\nfunc Ready(value bool) bool { return value }\n\nfunc Complex(left, right, third, fourth bool) bool { return (left && !(right || !left)) || (third && fourth) }\n\nfunc Less(left, right int64) bool { return left < right }\n";
     fs::write(source_root.join("app.go"), go_source).unwrap();
     fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
 
@@ -5109,7 +5109,7 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
     );
     assert_eq!(
         fs::read_to_string(output.join("src/converted.sctt")).unwrap(),
-        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n\npub fn complex(left: Bool, right: Bool) -> Bool {\n    return (left && !(right || !left))\n}\n\npub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}\n"
+        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n\npub fn complex(left: Bool, right: Bool, third: Bool, fourth: Bool) -> Bool {\n    return ((left && !(right || !left)) || (third && fourth))\n}\n\npub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}\n"
     );
     assert_eq!(fs::read(output.join("LICENSE")).unwrap(), b"MIT\n");
     assert_eq!(
@@ -5136,7 +5136,7 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
         "module example.test/verify\n\ngo 1.26.1\n",
     )
     .unwrap();
-    let go_source = "package verify\n\nfunc IsAdult(age int64) bool { return age >= 18 }\nfunc ready(value bool) bool { return value }\nfunc Complex(left, right bool) bool { return left && !(right || !left) }\nfunc Less(left, right int64) bool { return left < right }\n";
+    let go_source = "package verify\n\nfunc IsAdult(age int64) bool { return age >= 18 }\nfunc ready(value bool) bool { return value }\nfunc Complex(left, right, third, fourth bool) bool { return (left && !(right || !left)) || (third && fourth) }\nfunc Less(left, right int64) bool { return left < right }\n";
     fs::write(source_root.join("verify.go"), go_source).unwrap();
     fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
 
@@ -5256,7 +5256,7 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     assert_eq!(report["target_compilation"], "passed");
     assert_eq!(report["source_execution"], "passed");
     assert_eq!(report["target_execution"], "passed");
-    assert_eq!(report["fixture_count"], 39);
+    assert_eq!(report["fixture_count"], 51);
     assert_eq!(
         report["symbols"]
             .as_array()
@@ -5280,7 +5280,7 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
         "fixtures": [
             {"symbol":"IsAdult", "cases":[{"id":"below_boundary", "inputs":[17], "expected":false}]},
             {"symbol":"ready", "cases":[{"id":"false_value", "inputs":[false], "expected":false}]},
-            {"symbol":"Complex", "cases":[{"id":"nested_true", "inputs":[true, false], "expected":true}]},
+            {"symbol":"Complex", "cases":[{"id":"nested_four_way", "inputs":[false, false, true, true], "expected":true}]},
             {"symbol":"Less", "cases":[{"id":"signed_extrema", "inputs":[i64::MIN, i64::MAX], "expected":true}]}
         ]
     });
@@ -5312,8 +5312,8 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
         "Go custom fixture verification report",
     );
     assert_eq!(custom_report["status"], "fixture_passed");
-    assert_eq!(custom_report["fixture_count"], 43);
-    assert_eq!(custom_report["automatic_fixture_count"], 39);
+    assert_eq!(custom_report["fixture_count"], 55);
+    assert_eq!(custom_report["automatic_fixture_count"], 51);
     assert_eq!(custom_report["custom_fixture_count"], 4);
     let custom_cases = custom_report["symbols"]
         .as_array()
@@ -5335,8 +5335,8 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
             && case["expected_result"] == false
     }));
     assert!(custom_cases.iter().any(|case| {
-        case["id"] == "custom-complex-nested_true"
-            && case["inputs"] == serde_json::json!(["true", "false"])
+        case["id"] == "custom-complex-nested_four_way"
+            && case["inputs"] == serde_json::json!(["false", "false", "true", "true"])
             && case["expected_result"] == true
     }));
     assert!(custom_cases.iter().any(|case| {
@@ -5439,9 +5439,9 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     assert_eq!(failure_report["target_type_check"], "not_run");
     assert_eq!(failure_report["fixture_count"], 0);
     assert_eq!(failure_report["candidate_count"], 4);
-    assert_eq!(failure_report["automatic_fixture_count"], 39);
+    assert_eq!(failure_report["automatic_fixture_count"], 51);
     assert_eq!(failure_report["custom_fixture_count"], 4);
-    assert_eq!(failure_report["planned_fixture_count"], 43);
+    assert_eq!(failure_report["planned_fixture_count"], 55);
     assert_eq!(failure_report["error"]["stage"], "source_compilation");
     assert!(failure_report["symbols"].as_array().unwrap().is_empty());
 

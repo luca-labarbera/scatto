@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion       = "0.5.0"
+	importerVersion       = "0.6.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -884,7 +884,7 @@ func boolPredicateCandidate(file *ast.File, fn *ast.FuncDecl, object types.Objec
 	}
 	signature, ok := object.Type().(*types.Signature)
 	if !ok || signature.Variadic() || signature.Results().Len() != 1 ||
-		(signature.Params().Len() != 1 && signature.Params().Len() != 2) ||
+		(signature.Params().Len() < 1 || signature.Params().Len() > 4) ||
 		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Bool]) {
 		return nil
 	}

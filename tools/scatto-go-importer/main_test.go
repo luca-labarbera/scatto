@@ -319,6 +319,8 @@ func Different(flag, other bool) bool { return flag != other }
 func Nested(left, right bool) bool { return left && !(right || !left) }
 func Grouped(left, right bool) bool { return (left || right) && !right }
 func LeftAssociated(a, b bool) bool { return a || b && a }
+func FourWay(a, b, c, d bool) bool { return (a && !(b || !a)) || (c && d) }
+func TooManyArgs(a, b, c, d, e bool) bool { return a && b && c && d && e }
 func Probe() bool { return true }
 func HasProbe(flag bool) bool { return flag && Probe() }
 func Literal(flag bool) bool { return flag || true }
@@ -329,7 +331,7 @@ func Literal(flag bool) bool { return flag || true }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 9 {
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 10 {
 		t.Fatalf("unexpected bool predicate resolution: %+v", result.ir)
 	}
 	symbols := make(map[string]irSymbol)
@@ -346,6 +348,7 @@ func Literal(flag bool) bool { return flag || true }
 		"Nested":         "pub fn nested(left: Bool, right: Bool) -> Bool {\n    return (left && !(right || !left))\n}",
 		"Grouped":        "pub fn grouped(left: Bool, right: Bool) -> Bool {\n    return ((left || right) && !right)\n}",
 		"LeftAssociated": "pub fn left_associated(a: Bool, b: Bool) -> Bool {\n    return (a || (b && a))\n}",
+		"FourWay":        "pub fn four_way(a: Bool, b: Bool, c: Bool, d: Bool) -> Bool {\n    return ((a && !(b || !a)) || (c && d))\n}",
 	}
 	for name, source := range want {
 		symbol := symbols[name]
@@ -353,7 +356,7 @@ func Literal(flag bool) bool { return flag || true }
 			t.Fatalf("unexpected GO-009 candidate for %s: %+v", name, symbol)
 		}
 	}
-	for _, name := range []string{"Probe", "HasProbe", "Literal", "TooDeep"} {
+	for _, name := range []string{"Probe", "HasProbe", "Literal", "TooDeep", "TooManyArgs"} {
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
 			t.Fatalf("non-matching bool function %s was proposed: %+v", name, symbols[name])
 		}

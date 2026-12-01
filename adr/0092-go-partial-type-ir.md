@@ -44,8 +44,9 @@ overflow, but the snippet is still only a candidate. The deterministic
 `convert` slice may write this exact GO-008 candidate into a new Scatto
 staging project after rechecking the source snapshot and type-checking the
 output library. It never writes into the source project, and the conversion
-report leaves behavior equivalence explicitly unverified. GO-009 accepts one or
-two built-in Bool parameters and a return expression composed only from those
+report leaves behavior equivalence explicitly unverified. GO-009 accepts one
+through four built-in Bool parameters and a return expression composed only
+from those
 parameters, parentheses, unary `!` and binary `&&`, `||`, `==` or `!=`. The
 expression tree is limited to depth 64; calls, literals, extra statements,
 comments, methods and target-name collisions remain manual. The importer

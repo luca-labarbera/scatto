@@ -23,7 +23,8 @@ into generated Go and Scatto harnesses in a temporary directory, builds them
 offline and compares their boolean outputs.
 
 Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
-Bool truth table, and a 5-by-5 signed `int64` ordering matrix for GO-010. The
+Bool truth table for each candidate (up to 16 inputs at four parameters), and
+a 5-by-5 signed `int64` ordering matrix for GO-010. The
 versioned report stores each input and both results. `fixture_passed` means
 only that these recorded finite cases matched; it is not a proof over all
 inputs. Compilation and execution failures return a structured report with the

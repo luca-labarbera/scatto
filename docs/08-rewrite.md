@@ -91,8 +91,9 @@ affected packages as blocked.
 
 GO-008, GO-009 and GO-010 emit candidate snippets for the exact pure comparison
 and Bool expression patterns in `docs/18-rewrite-recipes.md`. GO-009 preserves
-the source AST grouping with parentheses and accepts only parameters, `!`,
-`&&`, `||`, `==` and `!=` to depth 64. Candidates are
+the source AST grouping with parentheses and accepts one through four Bool
+parameters with only `!`, `&&`, `||`, `==` and `!=` to depth 64. Its automatic
+fixture matrix enumerates every Bool input combination. Candidates are
 recorded in the IR and can be staged by `convert`; `scan` does not write
 converted source. No Go code,
 tests, generators or build scripts are executed, and the candidate is not an

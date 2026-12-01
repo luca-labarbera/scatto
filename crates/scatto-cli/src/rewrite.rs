@@ -1273,7 +1273,7 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
     let supported = match candidate.rule_id.as_str() {
         "GO-008" => parameters.len() == 1 && parameters[0].ty == "Int",
         "GO-009" => {
-            (1..=2).contains(&parameters.len())
+            (1..=4).contains(&parameters.len())
                 && parameters.iter().all(|parameter| parameter.ty == "Bool")
         }
         "GO-010" => {
