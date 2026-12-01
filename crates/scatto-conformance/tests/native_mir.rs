@@ -38,7 +38,8 @@ fn lower_source(source: &str) -> Program {
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");
-    verify(&program).expect("verified MIR");
+    verify(&program)
+        .unwrap_or_else(|error| panic!("verified MIR for source {source:?}: {error:?}"));
     program
 }
 
@@ -142,6 +143,90 @@ fn main() -> Int {
 }
 ",
             exit_code: 1 + 3 + 4,
+            stderr: "",
+        },
+        NativeCase {
+            name: "array-iteration-order-continue-break-and-snapshot",
+            source: "\
+import std.array as array
+fn main() -> Int {
+    let first = array.empty<Int>()
+    let second = array.push(first, 1)
+    let third = array.push(second, 2)
+    let original = array.push(third, 3)
+    let mut values = original
+    let mut total = 0
+    for value in values {
+        values = array.empty<Int>()
+        if value == 1 {
+            continue
+        }
+        total = total + value
+        if value == 3 {
+            break
+        }
+    }
+    return total + array.len(values)
+}
+",
+            exit_code: 5,
+            stderr: "",
+        },
+        NativeCase {
+            name: "empty-array-iteration",
+            source: "\
+import std.array as array
+fn main() -> Int {
+    let values = array.empty<Int>()
+    for value in values {
+        return value
+    }
+    return 17
+}
+",
+            exit_code: 17,
+            stderr: "",
+        },
+        NativeCase {
+            name: "array-iteration-constant-break-only-body",
+            source: "\
+import std.array as array
+fn main() -> Int {
+    let first = array.empty<Int>()
+    let second = array.push(first, 9)
+    let values = array.push(second, 20)
+    let mut total = 0
+    for value in values {
+        if true {
+            total = value
+            break
+        }
+    }
+    return total
+}
+",
+            exit_code: 9,
+            stderr: "",
+        },
+        NativeCase {
+            name: "array-iteration-gc-managed-elements",
+            source: "\
+import std.array as array
+import std.text as text
+
+fn main() -> Int {
+    let first = array.empty<String>()
+    let second = array.push(first, \"a\")
+    let third = array.push(second, \"bb\")
+    let values = array.push(third, \"ccc\")
+    let mut total = 0
+    for value in values {
+        total = total + text.char_count(value)
+    }
+    return total
+}
+",
+            exit_code: 6,
             stderr: "",
         },
         NativeCase {
@@ -748,9 +833,11 @@ fn main() -> Int {
                 &executable,
             )
             .expect("link native program");
-        let output = Command::new(&executable)
-            .output()
-            .expect("execute native program");
+        let mut command = Command::new(&executable);
+        if case.name.starts_with("array-iteration-gc-") {
+            command.env("SCATTO_GC_STRESS", "1");
+        }
+        let output = command.output().expect("execute native program");
 
         assert_eq!(
             output.status.code(),
@@ -1191,6 +1278,64 @@ async fn main() -> Unit effects [Console] {
             "45150\n",
             false,
         ),
+        (
+            "async-array-await-continue",
+            "\
+import std.array as array
+import std.io
+
+async fn identity(value: Int) -> Int {
+    return value
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = array.empty<Int>()
+    let second = array.push(first, 1)
+    let third = array.push(second, 2)
+    let values = array.push(third, 3)
+    let mut total = 0
+    for value in values {
+        let pending = identity(value)
+        let resolved = await pending
+        if resolved == 2 {
+            continue
+        }
+        total = total + resolved
+    }
+    io.print_int(total)
+}
+",
+            "4\n",
+            false,
+        ),
+        (
+            "array-iteration-gc-managed-elements",
+            "\
+import std.array as array
+import std.io
+import std.text as text
+
+async fn identity(value: String) -> String {
+    return value
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let first = array.empty<String>()
+    let second = array.push(first, \"a\")
+    let third = array.push(second, \"bb\")
+    let values = array.push(third, \"ccc\")
+    let mut total = 0
+    for value in values {
+        let pending = identity(value)
+        let resolved = await pending
+        total = total + text.char_count(resolved)
+    }
+    io.print_int(total)
+}
+",
+            "6\n",
+            true,
+        ),
     ];
 
     for (name, source, expected_stdout, gc_stress) in cases {
@@ -1209,7 +1354,9 @@ async fn main() -> Unit effects [Console] {
             .any(|block| matches!(block.terminator, scatto_mir::Terminator::Checkpoint { .. }));
         assert_eq!(
             has_checkpoint,
-            name == "budget-loop",
+            name == "budget-loop"
+                || name == "async-array-await-continue"
+                || name == "array-iteration-gc-managed-elements",
             "{name}: unexpected checkpoint presence"
         );
         let frame = main

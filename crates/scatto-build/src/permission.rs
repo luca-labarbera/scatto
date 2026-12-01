@@ -326,6 +326,10 @@ fn scan_statement_for_module(
             scan_expression_for_module(condition, module, callees)
                 || scan_block_for_module(body, module, callees)
         }
+        CheckedStmt::ForEach { iterable, body, .. } => {
+            scan_expression_for_module(iterable, module, callees)
+                || scan_block_for_module(body, module, callees)
+        }
     }
 }
 
@@ -443,6 +447,9 @@ fn scan_statement(statement: &CheckedStmt, callees: &mut Vec<FunctionId>) -> boo
         CheckedStmt::While {
             condition, body, ..
         } => scan_expression(condition, callees) || scan_block(body, callees),
+        CheckedStmt::ForEach { iterable, body, .. } => {
+            scan_expression(iterable, callees) || scan_block(body, callees)
+        }
     }
 }
 

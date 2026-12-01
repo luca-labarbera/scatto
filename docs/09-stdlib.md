@@ -32,7 +32,9 @@ subset is `array.empty`/`len`/`get`/`push`/`set` and
 `map.empty`/`get`/`insert`, with persistent semantics, checked indices, the
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
-available yet. `std.num` uses fixed prelude types `Result<Int, NumericError>`
+available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`
+without a new collection API or runtime ABI. Map and integer-range iteration
+remain staged. `std.num` uses fixed prelude types `Result<Int, NumericError>`
 and `Result<I32, NumericError>`; recoverable numeric failures do not trap. See
 ADR 0015. M3.4 implements `std.fs.open`, `std.fs.read_chunk` and
 `std.fs.close_read` with the affine `ReadFile` handle, fixed `FsError` variants

@@ -1614,6 +1614,13 @@ pub enum HirStmt {
         body: HirBlock,
         span: Span,
     },
+    ForEach {
+        local: Option<LocalId>,
+        name: String,
+        iterable: HirExpr,
+        body: HirBlock,
+        span: Span,
+    },
     Break {
         span: Span,
     },

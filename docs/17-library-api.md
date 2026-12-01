@@ -41,9 +41,12 @@ three `std.map` signatures shown above as compiler/runtime builtins under
 provisional ADR 0017. `IndexError` is a fixed prelude enum with the sole variant
 `OutOfBounds`; Array/Map updates return new immutable values. Hash keys are
 limited to `Bool`, fixed-width integers, `String` and `Bytes`. Map insertion
-order is preserved internally, but no public iteration signature is enabled in
-this milestone. All remaining signatures in this document remain design
-contracts.
+order is preserved internally, but no public Map iteration signature is
+enabled in this milestone. ADR 0093 enables source-level iteration over
+`Array<T>` with `for value in array { ... }`, using the existing `len` and
+`get` operations. Map iteration, integer ranges and the proposed additional
+collection APIs remain staged. All remaining signatures in this document
+remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler
 builtins with a generation-safe opaque `ReadFile` handle under provisional ADR

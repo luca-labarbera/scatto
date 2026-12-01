@@ -1442,6 +1442,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 body,
                 span,
             } => self.check_while(condition, body, span, reachable),
+            HirStmt::ForEach {
+                local,
+                iterable,
+                body,
+                span,
+                ..
+            } => self.check_for_each(*local, iterable, body, span, reachable),
             HirStmt::Break { span } => {
                 if self.loop_depth == 0 {
                     self.diagnostics.push(Diagnostic::error(
@@ -1690,6 +1697,104 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             },
             flow: Flow {
                 falls_through,
+                breaks: false,
+            },
+        }
+    }
+
+    fn check_for_each(
+        &mut self,
+        local: Option<LocalId>,
+        iterable: &HirExpr,
+        body: &HirBlock,
+        span: &Span,
+        reachable: bool,
+    ) -> StatementResult {
+        let iterable = self.check_expression(iterable, reachable);
+        let element = match iterable.ty.public().map(|ty| self.types.kind(ty).clone()) {
+            Some(TypeKind::Array(element)) => Some(element),
+            Some(actual) if !matches!(actual, TypeKind::Error) => {
+                let actual = iterable.ty.public().unwrap_or(Type::Error);
+                let expected = self.types.array(Type::Error);
+                self.type_mismatch_at(actual, expected, iterable.span.clone(), "`for` iterable");
+                None
+            }
+            _ => None,
+        };
+
+        if element.is_none()
+            && let Some(local) = local
+            && let Some(state) = self.local_mut(local)
+        {
+            state.used = true;
+        }
+
+        let mut checked_body = None;
+        let mut can_advance = false;
+        let base_ownership = self.ownership_snapshot();
+        if let (Some(local), Some(element)) = (local, element) {
+            self.types.option(element);
+            let contains_resource = self.types.contains_resource(element);
+            let contains_task = self.types.contains_task(element);
+            if contains_resource || contains_task {
+                self.diagnostics.push(Diagnostic::error(
+                    if contains_task {
+                        DiagnosticCode::E5002
+                    } else {
+                        DiagnosticCode::E4003
+                    },
+                    "`for` cannot duplicate affine resources or tasks from an array",
+                    Some(iterable.span.clone()),
+                ));
+            }
+            if reachable && self.is_async {
+                self.reject_ordinary_resources_at_async_loop_header(span);
+            }
+
+            if let Some(state) = self.local_mut(local) {
+                state.ty = Some(Ty::Known(element));
+                state.mutable = false;
+                state.ownership = Ownership::NotResource;
+                state.task = TaskOwnership::NotTask;
+            }
+            self.scopes.push(ScopeFrame {
+                loop_boundary: true,
+                ..ScopeFrame::default()
+            });
+            self.register_scope_local(local);
+            self.loop_depth += 1;
+            let body_result = self.check_block_scoped(body, reachable, true);
+            self.loop_depth -= 1;
+            can_advance = body_result.flow.falls_through || hir_block_contains_continue(body);
+            checked_body = Some(body_result.block);
+            self.close_scope(self.scopes.len() - 1);
+            self.scopes.pop();
+            if reachable {
+                self.reject_loop_ownership_changes(
+                    &base_ownership,
+                    span,
+                    "a loop body cannot change resource ownership across iterations",
+                );
+            } else {
+                self.restore_ownership(&base_ownership);
+            }
+        }
+
+        let statement = match (local, element, checked_body) {
+            (Some(local), Some(element), Some(body)) => StmtDraft::ForEach {
+                local,
+                iterable,
+                element,
+                can_advance,
+                body,
+                span: span.clone(),
+            },
+            _ => StmtDraft::Invalid { span: span.clone() },
+        };
+        StatementResult {
+            statement,
+            flow: Flow {
+                falls_through: reachable,
                 breaks: false,
             },
         }
@@ -6575,10 +6680,59 @@ fn statement_span(statement: &HirStmt) -> &Span {
         | HirStmt::Return { span, .. }
         | HirStmt::If { span, .. }
         | HirStmt::While { span, .. }
+        | HirStmt::ForEach { span, .. }
         | HirStmt::Break { span }
         | HirStmt::Continue { span }
         | HirStmt::Expr { span, .. }
         | HirStmt::Invalid { span } => span,
+    }
+}
+
+fn hir_block_contains_continue(block: &HirBlock) -> bool {
+    block.statements.iter().any(|statement| match statement {
+        HirStmt::Continue { .. } => true,
+        HirStmt::If {
+            then_block,
+            else_branch,
+            ..
+        } => {
+            hir_block_contains_continue(then_block)
+                || else_branch.as_ref().is_some_and(|branch| match branch {
+                    scatto_hir::ElseBranch::Block(block) => hir_block_contains_continue(block),
+                    scatto_hir::ElseBranch::If(statement) => {
+                        hir_statement_contains_continue(statement)
+                    }
+                })
+        }
+        HirStmt::While { .. }
+        | HirStmt::ForEach { .. }
+        | HirStmt::Using { .. }
+        | HirStmt::Let { .. }
+        | HirStmt::Assign { .. }
+        | HirStmt::Return { .. }
+        | HirStmt::Break { .. }
+        | HirStmt::Expr { .. }
+        | HirStmt::Invalid { .. } => false,
+    })
+}
+
+fn hir_statement_contains_continue(statement: &HirStmt) -> bool {
+    match statement {
+        HirStmt::Continue { .. } => true,
+        HirStmt::If {
+            then_block,
+            else_branch,
+            ..
+        } => {
+            hir_block_contains_continue(then_block)
+                || else_branch.as_ref().is_some_and(|branch| match branch {
+                    scatto_hir::ElseBranch::Block(block) => hir_block_contains_continue(block),
+                    scatto_hir::ElseBranch::If(statement) => {
+                        hir_statement_contains_continue(statement)
+                    }
+                })
+        }
+        _ => false,
     }
 }
 
@@ -6744,6 +6898,14 @@ enum StmtDraft {
         condition: ExprDraft,
         body: BlockDraft,
         can_fall_through: bool,
+        span: Span,
+    },
+    ForEach {
+        local: LocalId,
+        iterable: ExprDraft,
+        element: Type,
+        can_advance: bool,
+        body: BlockDraft,
         span: Span,
     },
     Break {
@@ -7127,6 +7289,21 @@ impl StmtDraft {
                 condition: condition.into_public()?,
                 body: body.into_public()?,
                 can_fall_through,
+                span,
+            }),
+            StmtDraft::ForEach {
+                local,
+                iterable,
+                element,
+                can_advance,
+                body,
+                span,
+            } => Ok(CheckedStmt::ForEach {
+                local,
+                iterable: iterable.into_public()?,
+                element,
+                can_advance,
+                body: body.into_public()?,
                 span,
             }),
             StmtDraft::Break { span } => Ok(CheckedStmt::Break { span }),

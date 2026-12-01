@@ -150,6 +150,12 @@ fn collect_stmt_calls(statement: &HirStmt, calls: &mut Vec<CallTarget>) {
                 collect_stmt_calls(statement, calls);
             }
         }
+        HirStmt::ForEach { iterable, body, .. } => {
+            collect_expr_calls(iterable, calls);
+            for statement in &body.statements {
+                collect_stmt_calls(statement, calls);
+            }
+        }
         HirStmt::Expr { expr, .. } => collect_expr_calls(expr, calls),
         HirStmt::Break { .. } | HirStmt::Continue { .. } | HirStmt::Invalid { .. } => {}
     }

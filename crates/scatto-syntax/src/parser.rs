@@ -759,11 +759,11 @@ impl Parser<'_, '_> {
             SyntaxKind::RETURN => self.parse_return(),
             SyntaxKind::IF => self.parse_if(),
             SyntaxKind::WHILE => self.parse_while(),
+            SyntaxKind::FOR => self.parse_for(),
             SyntaxKind::BREAK => self.parse_break(),
             SyntaxKind::CONTINUE => self.parse_continue(),
             SyntaxKind::USING => self.parse_using(),
-            SyntaxKind::FOR
-            | SyntaxKind::ASYNC
+            SyntaxKind::ASYNC
             | SyntaxKind::SPAWN
             | SyntaxKind::EXTERN
             | SyntaxKind::UNSAFE
@@ -886,6 +886,30 @@ impl Parser<'_, '_> {
             self.parse_block();
         } else {
             self.error_current(DiagnosticCode::E0002, "expected `{` after while condition");
+        }
+        self.finish();
+    }
+
+    fn parse_for(&mut self) {
+        self.start(SyntaxKind::FOR_STMT);
+        self.bump();
+        if self.at(SyntaxKind::IDENT) {
+            self.parse_name();
+        } else {
+            self.error_current(DiagnosticCode::E0002, "expected a binding name after `for`");
+        }
+        self.expect(SyntaxKind::IN, "expected `in` after the loop binding");
+        self.parse_expression_without_record_literal();
+        if self.at(SyntaxKind::L_BRACE) {
+            if self.has_newline_before_current() {
+                self.error_current(
+                    DiagnosticCode::E0002,
+                    "newline before the for block is not a continuation",
+                );
+            }
+            self.parse_block();
+        } else {
+            self.error_current(DiagnosticCode::E0002, "expected `{` after for iterable");
         }
         self.finish();
     }

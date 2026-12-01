@@ -689,6 +689,42 @@ fn non_bool_while_condition_is_reported_at_the_condition() {
 }
 
 #[test]
+fn for_each_checks_array_element_type_and_immutable_binding() {
+    let valid = "fn main(items: Array<Int>) -> Int {\n    let mut sum = 0\n    for item in items {\n        sum = sum + item\n    }\n    return sum\n}\n";
+    let (_, program) = checked(valid);
+    let main = program
+        .module_by_source_path("src/main.sctt")
+        .expect("module")
+        .function("main")
+        .expect("function");
+    let item = main
+        .locals
+        .iter()
+        .find(|local| local.name == "item")
+        .expect("iteration binding");
+    assert_eq!(item.ty, Type::Int);
+    assert!(!item.mutable);
+
+    let invalid_iterable = "fn main(value: Int) -> Unit {\n    for item in value {}\n}\n";
+    let result = check(&analyze_one(invalid_iterable));
+    assert!(result.program.is_none());
+    assert_eq!(
+        diagnostics(invalid_iterable, &result),
+        [(DiagnosticCode::E2001, "value")]
+    );
+
+    let mutable_binding = "fn main(items: Array<Int>) -> Unit {\n    for item in items {\n        item = 2\n    }\n}\n";
+    let result = check(&analyze_one(mutable_binding));
+    assert!(result.program.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == DiagnosticCode::E2008)
+    );
+}
+
+#[test]
 fn function_value_is_rejected_explicitly() {
     let source = "fn value() -> Int {\n    return 1\n}\n\nfn main() -> Int {\n    let alias = value\n    return alias()\n}\n";
     let result = check(&analyze_one(source));

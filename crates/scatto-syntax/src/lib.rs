@@ -204,6 +204,8 @@ macro_rules! define_syntax_kinds {
                         | Self::IF
                         | Self::ELSE
                         | Self::WHILE
+                        | Self::FOR
+                        | Self::IN
                         | Self::BREAK
                         | Self::CONTINUE
                         | Self::MATCH
@@ -213,8 +215,6 @@ macro_rules! define_syntax_kinds {
                         | Self::USING
                         | Self::ASYNC
                         | Self::AWAIT
-                        | Self::FOR
-                        | Self::IN
                         | Self::WHERE
                         | Self::DISTINCT
                         | Self::SPAWN
@@ -342,6 +342,7 @@ define_syntax_kinds!(
     RETURN_STMT,
     IF_STMT,
     WHILE_STMT,
+    FOR_STMT,
     BREAK_STMT,
     CONTINUE_STMT,
     EXPR_STMT,

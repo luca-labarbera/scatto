@@ -1,5 +1,29 @@
 # Implementation status
 
+## BE-03 Array iteration tranche
+
+Status: implemented and locally verified as the first owner-authorized
+BE-03 tranche under ADR 0093/D131. BE-03 remains open because Map iteration,
+integer ranges and the proposed additional collection APIs are not implemented.
+
+- Syntax: `for name in expression { ... }` over `Array<T>` only.
+- Semantics: iterable expression evaluated once, immutable snapshot retained,
+  increasing index order, immutable body-scoped element binding.
+- Safety: resource- and Task-bearing element types are rejected; lowering
+  uses existing `array.len/get` operations and roots `Option<T>` through a
+  local; no runtime ABI change.
+- Control flow: `break`, `continue`, `return`, async checkpoint and existing
+  affine cleanup paths use the loop CFG. Increment block is omitted when no
+  fallthrough or loop-local continue can reach it.
+- Native coverage: empty/nonempty Arrays, order, continue/break, rebinding the
+  source local without changing the snapshot, managed String values under GC
+  stress, async `await` plus `continue`.
+- Integration verification on macOS arm64 with Rust 1.97.1: workspace format
+  check and offline locked Clippy (`--all-targets -- -D warnings`) passed.
+  The offline locked workspace suite (`--all-targets`) passed 977 tests with
+  30 ignored. A fresh CLI project passed `scatto fmt --check` and
+  `scatto check`, then printed the expected sum via `scatto run`.
+
 Last updated: 2026-12-01.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for

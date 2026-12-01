@@ -635,6 +635,10 @@ fn collect_calls(block: &scatto_hir::HirBlock, calls: &mut BTreeSet<FunctionId>)
                 collect_expression_calls(condition, calls);
                 collect_calls(body, calls);
             }
+            HirStmt::ForEach { iterable, body, .. } => {
+                collect_expression_calls(iterable, calls);
+                collect_calls(body, calls);
+            }
             HirStmt::Break { .. } | HirStmt::Continue { .. } | HirStmt::Invalid { .. } => {}
         }
     }
@@ -658,6 +662,7 @@ fn statement_span(statement: &HirStmt) -> Span {
         | HirStmt::Return { span, .. }
         | HirStmt::If { span, .. }
         | HirStmt::While { span, .. }
+        | HirStmt::ForEach { span, .. }
         | HirStmt::Break { span }
         | HirStmt::Continue { span }
         | HirStmt::Expr { span, .. }

@@ -234,6 +234,14 @@ fn collect_block(
                     analysis, checked, module, source, function, body, candidates,
                 );
             }
+            HirStmt::ForEach { iterable, body, .. } => {
+                collect_expr(
+                    analysis, checked, module, source, function, iterable, candidates,
+                );
+                collect_block(
+                    analysis, checked, module, source, function, body, candidates,
+                );
+            }
         }
     }
 }
@@ -242,6 +250,7 @@ fn statement_span(statement: &HirStmt) -> scatto_hir::Span {
     match statement {
         HirStmt::If { span, .. }
         | HirStmt::While { span, .. }
+        | HirStmt::ForEach { span, .. }
         | HirStmt::Using { span, .. }
         | HirStmt::Let { span, .. }
         | HirStmt::Assign { span, .. }

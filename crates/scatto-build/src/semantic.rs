@@ -713,6 +713,10 @@ impl SemanticIndex {
                 self.walk_expression(analysis, condition, source, records);
                 self.walk_block(analysis, body, source, records);
             }
+            HirStmt::ForEach { iterable, body, .. } => {
+                self.walk_expression(analysis, iterable, source, records);
+                self.walk_block(analysis, body, source, records);
+            }
             HirStmt::Break { .. } | HirStmt::Continue { .. } | HirStmt::Invalid { .. } => {}
         }
     }

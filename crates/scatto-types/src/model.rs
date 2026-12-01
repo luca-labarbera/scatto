@@ -310,6 +310,14 @@ pub enum CheckedStmt {
         can_fall_through: bool,
         span: Span,
     },
+    ForEach {
+        local: LocalId,
+        iterable: CheckedExpr,
+        element: Type,
+        can_advance: bool,
+        body: CheckedBlock,
+        span: Span,
+    },
     Break {
         span: Span,
     },

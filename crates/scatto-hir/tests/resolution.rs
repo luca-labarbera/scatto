@@ -248,6 +248,12 @@ fn collect_stmt_calls(statement: &HirStmt, calls: &mut Vec<CallTarget>) {
                 collect_stmt_calls(statement, calls);
             }
         }
+        HirStmt::ForEach { iterable, body, .. } => {
+            collect_expr_calls(iterable, calls);
+            for statement in &body.statements {
+                collect_stmt_calls(statement, calls);
+            }
+        }
         HirStmt::Expr { expr, .. } => collect_expr_calls(expr, calls),
         HirStmt::Break { .. } | HirStmt::Continue { .. } | HirStmt::Invalid { .. } => {}
     }
@@ -1099,6 +1105,33 @@ fn main() -> Int {
     assert!(matches!(
         then_block.statements.as_slice(),
         [HirStmt::Break { .. }]
+    ));
+}
+
+#[test]
+fn for_each_binding_is_scoped_to_its_loop_body() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "fn main(items: Array<Int>) -> Int {\n    let mut total = 0\n    for item in items {\n        total = total + item\n    }\n    return total\n}\n",
+    )]);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.sctt", "main");
+    let HirStmt::ForEach {
+        local: Some(item),
+        body,
+        ..
+    } = &main.body.statements[1]
+    else {
+        panic!("expected for-each statement");
+    };
+    assert_eq!(main.locals[item.as_u32() as usize].name, "item");
+    assert!(matches!(
+        body.statements.as_slice(),
+        [HirStmt::Assign { .. }]
     ));
 }
 

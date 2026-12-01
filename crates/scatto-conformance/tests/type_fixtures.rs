@@ -362,6 +362,21 @@ fn dump_block(
                 .unwrap();
                 dump_block(program, function, body, indent + 2, output);
             }
+            CheckedStmt::ForEach {
+                local,
+                iterable,
+                body,
+                ..
+            } => {
+                writeln!(
+                    output,
+                    "{prefix}for {} in {}",
+                    local_name(function, *local),
+                    dump_expr(program, function, iterable)
+                )
+                .unwrap();
+                dump_block(program, function, body, indent + 2, output);
+            }
             CheckedStmt::Break { .. } => writeln!(output, "{prefix}break").unwrap(),
             CheckedStmt::Continue { .. } => writeln!(output, "{prefix}continue").unwrap(),
             CheckedStmt::Expr { expr, .. } => {
@@ -384,6 +399,7 @@ fn statement_span(statement: &CheckedStmt) -> scatto_hir::Span {
         | CheckedStmt::Return { span, .. }
         | CheckedStmt::If { span, .. }
         | CheckedStmt::While { span, .. }
+        | CheckedStmt::ForEach { span, .. }
         | CheckedStmt::Break { span }
         | CheckedStmt::Continue { span }
         | CheckedStmt::Expr { span, .. } => span.clone(),

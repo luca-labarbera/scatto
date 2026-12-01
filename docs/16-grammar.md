@@ -22,12 +22,13 @@ type        = type_atom, ["?"] ;
 type_atom   = path, [type_args] | "(", type, ",", type, {",", type}, ")" ;
 type_args   = "<", type, {",", type}, ">" ;
 block       = "{", {SEP}, {statement, SEP}, [statement], {SEP}, "}" ;
-statement   = let | assign | ret | if_stmt | while_stmt | using | "break" | "continue" | expr ;
+statement   = let | assign | ret | if_stmt | while_stmt | for_stmt | using | "break" | "continue" | expr ;
 let         = "let", ["mut"], (ident | "_"), [":", type], "=", expr ;
 assign      = ident, "=", expr ;
 ret         = "return", [expr] ;
 if_stmt     = "if", cond_expr, block, ["else", (if_stmt | block)] ;
 while_stmt  = "while", cond_expr, block ;
+for_stmt    = "for", ident, "in", expr, block ;
 using       = "using", ident, "=", expr ;
 expr        = pratt_expression ;
 primary     = literal | path_expr | "(", [expr, {",", expr}], ")" | match | record | hole ;
@@ -39,6 +40,11 @@ arm         = pattern, "=>", expr ;
 pattern     = "_" | literal | ident | path, ["(", pattern, {",", pattern}, ")"] | "(", pattern, ",", pattern, {",", pattern}, ")" ;
 hole        = "??", ident ;
 ```
+
+`for name in expression { ... }` is enabled for `Array<T>` only under ADR 0093.
+The iterable is evaluated once and retained as an immutable snapshot. The
+binding is immutable and scoped to the loop body. `Map<K,V>` iteration and
+integer ranges remain staged.
 
 `call` attaches initially to a path only; a call chain on its result is staged
 and emits E0003 in M1. Call arguments do not permit a trailing comma in M1.

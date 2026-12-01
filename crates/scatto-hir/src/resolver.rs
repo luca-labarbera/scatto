@@ -194,6 +194,7 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 SyntaxKind::RETURN_STMT => self.resolve_return(&statement),
                 SyntaxKind::IF_STMT => self.resolve_if(&statement),
                 SyntaxKind::WHILE_STMT => self.resolve_while(&statement),
+                SyntaxKind::FOR_STMT => self.resolve_for_each(&statement),
                 SyntaxKind::BREAK_STMT => Some(HirStmt::Break {
                     span: span_for_node(self.path, &statement),
                 }),
@@ -329,6 +330,34 @@ impl<'a, 'd> Resolver<'a, 'd> {
         let body = self.resolve_block(&body_node, true);
         Some(HirStmt::While {
             condition,
+            body,
+            span: span_for_node(self.path, node),
+        })
+    }
+
+    fn resolve_for_each(&mut self, node: &SyntaxNode) -> Option<HirStmt> {
+        let binding = direct_child(node, SyntaxKind::NAME).and_then(|name_node| {
+            direct_token(&name_node, SyntaxKind::IDENT)
+                .map(|token| (token.text().to_owned(), span_for_token(self.path, &token)))
+        });
+        let iterable_node = direct_expression_child(node)?;
+        let iterable = self.resolve_expression(&iterable_node);
+        let body_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::BLOCK)?;
+
+        self.push_scope();
+        let local = binding
+            .as_ref()
+            .and_then(|(name, span)| self.declare_local(name, false, None, span, LocalKind::Let));
+        let body = self.resolve_block(&body_node, true);
+        self.pop_scope();
+
+        let (name, _) = binding?;
+        Some(HirStmt::ForEach {
+            local,
+            name,
+            iterable,
             body,
             span: span_for_node(self.path, node),
         })

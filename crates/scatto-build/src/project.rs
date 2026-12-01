@@ -84,6 +84,10 @@ fn statement_uses_builtin_module(statement: &CheckedStmt, module: BuiltinModule)
             expression_uses_builtin_module(condition, module)
                 || block_uses_builtin_module(body, module)
         }
+        CheckedStmt::ForEach { iterable, body, .. } => {
+            expression_uses_builtin_module(iterable, module)
+                || block_uses_builtin_module(body, module)
+        }
         CheckedStmt::Expr { expr, .. } => expression_uses_builtin_module(expr, module),
         CheckedStmt::Break { .. } | CheckedStmt::Continue { .. } => false,
     }

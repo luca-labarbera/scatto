@@ -348,6 +348,14 @@ impl<'a> FunctionLowerer<'a> {
                 can_fall_through,
                 span,
             } => self.lower_while(condition, body, *can_fall_through, span),
+            CheckedStmt::ForEach {
+                local,
+                iterable,
+                element,
+                can_advance,
+                body,
+                span,
+            } => self.lower_for_each(*local, iterable, *element, *can_advance, body, span),
             CheckedStmt::Break { span } => {
                 let target = self
                     .loops
@@ -508,6 +516,162 @@ impl<'a> FunctionLowerer<'a> {
             self.terminate_in(exit, Terminator::Trap(TrapCode::InternalUnreachable))?;
             self.current = None;
         }
+        Ok(())
+    }
+
+    fn lower_for_each(
+        &mut self,
+        local: scatto_hir::LocalId,
+        iterable: &CheckedExpr,
+        element: Type,
+        can_advance: bool,
+        body: &CheckedBlock,
+        span: &Span,
+    ) -> Result<(), LowerError> {
+        let iterable_value = self.lower_expression(iterable)?;
+        let iterable_local = self.store_temporary(iterable.ty, iterable_value)?;
+        let array = self.load_temporary(iterable_local)?;
+        let length = self.new_value();
+        self.emit_value(Inst::ArrayLen {
+            result: length,
+            array,
+        })?;
+        let length_local = self.store_temporary(Type::Int, length)?;
+        let zero = self.new_value();
+        self.emit_value(Inst::Const {
+            result: zero,
+            value: Constant::Integer {
+                value: 0,
+                ty: Type::Int,
+            },
+        })?;
+        let index = self.store_temporary(Type::Int, zero)?;
+
+        let header = self.new_block();
+        let cleanup = self.active_using_locals();
+        let checkpoint = self.checked.signature.is_async.then(|| self.new_block());
+        let body_id = self.new_block();
+        let increment = can_advance.then(|| self.new_block());
+        let exit = self.new_block();
+        let current = self.current_or_error(span)?;
+        let continue_to = if checkpoint.is_some() {
+            increment.unwrap_or(exit)
+        } else if can_advance {
+            increment.unwrap_or(header)
+        } else {
+            exit
+        };
+        self.terminate_in(current, Terminator::Goto(checkpoint.unwrap_or(header)))?;
+
+        if let Some(checkpoint) = checkpoint {
+            self.switch_to(checkpoint);
+            self.terminate_in(
+                checkpoint,
+                Terminator::Checkpoint {
+                    next: header,
+                    cleanup,
+                },
+            )?;
+        }
+
+        self.switch_to(header);
+        let current_index = self.load_temporary(index)?;
+        let length = self.load_temporary(length_local)?;
+        let condition = self.new_value();
+        self.emit_value(Inst::Binary {
+            result: condition,
+            operator: BinaryOp::Less,
+            left: current_index,
+            right: length,
+        })?;
+        let header_block = self.current_or_error(span)?;
+        self.terminate_in(
+            header_block,
+            Terminator::Branch {
+                condition,
+                then_block: body_id,
+                else_block: exit,
+            },
+        )?;
+
+        self.switch_to(body_id);
+        let array = self.load_temporary(iterable_local)?;
+        let current_index = self.load_temporary(index)?;
+        let option = self.new_value();
+        self.emit_value(Inst::ArrayGet {
+            result: option,
+            array,
+            index: current_index,
+        })?;
+        let option_type = self.types.option_type(element).ok_or_else(|| {
+            self.invalid(
+                "array iteration option type is not registered",
+                Some(span.clone()),
+            )
+        })?;
+        let option_local = self.store_temporary(option_type, option)?;
+        let option = self.load_temporary(option_local)?;
+        let item = self.new_value();
+        self.emit_value(Inst::ExtractVariant {
+            result: item,
+            base: option,
+            tag: 1,
+            index: 0,
+        })?;
+        self.emit(Inst::StoreLocal {
+            local: LocalId::new(local.as_u32()),
+            value: item,
+        })?;
+        let using_depth = self.active_using_len();
+        self.loops.push(LoopTargets {
+            break_to: exit,
+            continue_to,
+            using_depth,
+        });
+        let body_falls = self.lower_block(body)?;
+        self.loops.pop();
+        if body_falls {
+            let end = self.current_or_error(span)?;
+            self.terminate_in(end, Terminator::Goto(continue_to))?;
+        }
+
+        if can_advance {
+            self.switch_to(increment.ok_or_else(|| {
+                self.invalid(
+                    "fallthrough iteration has no increment block",
+                    Some(span.clone()),
+                )
+            })?);
+            let current_index = self.load_temporary(index)?;
+            let one = self.new_value();
+            self.emit_value(Inst::Const {
+                result: one,
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            })?;
+            let next_index = self.new_value();
+            self.emit_value(Inst::Binary {
+                result: next_index,
+                operator: BinaryOp::Add,
+                left: current_index,
+                right: one,
+            })?;
+            self.emit(Inst::StoreLocal {
+                local: index,
+                value: next_index,
+            })?;
+            let increment_block = self.current_or_error(span)?;
+            self.terminate_in(
+                increment_block,
+                Terminator::Goto(checkpoint.unwrap_or(header)),
+            )?;
+        }
+
+        self.switch_to(exit);
+        let _ = element;
+        self.current = Some(exit);
         Ok(())
     }
 

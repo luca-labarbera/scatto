@@ -230,11 +230,6 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
     let cases = [
         ("const C: Int = 1", "const", "const declaration"),
         (
-            "fn main() -> Unit { for item in items {} }",
-            "for item in items {}",
-            "for statement",
-        ),
-        (
             "fn main() -> Unit { let x = [1, 2] }",
             "[1, 2]",
             "array expression",
@@ -252,6 +247,18 @@ fn recognized_staged_features_emit_e0003_at_the_feature_span() {
             parsed.diagnostics
         );
     }
+}
+
+#[test]
+fn array_for_statement_parses_without_stage_diagnostics() {
+    let parsed = parse("fn main(items: Array<Int>) -> Unit { for item in items {} }");
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert!(
+        parsed
+            .syntax
+            .descendants()
+            .any(|node| node.kind() == SyntaxKind::FOR_STMT)
+    );
 }
 
 #[test]

@@ -67,6 +67,12 @@ trusted built-in metadata may declare a borrowed resource parameter; M3.4
 exposes exactly one, `std.fs.read_chunk`. There is no user-written borrow
 syntax and no full borrow checker.
 
+ADR 0093 enables `for name in iterable { ... }` for `Array<T>` only. It
+evaluates the iterable once, keeps the immutable snapshot alive, and binds
+each element by value in the loop body's lexical scope. Elements that contain
+resources or tasks are rejected because iteration duplicates values. Map and
+integer-range iteration remain staged.
+
 ## Generic strategy
 
 M2.2 implements first-order generics on functions, structs and enums. No
