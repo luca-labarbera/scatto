@@ -4,9 +4,12 @@
 //! types to Scatto and it is not yet wired into generated code.
 
 use std::fmt;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cookie_store::{CookieStore, RawCookie};
 use ureq::Agent;
+use url::Url;
 
 pub const MAX_URL_BYTES: usize = 8 * 1024;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -224,6 +227,11 @@ impl std::error::Error for RedirectPolicyError {}
 pub struct ClientConfig {
     pub pool: PoolOptions,
     pub redirects: RedirectPolicy,
+    /// Keep response cookies in a private RFC 6265 jar for this client.
+    ///
+    /// Disabled by default. Clones of one client share the jar; separate
+    /// clients never do.
+    pub cookie_jar: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,8 +283,15 @@ pub struct Response {
 pub struct Client {
     agent: Agent,
     redirects: RedirectPolicy,
+    cookie_jar: Option<Arc<Mutex<CookieJar>>>,
     #[cfg(any(test, feature = "test-support"))]
     tls_error: Option<HttpError>,
+}
+
+#[derive(Debug)]
+struct CookieJar {
+    cookies: CookieStore,
+    closed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -359,6 +374,12 @@ impl Client {
         Ok(Self {
             agent: builder.build().into(),
             redirects: config.redirects.clone(),
+            cookie_jar: config.cookie_jar.then(|| {
+                Arc::new(Mutex::new(CookieJar {
+                    cookies: CookieStore::new(),
+                    closed: false,
+                }))
+            }),
             #[cfg(any(test, feature = "test-support"))]
             tls_error,
         })
@@ -368,7 +389,19 @@ impl Client {
     /// in flight on clones, which share the same pool. New requests fail with
     /// `HttpError::Connect`.
     pub fn shutdown(&self) {
+        if let Some(jar) = &self.cookie_jar {
+            let mut jar = lock_cookie_jar(jar);
+            jar.cookies.clear();
+            jar.closed = true;
+        }
         self.agent.clone().shutdown();
+    }
+
+    #[cfg(test)]
+    fn stored_cookie_count(&self) -> usize {
+        self.cookie_jar.as_ref().map_or(0, |jar| {
+            lock_cookie_jar(jar).cookies.iter_unexpired().count()
+        })
     }
 
     pub fn get(&self, url: &str, options: RequestOptions) -> Result<Response, HttpError> {
@@ -391,9 +424,8 @@ impl Client {
                 return Err(HttpError::Timeout);
             }
             // Caller headers belong to the original origin. A cross-origin hop
-            // carries only transport-generated defaults (Accept), so
-            // Authorization, Cookie and any custom credential header cannot
-            // leak automatically.
+            // carries transport defaults plus only jar cookies whose RFC 6265
+            // domain/path/secure scope matches the target.
             let forward_caller_headers = current_origin == initial_origin;
             // Per-request config only: the agent's bounded pool settings stay
             // fixed for the lifetime of the client. Redirects are followed
@@ -409,12 +441,33 @@ impl Client {
                 .http_status_as_error(false)
                 .build();
             let mut request = request.header("Accept", "*/*");
+            let mut explicit_cookies = Vec::new();
             if forward_caller_headers {
                 for (name, value) in &options.headers {
-                    request = request.header(name, value);
+                    if name.eq_ignore_ascii_case("cookie") {
+                        explicit_cookies.push(value.as_str());
+                    } else {
+                        request = request.header(name, value);
+                    }
                 }
             }
+            let jar_cookie = cookie_header_for_request(&self.cookie_jar, &current_url);
+            let mut cookie_header = String::new();
+            for value in explicit_cookies
+                .iter()
+                .copied()
+                .chain(jar_cookie.as_deref())
+            {
+                if !cookie_header.is_empty() {
+                    cookie_header.push_str("; ");
+                }
+                cookie_header.push_str(value);
+            }
+            if !cookie_header.is_empty() {
+                request = request.header("Cookie", cookie_header);
+            }
             let mut response = request.call().map_err(map_ureq_error)?;
+            store_response_cookies(&self.cookie_jar, &current_url, &response);
             let status = response.status().as_u16();
             if !is_redirect_status(status) || options.max_redirects == 0 {
                 let body = read_bounded(&mut response, options.max_body_bytes)?;
@@ -444,6 +497,61 @@ impl Client {
             current_url = next_url;
             current_origin = next_origin;
         }
+    }
+}
+
+fn lock_cookie_jar(jar: &Arc<Mutex<CookieJar>>) -> std::sync::MutexGuard<'_, CookieJar> {
+    jar.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn cookie_header_for_request(
+    jar: &Option<Arc<Mutex<CookieJar>>>,
+    request_url: &str,
+) -> Option<String> {
+    let jar = jar.as_ref()?;
+    let request_url = Url::parse(request_url).ok()?;
+    let jar = lock_cookie_jar(jar);
+    if jar.closed {
+        return None;
+    }
+    let mut pairs = jar
+        .cookies
+        .get_request_values(&request_url)
+        .map(|(name, value)| format!("{name}={value}"));
+    let first = pairs.next()?;
+    Some(pairs.fold(first, |mut header, pair| {
+        header.push_str("; ");
+        header.push_str(&pair);
+        header
+    }))
+}
+
+fn store_response_cookies(
+    jar: &Option<Arc<Mutex<CookieJar>>>,
+    request_url: &str,
+    response: &ureq::http::Response<ureq::Body>,
+) {
+    let Some(jar) = jar else {
+        return;
+    };
+    let Ok(request_url) = Url::parse(request_url) else {
+        return;
+    };
+    let cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| RawCookie::parse(value.to_owned()).ok())
+        .collect::<Vec<_>>();
+    if cookies.is_empty() {
+        return;
+    }
+    let mut jar = lock_cookie_jar(jar);
+    if !jar.closed {
+        jar.cookies
+            .store_response_cookies(cookies.into_iter(), &request_url);
     }
 }
 

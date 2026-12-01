@@ -54,6 +54,7 @@ enum Reply {
     Bytes(&'static [u8]),
     BytesWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
     Redirect(String),
+    RedirectWithHeaders(String, &'static [(&'static str, &'static str)]),
     RedirectWithBody(String, &'static [u8]),
     DuplicateRedirect(String, String),
     StatusWithLocation(u16, String),
@@ -247,6 +248,13 @@ fn serve_connection(
             Reply::Redirect(location) => {
                 let location = location.replace("{PORT}", &port.to_string());
                 write_response(&mut tls, 302, &[("Location", &location)], b"", mode)?;
+            }
+            Reply::RedirectWithHeaders(location, headers) => {
+                let location = location.replace("{PORT}", &port.to_string());
+                let mut response_headers = Vec::with_capacity(headers.len() + 1);
+                response_headers.push(("Location", location.as_str()));
+                response_headers.extend_from_slice(headers);
+                write_response(&mut tls, 302, &response_headers, b"", mode)?;
             }
             Reply::RedirectWithBody(location, body) => {
                 let location = location.replace("{PORT}", &port.to_string());
@@ -518,9 +526,9 @@ fn cross_origin_redirect_forwards_no_caller_headers() {
 ///
 /// The server returns `Set-Cookie` on both replies and records every request
 /// head. The second request deliberately sends no `headers`, so seeing no
-/// `Cookie`/`Authorization` there proves the client keeps no cookie jar and no
-/// implicit credential store. The crate builds `ureq` without the `cookies`
-/// feature and constructs one `Agent` per `get` call.
+/// `Cookie`/`Authorization` there proves the default client keeps no cookie jar
+/// and no implicit credential store. The crate builds `ureq` without the
+/// `cookies` feature and only enables its own jar through `ClientConfig`.
 #[test]
 fn independent_requests_do_not_retain_authorization_or_cookies() {
     let server = TlsServer::start(vec![
@@ -560,6 +568,148 @@ fn independent_requests_do_not_retain_authorization_or_cookies() {
         "a response Set-Cookie must not be replayed on a later request: {:?}",
         captured[1]
     );
+}
+
+#[test]
+fn explicit_cookie_jar_reuses_cookies_within_one_client_only() {
+    let server = TlsServer::start(vec![
+        Reply::BytesWithHeaders(
+            b"first",
+            &[
+                ("Set-Cookie", "session=abc; Path=/"),
+                ("Set-Cookie", "theme=dark; Path=/"),
+            ],
+        ),
+        Reply::Bytes(b"second"),
+        Reply::Bytes(b"third"),
+    ]);
+    let config = ClientConfig {
+        cookie_jar: true,
+        ..ClientConfig::default()
+    };
+    let client = Client::test_ca_with_config(&server.ca_pem, config.clone()).unwrap();
+
+    client.get(&server.url, options()).unwrap();
+    client.get(&server.url, options()).unwrap();
+
+    let isolated = Client::test_ca_with_config(&server.ca_pem, config).unwrap();
+    isolated.get(&server.url, options()).unwrap();
+    server.wait_for_requests(3);
+
+    let captured = server.captured();
+    assert_eq!(captured[0].header("cookie"), None);
+    let mut pairs = captured[1]
+        .header("cookie")
+        .expect("the second request must carry the stored cookies")
+        .split("; ")
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    assert_eq!(pairs, ["session=abc", "theme=dark"]);
+    assert_eq!(
+        captured[2].header("cookie"),
+        None,
+        "a separate client must start with an empty jar: {:?}",
+        captured[2]
+    );
+}
+
+#[test]
+fn cookie_jar_applies_domain_path_and_secure_rules() {
+    let server = TlsServer::start(vec![
+        Reply::BytesWithHeaders(
+            b"set",
+            &[
+                ("Set-Cookie", "root=1; Path=/"),
+                ("Set-Cookie", "scoped=2; Path=/private"),
+                ("Set-Cookie", "secure=3; Secure; Path=/"),
+                ("Set-Cookie", "foreign=4; Domain=example.com; Path=/"),
+            ],
+        ),
+        Reply::Bytes(b"ok"),
+        Reply::Bytes(b"nested"),
+    ]);
+    let client = Client::test_ca_with_config(
+        &server.ca_pem,
+        ClientConfig {
+            cookie_jar: true,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+    let origin = server.origin();
+
+    client.get(&format!("{origin}/ok"), options()).unwrap();
+    client.get(&format!("{origin}/ok"), options()).unwrap();
+    client
+        .get(&format!("{origin}/private/child"), options())
+        .unwrap();
+    server.wait_for_requests(3);
+
+    let captured = server.captured();
+    let root_headers = captured[1].header("cookie").unwrap_or_default();
+    assert!(root_headers.split("; ").any(|pair| pair == "root=1"));
+    assert!(root_headers.split("; ").any(|pair| pair == "secure=3"));
+    assert!(!root_headers.split("; ").any(|pair| pair == "scoped=2"));
+    assert!(!root_headers.split("; ").any(|pair| pair == "foreign=4"));
+
+    let private_headers = captured[2].header("cookie").unwrap_or_default();
+    assert!(private_headers.split("; ").any(|pair| pair == "root=1"));
+    assert!(private_headers.split("; ").any(|pair| pair == "secure=3"));
+    assert!(private_headers.split("; ").any(|pair| pair == "scoped=2"));
+    assert!(!private_headers.split("; ").any(|pair| pair == "foreign=4"));
+}
+
+#[test]
+fn cross_origin_redirect_drops_explicit_credentials_but_keeps_scoped_jar_cookies() {
+    let pki = TestPki::generate();
+    let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
+    let origin = TlsServer::start_with_pki(
+        &pki,
+        vec![Reply::RedirectWithHeaders(
+            landing.url.clone(),
+            &[("Set-Cookie", "jar=session; Path=/")],
+        )],
+    );
+    let policy = RedirectPolicy::default()
+        .allow_origin(&landing.origin())
+        .unwrap();
+    let client = Client::test_ca_with_config(
+        &pki.ca_pem,
+        ClientConfig {
+            redirects: policy,
+            cookie_jar: true,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+
+    client
+        .get(
+            &origin.url,
+            RequestOptions {
+                headers: vec![
+                    ("Authorization".to_owned(), "Bearer secret".to_owned()),
+                    ("Cookie".to_owned(), "manual=secret".to_owned()),
+                ],
+                ..options()
+            },
+        )
+        .unwrap();
+    origin.wait_for_requests(1);
+    landing.wait_for_requests(1);
+
+    let origin_requests = origin.captured();
+    assert_eq!(
+        origin_requests[0].header("authorization"),
+        Some("Bearer secret")
+    );
+    assert_eq!(origin_requests[0].header("cookie"), Some("manual=secret"));
+
+    let landing_requests = landing.captured();
+    assert_eq!(landing_requests[0].header("authorization"), None);
+    let cookies = landing_requests[0].header("cookie").unwrap_or_default();
+    assert!(cookies.split("; ").any(|pair| pair == "jar=session"));
+    assert!(!cookies.split("; ").any(|pair| pair == "manual=secret"));
 }
 
 /// Characterization: the documented hop policy is HTTPS-only plus a bounded
@@ -694,6 +844,49 @@ fn shutdown_cancels_an_in_flight_request() {
         result.is_err(),
         "a request interrupted by shutdown must fail, got {result:?}"
     );
+    release.store(true, Ordering::Relaxed);
+    let _ = worker.join();
+}
+
+#[test]
+fn shutdown_cancels_an_in_flight_request_and_clears_the_cookie_jar() {
+    let release = Arc::new(AtomicBool::new(false));
+    let server = TlsServer::start(vec![
+        Reply::BytesWithHeaders(b"set", &[("Set-Cookie", "session=abc; Path=/")]),
+        Reply::Hold(Arc::clone(&release)),
+    ]);
+    let client = Client::test_ca_with_config(
+        &server.ca_pem,
+        ClientConfig {
+            cookie_jar: true,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+    client.get(&server.url, options()).unwrap();
+    assert_eq!(client.stored_cookie_count(), 1);
+
+    let worker_client = client.clone();
+    let url = server.url.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let result = worker_client.get(
+            &url,
+            RequestOptions {
+                timeout_ms: 5_000,
+                ..options()
+            },
+        );
+        let _ = sender.send(result);
+    });
+
+    server.wait_for_requests(2);
+    client.shutdown();
+    let result = receiver
+        .recv_timeout(Duration::from_secs(2))
+        .expect("shutdown must unblock the in-flight request");
+    assert!(result.is_err());
+    assert_eq!(client.stored_cookie_count(), 0);
     release.store(true, Ordering::Relaxed);
     let _ = worker.join();
 }

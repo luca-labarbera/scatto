@@ -7,10 +7,12 @@ license.workspace = true
 publish = false
 
 [dependencies]
+cookie_store = { version = "=0.22.1", default-features = false, features = ["preserve_order"] }
 libc.workspace = true
 rustls.workspace = true
 rustls-pemfile.workspace = true
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+url = "=2.5.9"
 
 [dev-dependencies]
 rcgen = "=0.14.10"
