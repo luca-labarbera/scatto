@@ -1,6 +1,7 @@
 //! Verified typed control-flow MIR for the M1 Scatto subset.
 
 mod frame;
+mod inline;
 mod layout;
 mod lower;
 mod map_update;
@@ -8,6 +9,7 @@ mod model;
 mod verify;
 
 pub use frame::FrameError;
+pub use inline::{InlineConfig, InlineStats, inline_program};
 pub use layout::{Layout, LayoutError, Layouts};
 pub use lower::{LowerError, lower};
 pub use map_update::{MapUpdateStats, mark_unique_map_updates};

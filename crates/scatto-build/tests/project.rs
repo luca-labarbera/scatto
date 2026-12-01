@@ -267,6 +267,57 @@ fn cache_keys_separate_profile_and_runtime_identity() {
 
 #[cfg(unix)]
 #[test]
+fn release_cache_separates_effective_inline_switches() {
+    const CHILD: &str = "SCATTO_INLINE_CACHE_TEST_CHILD";
+
+    if std::env::var_os(CHILD).is_some() {
+        let root = PathBuf::from(std::env::var_os("SCATTO_INLINE_CACHE_PROJECT").unwrap());
+        let expected_hit = std::env::var("SCATTO_INLINE_CACHE_EXPECT_HIT").unwrap() == "1";
+        let mut options = BuildOptions::new(root.join("fake-linker"), root.join("dummy-runtime.a"))
+            .with_cache_root(root.join("cache"));
+        options.profile = BuildProfile::Release;
+        let output = Project::open(&root).unwrap().build(&options).unwrap();
+        assert_eq!(output.cache_hit, expected_hit);
+        return;
+    }
+
+    let project = TempProject::new("inline-cache-switches");
+    project.write(
+        "src/main.sctt",
+        "import std.io\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
+    );
+    fs::write(project.root.join("dummy-runtime.a"), b"archive-v1").unwrap();
+    write_exit_zero_linker(&project.root.join("fake-linker"));
+
+    let test_binary = std::env::current_exe().unwrap();
+    for (inline, expected_hit) in [("1", false), ("0", false), ("1", true)] {
+        let output = std::process::Command::new(&test_binary)
+            .args([
+                "--exact",
+                "release_cache_separates_effective_inline_switches",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("SCATTO_INLINE_CACHE_PROJECT", &project.root)
+            .env(
+                "SCATTO_INLINE_CACHE_EXPECT_HIT",
+                if expected_hit { "1" } else { "0" },
+            )
+            .env("SCATTO_OPT_INLINE", inline)
+            .env("SCATTO_OPT_MAP_UNIQUE", "0")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child build with SCATTO_OPT_INLINE={inline} failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn source_symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
 

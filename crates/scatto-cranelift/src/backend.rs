@@ -70,6 +70,20 @@ fn unique_map_updates_enabled() -> bool {
     }
 }
 
+/// Stable cache identity for the effective Release optimization switches.
+/// These internal experiments alter generated artifacts without changing the
+/// compiler binary, so the executable cache includes their resolved values.
+pub fn optimization_identity(profile: CodegenProfile) -> String {
+    match profile {
+        CodegenProfile::Debug => "debug".to_owned(),
+        CodegenProfile::Release => format!(
+            "release;map_unique={};scalar_inline={}",
+            unique_map_updates_enabled(),
+            scalar_inlining_enabled(),
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeExportMode {
     Value,
@@ -304,23 +318,41 @@ pub fn emit_program_object(
     emit_program_object_with_profile(program, export, CodegenProfile::Debug)
 }
 
+/// Internal experiment switch for the O4 scalar inliner (docs/extensions/43).
+/// Unset or any value other than `0`/`off`/`false` keeps the pass enabled.
+fn scalar_inlining_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_INLINE") {
+        Ok(value) => !matches!(value.as_str(), "0" | "off" | "false"),
+        Err(_) => true,
+    }
+}
+
 pub fn emit_program_object_with_profile(
     program: &Program,
     export: Option<&NativeExport>,
     profile: CodegenProfile,
 ) -> Result<Vec<u8>, CodegenError> {
-    let optimized;
-    let program = if profile == CodegenProfile::Release && unique_map_updates_enabled() {
-        optimized = {
-            let mut optimized = program.clone();
-            scatto_mir::mark_unique_map_updates(&mut optimized);
-            optimized
-        };
-        &optimized
-    } else {
-        program
-    };
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
+    // Both passes operate on a private MIR copy. The Debug pipeline remains the
+    // checked reference for differential tests.
+    let optimized = if profile == CodegenProfile::Release
+        && (unique_map_updates_enabled() || scalar_inlining_enabled())
+    {
+        let mut optimized = program.clone();
+        if unique_map_updates_enabled() {
+            scatto_mir::mark_unique_map_updates(&mut optimized);
+        }
+        if scalar_inlining_enabled() {
+            scatto_mir::inline_program(&mut optimized, scatto_mir::InlineConfig::default());
+        }
+        Some(optimized)
+    } else {
+        None
+    };
+    if let Some(optimized) = optimized.as_ref() {
+        scatto_mir::verify(optimized).map_err(CodegenError::InvalidMir)?;
+    }
+    let program = optimized.as_ref().unwrap_or(program);
     validate_export(program, export)?;
     let layouts = Layouts::new(program)
         .map_err(|error| CodegenError::Internal(format!("invalid type layout: {error}")))?;

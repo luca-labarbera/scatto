@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use scatto_cache::Cache;
-use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
+use scatto_cranelift::{
+    CodegenProfile, NativeExport, emit_program_object_with_profile, optimization_identity,
+};
 use scatto_db::WorkspaceState;
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
 use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSource, Type};
@@ -781,6 +783,11 @@ fn build_cache_key(
     hasher.field(b"2026");
     hasher.field(target_identity().as_bytes());
     hasher.field(profile_name(options.profile).as_bytes());
+    let codegen_profile = match options.profile {
+        BuildProfile::Debug => CodegenProfile::Debug,
+        BuildProfile::Release => CodegenProfile::Release,
+    };
+    hasher.field(optimization_identity(codegen_profile).as_bytes());
     hasher.field(revision.as_bytes());
     hasher.field(compiler_hash.as_bytes());
     hasher.field(runtime_hash.as_bytes());

@@ -13,7 +13,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 pub use backend::{
     CodegenProfile, NativeExport, NativeExportError, NativeExportMode, emit_program_object,
-    emit_program_object_with_profile,
+    emit_program_object_with_profile, optimization_identity,
 };
 
 const SUPPORTED_TRIPLES: &[&str] = &["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
