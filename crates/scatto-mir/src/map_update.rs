@@ -247,7 +247,7 @@ fn proven_unique_maps(
     unique
 }
 
-fn instruction_result(instruction: &Inst) -> Option<ValueId> {
+pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
     match instruction {
         Inst::Const { result, .. }
         | Inst::StringLiteral { result, .. }
@@ -331,7 +331,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
     }
 }
 
-fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
+pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
     match instruction {
         Inst::Const { .. } | Inst::StringLiteral { .. } | Inst::LoadLocal { .. } => Vec::new(),
         Inst::StoreLocal { value, .. } => vec![*value],

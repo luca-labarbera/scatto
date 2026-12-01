@@ -5029,3 +5029,41 @@ exit 0; native Debug/Release results match for a safe constant-derived addition 
 cargo clippy --locked -p scatto-mir -p scatto-cranelift -p scatto-conformance --all-targets -- -D warnings
 exit 0
 ```
+
+## Release-only unique `Array.set` chains (ADR 0112/D150)
+
+Status: VERIFIED for a narrow Release-only slice. ABI `0.30.0` adds the
+private `scatto_rt_array_set_unique` entry point. MIR considers only fresh
+scalar-element chains seeded by `array.empty` or the sole-use result of
+immutable `array.push`. A particular set site is eligible only when its `Ok`
+payload is committed to that same local without reading the old local first;
+ignored results, values stored elsewhere, aliases, parameters, async/checkpoint
+and resource paths remain on the immutable runtime. The helper checks the
+descriptor and bounds, writes no managed pointers, allocates nothing, and
+returns the same array address. Public `Array` value semantics are unchanged.
+
+Verification on macOS arm64, after rebase onto `main` at `943acee`:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo test -p scatto-mir --lib array_update --locked --offline
+exit 0; all 7 focused MIR tests passed, including ignored-result and
+other-local regressions.
+
+cargo test -p scatto-runtime --lib array_push_get_set_and_bounds_are_persistent --locked --offline
+exit 0
+
+cargo test -p scatto-runtime --test p_ticket_docs --locked --offline
+exit 0; 3 tests passed, including complete ABI inventory coverage.
+
+cargo test -p scatto-conformance --test native_array_unique --locked --offline
+exit 0; Debug and Release agree under GC stress for the fresh chain, ignored
+result, other-local result and observable-alias fallback.
+
+cargo clippy -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-conformance --all-targets --locked --offline -- -D warnings
+exit 0
+```
+
+No dedicated benchmark has been run, so no performance result is claimed.

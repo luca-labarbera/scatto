@@ -2987,6 +2987,67 @@ pub unsafe extern "C" fn scatto_rt_array_set(
     destination as *mut u8
 }
 
+#[unsafe(no_mangle)]
+/// Replaces one element of a compiler-proven uniquely owned array in place.
+/// Returns the same array, or null when the index is out of bounds.
+///
+/// # Safety
+///
+/// `value` must be non-null and point to a live, writable managed array whose
+/// scalar elements contain no managed references. The caller must ensure the
+/// array has no other observable alias. `descriptor` must be non-null, aligned,
+/// live for this call, and match the array object. When the element size is
+/// nonzero, `element` must be non-null, point to that many readable bytes, and
+/// not overlap the destination element. Generated code calls this only after
+/// the MIR uniqueness proof; scalar elements do not require a GC write barrier.
+pub unsafe extern "C" fn scatto_rt_array_set_unique(
+    value: *const u8,
+    index: i64,
+    descriptor: *const ObjectDescriptor,
+    element: *const u8,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null array descriptor\n");
+    }
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let object = object_header(source).1;
+    if object.descriptor != descriptor as *const ObjectDescriptor as usize {
+        runtime_failure("scatto runtime: array descriptor mismatch\n");
+    }
+    let (header, data_offset, element_size, stride) = array_header(source, descriptor);
+    let Ok(index) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    if index >= header.length {
+        return ptr::null_mut();
+    }
+    if element_size != 0 && element.is_null() {
+        runtime_failure("scatto runtime: null array element\n");
+    }
+    let element_offset =
+        data_offset
+            .checked_add(index.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array element offset overflow\n")
+            }))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
+    if element_size != 0 {
+        // SAFETY: the caller guarantees readable, non-overlapping scalar bytes;
+        // `array_header` and the checked index establish the destination range
+        // inside the live array allocation.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                element,
+                source.checked_add(element_offset).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: array element address overflow\n")
+                }) as *mut u8,
+                element_size,
+            );
+        }
+    }
+    source as *mut u8
+}
+
 fn allocate_map_with_capacity(
     descriptor: &ObjectDescriptor,
     length: usize,
@@ -5932,6 +5993,30 @@ mod tests {
                     2,
                     &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
                     (&mut nine as *mut i64).cast(),
+                )
+            }
+            .is_null()
+        );
+        let unique = unsafe {
+            scatto_rt_array_set_unique(
+                pushed,
+                0,
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                (&mut nine as *mut i64).cast(),
+            )
+        };
+        assert_eq!(unique, pushed, "unique update preserves the object address");
+        assert_eq!(
+            unsafe { ptr::read_unaligned(scatto_rt_array_get(unique, 0) as *const i64) },
+            9
+        );
+        assert!(
+            unsafe {
+                scatto_rt_array_set_unique(
+                    unique,
+                    -1,
+                    &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                    (&mut one as *mut i64).cast(),
                 )
             }
             .is_null()

@@ -1,0 +1,916 @@
+//! Proven uniquely-owned Array update lowering (Release only).
+//!
+//! `Array` keeps its immutable value semantics. This pass does not change them:
+//! when a local array starts at `array.empty` or the fresh result of
+//! `array.push` and is updated, the proof can mark `array.set` for an in-place
+//! runtime call. The seed has no aliases, so every marked set avoids a full
+//! array copy.
+//!
+//! The proof is narrow and fail-closed. For an array local `L` it requires:
+//! - `L` is a scalar-element array local, not a parameter and not `using`;
+//! - exactly one store gives `L` its initial buffer, from `array.empty` or the
+//!   sole-use result of immutable `array.push`;
+//! - every other store gives `L` a value derived from `L` itself, reaching it
+//!   only through `array.set` on a load of `L` and pure copies/extracts, so the
+//!   buffer `L` owns is the same one on every path;
+//! - no value that carries that buffer escapes through another local, return,
+//!   call, aggregate or unsupported operation;
+//! - the function is synchronous, has no checkpoint or resource path, and no
+//!   array parameter participates in the proof.
+//!
+//! The whole analysis runs on the already-optimized MIR and only produces a
+//! side table; it never mutates instructions, so a false accept is impossible
+//! without a matching codegen change.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use crate::map_update::{instruction_result, instruction_uses};
+use crate::{
+    BlockId, FunctionId, Inst, LocalId, LocalKind, Program, Terminator, TypeKind, ValueId,
+};
+
+const MAX_FUNCTION_INSTRUCTIONS: usize = 20_000;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArrayUpdatePlan {
+    in_place_sets: BTreeSet<(u32, u32, usize)>,
+}
+
+impl ArrayUpdatePlan {
+    /// Whether the `ArraySet` at this site may write in place.
+    pub fn in_place_set(&self, function: FunctionId, block: BlockId, index: usize) -> bool {
+        self.in_place_sets
+            .contains(&(function.as_u32(), block.as_u32(), index))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.in_place_sets.is_empty()
+    }
+}
+
+/// Compute the in-place plan for the whole program. Pure and fail-closed: any
+/// local the analysis cannot fully prove is simply left on the immutable path.
+pub fn plan_unique_array_updates(program: &Program) -> ArrayUpdatePlan {
+    let mut plan = ArrayUpdatePlan::default();
+    let types = &program.types;
+    for function in &program.functions {
+        if function.is_async
+            || function.async_frame.is_some()
+            || function
+                .signature
+                .parameters
+                .iter()
+                .any(|ty| matches!(types.kind(*ty), TypeKind::Array(_)))
+            || types.contains_resource(function.signature.return_type)
+            || function
+                .signature
+                .parameters
+                .iter()
+                .any(|ty| types.contains_resource(*ty))
+            || function
+                .locals
+                .iter()
+                .any(|local| local.kind == LocalKind::Using || types.contains_resource(local.ty))
+            || function.blocks.iter().any(|block| {
+                matches!(&block.terminator, Terminator::Checkpoint { .. })
+                    || block.instructions.iter().any(|instruction| {
+                        matches!(
+                            instruction,
+                            Inst::TaskCreate { .. }
+                                | Inst::TaskAwait { .. }
+                                | Inst::TaskCombinator { .. }
+                        )
+                    })
+            })
+        {
+            continue;
+        }
+        if function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum::<usize>()
+            > MAX_FUNCTION_INSTRUCTIONS
+        {
+            continue;
+        }
+        let Some(analysis) = FunctionAnalysis::build(function) else {
+            continue;
+        };
+        for local in &function.locals {
+            let id = local.id;
+            if analysis.parameter_locals.contains(&id) || local.kind == LocalKind::Using {
+                continue;
+            }
+            let TypeKind::Array(element) = types.kind(local.ty) else {
+                continue;
+            };
+            let element_kind = types.kind(*element);
+            if !element_kind.is_scalar() || matches!(element_kind, TypeKind::Unit) {
+                continue;
+            }
+            let Some(wrapper_type) = types.result_type(local.ty, crate::Type::IndexError) else {
+                continue;
+            };
+            if let Some(set_sites) = analysis.analyze_local(id, wrapper_type) {
+                for (block, index) in set_sites {
+                    plan.in_place_sets
+                        .insert((function.id.as_u32(), block, index));
+                }
+            }
+        }
+    }
+    plan
+}
+
+struct FunctionAnalysis {
+    defs: BTreeMap<ValueId, Inst>,
+    uses: BTreeMap<ValueId, Vec<Inst>>,
+    stores_of: BTreeMap<LocalId, Vec<ValueId>>,
+    loads_of: BTreeMap<LocalId, Vec<ValueId>>,
+    array_set_sites: BTreeMap<ValueId, (u32, usize)>,
+    blocks: BTreeMap<u32, crate::Block>,
+    parameter_locals: BTreeSet<LocalId>,
+    local_kinds: BTreeMap<LocalId, LocalKind>,
+    local_types: BTreeMap<LocalId, crate::Type>,
+    return_values: BTreeSet<ValueId>,
+}
+
+impl FunctionAnalysis {
+    fn build(function: &crate::Function) -> Option<Self> {
+        let mut defs = BTreeMap::new();
+        let mut uses: BTreeMap<ValueId, Vec<Inst>> = BTreeMap::new();
+        let mut stores_of: BTreeMap<LocalId, Vec<ValueId>> = BTreeMap::new();
+        let mut loads_of: BTreeMap<LocalId, Vec<ValueId>> = BTreeMap::new();
+        let mut array_set_sites = BTreeMap::new();
+        let mut return_values = BTreeSet::new();
+        for block in &function.blocks {
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                if let Some(result) = instruction_result(instruction) {
+                    defs.insert(result, instruction.clone());
+                    if let Inst::ArraySet { result, .. } = instruction {
+                        array_set_sites.insert(*result, (block.id.as_u32(), index));
+                    }
+                }
+                for used in instruction_uses(instruction) {
+                    uses.entry(used).or_default().push(instruction.clone());
+                }
+                match instruction {
+                    Inst::StoreLocal { local, value } => {
+                        stores_of.entry(*local).or_default().push(*value);
+                    }
+                    Inst::LoadLocal { result, local } => {
+                        loads_of.entry(*local).or_default().push(*result);
+                    }
+                    _ => {}
+                }
+            }
+            if let Terminator::Return(Some(value)) = &block.terminator {
+                return_values.insert(*value);
+            }
+        }
+        Some(Self {
+            defs,
+            uses,
+            stores_of,
+            loads_of,
+            array_set_sites,
+            blocks: function
+                .blocks
+                .iter()
+                .cloned()
+                .map(|block| (block.id.as_u32(), block))
+                .collect(),
+            parameter_locals: function.params.iter().copied().collect(),
+            local_kinds: function
+                .locals
+                .iter()
+                .map(|local| (local.id, local.kind))
+                .collect(),
+            local_types: function
+                .locals
+                .iter()
+                .map(|local| (local.id, local.ty))
+                .collect(),
+            return_values,
+        })
+    }
+
+    /// Prove `local` owns a private buffer and return `array.set` sites that may
+    /// write in place.
+    fn analyze_local(
+        &self,
+        local: LocalId,
+        wrapper_type: crate::Type,
+    ) -> Option<Vec<(u32, usize)>> {
+        let stores = self.stores_of.get(&local)?;
+        let loads = self.loads_of.get(&local)?;
+        if stores.len() < 2 || loads.is_empty() {
+            return None;
+        }
+
+        let candidate_type = *self.local_types.get(&local)?;
+        let (tainted, tainted_locals, wrapper_locals) =
+            self.taint(local, candidate_type, wrapper_type, loads);
+        if tainted_locals.iter().any(|candidate| {
+            *candidate != local
+                && (self.parameter_locals.contains(candidate)
+                    || self.local_kinds.get(candidate) == Some(&LocalKind::Using))
+        }) || tainted
+            .iter()
+            .any(|value| self.return_values.contains(value))
+        {
+            return None;
+        }
+        for alias in tainted_locals
+            .iter()
+            .filter(|candidate| **candidate != local)
+        {
+            for load in self
+                .loads_of
+                .get(alias)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                match self.uses.get(load).map(Vec::as_slice) {
+                    None => {}
+                    Some(
+                        [
+                            Inst::StoreLocal {
+                                local: target,
+                                value,
+                            },
+                        ],
+                    ) if value == load
+                        && !self.parameter_locals.contains(target)
+                        && self.local_kinds.get(target) != Some(&LocalKind::Using) => {}
+                    _ => return None,
+                }
+            }
+        }
+
+        // Every value that carries the buffer must be used only in a way that
+        // cannot create a surviving alias or observe a mutation.
+        for value in &tainted {
+            for use_instruction in self.uses.get(value).map(Vec::as_slice).unwrap_or_default() {
+                if !self.safe_buffer_use(value, local, use_instruction) {
+                    return None;
+                }
+            }
+        }
+
+        // Every temporary that carries the buffer must always carry the same
+        // buffer, so none of its stores may mix in a foreign array.
+        let mut seed_value = None;
+        for value in stores {
+            if tainted.contains(value) {
+                continue;
+            }
+            if seed_value.is_some() {
+                return None;
+            }
+            seed_value = Some(*value);
+        }
+        let seed_value = seed_value?;
+
+        // `array.empty` and `array.push` both return a fresh object. Require the
+        // seed result to have this local as its sole use. Inputs and arbitrary
+        // local loads need a separate alias proof and stay on the immutable
+        // path.
+        let sole_store = matches!(
+            self.uses.get(&seed_value).map(Vec::as_slice),
+            Some([Inst::StoreLocal { local: target, value }]) if target == &local && value == &seed_value
+        );
+        let fresh_seed = match self.defs.get(&seed_value) {
+            Some(Inst::ArrayEmpty { .. }) => sole_store,
+            Some(Inst::ArrayPush { result, .. }) if result == &seed_value => sole_store,
+            _ => false,
+        };
+        if !fresh_seed {
+            return None;
+        }
+
+        // Only a set whose particular Ok payload is committed back to this
+        // local may mutate its source buffer. Other set calls keep the
+        // immutable runtime path, even if they read the same fresh array.
+        let mut set_sites = Vec::new();
+        for value in &tainted {
+            if let Some(site) = self.array_set_sites.get(value)
+                && self.array_set_commits_to_local(
+                    *value,
+                    local,
+                    candidate_type,
+                    wrapper_type,
+                    *site,
+                )
+            {
+                set_sites.push(*site);
+            }
+        }
+        if set_sites.is_empty() {
+            return None;
+        }
+
+        // Sanity: every local we tainted had all of its stores derived from the
+        // buffer, so a load of it can never observe a foreign array.
+        for tainted_local in &tainted_locals {
+            for value in self
+                .stores_of
+                .get(tainted_local)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                // The single seed store of `local` is expected to be untainted:
+                // it is the shared source the copy is materialised from.
+                if !tainted.contains(value) && !(*tainted_local == local && value == &seed_value) {
+                    return None;
+                }
+            }
+        }
+        for wrapper_local in &wrapper_locals {
+            for value in self
+                .stores_of
+                .get(wrapper_local)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                if !tainted.contains(value) {
+                    return None;
+                }
+            }
+        }
+
+        set_sites.sort_unstable();
+        set_sites.dedup();
+        Some(set_sites)
+    }
+
+    /// Prove this specific ArraySet's success payload is stored back into the
+    /// original candidate local before that local is read again. Keep the
+    /// accepted control-flow shape narrow: the result is stored once in its
+    /// Result local, the same block switches on that local, and the Ok arm is
+    /// a straight-line chain of local copies ending in a store to `local`.
+    fn array_set_commits_to_local(
+        &self,
+        result: ValueId,
+        local: LocalId,
+        candidate_type: crate::Type,
+        wrapper_type: crate::Type,
+        (call_block_id, call_index): (u32, usize),
+    ) -> bool {
+        let Some(Inst::ArraySet { array, .. }) = self.defs.get(&result) else {
+            return false;
+        };
+        if !matches!(
+            self.defs.get(array),
+            Some(Inst::LoadLocal { local: source, .. }) if *source == local
+        ) {
+            return false;
+        }
+
+        let Some(
+            [
+                Inst::StoreLocal {
+                    local: result_local,
+                    value: stored_result,
+                },
+            ],
+        ) = self.uses.get(&result).map(Vec::as_slice)
+        else {
+            return false;
+        };
+        if stored_result != &result
+            || self.local_types.get(result_local) != Some(&wrapper_type)
+            || self.stores_of.get(result_local).map(Vec::as_slice)
+                != Some(std::slice::from_ref(&result))
+        {
+            return false;
+        }
+
+        let Some(call_block) = self.blocks.get(&call_block_id) else {
+            return false;
+        };
+        if call_block
+            .instructions
+            .iter()
+            .skip(call_index + 1)
+            .any(|instruction| {
+                matches!(instruction, Inst::LoadLocal { local: loaded, .. } if loaded == &local)
+            })
+        {
+            return false;
+        }
+        let Terminator::SwitchTag { value, cases, .. } = &call_block.terminator else {
+            return false;
+        };
+        if !matches!(
+            self.defs.get(value),
+            Some(Inst::LoadLocal { local: switched, .. }) if switched == result_local
+        ) {
+            return false;
+        }
+        let mut success_blocks = cases
+            .iter()
+            .filter_map(|(tag, block)| (*tag == 1).then_some(*block));
+        let Some(success_block) = success_blocks.next() else {
+            return false;
+        };
+        if success_blocks.next().is_some() {
+            return false;
+        }
+        let success_block_id = success_block.as_u32();
+        let Some(block) = self.blocks.get(&success_block_id) else {
+            return false;
+        };
+        let mut ok_extracts =
+            block
+                .instructions
+                .iter()
+                .enumerate()
+                .filter_map(|(index, instruction)| match instruction {
+                    Inst::ExtractVariant {
+                        result: payload,
+                        base,
+                        tag: 1,
+                        ..
+                    } if matches!(
+                        self.defs.get(base),
+                        Some(Inst::LoadLocal { local: loaded, .. }) if loaded == result_local
+                    ) =>
+                    {
+                        Some((index, *payload))
+                    }
+                    _ => None,
+                });
+        let Some((extract_index, payload)) = ok_extracts.next() else {
+            return false;
+        };
+        if ok_extracts.next().is_some() {
+            return false;
+        }
+
+        self.payload_reaches_local_store(
+            success_block_id,
+            extract_index + 1,
+            payload,
+            local,
+            candidate_type,
+        )
+    }
+
+    /// Follow only single-assignment array temporaries and unconditional gotos
+    /// from this Ok payload. Any read of the old candidate before its store
+    /// would observe the early in-place write, so it rejects the site.
+    fn payload_reaches_local_store(
+        &self,
+        mut block_id: u32,
+        mut instruction_index: usize,
+        payload: ValueId,
+        local: LocalId,
+        candidate_type: crate::Type,
+    ) -> bool {
+        let mut tracked_values = BTreeSet::from([payload]);
+        let mut tracked_locals = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+
+        loop {
+            if !visited.insert(block_id) {
+                return false;
+            }
+            let Some(block) = self.blocks.get(&block_id) else {
+                return false;
+            };
+            for instruction in block.instructions.iter().skip(instruction_index) {
+                match instruction {
+                    Inst::LoadLocal { local: source, .. } if *source == local => {
+                        return false;
+                    }
+                    Inst::LoadLocal {
+                        result,
+                        local: source,
+                    } if tracked_locals.contains(source) => {
+                        tracked_values.insert(*result);
+                    }
+                    Inst::StoreLocal {
+                        local: target,
+                        value,
+                    } if *target == local => {
+                        return tracked_values.contains(value);
+                    }
+                    Inst::StoreLocal {
+                        local: target,
+                        value,
+                    } if tracked_values.contains(value) => {
+                        if self.local_types.get(target) != Some(&candidate_type) {
+                            return false;
+                        }
+                        let Some(stores) = self.stores_of.get(target) else {
+                            return false;
+                        };
+                        if stores.iter().any(|stored| {
+                            !tracked_values.contains(stored)
+                                && !matches!(
+                                    self.defs.get(stored),
+                                    Some(Inst::LoadLocal { local: source, .. }) if *source == local
+                                )
+                        }) {
+                            return false;
+                        }
+                        tracked_locals.insert(*target);
+                    }
+                    _ => {}
+                }
+            }
+            let Terminator::Goto(target) = &block.terminator else {
+                return false;
+            };
+            block_id = target.as_u32();
+            instruction_index = 0;
+        }
+    }
+
+    fn taint(
+        &self,
+        local: LocalId,
+        candidate_type: crate::Type,
+        wrapper_type: crate::Type,
+        loads: &[ValueId],
+    ) -> (BTreeSet<ValueId>, BTreeSet<LocalId>, BTreeSet<LocalId>) {
+        let mut tainted: BTreeSet<ValueId> = loads.iter().copied().collect();
+        let mut tainted_locals: BTreeSet<LocalId> = BTreeSet::from([local]);
+        let mut wrapper_locals = BTreeSet::new();
+        let mut value_work: VecDeque<ValueId> = tainted.iter().copied().collect();
+        let mut local_work: VecDeque<LocalId> = VecDeque::from([local]);
+        loop {
+            if let Some(tainted_local) = local_work.pop_front() {
+                if let Some(loads) = self.loads_of.get(&tainted_local) {
+                    for load in loads {
+                        if tainted.insert(*load) {
+                            value_work.push_back(*load);
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some(value) = value_work.pop_front() else {
+                break;
+            };
+            for use_instruction in self.uses.get(&value).map(Vec::as_slice).unwrap_or_default() {
+                match use_instruction {
+                    Inst::ArraySet { result, array, .. } if array == &value => {
+                        if tainted.insert(*result) {
+                            value_work.push_back(*result);
+                        }
+                    }
+                    Inst::ExtractVariant { result, base, .. }
+                        if base == &value
+                            && self.uses.get(result).is_some_and(|uses| uses.iter().any(|usage| {
+                                matches!(usage, Inst::StoreLocal { local, .. } if self.local_types.get(local) == Some(&candidate_type))
+                            })) => {
+                        if tainted.insert(*result) {
+                            value_work.push_back(*result);
+                        }
+                    }
+                    Inst::StoreLocal {
+                        local: target,
+                        value: stored,
+                    } if stored == &value => {
+                        let array_alias = self.local_types.get(target) == Some(&candidate_type)
+                            && tainted_locals.insert(*target);
+                        let result_wrapper = self.local_types.get(target) == Some(&wrapper_type)
+                            && wrapper_locals.insert(*target);
+                        if array_alias || result_wrapper {
+                            local_work.push_back(*target);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (tainted, tainted_locals, wrapper_locals)
+    }
+
+    fn safe_buffer_use(&self, value: &ValueId, local: LocalId, instruction: &Inst) -> bool {
+        match instruction {
+            Inst::StoreLocal { value: stored, .. } => stored == value,
+            Inst::ExtractVariant { base, .. } => base == value,
+            Inst::ArrayGet { array, .. }
+            | Inst::ArrayLen { array, .. }
+            | Inst::ArraySet { array, .. } => {
+                array == value
+                    && matches!(self.defs.get(value), Some(Inst::LoadLocal { local: source, .. }) if source == &local)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Type;
+    use crate::verify;
+
+    fn program(source: &str) -> Program {
+        let analysis =
+            scatto_hir::analyze([scatto_hir::ModuleSource::new("src/main.sctt", source)]);
+        let checked = scatto_types::check(&analysis);
+        assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+        crate::lower(&checked.program.expect("checked program")).expect("MIR")
+    }
+
+    #[test]
+    fn marks_fresh_local_update_chain() {
+        let program = program(
+            "\
+import std.array as array
+
+fn set_first() -> Int {
+    let mut result = array.push(array.empty<Int>(), 0)
+    result = match array.set(result, 0, 7) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    result = match array.set(result, 1, 9) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    return match array.get(result, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+fn main() -> Unit {
+    let _ignored = set_first()
+}
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(
+            !plan.is_empty(),
+            "expected the fresh local chain to be planned"
+        );
+        assert_eq!(plan.in_place_sets.len(), 2);
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_an_observable_alias() {
+        let program = program(
+            "\
+import std.array as array
+
+fn set_with_alias() -> Int {
+    let mut result = array.push(array.empty<Int>(), 1)
+    let before = result
+    result = match array.set(result, 0, 7) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    result = match array.set(result, 0, 8) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    let mut total = 0
+    total = total + match array.get(before, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+    total = total + match array.get(result, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+    return total
+}
+
+fn main() -> Unit {
+    let _ignored = set_with_alias()
+}
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(
+            plan.is_empty(),
+            "an escaping alias must keep the immutable path"
+        );
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn leaves_ignored_set_result_on_immutable_path() {
+        let program = program(
+            "\
+import std.array as array
+
+fn set_then_ignore() -> Int {
+    let mut result = array.push(array.empty<Int>(), 1)
+    result = match array.set(result, 0, 2) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    let _ignored = array.set(result, 0, 3)
+    return match array.get(result, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+fn main() -> Unit {
+    let _ignored = set_then_ignore()
+}
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert_eq!(plan.in_place_sets.len(), 1);
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn leaves_set_result_for_another_local_on_immutable_path() {
+        let program = program(
+            "\
+import std.array as array
+
+fn set_other() -> Int {
+    let mut result = array.push(array.empty<Int>(), 1)
+    result = match array.set(result, 0, 2) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    let _other = match array.set(result, 0, 3) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    return match array.get(result, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+fn main() -> Unit {
+    let _ignored = set_other()
+}
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert_eq!(plan.in_place_sets.len(), 1);
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn marks_one_fresh_update() {
+        let program = program(
+            "\
+import std.array as array
+
+fn one_update() -> Int {
+    let mut result = array.push(array.empty<Int>(), 0)
+    result = match array.set(result, 0, 7) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => result,
+    }
+    return match array.get(result, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+fn main() -> Unit {
+    let _ignored = one_update()
+}
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(
+            !plan.is_empty(),
+            "one fresh in-place set avoids an allocation and array copy"
+        );
+        assert_eq!(plan.in_place_sets.len(), 1);
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_array_parameters_returns_async_and_checkpoints() {
+        let source = "\
+import std.array as array
+
+fn update(_input: Array<Int>) -> Array<Int> {
+    let mut values = array.empty<Int>()
+    values = match array.set(values, 0, 1) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => values,
+    }
+    values = match array.set(values, 1, 2) {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => values,
+    }
+    return values
+}
+
+fn main() -> Unit { let _ignored = update(array.empty<Int>()) }
+";
+        let param_program = program(source);
+        assert!(plan_unique_array_updates(&param_program).is_empty());
+
+        let return_source = "\
+import std.array as array
+fn returns() -> Array<Int> {
+    let mut values = array.push(array.empty<Int>(), 0)
+    values = match array.set(values, 0, 1) { Ok(updated) => updated, Err(IndexError.OutOfBounds) => values }
+    values = match array.set(values, 0, 2) { Ok(updated) => updated, Err(IndexError.OutOfBounds) => values }
+    return values
+}
+fn main() -> Unit { let _ignored = returns() }
+";
+        let return_program = program(return_source);
+        assert!(plan_unique_array_updates(&return_program).is_empty());
+
+        let source = source
+            .replace(
+                "fn update(_input: Array<Int>) -> Array<Int> {",
+                "fn update() -> Int {",
+            )
+            .replace("return values", "return array.len(values)")
+            .replace("update(array.empty<Int>())", "update()");
+        let mut async_program = program(&source);
+        let update = async_program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "update")
+            .unwrap();
+        update.is_async = true;
+        assert!(plan_unique_array_updates(&async_program).is_empty());
+
+        let mut checkpoint_program = program(&source);
+        let update = checkpoint_program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "update")
+            .unwrap();
+        update.blocks[0].terminator = Terminator::Checkpoint {
+            next: update.entry,
+            cleanup: Vec::new(),
+        };
+        assert!(plan_unique_array_updates(&checkpoint_program).is_empty());
+    }
+
+    #[test]
+    fn rejects_using_and_resource_functions() {
+        let source = "\
+import std.array as array
+fn update() -> Int {
+    let mut values = array.empty<Int>()
+    values = match array.set(values, 0, 1) { Ok(updated) => updated, Err(IndexError.OutOfBounds) => values }
+    values = match array.set(values, 1, 2) { Ok(updated) => updated, Err(IndexError.OutOfBounds) => values }
+    return array.len(values)
+}
+fn main() -> Unit { let _ignored = update() }
+";
+        let mut using_program = program(source);
+        let update = using_program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "update")
+            .unwrap();
+        let array_local_id = update
+            .locals
+            .iter()
+            .find(|local| matches!(using_program.types.kind(local.ty), TypeKind::Array(_)))
+            .unwrap()
+            .id;
+        let array_local = update
+            .locals
+            .iter_mut()
+            .find(|local| local.id == array_local_id)
+            .unwrap();
+        array_local.kind = LocalKind::Using;
+        assert!(plan_unique_array_updates(&using_program).is_empty());
+
+        let mut resource_program = program(source);
+        let update = resource_program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "update")
+            .unwrap();
+        let array_local_id = update
+            .locals
+            .iter()
+            .find(|local| matches!(resource_program.types.kind(local.ty), TypeKind::Array(_)))
+            .unwrap()
+            .id;
+        let scalar_local = update
+            .locals
+            .iter()
+            .find(|local| local.id != array_local_id)
+            .unwrap()
+            .id;
+        update
+            .locals
+            .iter_mut()
+            .find(|local| local.id == scalar_local)
+            .unwrap()
+            .ty = Type::ReadFile;
+        assert!(plan_unique_array_updates(&resource_program).is_empty());
+    }
+}

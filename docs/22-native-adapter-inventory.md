@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.29.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.30.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -115,6 +115,7 @@ options setter that the API contract does not define.
 | `scatto_rt_array_get` | H | N | read | pure | P2: frozen-object validation |
 | `scatto_rt_array_push` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
 | `scatto_rt_array_set` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
+| `scatto_rt_array_set_unique` | H | A | write | pure | ABI 0.30.0: Release codegen only after MIR proves a fresh scalar array chain has no observable alias; preserves checked index behavior and returns the same array |
 | `scatto_rt_map_empty` | H | A | create | pure | P2: worker-safe allocation |
 | `scatto_rt_map_get` | H | N | read | pure | P2: frozen-object validation |
 | `scatto_rt_map_insert` | H | A | read/create | pure | P2: worker-safe allocation and root publication |

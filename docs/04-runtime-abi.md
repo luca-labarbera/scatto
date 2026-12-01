@@ -696,3 +696,20 @@ Affine resources are opaque runtime handles, one logical owner. `using file = fs
 ## ABI spike and test matrix
 
 Record offsets and alignment for every primitive/aggregate; roundtrip `Option<Int>`, nested enums, struct with strings across runtime adapter; min/max values; malformed tags/UTF-8; retain/release native handles; GC roots across nested calls, arrays, early return, recursion, error paths and stress every allocation; check unreachable cycles reclaimed; guard allocation sizes against overflow. Native runtime with ASan where supported, fuzz boundary descriptor validation, Rust Miri for safe-compatible components; sanitizer tests are evidence, not proof. Test platform ABI on every target before release. Artifact ABI manifest contains compiler ABI version, target triple, pointer width, endian, layout version, runtime archive hash. Reject mismatch at build/link rather than executing corrupted code.
+
+## Release-only unique `Array.set` (runtime ABI 0.30.0)
+
+Runtime ABI `0.30.0` adds `scatto_rt_array_set_unique`. Release codegen emits
+this internal symbol only for a MIR-proven chain on a local `Array<T>` with a
+scalar element type. The local is freshly seeded by `array.empty` or by the
+single-use result of the existing immutable `array.push`; later writes are
+`array.set` operations on that same local. Array parameters, observable aliases,
+returned or otherwise escaping values, async/frame functions, checkpoint paths,
+`using` locals and resource-bearing functions are rejected by the proof.
+
+The helper validates the live object descriptor, preserves negative and
+upper-bound failure as a null result, and writes the checked scalar element at
+the existing element offset. It performs no allocation, modifies no header or
+capacity, and needs no managed-pointer write barrier. Debug codegen and every
+unproven Release site keep calling the immutable `scatto_rt_array_set`; public
+Array value semantics and bounds errors do not change.

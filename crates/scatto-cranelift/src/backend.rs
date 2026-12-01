@@ -70,6 +70,13 @@ fn unique_map_updates_enabled() -> bool {
     }
 }
 
+fn unique_array_updates_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_ARRAY_UNIQUE") {
+        Ok(value) => !matches!(value.as_str(), "0" | "off" | "false"),
+        Err(_) => true,
+    }
+}
+
 /// Stable cache identity for the effective Release optimization switches.
 /// These internal experiments alter generated artifacts without changing the
 /// compiler binary, so the executable cache includes their resolved values.
@@ -77,7 +84,8 @@ pub fn optimization_identity(profile: CodegenProfile) -> String {
     match profile {
         CodegenProfile::Debug => "debug".to_owned(),
         CodegenProfile::Release => format!(
-            "release;map_unique={};scalar_inline={}",
+            "release;array_unique={};map_unique={};scalar_inline={}",
+            unique_array_updates_enabled(),
             unique_map_updates_enabled(),
             scalar_inlining_enabled(),
         ),
@@ -184,6 +192,7 @@ struct RuntimeIds {
     array_get: FuncId,
     array_push: FuncId,
     array_set: FuncId,
+    array_set_unique: FuncId,
     map_empty: FuncId,
     map_get: FuncId,
     map_insert: FuncId,
@@ -268,6 +277,7 @@ struct RuntimeRefs {
     array_get: FuncRef,
     array_push: FuncRef,
     array_set: FuncRef,
+    array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_get: FuncRef,
     map_insert: FuncRef,
@@ -368,7 +378,9 @@ pub fn emit_program_object_with_profile(
     // Both passes operate on a private MIR copy. The Debug pipeline remains the
     // checked reference for differential tests.
     let optimized = if profile == CodegenProfile::Release
-        && (unique_map_updates_enabled() || scalar_inlining_enabled())
+        && (unique_array_updates_enabled()
+            || unique_map_updates_enabled()
+            || scalar_inlining_enabled())
     {
         let mut optimized = program.clone();
         if unique_map_updates_enabled() {
@@ -394,6 +406,11 @@ pub fn emit_program_object_with_profile(
         }
     } else {
         scatto_mir::RangeProofs::default()
+    };
+    let array_updates = if profile == CodegenProfile::Release && unique_array_updates_enabled() {
+        scatto_mir::plan_unique_array_updates(program)
+    } else {
+        scatto_mir::ArrayUpdatePlan::default()
     };
     validate_export(program, export)?;
     let layouts = Layouts::new(program)
@@ -478,6 +495,7 @@ pub fn emit_program_object_with_profile(
         managed_descriptors: &managed_descriptors,
         declared: &declared,
         async_polls: &async_polls,
+        array_updates: &array_updates,
         program,
         layouts: &layouts,
         range_proofs: &range_proofs,
@@ -545,6 +563,7 @@ fn define_async_poll(
         managed_descriptors,
         declared,
         async_polls,
+        array_updates,
         program,
         layouts,
         range_proofs,
@@ -623,6 +642,8 @@ fn define_async_poll(
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
+            array_set_unique: module
+                .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
@@ -781,6 +802,7 @@ fn define_async_poll(
             program,
             layouts,
             range_proofs,
+            array_updates,
             function,
             blocks: &blocks,
             slots: &[],
@@ -2508,6 +2530,7 @@ struct MirFunctionInputs<'a> {
     managed_descriptors: &'a ManagedDescriptors,
     declared: &'a [DeclaredFunction],
     async_polls: &'a AsyncPolls,
+    array_updates: &'a scatto_mir::ArrayUpdatePlan,
     program: &'a Program,
     layouts: &'a Layouts,
     range_proofs: &'a scatto_mir::RangeProofs,
@@ -2529,6 +2552,7 @@ fn define_mir_function(
         managed_descriptors,
         declared,
         async_polls,
+        array_updates,
         program,
         layouts,
         range_proofs,
@@ -2590,6 +2614,8 @@ fn define_mir_function(
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
+            array_set_unique: module
+                .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
@@ -2780,6 +2806,7 @@ fn define_mir_function(
             program,
             layouts,
             range_proofs,
+            array_updates,
             function,
             blocks: &blocks,
             slots: &slots,
@@ -2974,6 +3001,7 @@ struct FunctionEmitter<'a, 'b> {
     frame_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     frame_zero_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     roots: &'a FunctionRoots,
+    array_updates: &'a scatto_mir::ArrayUpdatePlan,
     return_slot: Option<StackSlot>,
     async_context: Option<AsyncContext<'a>>,
     current_block: Option<BlockId>,
@@ -4498,10 +4526,19 @@ impl FunctionEmitter<'_, '_> {
                 let array = self.scalar(*array)?;
                 let index = self.scalar(*index)?;
                 let element = self.value_address(*value)?;
-                let call = self.builder.ins().call(
-                    self.runtime_refs.array_set,
-                    &[array, index, descriptor, element],
-                );
+                let callee =
+                    if self
+                        .array_updates
+                        .in_place_set(self.function.id, block, instruction_index)
+                    {
+                        self.runtime_refs.array_set_unique
+                    } else {
+                        self.runtime_refs.array_set
+                    };
+                let call = self
+                    .builder
+                    .ins()
+                    .call(callee, &[array, index, descriptor, element]);
                 let pointer = self.call_result(call)?;
                 let value = self.array_set_result(result_ty, pointer)?;
                 self.define(*result, MachineValue::Aggregate(value), result_ty)
@@ -6973,6 +7010,13 @@ fn declare_runtime_imports(
         array_set: import(
             module,
             scatto_abi::RUNTIME_ARRAY_SET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_set_unique: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_SET_UNIQUE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64, types::I64],
             Some(types::I64),
