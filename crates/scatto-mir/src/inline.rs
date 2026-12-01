@@ -14,8 +14,9 @@
 //! - Call arguments are already evaluated `ValueId`s in the caller block, so
 //!   left-to-right evaluation and single evaluation are preserved: the pass
 //!   only copies the resulting values into fresh local slots.
-//! - Callees are call-free, so inlining introduces no recursion and needs no
-//!   call-graph fixed point.
+//! - Each pass snapshots call-free callees, so inlining introduces no
+//!   recursion. Two bounded passes reach depth two without a call-graph fixed
+//!   point.
 //! - Trap terminators and trapping arithmetic are cloned verbatim, so trap
 //!   codes and their order relative to the continuation are preserved.
 //!
@@ -34,15 +35,14 @@ use crate::model::{
     Program, Terminator, UnaryOp, ValueId,
 };
 
-/// Proposed experiment budget from docs/extensions/43: a callee body larger
-/// than this is left out of line.
-pub const DEFAULT_MAX_CALLEE_INSTRUCTIONS: usize = 32;
+/// Maximum original MIR instructions in an eligible scalar callee.
+pub const DEFAULT_MAX_CALLEE_INSTRUCTIONS: usize = 64;
 
-/// Proposed experiment budget from docs/extensions/43: the pass stops adding
-/// instructions to one caller after this many.
+/// Maximum instruction growth allowed per caller across all passes.
 pub const DEFAULT_MAX_ADDED_PER_CALLER: usize = 128;
 
 const MAX_CALL_SITES_PER_CALLER: usize = 64;
+const MAX_INLINE_PASSES: usize = 2;
 const MAX_HOT_CALL_BLOCKS: usize = 64;
 const MAX_HOT_CFG_BLOCKS: usize = 2_048;
 
@@ -63,7 +63,7 @@ impl Default for InlineConfig {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InlineStats {
-    /// Functions whose body satisfied the inlining predicate.
+    /// Functions whose initial body satisfied the inlining predicate.
     pub eligible_callees: usize,
     /// Call sites actually inlined.
     pub call_sites: usize,
@@ -75,14 +75,44 @@ pub struct InlineStats {
     pub skipped_shape: usize,
 }
 
-/// Inline every eligible direct call in `program`.
+/// Inline eligible direct calls in `program` within the bounded per-caller budget.
 ///
 /// Deterministic: callers are visited in function-id order, call sites in
 /// innermost-loop-first block order, and callee blocks in body order. No map
 /// iteration order or wall-clock measurement influences the result.
 pub fn inline_program(program: &mut Program, config: InlineConfig) -> InlineStats {
-    let mut stats = InlineStats::default();
+    let mut total = InlineStats::default();
+    let mut remaining_growth = vec![config.max_added_per_caller; program.functions.len()];
+    let mut remaining_sites = vec![MAX_CALL_SITES_PER_CALLER; program.functions.len()];
 
+    for pass_index in 0..MAX_INLINE_PASSES {
+        let pass = inline_program_pass(
+            program,
+            config,
+            &mut remaining_growth,
+            &mut remaining_sites,
+        );
+        if pass_index == 0 {
+            total.eligible_callees = pass.eligible_callees;
+        }
+        total.call_sites += pass.call_sites;
+        total.added_instructions += pass.added_instructions;
+        total.skipped_budget += pass.skipped_budget;
+        total.skipped_shape += pass.skipped_shape;
+        if pass.call_sites == 0 {
+            break;
+        }
+    }
+    total
+}
+
+fn inline_program_pass(
+    program: &mut Program,
+    config: InlineConfig,
+    remaining_growth: &mut [usize],
+    remaining_sites: &mut [usize],
+) -> InlineStats {
+    let mut stats = InlineStats::default();
     // Snapshot eligible callee bodies. They are call-free, so they are never
     // modified by this pass and can be reused across every caller.
     let callees: Vec<Option<Function>> = program
@@ -97,7 +127,14 @@ pub fn inline_program(program: &mut Program, config: InlineConfig) -> InlineStat
 
     for index in 0..program.functions.len() {
         let mut caller = program.functions[index].clone();
-        inline_caller(&mut caller, program, &callees, config, &mut stats);
+        inline_caller(
+            &mut caller,
+            program,
+            &callees,
+            &mut remaining_growth[index],
+            &mut remaining_sites[index],
+            &mut stats,
+        );
         program.functions[index] = caller;
     }
 
@@ -165,7 +202,8 @@ fn inline_caller(
     caller: &mut Function,
     program: &Program,
     callees: &[Option<Function>],
-    config: InlineConfig,
+    remaining_growth: &mut usize,
+    remaining_sites: &mut usize,
     stats: &mut InlineStats,
 ) {
     if caller.is_async || caller.async_frame.is_some() {
@@ -199,11 +237,10 @@ fn inline_caller(
     order.extend((0..caller.blocks.len()).filter(|index| !call_block_set.contains(index)));
 
     let mut added = 0usize;
-    let mut sites = 0usize;
 
     for block_index in order {
-        while sites < MAX_CALL_SITES_PER_CALLER {
-            if added >= config.max_added_per_caller {
+        while *remaining_sites > 0 {
+            if added >= *remaining_growth {
                 break;
             }
             let Some((call_index, callee)) = last_inlinable_call(caller, block_index, callees)
@@ -217,17 +254,18 @@ fn inline_caller(
                     break;
                 }
             };
-            if added + plan.added > config.max_added_per_caller {
+            if added + plan.added > *remaining_growth {
                 stats.skipped_budget += 1;
                 break;
             }
             added += plan.added;
-            sites += 1;
+            *remaining_sites -= 1;
             stats.call_sites += 1;
             stats.added_instructions += plan.added;
             apply_plan(caller, plan);
         }
     }
+    *remaining_growth -= added;
 }
 
 /// Return the last direct call in `block_index` whose callee is inlinable.
