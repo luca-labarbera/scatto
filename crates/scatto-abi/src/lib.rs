@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.30.0";
+pub const ABI_VERSION: &str = "0.31.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -48,6 +48,9 @@ pub const RUNTIME_ARRAY_EMPTY_SYMBOL: &str = "scatto_rt_array_empty";
 pub const RUNTIME_ARRAY_LEN_SYMBOL: &str = "scatto_rt_array_len";
 pub const RUNTIME_ARRAY_GET_SYMBOL: &str = "scatto_rt_array_get";
 pub const RUNTIME_ARRAY_PUSH_SYMBOL: &str = "scatto_rt_array_push";
+/// Internal fast path emitted only when MIR proves a fresh local scalar array
+/// is appended at one loop site without observable aliases.
+pub const RUNTIME_ARRAY_PUSH_UNIQUE_SYMBOL: &str = "scatto_rt_array_push_unique";
 pub const RUNTIME_ARRAY_SET_SYMBOL: &str = "scatto_rt_array_set";
 /// Internal fast path emitted only when MIR proves a fresh local array chain unique.
 pub const RUNTIME_ARRAY_SET_UNIQUE_SYMBOL: &str = "scatto_rt_array_set_unique";
@@ -312,7 +315,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.30.0`.
+/// Complete native runtime entry-point inventory for ABI `0.31.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -323,6 +326,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_ARRAY_GET_SYMBOL,
     RUNTIME_ARRAY_LEN_SYMBOL,
     RUNTIME_ARRAY_PUSH_SYMBOL,
+    RUNTIME_ARRAY_PUSH_UNIQUE_SYMBOL,
     RUNTIME_ARRAY_SET_SYMBOL,
     RUNTIME_ARRAY_SET_UNIQUE_SYMBOL,
     RUNTIME_BYTES_NEW_SYMBOL,

@@ -207,7 +207,158 @@ fn main() -> Int {
             expect_unique,
         );
         assert_eq!(debug.status.code(), Some(expected), "{name} debug");
-        assert_eq!(release.status.code(), Some(expected), "{name} release");
+        assert_eq!(
+            release.status.code(),
+            Some(expected),
+            "{name} release: {}",
+            String::from_utf8_lossy(&release.stderr)
+        );
+        assert_eq!(debug.stdout, release.stdout, "{name} stdout differs");
+        assert_eq!(debug.stderr, release.stderr, "{name} stderr differs");
+    }
+
+    fs::remove_dir_all(directory).expect("remove native array work directory");
+}
+
+#[test]
+fn unique_array_push_matches_immutable_path_under_gc_stress() {
+    let directory = work_dir().with_extension("push");
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).expect("create native array work directory");
+    let runtime_archive = common::build_runtime_archive(&directory);
+    let cases = [
+        (
+            "fresh scalar array grows through repeated loop appends",
+            "\
+import std.array as array
+fn main() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 140 {
+        values = array.push(values, index)
+        index = index + 1
+    }
+    return match array.get(values, 139) { Some(value) => value, None => -1 }
+}
+",
+            139,
+            true,
+        ),
+        (
+            "aliased seed remains immutable",
+            "\
+import std.array as array
+fn main() -> Int {
+    let original = array.empty<Int>()
+    let mut values = original
+    let mut index = 0
+    while index < 20 {
+        values = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(original) + array.len(values)
+}
+",
+            20,
+            false,
+        ),
+        (
+            "live alias of fresh seed remains immutable",
+            "\
+import std.array as array
+fn main() -> Int {
+    let mut values = array.empty<Int>()
+    let before = values
+    let mut index = 0
+    while index < 20 {
+        values = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(before) + array.len(values)
+}
+",
+            20,
+            false,
+        ),
+        (
+            "ignored push after committed push stays immutable",
+            "\
+import std.array as array
+fn main() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 20 {
+        values = array.push(values, index)
+        let _ignored = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(values)
+}
+",
+            20,
+            false,
+        ),
+        (
+            "push result diverted through another local stays immutable",
+            "\
+import std.array as array
+fn main() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 20 {
+        let next = array.push(values, index)
+        values = next
+        index = index + 1
+    }
+    return array.len(values)
+}
+",
+            20,
+            false,
+        ),
+        (
+            "managed elements remain on immutable push",
+            "\
+import std.array as array
+fn main() -> Int {
+    let mut values = array.empty<String>()
+    let mut index = 0
+    while index < 20 {
+        values = array.push(values, \"value\")
+        index = index + 1
+    }
+    return array.len(values)
+}
+",
+            20,
+            false,
+        ),
+    ];
+
+    for (name, source, expected, expect_unique) in cases {
+        let debug = run(
+            source,
+            CodegenProfile::Debug,
+            &directory,
+            &runtime_archive,
+            true,
+            expect_unique,
+        );
+        let release = run(
+            source,
+            CodegenProfile::Release,
+            &directory,
+            &runtime_archive,
+            true,
+            expect_unique,
+        );
+        assert_eq!(debug.status.code(), Some(expected), "{name} debug");
+        assert_eq!(
+            release.status.code(),
+            Some(expected),
+            "{name} release: {}",
+            String::from_utf8_lossy(&release.stderr)
+        );
         assert_eq!(debug.stdout, release.stdout, "{name} stdout differs");
         assert_eq!(debug.stderr, release.stderr, "{name} stderr differs");
     }

@@ -827,7 +827,8 @@ struct ObjectHeader {
 #[derive(Clone, Copy)]
 struct ArrayHeader {
     length: usize,
-    reserved: usize,
+    // ABI-compatible with pre-capacity arrays: zero means `capacity == length`.
+    capacity: usize,
 }
 
 #[repr(C)]
@@ -2765,9 +2766,14 @@ fn array_header(
     if payload == 0 {
         runtime_failure("scatto runtime: null array pointer\n");
     }
+    // SAFETY: `payload` is a validated live object pointer with room for its
+    // array header; the unaligned read matches the payload ABI.
     let header = unsafe { ptr::read_unaligned(payload as *const ArrayHeader) };
-    let bytes = header
-        .length
+    let capacity = array_capacity(&header);
+    if capacity < header.length {
+        runtime_failure("scatto runtime: array capacity is smaller than length\n");
+    }
+    let bytes = capacity
         .checked_mul(stride)
         .unwrap_or_else(|| runtime_failure("scatto runtime: array element bytes overflow\n"));
     let end = data_offset
@@ -2780,22 +2786,38 @@ fn array_header(
     (header, data_offset, element_size, stride)
 }
 
+fn array_capacity(header: &ArrayHeader) -> usize {
+    if header.capacity == 0 {
+        header.length
+    } else {
+        header.capacity
+    }
+}
+
 fn allocate_array(descriptor: &ObjectDescriptor, length: usize) -> usize {
+    allocate_array_with_capacity(descriptor, length, length)
+}
+
+fn allocate_array_with_capacity(
+    descriptor: &ObjectDescriptor,
+    length: usize,
+    capacity: usize,
+) -> usize {
+    let capacity = capacity.max(length);
     let (data_offset, _, _, stride) = array_layout(descriptor);
-    let bytes = length
+    let bytes = capacity
         .checked_mul(stride)
         .unwrap_or_else(|| runtime_failure("scatto runtime: array allocation size overflow\n"));
     let payload_size = data_offset
         .checked_add(bytes)
         .unwrap_or_else(|| runtime_failure("scatto runtime: array allocation size overflow\n"));
     let payload = alloc_raw(descriptor as *const ObjectDescriptor as usize, payload_size);
+    // SAFETY: `alloc_raw` returned a payload with `payload_size` bytes; the
+    // header fits in the fixed array prefix and `bytes` fits after the offset.
     unsafe {
         ptr::write_unaligned(
             payload as *mut ArrayHeader,
-            ArrayHeader {
-                length,
-                reserved: 0,
-            },
+            ArrayHeader { length, capacity },
         );
         if bytes != 0 {
             let data = payload.checked_add(data_offset).unwrap_or_else(|| {
@@ -2805,6 +2827,36 @@ fn allocate_array(descriptor: &ObjectDescriptor, length: usize) -> usize {
         }
     }
     payload
+}
+
+fn array_payload_size(data_offset: usize, capacity: usize, stride: usize) -> Option<usize> {
+    capacity
+        .checked_mul(stride)
+        .and_then(|bytes| data_offset.checked_add(bytes))
+}
+
+fn push_capacity(data_offset: usize, stride: usize, current: usize, new_length: usize) -> usize {
+    let exact_fits = array_payload_size(data_offset, new_length, stride)
+        .is_some_and(|size| size <= GC_MAX_ALLOCATION);
+    if !exact_fits {
+        runtime_failure("scatto runtime: allocation exceeds the limit\n");
+    }
+    let doubled = if current == 0 {
+        Some(8)
+    } else {
+        current.checked_mul(2)
+    };
+    match doubled {
+        Some(capacity)
+            if array_payload_size(data_offset, capacity.max(new_length), stride)
+                .is_some_and(|size| size <= GC_MAX_ALLOCATION) =>
+        {
+            capacity.max(new_length)
+        }
+        // Preserve immutable-push behavior at the allocation ceiling: if an
+        // exact append fits, geometric slack must not make it fail early.
+        _ => new_length,
+    }
 }
 
 fn copy_array_data(
@@ -2826,6 +2878,8 @@ fn copy_array_data(
     let destination = destination
         .checked_add(data_offset)
         .unwrap_or_else(|| runtime_failure("scatto runtime: array copy destination overflow\n"));
+    // SAFETY: checked multiplication and address addition establish readable
+    // and writable ranges of `bytes`; callers pass distinct managed objects.
     unsafe {
         ptr::copy_nonoverlapping(source as *const u8, destination as *mut u8, bytes);
     }
@@ -2928,6 +2982,111 @@ pub unsafe extern "C" fn scatto_rt_array_push(
                 element_size,
             );
         }
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Appends a scalar element to a compiler-proven uniquely owned array.
+/// Capacity grows geometrically; when growth allocates, the source array stays
+/// unchanged and the returned pointer owns the new array.
+///
+/// # Safety
+///
+/// `value` must be a live managed array with no other observable alias,
+/// `descriptor` must be its matching descriptor for a scalar-element array,
+/// and `element` must point to a readable element value for the duration of
+/// the call without overlapping the destination element slot. The caller must
+/// keep both the array and element storage live across any allocation-triggered
+/// collection; generated code's root frame provides that guarantee.
+pub unsafe extern "C" fn scatto_rt_array_push_unique(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+    element: *const u8,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null array descriptor\n");
+    }
+    // SAFETY: the ABI contract requires a live descriptor for this call.
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let source_view = object_view(source);
+    if !std::ptr::eq(source_view.descriptor, descriptor) {
+        runtime_failure("scatto runtime: array descriptor mismatch\n");
+    }
+    let (header, data_offset, element_size, stride) = array_header(source, descriptor);
+    if element_size != 0 && element.is_null() {
+        runtime_failure("scatto runtime: null array element\n");
+    }
+    let capacity = array_capacity(&header);
+    let new_length = header
+        .length
+        .checked_add(1)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array length overflow\n"));
+
+    if header.length < capacity {
+        let element_offset = data_offset
+            .checked_add(header.length.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array element offset overflow\n")
+            }))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
+        if element_size != 0 {
+            // SAFETY: MIR proves unique ownership; the checked offset and
+            // validated capacity bound a non-overlapping scalar destination.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    element,
+                    source.checked_add(element_offset).unwrap_or_else(|| {
+                        runtime_failure("scatto runtime: array element address overflow\n")
+                    }) as *mut u8,
+                    element_size,
+                );
+            }
+        }
+        // SAFETY: `source` is a live array payload and its header was validated.
+        unsafe {
+            ptr::write_unaligned(
+                source as *mut ArrayHeader,
+                ArrayHeader {
+                    length: new_length,
+                    capacity,
+                },
+            );
+        }
+        return source as *mut u8;
+    }
+
+    let new_capacity = push_capacity(data_offset, stride, capacity, new_length);
+    let destination = allocate_array_with_capacity(descriptor, header.length, new_capacity);
+    copy_array_data(destination, source, header.length, data_offset, stride);
+    let element_offset =
+        data_offset
+            .checked_add(header.length.checked_mul(stride).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: array element offset overflow\n")
+            }))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
+    if element_size != 0 {
+        // SAFETY: the caller keeps the scalar source live; the checked offset
+        // is the new element slot inside the newly allocated destination.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                element,
+                destination.checked_add(element_offset).unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: array element address overflow\n")
+                }) as *mut u8,
+                element_size,
+            );
+        }
+    }
+    // SAFETY: `destination` is a live array payload with a valid header.
+    unsafe {
+        ptr::write_unaligned(
+            destination as *mut ArrayHeader,
+            ArrayHeader {
+                length: new_length,
+                capacity: new_capacity,
+            },
+        );
     }
     destination as *mut u8
 }
@@ -5925,6 +6084,33 @@ mod tests {
             root_offset: 0,
             reserved: 0,
         }
+    }
+
+    #[test]
+    fn legacy_zero_capacity_means_length() {
+        assert_eq!(
+            array_capacity(&ArrayHeader {
+                length: 17,
+                capacity: 0
+            }),
+            17
+        );
+        assert_eq!(
+            array_capacity(&ArrayHeader {
+                length: 17,
+                capacity: 24
+            }),
+            24
+        );
+    }
+
+    #[test]
+    fn push_growth_uses_exact_capacity_when_geometric_slack_exceeds_limit() {
+        let current = GC_MAX_ALLOCATION / 16;
+        let new_length = current + 1;
+        let exact_payload = array_payload_size(16, new_length, 8).expect("exact size fits usize");
+        assert!(exact_payload <= GC_MAX_ALLOCATION);
+        assert_eq!(push_capacity(16, 8, current, new_length), new_length);
     }
 
     #[test]

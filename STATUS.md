@@ -5080,3 +5080,54 @@ exit 0
 ```
 
 No dedicated benchmark has been run, so no performance result is claimed.
+
+## Release-only amortized scalar `Array.push` (ADR 0113/D151)
+
+Status: implemented and locally verified as a narrow Release-only optimization.
+ABI `0.31.0` adds `scatto_rt_array_push_unique` and interprets the former
+reserved array-header word as capacity, with zero retaining the legacy
+`capacity == length` meaning. MIR accepts only a fresh `array.empty` scalar
+local with one static push site in a cyclic block. The input load has exactly
+that push as its only consumer; the result has exactly one use, a direct store
+back to the candidate local before any subsequent local read. Aliases, ignored
+or diverted results, managed elements and unsupported control/resource paths
+remain immutable. Growth is geometric with exact-length fallback when geometric
+slack exceeds `GC_MAX_ALLOCATION` but the exact append fits. No benchmark has
+been run, so no performance gain is claimed.
+
+Verification on macOS arm64, using `/Volumes/SSD/Codex/scatto/target/array-push`:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo test --offline --locked -p scatto-mir --lib array_update
+exit 0; 11 focused tests passed, including committed loop push, ignored later
+push, diverted result and live-alias rejection.
+
+cargo test --offline --locked -p scatto-runtime --lib legacy_zero_capacity_means_length
+exit 0
+
+cargo test --offline --locked -p scatto-runtime --lib push_growth_uses_exact_capacity_when_geometric_slack_exceeds_limit
+exit 0
+
+cargo test --offline --locked -p scatto-runtime --test p_ticket_docs
+exit 0; 3 tests passed, including ABI version and inventory coverage.
+
+cargo test --offline --locked -p scatto-conformance --test native_array_unique
+exit 0; Debug/Release behavior matches under GC stress for Array.set and
+Array.push; push coverage includes growth, aliases, ignored/diverted results
+and managed-element fallback.
+
+cargo test --offline --locked -p scatto-runtime --lib
+exit 0
+
+cargo test --offline --locked -p scatto-cranelift
+exit 0; 7 backend tests passed.
+
+cargo clippy --offline --locked -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-conformance --all-targets -- -D warnings
+exit 0
+```
+
+`benches/opt/array_push` adds the isolated on/off 4,096-append workload and
+paired runner. No raw measurements are committed before a paired run.

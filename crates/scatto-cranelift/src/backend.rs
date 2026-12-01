@@ -191,6 +191,7 @@ struct RuntimeIds {
     array_len: FuncId,
     array_get: FuncId,
     array_push: FuncId,
+    array_push_unique: FuncId,
     array_set: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
@@ -276,6 +277,7 @@ struct RuntimeRefs {
     array_len: FuncRef,
     array_get: FuncRef,
     array_push: FuncRef,
+    array_push_unique: FuncRef,
     array_set: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
@@ -641,6 +643,8 @@ fn define_async_poll(
             array_len: module.declare_func_in_func(runtime_ids.array_len, builder.func),
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
+            array_push_unique: module
+                .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
@@ -2613,6 +2617,8 @@ fn define_mir_function(
             array_len: module.declare_func_in_func(runtime_ids.array_len, builder.func),
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
+            array_push_unique: module
+                .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
@@ -4501,10 +4507,19 @@ impl FunctionEmitter<'_, '_> {
                 let descriptor = self.container_descriptor(array_ty)?;
                 let array = self.scalar(*array)?;
                 let element = self.value_address(*value)?;
+                let callee =
+                    if self
+                        .array_updates
+                        .in_place_push(self.function.id, block, instruction_index)
+                    {
+                        self.runtime_refs.array_push_unique
+                    } else {
+                        self.runtime_refs.array_push
+                    };
                 let call = self
                     .builder
                     .ins()
-                    .call(self.runtime_refs.array_push, &[array, descriptor, element]);
+                    .call(callee, &[array, descriptor, element]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), array_ty)
             }
@@ -7003,6 +7018,13 @@ fn declare_runtime_imports(
         array_push: import(
             module,
             scatto_abi::RUNTIME_ARRAY_PUSH_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_push_unique: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_PUSH_UNIQUE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
             Some(types::I64),

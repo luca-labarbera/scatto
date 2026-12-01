@@ -3,8 +3,9 @@
 //! `Array` keeps its immutable value semantics. This pass does not change them:
 //! when a local array starts at `array.empty` or the fresh result of
 //! `array.push` and is updated, the proof can mark `array.set` for an in-place
-//! runtime call. The seed has no aliases, so every marked set avoids a full
-//! array copy.
+//! runtime call. A single `array.push` site in a loop may also be marked when
+//! its fresh empty-seeded scalar array result is committed back to the same
+//! local. The seed has no aliases, so marked updates avoid full copies.
 //!
 //! The proof is narrow and fail-closed. For an array local `L` it requires:
 //! - `L` is a scalar-element array local, not a parameter and not `using`;
@@ -18,6 +19,11 @@
 //! - the function is synchronous, has no checkpoint or resource path, and no
 //!   array parameter participates in the proof.
 //!
+//! The push plan is narrower than the set plan: it requires a fresh
+//! `array.empty` seed, exactly one static push site in a cyclic block, no
+//! carried aliases, and a direct result store to the candidate local before
+//! any further read of the input local.
+//!
 //! The whole analysis runs on the already-optimized MIR and only produces a
 //! side table; it never mutates instructions, so a false accept is impossible
 //! without a matching codegen change.
@@ -30,10 +36,57 @@ use crate::{
 };
 
 const MAX_FUNCTION_INSTRUCTIONS: usize = 20_000;
+type UpdateSite = (u32, usize);
+type PlannedUpdateSites = (Vec<UpdateSite>, Vec<UpdateSite>);
+
+fn block_successors(function: &crate::Function) -> BTreeMap<u32, Vec<u32>> {
+    function
+        .blocks
+        .iter()
+        .map(|block| {
+            let mut successors = Vec::new();
+            match &block.terminator {
+                Terminator::Goto(target) => successors.push(target.as_u32()),
+                Terminator::Branch {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    successors.push(then_block.as_u32());
+                    successors.push(else_block.as_u32());
+                }
+                Terminator::SwitchTag { cases, default, .. } => {
+                    successors.extend(cases.iter().map(|(_, target)| target.as_u32()));
+                    successors.push(default.as_u32());
+                }
+                Terminator::Checkpoint { next, .. } => successors.push(next.as_u32()),
+                Terminator::Return(_) | Terminator::Trap(_) => {}
+            }
+            successors.sort_unstable();
+            successors.dedup();
+            (block.id.as_u32(), successors)
+        })
+        .collect()
+}
+
+fn block_reaches(successors: &BTreeMap<u32, Vec<u32>>, start: u32, target: u32) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack = successors.get(&start).cloned().unwrap_or_default();
+    while let Some(block) = stack.pop() {
+        if block == target {
+            return true;
+        }
+        if seen.insert(block) {
+            stack.extend(successors.get(&block).cloned().unwrap_or_default());
+        }
+    }
+    false
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArrayUpdatePlan {
     in_place_sets: BTreeSet<(u32, u32, usize)>,
+    in_place_pushes: BTreeSet<(u32, u32, usize)>,
 }
 
 impl ArrayUpdatePlan {
@@ -43,8 +96,14 @@ impl ArrayUpdatePlan {
             .contains(&(function.as_u32(), block.as_u32(), index))
     }
 
+    /// Whether the `ArrayPush` at this site may append in place.
+    pub fn in_place_push(&self, function: FunctionId, block: BlockId, index: usize) -> bool {
+        self.in_place_pushes
+            .contains(&(function.as_u32(), block.as_u32(), index))
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.in_place_sets.is_empty()
+        self.in_place_sets.is_empty() && self.in_place_pushes.is_empty()
     }
 }
 
@@ -109,12 +168,16 @@ pub fn plan_unique_array_updates(program: &Program) -> ArrayUpdatePlan {
             if !element_kind.is_scalar() || matches!(element_kind, TypeKind::Unit) {
                 continue;
             }
-            let Some(wrapper_type) = types.result_type(local.ty, crate::Type::IndexError) else {
-                continue;
-            };
-            if let Some(set_sites) = analysis.analyze_local(id, wrapper_type) {
+            let wrapper_type = types
+                .result_type(local.ty, crate::Type::IndexError)
+                .unwrap_or(crate::Type::Error);
+            if let Some((set_sites, push_sites)) = analysis.analyze_local(id, wrapper_type) {
                 for (block, index) in set_sites {
                     plan.in_place_sets
+                        .insert((function.id.as_u32(), block, index));
+                }
+                for (block, index) in push_sites {
+                    plan.in_place_pushes
                         .insert((function.id.as_u32(), block, index));
                 }
             }
@@ -129,6 +192,8 @@ struct FunctionAnalysis {
     stores_of: BTreeMap<LocalId, Vec<ValueId>>,
     loads_of: BTreeMap<LocalId, Vec<ValueId>>,
     array_set_sites: BTreeMap<ValueId, (u32, usize)>,
+    array_push_sites: BTreeMap<ValueId, (u32, usize)>,
+    cyclic_blocks: BTreeSet<u32>,
     blocks: BTreeMap<u32, crate::Block>,
     parameter_locals: BTreeSet<LocalId>,
     local_kinds: BTreeMap<LocalId, LocalKind>,
@@ -143,6 +208,7 @@ impl FunctionAnalysis {
         let mut stores_of: BTreeMap<LocalId, Vec<ValueId>> = BTreeMap::new();
         let mut loads_of: BTreeMap<LocalId, Vec<ValueId>> = BTreeMap::new();
         let mut array_set_sites = BTreeMap::new();
+        let mut array_push_sites = BTreeMap::new();
         let mut return_values = BTreeSet::new();
         for block in &function.blocks {
             for (index, instruction) in block.instructions.iter().enumerate() {
@@ -150,6 +216,9 @@ impl FunctionAnalysis {
                     defs.insert(result, instruction.clone());
                     if let Inst::ArraySet { result, .. } = instruction {
                         array_set_sites.insert(*result, (block.id.as_u32(), index));
+                    }
+                    if let Inst::ArrayPush { result, .. } = instruction {
+                        array_push_sites.insert(*result, (block.id.as_u32(), index));
                     }
                 }
                 for used in instruction_uses(instruction) {
@@ -169,12 +238,21 @@ impl FunctionAnalysis {
                 return_values.insert(*value);
             }
         }
+        let successors = block_successors(function);
+        let cyclic_blocks = function
+            .blocks
+            .iter()
+            .filter(|block| block_reaches(&successors, block.id.as_u32(), block.id.as_u32()))
+            .map(|block| block.id.as_u32())
+            .collect();
         Some(Self {
             defs,
             uses,
             stores_of,
             loads_of,
             array_set_sites,
+            array_push_sites,
+            cyclic_blocks,
             blocks: function
                 .blocks
                 .iter()
@@ -202,7 +280,7 @@ impl FunctionAnalysis {
         &self,
         local: LocalId,
         wrapper_type: crate::Type,
-    ) -> Option<Vec<(u32, usize)>> {
+    ) -> Option<PlannedUpdateSites> {
         let stores = self.stores_of.get(&local)?;
         let loads = self.loads_of.get(&local)?;
         if stores.len() < 2 || loads.is_empty() {
@@ -294,6 +372,7 @@ impl FunctionAnalysis {
         // local may mutate its source buffer. Other set calls keep the
         // immutable runtime path, even if they read the same fresh array.
         let mut set_sites = Vec::new();
+        let mut push_sites = Vec::new();
         for value in &tainted {
             if let Some(site) = self.array_set_sites.get(value)
                 && self.array_set_commits_to_local(
@@ -308,7 +387,27 @@ impl FunctionAnalysis {
             }
         }
         if set_sites.is_empty() {
-            return None;
+            // Amortized append is deliberately limited to one static push
+            // site in a cyclic block, seeded by a fresh empty array. Prove
+            // that this particular result is stored back into the candidate
+            // before any further read of the old local.
+            let value = tainted
+                .iter()
+                .find(|value| self.array_push_sites.contains_key(value))?;
+            let site = *self.array_push_sites.get(value)?;
+            if tainted
+                .iter()
+                .filter(|value| self.array_push_sites.contains_key(value))
+                .count()
+                != 1
+                || tainted_locals.iter().any(|candidate| *candidate != local)
+                || !matches!(self.defs.get(&seed_value), Some(Inst::ArrayEmpty { .. }))
+                || !self.cyclic_blocks.contains(&site.0)
+                || !self.array_push_commits_to_local(*value, local, site)
+            {
+                return None;
+            }
+            push_sites.push(site);
         }
 
         // Sanity: every local we tainted had all of its stores derived from the
@@ -342,7 +441,55 @@ impl FunctionAnalysis {
 
         set_sites.sort_unstable();
         set_sites.dedup();
-        Some(set_sites)
+        Some((set_sites, push_sites))
+    }
+
+    /// Prove this specific push result is immediately committed to `local`.
+    /// A push mutates its input on the fast path, so using the result elsewhere
+    /// or reading the old local before the store would change observable state.
+    fn array_push_commits_to_local(
+        &self,
+        result: ValueId,
+        local: LocalId,
+        (block_id, instruction_index): (u32, usize),
+    ) -> bool {
+        let Some(Inst::ArrayPush { array, .. }) = self.defs.get(&result) else {
+            return false;
+        };
+        if !matches!(self.defs.get(array), Some(Inst::LoadLocal { local: source, .. }) if *source == local)
+        {
+            return false;
+        }
+        if !matches!(
+            self.uses.get(array).map(Vec::as_slice),
+            Some([Inst::ArrayPush { array: input, .. }]) if input == array
+        ) {
+            return false;
+        }
+        if !matches!(
+            self.uses.get(&result).map(Vec::as_slice),
+            Some([Inst::StoreLocal { local: target, value }]) if *target == local && *value == result
+        ) {
+            return false;
+        }
+        let Some(block) = self.blocks.get(&block_id) else {
+            return false;
+        };
+        let mut found_commit = false;
+        for instruction in block.instructions.iter().skip(instruction_index + 1) {
+            match instruction {
+                Inst::LoadLocal { local: source, .. } if *source == local => return false,
+                Inst::StoreLocal {
+                    local: target,
+                    value,
+                } if *target == local && *value == result => {
+                    found_commit = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        found_commit
     }
 
     /// Prove this specific ArraySet's success payload is stored back into the
@@ -562,6 +709,11 @@ impl FunctionAnalysis {
                             value_work.push_back(*result);
                         }
                     }
+                    Inst::ArrayPush { result, array, .. } if array == &value => {
+                        if tainted.insert(*result) {
+                            value_work.push_back(*result);
+                        }
+                    }
                     Inst::ExtractVariant { result, base, .. }
                         if base == &value
                             && self.uses.get(result).is_some_and(|uses| uses.iter().any(|usage| {
@@ -600,6 +752,10 @@ impl FunctionAnalysis {
                 array == value
                     && matches!(self.defs.get(value), Some(Inst::LoadLocal { local: source, .. }) if source == &local)
             }
+            Inst::ArrayPush { array, .. } => {
+                array == value
+                    && matches!(self.defs.get(value), Some(Inst::LoadLocal { local: source, .. }) if source == &local)
+            }
             _ => false,
         }
     }
@@ -631,6 +787,7 @@ fn set_first() -> Int {
         Ok(updated) => updated,
         Err(IndexError.OutOfBounds) => result,
     }
+
     result = match array.set(result, 1, 9) {
         Ok(updated) => updated,
         Err(IndexError.OutOfBounds) => result,
@@ -912,5 +1069,104 @@ fn main() -> Unit { let _ignored = update() }
             .unwrap()
             .ty = Type::ReadFile;
         assert!(plan_unique_array_updates(&resource_program).is_empty());
+    }
+    #[test]
+    fn marks_one_committed_empty_seeded_push_in_a_loop() {
+        let program = program(
+            "\
+import std.array as array
+
+fn append_many() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 8 {
+        values = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(values)
+}
+
+fn main() -> Unit { let _ignored = append_many() }
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert_eq!(plan.in_place_pushes.len(), 1);
+        assert!(plan.in_place_sets.is_empty());
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_push_site_when_a_later_push_result_is_ignored() {
+        let program = program(
+            "\
+import std.array as array
+
+fn append_many() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 8 {
+        values = array.push(values, index)
+        let _ignored = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(values)
+}
+
+fn main() -> Unit { let _ignored = append_many() }
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(plan.in_place_pushes.is_empty());
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_push_result_diverted_through_another_local() {
+        let program = program(
+            "\
+import std.array as array
+
+fn append_many() -> Int {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    while index < 8 {
+        let next = array.push(values, index)
+        values = next
+        index = index + 1
+    }
+    return array.len(values)
+}
+
+fn main() -> Unit { let _ignored = append_many() }
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(plan.in_place_pushes.is_empty());
+        verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_a_live_alias_of_the_empty_seeded_array() {
+        let program = program(
+            "\
+import std.array as array
+
+fn append_many() -> Int {
+    let mut values = array.empty<Int>()
+    let before = values
+    let mut index = 0
+    while index < 8 {
+        values = array.push(values, index)
+        index = index + 1
+    }
+    return array.len(before) + array.len(values)
+}
+
+fn main() -> Unit { let _ignored = append_many() }
+",
+        );
+        let plan = plan_unique_array_updates(&program);
+        assert!(plan.in_place_pushes.is_empty());
+        verify(&program).expect("verified MIR");
     }
 }

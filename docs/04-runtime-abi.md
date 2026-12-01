@@ -713,3 +713,22 @@ the existing element offset. It performs no allocation, modifies no header or
 capacity, and needs no managed-pointer write barrier. Debug codegen and every
 unproven Release site keep calling the immutable `scatto_rt_array_set`; public
 Array value semantics and bounds errors do not change.
+
+## Release-only amortized scalar `Array.push` (runtime ABI 0.31.0)
+
+Runtime ABI `0.31.0` adds `scatto_rt_array_push_unique` and uses the existing
+array header's second machine word as capacity. A zero value remains the
+backward-compatible encoding for `capacity == length`; newly allocated arrays
+store their explicit capacity. Release codegen selects the helper only for a
+fresh `array.empty` scalar-element local with exactly one static push site in a
+cyclic block, when that push result is stored directly back into the same local
+before any further read. Aliases, ignored or diverted results, non-scalar
+elements, parameters, async/checkpoint and resource paths use immutable push.
+
+The helper appends into spare capacity or allocates a geometrically larger
+array when full. It keeps the old object intact during growth. If doubled
+capacity would exceed `GC_MAX_ALLOCATION` while exact `new_length` capacity
+fits, it allocates the exact capacity so the optimization does not reject an
+append accepted by immutable push. The source remains rooted by the generated
+MIR local across allocation-triggered collection; Debug builds keep the
+immutable operation.
