@@ -352,6 +352,33 @@ func Literal(flag bool) bool { return flag || true }
 	}
 }
 
+func TestMigrationIRKeepsBoolPredicateMethodsAndNamedTypesManual(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/bool-nearmiss\n\ngo 1.26\n")
+	writeFixture(t, root, "predicates.go", `package bools
+type Gate struct{}
+type Flag bool
+func (Gate) Enabled(flag bool) bool { return flag }
+func Identity(flag Flag) Flag { return flag }
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 0 {
+		t.Fatalf("unexpected near-miss resolution: %+v", result.ir)
+	}
+	symbols := make(map[string]irSymbol)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		symbols[symbol.Name] = symbol
+	}
+	for _, name := range []string{"Enabled", "Identity"} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
+			t.Fatalf("near-miss bool predicate %s was proposed: %+v", name, symbols[name])
+		}
+	}
+}
+
 func TestMigrationIRRejectsShadowedBuiltinTypeNames(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/shadow\n\ngo 1.26\n")
