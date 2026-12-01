@@ -18,6 +18,7 @@ std.text.from_utf8(b: Bytes) -> Result<String, TextError>
 std.text.to_utf8(s: String) -> Bytes
 std.array.empty<T>() -> Array<T>
 std.array.len<T>(xs: Array<T>) -> Int
+std.array.is_empty<T>(xs: Array<T>) -> Bool
 std.array.get<T>(xs: Array<T>, i: Int) -> Option<T>
 std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
@@ -28,7 +29,7 @@ std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
 
 Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
 
-Status (2026-11-27): the five `std.num` signatures above are implemented as
+Status (2026-12-01): the five `std.num` signatures above are implemented as
 compiler builtins under ADR 0015. `NumericError` is a fixed prelude algebraic
 type with variants `Overflow`, `DivisionByZero`, `OutOfRange` and
 `NotIntegral`. The testing-only `std.test` subset and `std.io.print_int` remain
@@ -36,16 +37,17 @@ implemented. M3.1 adds `std.io.print` and the four `std.text` signatures shown
 above as compiler/runtime builtins with the fixed `TextError` type under ADR
 0016. The M3.1 surface has no constructor for arbitrary invalid Bytes, so a
 Scatto program cannot yet produce `TextError.InvalidUtf8` from source; the
-runtime conversion path is tested directly. M3.2 adds the five `std.array` and
-three `std.map` signatures shown above as compiler/runtime builtins under
-provisional ADR 0017. `IndexError` is a fixed prelude enum with the sole variant
+runtime conversion path is tested directly. M3.2 adds the initial `std.array`
+and `std.map` compiler/runtime builtins under provisional ADR 0017.
+ADR 0094 adds the pure `std.array.is_empty` predicate using the existing length
+operation. `IndexError` is a fixed prelude enum with the sole variant
 `OutOfBounds`; Array/Map updates return new immutable values. Hash keys are
 limited to `Bool`, fixed-width integers, `String` and `Bytes`. Map insertion
 order is preserved internally, but no public Map iteration signature is
 enabled in this milestone. ADR 0093 enables source-level iteration over
 `Array<T>` with `for value in array { ... }`, using the existing `len` and
-`get` operations. Map iteration, integer ranges and the proposed additional
-collection APIs remain staged. All remaining signatures in this document
+`get` operations. Map iteration, integer ranges and further collection APIs
+remain staged. All remaining signatures in this document
 remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler

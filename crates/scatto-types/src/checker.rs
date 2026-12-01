@@ -5132,11 +5132,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
             }
             BuiltinFunction::ArrayLen
+            | BuiltinFunction::ArrayIsEmpty
             | BuiltinFunction::ArrayGet
             | BuiltinFunction::ArrayPush
             | BuiltinFunction::ArraySet => {
                 let arity = match function {
-                    BuiltinFunction::ArrayLen => 1,
+                    BuiltinFunction::ArrayLen | BuiltinFunction::ArrayIsEmpty => 1,
                     BuiltinFunction::ArrayGet | BuiltinFunction::ArrayPush => 2,
                     BuiltinFunction::ArraySet => 3,
                     _ => unreachable!("matched array builtin"),
@@ -5146,6 +5147,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 else {
                     return ExprKindDraft::Invalid;
                 };
+                self.check_container_arity(arity, arguments.len(), span);
                 let explicit_element = explicit_types.first().copied();
                 let first_expected =
                     explicit_element.map(|element| Ty::Known(self.types.array(element)));
@@ -5184,7 +5186,6 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     ));
                     return ExprKindDraft::Invalid;
                 }
-                self.check_container_arity(arity, arguments.len(), span);
                 let mut checked = Vec::with_capacity(arguments.len());
                 if let Some(first) = first {
                     let array_type = self.types.array(element);
@@ -5209,6 +5210,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 let array_type = self.types.array(element);
                 let return_type = match function {
                     BuiltinFunction::ArrayLen => Type::Int,
+                    BuiltinFunction::ArrayIsEmpty => Type::Bool,
                     BuiltinFunction::ArrayGet => self.types.option(element),
                     BuiltinFunction::ArrayPush => array_type,
                     BuiltinFunction::ArraySet => self.types.result(array_type, Type::IndexError),

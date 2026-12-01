@@ -23,18 +23,19 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 
 Detailed signatures in 17; APIs not listed are not assumed. M1 bootstrap `std.io` effect checker limited to Console (full finite set M3). `std.test` recognizes parameterless `test_*() -> Unit` functions in `tests/` modules with no syntax attributes. Its M1 signatures are `assert_eq_int(expected: Int, actual: Int) -> Unit` and `assert_bool(condition: Bool) -> Unit`; both are effect-free from the language view and lower to stable runtime assertions. Failure writes `scatto test assertion failed: expected E, found A` or `scatto test assertion failed: condition is false` and exits that isolated test process with 1. Tests run sequentially by sorted source path and declaration order, with one process per test and a manifest-configured timeout. Failure snapshots are escaped and bounded. Test modules may import public project modules; no private access magic. Later property testing is an external package.
 
-Implemented status (2026-11-27): `std.io.print_int`, `std.io.print`, the
+Implemented status (2026-12-01): `std.io.print_int`, `std.io.print`, the
 initial `std.text` subset, the testing-only `std.test` assertions, the five
-`std.num` helpers and the eight documented `std.array`/`std.map` functions are
+`std.num` helpers and the documented `std.array`/`std.map` subset are
 available. The text subset is `char_count`, `slice_bytes`, `from_utf8` and
 `to_utf8`, with the fixed `TextError` variants under ADR 0016. The collection
 subset is `array.empty`/`len`/`get`/`push`/`set` and
 `map.empty`/`get`/`insert`, with persistent semantics, checked indices, the
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
-available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`
-without a new collection API or runtime ABI. Map and integer-range iteration
-remain staged. `std.num` uses fixed prelude types `Result<Int, NumericError>`
+available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
+ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
+ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
+prelude types `Result<Int, NumericError>`
 and `Result<I32, NumericError>`; recoverable numeric failures do not trap. See
 ADR 0015. M3.4 implements `std.fs.open`, `std.fs.read_chunk` and
 `std.fs.close_read` with the affine `ReadFile` handle, fixed `FsError` variants

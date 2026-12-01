@@ -1140,17 +1140,37 @@ impl<'a> FunctionLowerer<'a> {
                         let result = self.new_value();
                         self.emit_value(Inst::ArrayEmpty { result, element })
                     }
-                    CallTarget::Builtin(BuiltinFunction::ArrayLen) => {
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::ArrayLen | BuiltinFunction::ArrayIsEmpty),
+                    ) => {
                         let [array] = values.as_slice() else {
                             return Err(self.invalid(
-                                "array.len requires one checked argument",
+                                "array length operation requires one checked argument",
                                 Some(expression.span.clone()),
                             ));
                         };
-                        let result = self.new_value();
+                        let length = self.new_value();
                         self.emit_value(Inst::ArrayLen {
-                            result,
+                            result: length,
                             array: *array,
+                        })?;
+                        if *builtin == BuiltinFunction::ArrayLen {
+                            return Ok(length);
+                        }
+                        let zero = self.new_value();
+                        self.emit_value(Inst::Const {
+                            result: zero,
+                            value: Constant::Integer {
+                                value: 0,
+                                ty: Type::Int,
+                            },
+                        })?;
+                        let result = self.new_value();
+                        self.emit_value(Inst::Binary {
+                            result,
+                            operator: BinaryOp::Equal,
+                            left: length,
+                            right: zero,
                         })
                     }
                     CallTarget::Builtin(BuiltinFunction::ArrayGet) => {

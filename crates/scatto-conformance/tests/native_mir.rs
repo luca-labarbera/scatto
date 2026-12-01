@@ -146,6 +146,22 @@ fn main() -> Int {
             stderr: "",
         },
         NativeCase {
+            name: "array-is-empty-on-empty-and-populated-values",
+            source: "\
+import std.array
+fn main() -> Int {
+    let empty = array.empty<String>()
+    let occupied = array.push(empty, \"value\")
+    if array.is_empty<String>(empty) && !array.is_empty(occupied) {
+        return 7
+    }
+    return 0
+}
+",
+            exit_code: 7,
+            stderr: "",
+        },
+        NativeCase {
             name: "array-iteration-order-continue-break-and-snapshot",
             source: "\
 import std.array as array

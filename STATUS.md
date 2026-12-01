@@ -1,10 +1,10 @@
 # Implementation status
 
-## BE-03 Array iteration tranche
+## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized
 BE-03 tranche under ADR 0093/D131. BE-03 remains open because Map iteration,
-integer ranges and the proposed additional collection APIs are not implemented.
+integer ranges and further collection APIs are staged.
 
 - Syntax: `for name in expression { ... }` over `Array<T>` only.
 - Semantics: iterable expression evaluated once, immutable snapshot retained,
@@ -23,6 +23,14 @@ integer ranges and the proposed additional collection APIs are not implemented.
   The offline locked workspace suite (`--all-targets`) passed 977 tests with
   30 ignored. A fresh CLI project passed `scatto fmt --check` and
   `scatto check`, then printed the expected sum via `scatto run`.
+
+ADR 0094/D132 adds `std.array.is_empty<T>(Array<T>) -> Bool` using the
+existing checked length instruction and no new ABI symbol. Native and CLI
+tests cover empty and populated managed Arrays. The type checker tests assert
+the exact diagnostic spans for wrong and missing arguments. On macOS arm64,
+`cargo fmt --all -- --check` and offline locked workspace Clippy
+(`--all-targets -- -D warnings`) passed. The offline locked workspace tests
+(`--all-targets`) passed 978 tests with 30 ignored.
 
 Last updated: 2026-12-01.
 

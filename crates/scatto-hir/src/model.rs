@@ -762,6 +762,7 @@ pub enum BuiltinFunction {
     TextSlice,
     ArrayEmpty,
     ArrayLen,
+    ArrayIsEmpty,
     ArrayGet,
     ArrayPush,
     ArraySet,
@@ -838,6 +839,7 @@ impl BuiltinFunction {
         Self::TextSlice,
         Self::ArrayEmpty,
         Self::ArrayLen,
+        Self::ArrayIsEmpty,
         Self::ArrayGet,
         Self::ArrayPush,
         Self::ArraySet,
@@ -914,6 +916,7 @@ impl BuiltinFunction {
             Self::TextSlice => "slice_bytes",
             Self::ArrayEmpty | Self::MapEmpty => "empty",
             Self::ArrayLen => "len",
+            Self::ArrayIsEmpty => "is_empty",
             Self::ArrayGet | Self::MapGet => "get",
             Self::ArrayPush => "push",
             Self::ArraySet => "set",
@@ -987,6 +990,7 @@ impl BuiltinFunction {
             }
             Self::ArrayEmpty
             | Self::ArrayLen
+            | Self::ArrayIsEmpty
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet => BuiltinModule::StdArray,
@@ -1055,6 +1059,7 @@ impl BuiltinFunction {
             Self::TextSlice => &[Type::String, Type::Int, Type::Int],
             Self::ArrayEmpty
             | Self::ArrayLen
+            | Self::ArrayIsEmpty
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -1131,6 +1136,7 @@ impl BuiltinFunction {
             Self::TextToUtf8 => Type::Bytes,
             Self::ArrayEmpty
             | Self::ArrayLen
+            | Self::ArrayIsEmpty
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -1188,6 +1194,7 @@ impl BuiltinFunction {
             | Self::TextSlice
             | Self::ArrayEmpty
             | Self::ArrayLen
+            | Self::ArrayIsEmpty
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -1285,6 +1292,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdText, "slice_bytes") => Some(Self::TextSlice),
             (BuiltinModule::StdArray, "empty") => Some(Self::ArrayEmpty),
             (BuiltinModule::StdArray, "len") => Some(Self::ArrayLen),
+            (BuiltinModule::StdArray, "is_empty") => Some(Self::ArrayIsEmpty),
             (BuiltinModule::StdArray, "get") => Some(Self::ArrayGet),
             (BuiltinModule::StdArray, "push") => Some(Self::ArrayPush),
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
@@ -1382,6 +1390,7 @@ impl BuiltinFunction {
             self,
             Self::ArrayEmpty
                 | Self::ArrayLen
+                | Self::ArrayIsEmpty
                 | Self::ArrayGet
                 | Self::ArrayPush
                 | Self::ArraySet

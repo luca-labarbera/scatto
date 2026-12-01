@@ -725,6 +725,27 @@ fn for_each_checks_array_element_type_and_immutable_binding() {
 }
 
 #[test]
+fn array_is_empty_reports_argument_errors_at_the_use_site() {
+    let source =
+        "import std.array\nfn main(value: Int) -> Bool {\n    return array.is_empty(value)\n}\n";
+    let result = check(&analyze_one(source));
+
+    assert!(result.program.is_none());
+    assert_eq!(
+        diagnostics(source, &result),
+        [(DiagnosticCode::E2001, "value")]
+    );
+
+    let missing = "import std.array\nfn main() -> Bool {\n    return array.is_empty()\n}\n";
+    let result = check(&analyze_one(missing));
+    assert!(result.program.is_none());
+    assert_eq!(
+        diagnostics(missing, &result),
+        [(DiagnosticCode::E2006, "array.is_empty()")]
+    );
+}
+
+#[test]
 fn function_value_is_rejected_explicitly() {
     let source = "fn value() -> Int {\n    return 1\n}\n\nfn main() -> Int {\n    let alias = value\n    return alias()\n}\n";
     let result = check(&analyze_one(source));
