@@ -4928,3 +4928,34 @@ signatures and non-scalar instructions remain excluded; checked arithmetic
 and trap terminators keep their existing MIR forms. This port passed static
 diff review only; current-main tests and benchmarks remain to be run, so it is
 not release-verified and makes no current-main performance claim.
+
+## O5 conservative constant range proofs
+
+Status: VERIFIED for a narrow Release-only slice. ADR 0109/D147 adds signed
+`Int` intervals derived from literals and same-block local stores/loads, with
+`+`, `-` and `*` propagation only when the complete result interval fits in
+i64. Each block starts with unknown locals. Parameters, calls, cross-block
+values, fixed-width types, loop induction, branch facts, sign plans and
+division remain unsupported. A separate MIR traversal reconstructs the
+complete expected proof set; Release Cranelift discards it on any verification
+error, and unproven sites retain the existing checked overflow lowering. No
+language syntax, public API or ABI changed. Performance has not been measured.
+
+Verification on macOS arm64:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo test --locked -p scatto-mir
+exit 0; all 86 MIR unit and integration tests passed, including valid add/sub/mul proofs, same-block local propagation, overflow and parameter rejection, cross-block reset, and tampered-proof rejection.
+
+cargo test --locked -p scatto-cranelift
+exit 0; all 7 backend unit tests and doc tests passed.
+
+cargo test --locked -p scatto-conformance --test native_range
+exit 0; native Debug/Release results match for a safe constant-derived addition and an overflowing addition; the latter traps with the existing integer-overflow diagnostic.
+
+cargo clippy --locked -p scatto-mir -p scatto-cranelift -p scatto-conformance --all-targets -- -D warnings
+exit 0
+```

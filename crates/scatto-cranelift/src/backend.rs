@@ -385,6 +385,16 @@ pub fn emit_program_object_with_profile(
         scatto_mir::verify(optimized).map_err(CodegenError::InvalidMir)?;
     }
     let program = optimized.as_ref().unwrap_or(program);
+    let range_proofs = if profile == CodegenProfile::Release {
+        let candidate = scatto_mir::prove_program(program);
+        if scatto_mir::verify_proofs(program, &candidate).is_ok() {
+            candidate
+        } else {
+            scatto_mir::RangeProofs::default()
+        }
+    } else {
+        scatto_mir::RangeProofs::default()
+    };
     validate_export(program, export)?;
     let layouts = Layouts::new(program)
         .map_err(|error| CodegenError::Internal(format!("invalid type layout: {error}")))?;
@@ -470,6 +480,7 @@ pub fn emit_program_object_with_profile(
         async_polls: &async_polls,
         program,
         layouts: &layouts,
+        range_proofs: &range_proofs,
     };
     for (function, declaration) in program.functions.iter().zip(declared.iter()) {
         define_mir_function(&mut module, &function_inputs, function, declaration)?;
@@ -536,6 +547,7 @@ fn define_async_poll(
         async_polls,
         program,
         layouts,
+        range_proofs,
     } = inputs;
     let poll_id =
         async_polls.ids.get(&function_id).copied().ok_or_else(|| {
@@ -768,6 +780,7 @@ fn define_async_poll(
             builder: &mut builder,
             program,
             layouts,
+            range_proofs,
             function,
             blocks: &blocks,
             slots: &[],
@@ -2497,6 +2510,7 @@ struct MirFunctionInputs<'a> {
     async_polls: &'a AsyncPolls,
     program: &'a Program,
     layouts: &'a Layouts,
+    range_proofs: &'a scatto_mir::RangeProofs,
 }
 
 fn define_mir_function(
@@ -2517,6 +2531,7 @@ fn define_mir_function(
         async_polls,
         program,
         layouts,
+        range_proofs,
     } = inputs;
     let mut context = Context::new();
     context.func = ClifFunction::with_name_signature(
@@ -2764,6 +2779,7 @@ fn define_mir_function(
             builder: &mut builder,
             program,
             layouts,
+            range_proofs,
             function,
             blocks: &blocks,
             slots: &slots,
@@ -2946,6 +2962,7 @@ struct FunctionEmitter<'a, 'b> {
     builder: &'a mut FunctionBuilder<'b>,
     program: &'a Program,
     layouts: &'a Layouts,
+    range_proofs: &'a scatto_mir::RangeProofs,
     function: &'a Function,
     blocks: &'a [Block],
     slots: &'a [Option<StackSlot>],
@@ -2970,13 +2987,18 @@ impl FunctionEmitter<'_, '_> {
         self.builder.switch_to_block(target);
         self.current_block = Some(block.id);
         self.values.clear();
-        for instruction in &block.instructions {
-            self.emit_instruction(instruction)?;
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            self.emit_instruction(block.id, index, instruction)?;
         }
         self.emit_terminator(&block.terminator)
     }
 
-    fn emit_instruction(&mut self, instruction: &Inst) -> Result<(), CodegenError> {
+    fn emit_instruction(
+        &mut self,
+        block: BlockId,
+        instruction_index: usize,
+        instruction: &Inst,
+    ) -> Result<(), CodegenError> {
         match instruction {
             Inst::Const { result, value } => {
                 let (value, ty) = match *value {
@@ -3222,7 +3244,19 @@ impl FunctionEmitter<'_, '_> {
                         self.float_compare(*operator, *left, *right)?
                     }
                     _ if is_integer_type(self.program, operand_ty) => {
-                        self.integer_binary(*operator, *left, *right, operand_ty)?
+                        let proved_no_overflow = operand_ty == Type::Int
+                            && self.range_proofs.contains(
+                                self.function.id,
+                                block,
+                                instruction_index,
+                            );
+                        self.integer_binary(
+                            *operator,
+                            *left,
+                            *right,
+                            operand_ty,
+                            proved_no_overflow,
+                        )?
                     }
                     _ if is_float_type(self.program, operand_ty) => {
                         self.float_binary(*operator, *left, *right)?
@@ -6081,6 +6115,7 @@ impl FunctionEmitter<'_, '_> {
         left: ValueId,
         right: ValueId,
         ty: Type,
+        proved_no_overflow: bool,
     ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
         let machine_type = machine_type(self.program, ty)
             .ok_or_else(|| CodegenError::Internal("integer type has no machine type".to_owned()))?;
@@ -6090,6 +6125,14 @@ impl FunctionEmitter<'_, '_> {
         let right = self.scalar(right)?;
         match operator {
             BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
+                if proved_no_overflow && signed && ty == Type::Int {
+                    return Ok(match operator {
+                        BinaryOp::Add => self.builder.ins().iadd(left, right),
+                        BinaryOp::Subtract => self.builder.ins().isub(left, right),
+                        BinaryOp::Multiply => self.builder.ins().imul(left, right),
+                        _ => unreachable!("matched integer arithmetic operator"),
+                    });
+                }
                 let (result, overflow) = match (operator, signed) {
                     (BinaryOp::Add, true) => self.builder.ins().sadd_overflow(left, right),
                     (BinaryOp::Add, false) => self.builder.ins().uadd_overflow(left, right),

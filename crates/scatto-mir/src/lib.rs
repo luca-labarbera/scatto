@@ -6,6 +6,7 @@ mod layout;
 mod lower;
 mod map_update;
 mod model;
+mod range;
 mod verify;
 
 pub use frame::FrameError;
@@ -18,6 +19,9 @@ pub use model::{
     AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
     Function, FunctionId, HttpBodyMode, Inst, Local, LocalId, LocalKind, NumericOp, Program,
     Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
+};
+pub use range::{
+    CheckedProof, Interval, RangeProofError, RangeProofs, prove_program, verify_proofs,
 };
 pub use scatto_hir::{
     BuiltinFunction, NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type, TypeKind,
