@@ -4938,6 +4938,111 @@ fn go008_preview_source_is_accepted_by_the_scatto_checker() {
 }
 
 #[test]
+fn go009_convert_cli_writes_and_type_checks_library() {
+    let project = TempProject::new("go009-convert");
+    let source_root = project.root.join("go");
+    fs::create_dir(&source_root).unwrap();
+    fs::write(
+        source_root.join("go.mod"),
+        "module example.test/app\n\ngo 1.26.1\n",
+    )
+    .unwrap();
+    let go_source = "package app\n\nfunc Ready(value bool) bool { return value }\n";
+    fs::write(source_root.join("app.go"), go_source).unwrap();
+    fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
+
+    let importer_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scatto-go-importer");
+    let importer = project.root.join(if cfg!(windows) {
+        "scatto-go-importer.exe"
+    } else {
+        "scatto-go-importer"
+    });
+    let go_cache = target_root().join("tmp").join("go009-go-cache");
+    fs::create_dir_all(&go_cache).unwrap();
+    let build_importer = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&importer)
+        .arg(".")
+        .current_dir(importer_dir)
+        .env("GOCACHE", go_cache)
+        .output()
+        .expect("Go must be available to build the integration-test importer");
+    assert!(
+        build_importer.status.success(),
+        "Go importer build failed:\n{}",
+        String::from_utf8_lossy(&build_importer.stderr)
+    );
+
+    let source = source_root.to_str().unwrap();
+    let importer_path = importer.to_str().unwrap();
+    let migration = project.root.join("migration");
+    let migration_path = migration.to_str().unwrap();
+    let scan = project.command_with_env(
+        &[
+            "rewrite", "scan", source, "--from", "go", "--out", migration_path,
+        ],
+        &[("SCATTO_GO_IMPORTER", importer_path)],
+    );
+    assert_eq!(
+        scan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let migration_ir: Value =
+        serde_json::from_slice(&fs::read(migration.join("migration-ir.json")).unwrap()).unwrap();
+    assert_eq!(
+        migration_ir["packages"][0]["symbols"][0]["rewrite_candidate"]["rule_id"],
+        "GO-009"
+    );
+
+    let output = project.root.join("converted");
+    let output_path = output.to_str().unwrap();
+    let convert = project.command_with_env(
+        &[
+            "rewrite",
+            "convert",
+            migration_path,
+            "--module",
+            "example.test/app",
+            "--source",
+            source,
+            "--out",
+            output_path,
+            "--mode",
+            "deterministic",
+            "--json",
+        ],
+        &[("SCATTO_GO_IMPORTER", importer_path)],
+    );
+    assert_eq!(
+        convert.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&convert.stderr)
+    );
+    let report: Value = serde_json::from_slice(&convert.stdout).unwrap();
+    assert_eq!(report["type_checked"], true);
+    assert_eq!(report["converted_symbols"][0]["rule_id"], "GO-009");
+    assert_eq!(report["converted_symbols"][0]["target_path"], "src/converted.sctt");
+    assert_eq!(
+        fs::read_to_string(output.join("src/converted.sctt")).unwrap(),
+        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n"
+    );
+    assert_eq!(fs::read(output.join("LICENSE")).unwrap(), b"MIT\n");
+    assert_eq!(fs::read(source_root.join("app.go")).unwrap(), go_source.as_bytes());
+
+    let check = project.command_at(&output, &["check"], runtime_archive());
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 fn unknown_run_permission_is_a_usage_error() {
     let project = TempProject::new("permission-unknown");
     project.source(HELLO);
