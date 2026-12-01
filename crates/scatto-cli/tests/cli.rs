@@ -1129,6 +1129,16 @@ fn main() -> Unit effects [Console] {
 
     let mut labels = map.empty<String, String>()
     labels = map.insert(labels, \"greeting\", \"héllo-🙂\")
+    if map.contains_key(labels, \"greeting\") {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    if map.contains_key(labels, \"missing\") {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
     let _ = match map.get(labels, \"greeting\") {
         Some(value) => io.print(value),
         None => io.print_int(0),
@@ -1137,6 +1147,11 @@ fn main() -> Unit effects [Console] {
     let mut numbers = map.empty<String, Int>()
     numbers = map.insert(numbers, \"one\", 1)
     numbers = map.insert(numbers, \"two\", 2)
+    if map.contains_key(numbers, \"two\") {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
     let _ = match map.get(numbers, \"two\") {
         Some(value) => io.print_int(value),
         None => io.print_int(0),
@@ -1154,7 +1169,7 @@ fn main() -> Unit effects [Console] {
     );
     assert!(build.stderr.is_empty());
 
-    let expected = "0\n2\n42\n42\n7\n1\n1\nhéllo\nhéllo-🙂\n2\n";
+    let expected = "0\n2\n42\n42\n7\n1\n1\nhéllo\n1\n0\nhéllo-🙂\n1\n2\n";
     for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
         let run = project.command_with_env(&["run"], environment);
         assert_eq!(
