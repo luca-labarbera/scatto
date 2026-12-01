@@ -17,20 +17,21 @@ reviewed dependency and build-variant policy.
 Protocol 2 keeps the protocol-1 manifest and syntax inventory and adds
 `migration-ir.json`, validated by
 `schemas/extensions/go-importer-migration-ir.schema.json`. The importer uses
-`go/types` only on packages whose imports resolve to directories under the
-selected toolchain's `GOROOT/src`, with no parse errors, build constraints,
+`go/types` only on packages whose imports are standard-library paths under
+the selected toolchain's `GOROOT/src` or source packages inside the same Go
+module. Packages must have no parse errors, build constraints,
 platform-specific filenames, generated files, cgo/unsafe usage or native
-source/object files. A wrapper admits only such import paths and delegates
-them to `go/importer.Default`, which reads installed compiler export data. Go
-documents this importer for simple cases depending only on the standard
-library; module-aware loading remains deferred. `scatto` clears the helper
-environment, disables `GOPROXY`/`GOSUMDB`, and passes through only an explicitly
-set `GOCACHE`; missing export data leaves the package blocked. The importer
-does not invoke `go list`, load the target module graph, access the network or
-execute source. Third-party and local imports are blocked with stable reasons.
-Successful package checks record the helper's Go toolchain version, resolved
-declared types, constant values, symbol identity and source byte spans. Test
-files remain inventoried but do not participate in package type-checking.
+source/object files. Standard imports delegate to `go/importer.Default`, which
+reads installed compiler export data; Go documents this importer for simple
+standard-library cases, while module-aware loading remains deferred. Same-
+module imports are resolved recursively from the scanned source; cycles are
+blocked. Cross-module and third-party imports are blocked. `scatto` clears the
+helper environment, disables `GOPROXY`/`GOSUMDB`, and passes through only an
+explicitly set `GOCACHE`; missing export data leaves a package blocked. The
+importer does not invoke `go list`, load the target module graph, access the
+network or execute source. Successful checks record Go types, constant values,
+symbol identities and source byte spans. Test files remain inventoried but do
+not participate in package type-checking.
 
 The only deterministic preview rule is GO-008 from
 `docs/18-rewrite-recipes.md`: an exported or private, non-method function with

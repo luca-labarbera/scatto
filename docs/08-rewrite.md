@@ -13,11 +13,12 @@ The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
 usage, native files and syntax errors. The partial migration IR type-checks
-packages whose imports are available from the selected Go toolchain's standard
-library export data and which have no build constraints, platform-specific
-files, generated sources, cgo/unsafe or native inputs. Third-party and local
-module imports remain explicitly blocked; no module loader or package build
-is run. Set `GOCACHE` to an existing local Go build cache for standard-library
+packages whose imports are standard-library packages available in the selected
+Go toolchain or local to the same module, and which have no build constraints, platform-specific
+files, generated sources, cgo/unsafe or native inputs. Same-module imports are
+resolved recursively from the scanned source and import cycles are blocked.
+Cross-module and third-party imports remain blocked; no module loader or
+package build is run. Set `GOCACHE` to an existing local Go build cache for standard-library
 type facts; Scatto passes only that variable to the importer and disables Go
 proxy/checksum network access. Missing export data blocks the package. Scans
 without `GOCACHE` still produce the syntax inventory and report affected

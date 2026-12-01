@@ -361,6 +361,24 @@ type sourcePackage struct {
 	reasons   map[string]bool
 }
 
+type packageCheck struct {
+	state   string
+	result  packageIR
+	checked *types.Package
+	err     error
+}
+
+type migrationTypeResolver struct {
+	rootDir          *os.Root
+	root             string
+	filesByPath      map[string]goFile
+	groups           map[string]*sourcePackage
+	modules          []moduleInfo
+	packagePaths     map[string][]string
+	checks           map[string]*packageCheck
+	standardImporter types.Importer
+}
+
 func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []moduleInfo, snapshot string) migrationIR {
 	ir := migrationIR{
 		Schema: 1, SnapshotHash: snapshot, Analysis: "partial_go_types_v1",
@@ -404,8 +422,8 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 		for _, imported := range file.Imports {
 			if imported.Path == "unsafe" || imported.Path == "C" {
 				group.reasons["unsafe_or_cgo_source"] = true
-			} else if !isStandardLibraryImport(imported.Path) {
-				group.reasons["nonstandard_import_requires_module_resolution"] = true
+			} else if !isStandardLibraryImport(imported.Path) && !isSameModuleImport(group.directory, imported.Path, modules) {
+				group.reasons["third_party_import_requires_module_resolution"] = true
 			}
 		}
 		if isPlatformSpecificGoFile(file.Path) {
@@ -438,13 +456,22 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 		}
 		return left.directory < right.directory
 	})
+	resolver := &migrationTypeResolver{
+		rootDir: rootDir, root: root, filesByPath: filesByPath, groups: groups,
+		modules: modules, packagePaths: make(map[string][]string), checks: make(map[string]*packageCheck),
+		standardImporter: standardLibraryImporter{delegate: importer.Default()},
+	}
+	for key, group := range groups {
+		importPath := packageImportPath(group.directory, modules)
+		resolver.packagePaths[importPath] = append(resolver.packagePaths[importPath], key)
+	}
 	for _, key := range keys {
 		group := groups[key]
 		sort.Strings(group.paths)
 		if len(packageNames[group.directory]) > 1 {
 			group.reasons["multiple_package_names_in_directory"] = true
 		}
-		result := analyzePackage(rootDir, root, group, filesByPath, modules)
+		result, _, _ := resolver.checkPackage(key)
 		ir.Packages = append(ir.Packages, result)
 		if result.Status == "resolved" {
 			ir.ResolvedPackages++
@@ -460,7 +487,22 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 	return ir
 }
 
-func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesByPath map[string]goFile, modules []moduleInfo) packageIR {
+func (r *migrationTypeResolver) checkPackage(key string) (packageIR, *types.Package, error) {
+	if check, ok := r.checks[key]; ok {
+		if check.state == "checking" {
+			return packageIR{}, nil, fmt.Errorf("local import cycle reaches %s", key)
+		}
+		return check.result, check.checked, check.err
+	}
+	check := &packageCheck{state: "checking"}
+	r.checks[key] = check
+	group := r.groups[key]
+	check.result, check.checked, check.err = r.analyzePackage(group)
+	check.state = "checked"
+	return check.result, check.checked, check.err
+}
+
+func (r *migrationTypeResolver) analyzePackage(group *sourcePackage) (packageIR, *types.Package, error) {
 	paths := append([]string(nil), group.paths...)
 	reasons := sortedKeys(group.reasons)
 	result := packageIR{
@@ -470,17 +512,17 @@ func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesBy
 	fset := token.NewFileSet()
 	asts := make([]*ast.File, 0, len(paths))
 	for _, path := range paths {
-		if filesByPath[path].ParseError != "" {
+		if r.filesByPath[path].ParseError != "" {
 			continue
 		}
-		source, err := readSourceFile(rootDir, root, path)
+		source, err := readSourceFile(r.rootDir, r.root, path)
 		if err != nil {
 			result.Reasons = appendUnique(result.Reasons, "source_changed_or_unreadable_during_type_check")
 			result.Diagnostics = append(result.Diagnostics, path+": source changed or became unreadable during type analysis")
 			continue
 		}
 		sum := sha256.Sum256(source)
-		if hex.EncodeToString(sum[:]) != filesByPath[path].SHA256 {
+		if hex.EncodeToString(sum[:]) != r.filesByPath[path].SHA256 {
 			result.Reasons = appendUnique(result.Reasons, "source_changed_during_type_check")
 			continue
 		}
@@ -493,8 +535,10 @@ func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesBy
 		asts = append(asts, parsed)
 	}
 	if len(asts) == 0 {
-		result.Symbols = blockedSymbols(group, filesByPath, result.Reasons)
-		return result
+		result.Reasons = sortedUnique(result.Reasons)
+		result.Diagnostics = sortedUnique(result.Diagnostics)
+		result.Symbols = blockedSymbols(group, r.filesByPath, result.Reasons)
+		return result, nil, fmt.Errorf("package has no type-checkable sources")
 	}
 	if len(result.Reasons) == 0 {
 		var diagnostics []string
@@ -505,30 +549,68 @@ func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesBy
 			Selections: make(map[*ast.SelectorExpr]*types.Selection),
 		}
 		config := types.Config{
-			GoVersion: packageGoVersion(group.directory, modules),
-			Importer:  standardLibraryImporter{delegate: importer.Default()},
+			GoVersion: packageGoVersion(group.directory, r.modules),
+			Importer:  workspaceImporter{resolver: r, current: group},
 			Error: func(err error) {
 				if len(diagnostics) < 12 {
 					diagnostics = append(diagnostics, err.Error())
 				}
 			},
 		}
-		importPath := packageImportPath(group.directory, modules)
+		importPath := packageImportPath(group.directory, r.modules)
 		checked, err := config.Check(importPath, fset, asts, info)
 		if err != nil {
 			result.Reasons = appendUnique(result.Reasons, "go_type_check_failed")
 			result.Diagnostics = append(result.Diagnostics, diagnostics...)
 		} else {
 			result.Status = "resolved"
-			result.Symbols = resolvedSymbols(group, filesByPath, asts, fset, info, checked)
+			result.Symbols = resolvedSymbols(group, r.filesByPath, asts, fset, info, checked)
 			resolveCandidateCollisions(result.Symbols)
-			return result
+			return result, checked, nil
 		}
 	}
 	result.Reasons = sortedUnique(result.Reasons)
 	result.Diagnostics = sortedUnique(result.Diagnostics)
-	result.Symbols = blockedSymbols(group, filesByPath, result.Reasons)
-	return result
+	result.Symbols = blockedSymbols(group, r.filesByPath, result.Reasons)
+	return result, nil, fmt.Errorf("package blocked: %s", strings.Join(result.Reasons, ", "))
+}
+
+type workspaceImporter struct {
+	resolver *migrationTypeResolver
+	current  *sourcePackage
+}
+
+func (i workspaceImporter) Import(path string) (*types.Package, error) {
+	if isStandardLibraryImport(path) && path != "unsafe" {
+		return i.resolver.standardImporter.Import(path)
+	}
+	currentModule := moduleForDirectory(i.current.directory, i.resolver.modules)
+	if currentModule == nil || !importPathWithinModule(currentModule.ModulePath, path) {
+		return nil, fmt.Errorf("import %q is outside the current module and is blocked", path)
+	}
+	keys := i.resolver.packagePaths[path]
+	if len(keys) != 1 {
+		return nil, fmt.Errorf("local package %q is missing or ambiguous", path)
+	}
+	target := i.resolver.groups[keys[0]]
+	targetModule := moduleForDirectory(target.directory, i.resolver.modules)
+	if targetModule == nil || targetModule.Path != currentModule.Path {
+		return nil, fmt.Errorf("local package %q crosses a module boundary and is blocked", path)
+	}
+	_, checked, err := i.resolver.checkPackage(keys[0])
+	if err != nil {
+		return nil, fmt.Errorf("local package %q is blocked: %w", path, err)
+	}
+	return checked, nil
+}
+
+func importPathWithinModule(modulePath, importPath string) bool {
+	return modulePath != "" && (importPath == modulePath || strings.HasPrefix(importPath, strings.TrimRight(modulePath, "/")+"/"))
+}
+
+func isSameModuleImport(directory, importPath string, modules []moduleInfo) bool {
+	module := moduleForDirectory(directory, modules)
+	return module != nil && importPathWithinModule(module.ModulePath, importPath)
 }
 
 type standardLibraryImporter struct {

@@ -4019,19 +4019,20 @@ initial protocol boundary; ADR 0092/D128 proposes partial type analysis.
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
 `scatto-go-importer` through protocol 2 after checking helper identity and
 protocol. It writes `manifest.json`, `inventory.json` and `migration-ir.json`.
-The Go helper uses only standard-library parser/type packages; its importer
-admits standard-library export data under GOROOT and blocks third-party/local
-imports. Scatto forwards only an explicitly configured `GOCACHE` and sets
+The Go helper uses only standard-library parser/type packages. It resolves
+standard-library export data under GOROOT and recursively checks same-module
+source imports; cross-module/third-party imports and cycles remain blocked.
+Scatto forwards only an explicitly configured `GOCACHE` and sets
 `GOPROXY=off`/`GOSUMDB=off` for the helper. It does not execute project code,
 run `go generate`, or access the network. If standard-library export data is
 not cached, the package remains blocked while syntax inventory is retained.
 The syntax inventory records source hashes, modules,
 license file names, imports, declarations/ranges, tests, build constraints,
 generated markers, cgo/unsafe, native files and parse diagnostics. The
-partial IR resolves packages whose imports are available from the selected
-GOROOT, with no build variants, generated sources, cgo/unsafe or native inputs;
-all other cases carry explicit block reasons. Bounds are 50,000 Go files, 16
-MiB per file and 512 MiB total.
+partial IR resolves packages with standard-library or same-module imports,
+provided they have no build variants, generated sources, cgo/unsafe or native
+inputs; all other cases carry explicit block reasons. Bounds are 50,000 Go
+files, 16 MiB per file and 512 MiB total.
 Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
@@ -4072,6 +4073,10 @@ exit 0
 
 GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache SCATTO_GO_IMPORTER=/Volumes/SSD/Codex/scatto/scatto-spec/target/debug/scatto-go-importer /Volumes/SSD/Codex/scatto/m53-go-scan/target/debug/scatto rewrite scan <fixture> --from go --out <new-output>
 exit 0; standard-library `strings` import resolved offline, hashes matched, GO-008 previewed and the arithmetic near-miss stayed manual.
+
+SCATTO_GO_IMPORTER=/Volumes/SSD/Codex/scatto/scatto-spec/target/debug/scatto-go-importer /Volumes/SSD/Codex/scatto/m53-go-scan/target/debug/scatto rewrite scan <same-module-fixture> --from go --out <new-output>
+exit 0; two packages in one module resolved recursively and the leaf predicate stayed a GO-008 preview.
+
 ```
 
 The smoke is evidence for bounded type resolution and candidate generation,

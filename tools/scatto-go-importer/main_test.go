@@ -266,6 +266,37 @@ func TestMigrationIRResolvesStandardLibraryImportsWithoutRunningCode(t *testing.
 	}
 }
 
+func TestMigrationIRResolvesLocalPackagesWithinOneModule(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/local\n\ngo 1.26\n")
+	writeFixture(t, root, "adult.go", "package local\nimport \"example.test/local/predicate\"\nfunc IsAdult(age int64) bool { return predicate.AboveFloor(age) }\n")
+	writeFixture(t, root, "predicate/predicate.go", "package predicate\nfunc AboveFloor(value int64) bool { return value > 17 }\n")
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 2 || result.ir.BlockedPackages != 0 {
+		t.Fatalf("same-module packages did not resolve: %+v", result.ir)
+	}
+	if len(result.ir.Packages) != 2 || result.ir.Packages[0].Directory != "" || result.ir.Packages[1].Directory != "predicate" {
+		t.Fatalf("local package order is not deterministic: %+v", result.ir.Packages)
+	}
+}
+
+func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/cycle\n\ngo 1.26\n")
+	writeFixture(t, root, "a/a.go", "package a\nimport \"example.test/cycle/b\"\nfunc Value() int64 { return b.Value() }\n")
+	writeFixture(t, root, "b/b.go", "package b\nimport \"example.test/cycle/a\"\nfunc Value() int64 { return a.Value() }\n")
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.BlockedPackages != 2 || result.ir.ResolvedPackages != 0 {
+		t.Fatalf("local import cycle was not blocked: %+v", result.ir)
+	}
+}
+
 func TestMigrationIRRejectsShadowedBuiltinTypeNames(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/shadow\n\ngo 1.26\n")
