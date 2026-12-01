@@ -4977,16 +4977,29 @@ runtime and adapter archives and printed `42` then `0` with the fixture's
 manifest filesystem roots granted. Comparative performance remains pending;
 no speed claim is made before the cached-scalar profile.
 
-## Runtime JSON scalar borrowing
+## Runtime JSON borrowed scalars and single-pass document building
 
-The parser keeps unescaped string contents, object keys and numeric lexemes as
-borrowed slices while building its temporary Rust parse tree. Escaped strings
-remain owned. The flat `Value` builder copies all borrowed bytes into
-Rust-owned buffers before allocating the managed document; the caller frame
-roots the input, and D010's collector is non-moving. JSON limits, UTF-8 checks,
-diagnostics, managed layout and runtime ABI remain unchanged. This port has
-passed static diff review only; current-main tests and comparative benchmarks
-were not run, so no speed claim is recorded.
+Unescaped strings, object keys and numeric lexemes remain borrowed while the
+parser builds the final flat document directly. The recursive temporary
+`ParsedValue` tree and the separate node-count, size-measure and fill traversals
+are removed. Escaped strings remain owned. Scalar and key bytes are copied into
+Rust-owned buffers before `alloc_raw`; the caller frame roots the input and
+D010's collector is non-moving. Initial reservations are capped at 4,096 nodes,
+16,384 references and 64 KiB of data, including for whitespace-heavy inputs.
+JSON limits, UTF-8 checks, diagnostics, managed layout and runtime ABI remain
+unchanged.
+
+Verification on macOS arm64: all 202 runtime library tests passed (23 ignored),
+including the JSON round-trip, limit, error-path, borrowing and nested-reference
+cases; `cargo fmt --all -- --check` and runtime Clippy with `-D warnings` passed.
+
+A paired JSON workload run (21 rounds, 3 executions per sample, alternating
+baseline/candidate) measured median wall times of 1,436.99 ms for the baseline
+at `91e2f71` and 1,270.90 ms for this parser, with a paired median speedup of
+1.137x. Median peak RSS was 34,373,632 bytes baseline and 36,257,792 bytes for
+the candidate (+5.5%). This result is specific to the JSON report workload and
+does not claim a general speedup. Raw evidence:
+`benches/raw/json-parser-paired-ab-2026-12-01.json`.
 
 ## O4 bounded scalar inlining follow-up
 
@@ -5042,7 +5055,7 @@ and resource paths remain on the immutable runtime. The helper checks the
 descriptor and bounds, writes no managed pointers, allocates nothing, and
 returns the same array address. Public `Array` value semantics are unchanged.
 
-Verification on macOS arm64, after rebase onto `main` at `943acee`:
+Verification on macOS arm64, after rebase onto `main` at `fdf53fa`:
 
 ```text
 cargo fmt --all -- --check
