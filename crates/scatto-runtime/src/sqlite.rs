@@ -1000,6 +1000,7 @@ mod tests {
         assert_eq!(u64::from_le_bytes(payload.try_into().unwrap()), 95);
 
         drop(_rows_root);
+        crate::scatto_rt_gc_collect();
         crate::scatto_rt_gc_stress(0);
         let _ = (array_blob, rows_blob);
     }

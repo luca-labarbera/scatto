@@ -202,12 +202,44 @@ of the public language or adapter contract.
 
 Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. `Response` remains affine. `response_header_values` borrows response/stream state, preserving repeated values such as `Set-Cookie`. `body_bytes`/`body_text` consume the buffered response; `stream_next` borrows a `ResponseStream` for one cancellable pull, returns `None` at EOF, and leaves it live until explicit close or scope cleanup. `HttpSession` and `ResponseStream` are direct affine resources and are not permitted in user aggregates. `using` closes in reverse lexical order; closing a session cancels its operations and closes streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin caller headers never forward automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. The Rust `scatto-net::Client` now has a tested `RedirectPolicy` allowlist, but that policy is not yet serialized in Scatto `SessionOptions` or exposed to source programs. The optional adapter performs all blocking network I/O; no managed poll blocks. The API remains absent until its ABI/MIR/runtime/conformance gates pass. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
 
+### `std.sqlite` first source slice (M6.2 / X3.1, partial)
+
+```text
+std.sqlite.open_readonly(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.open_readwrite(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.query(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
+```
+
+`Connection` is affine. `using` closes it on scope exit; explicit `close`
+consumes it. `SqlValue` supports `null_value`, `int_value`, `float_value`,
+`text_value`, `blob_value` and `bool_value`, with matching `as_*` conversions
+and `is_null`. Queries and executions prepare one SQLite statement and bind
+all values positionally; SQL values must not be interpolated into SQL text.
+`query` returns copied rows as arrays of cells, preserving SQLite's runtime
+storage class; `as_*` reports `DbError.TypeMismatch` on incompatible values.
+This first slice does not expose statement handles, schema generation/binding,
+transactions or migrations and does not complete M6.2/X3.2.
+
+The operator must grant the manifest's `filesystem_read` and `filesystem_write`
+capabilities at runtime. Both read-only and read-write opens require both
+canonical directory roots: SQLite in WAL mode may create or update `-wal` and
+`-shm` sidecars even when the main database is opened read-only. The main
+database retains SQLite's read-only flag for `open_readonly`; final symlinks
+for the database and sidecars are rejected. Path checks are preflight policy
+checks, not an OS sandbox, and retain a check/open TOCTOU window. Limits are
+1 MiB SQL/path, 256 parameters/columns, 10,000 rows and 64 MiB per copied
+cell/transfer. The native adapter is an optional pinned archive linked only
+when checked source reaches `std.sqlite`; consumers must distribute it beside
+the compiler or set `SCATTO_SQLITE_ADAPTER_ARCHIVE`.
+
 ## Initial package contracts
 
 | Package | First supported operation | Required result/ownership |
 |---|---|---|
 | html | parse(String) -> Result<Document, HtmlError>; select(Document, String) -> Result<Array<Node>, HtmlError> | Document/Node immutable snapshots or safe handle ADR, malformed selectors errors, bounded tree |
-| sqlite | open(String) -> Result<Connection, DbError>; query(Connection, String, Array<SqlValue>) -> Result<Array<Row>, DbError> | Connection affine, query borrows, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
+| sqlite | See the implemented first source slice above; the remaining contract includes prepared-statement handles, schema binding, transactions and migrations | Connection affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
 | config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
 | cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |
 | regex | compile(String) -> Result<Pattern, RegexError>; is_match(Pattern, String) -> Bool | finite bounded regex engine, invalid syntax typed error |
@@ -219,4 +251,9 @@ Task-returning signatures here are synchronous function declarations returning l
 | jobs | persisted work, bounded retries | explicit idempotency, max attempts and cancellation, storage optional |
 | mcp | typed tool registration, stdio transport | no shell default, tool allowlist and explicit approval |
 
-For SQL use enum `SqlValue` (Null, Int(Int), Float(Float), Text(String), Blob(Bytes), Bool(Bool)), `Row` explicit column name/index access returning Result; parameter count mismatch error. Transaction affine; consuming commit/rollback, auto rollback if using unfinished. Remote database additionally Network/Task. Every listed package needs concrete source API spec, fixture and adapter version before implementation. This staged list is a dependency plan, not permission to invent unspecified APIs. Additional packages in 10 each receive ADR/API contract when gate reached.
+For SQL the initial `SqlValue` codec is closed to Null, Int, Float, Text,
+Blob and Bool; SQLite still determines the runtime storage class and decoding
+is validated. Parameter count mismatch is an error. Transaction ownership,
+consuming commit/rollback and rollback-on-scope-exit remain future work. Remote
+database access additionally requires Network/Task. Additional packages in
+10 each receive ADR/API contract when their gate is reached.

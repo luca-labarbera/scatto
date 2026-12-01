@@ -17,9 +17,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
-    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, Layout, Layouts, LocalId,
-    NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type,
-    TypeKind, UnaryOp, ValueId,
+    BinaryOp, BlockId, BuiltinFunction, Constant, Function, FunctionId, Inst, Layout, Layouts,
+    LocalId, NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator,
+    TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
 use super::{CodegenError, is_supported_target};
@@ -230,6 +230,7 @@ struct RuntimeIds {
     http_server_run_task: FuncId,
     http_adapter_submit: FuncId,
     http_server_adapter_submit: FuncId,
+    sqlite_call: FuncId,
 }
 
 struct RuntimeRefs {
@@ -298,6 +299,7 @@ struct RuntimeRefs {
     http_server_run_task: FuncRef,
     http_adapter_submit: FuncRef,
     http_server_adapter_submit: FuncRef,
+    sqlite_call: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -638,6 +640,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
+            sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -1500,6 +1503,7 @@ fn instruction_result_type(
                 Constant::Bool(_) => Type::Bool,
                 Constant::Integer { ty, .. } | Constant::Float { ty, .. } => ty,
                 Constant::HttpError(_) => Type::HttpError,
+                Constant::DbError(_) => Type::DbError,
                 Constant::RefinementError(_) => Type::RefinementError,
                 Constant::ServerMethod(_) => Type::ServerMethod,
                 Constant::ServerError(_) => Type::ServerError,
@@ -1797,6 +1801,11 @@ fn instruction_result_type(
             (*result, ty)
         }
         Inst::HttpClose { result, .. } => (*result, Type::Unit),
+        Inst::SqliteCall {
+            result,
+            result_type,
+            ..
+        } => (*result, *result_type),
         Inst::HttpServerValue { result, op, .. } => (*result, op.result_type()),
         Inst::HttpServerStartTask { result, .. } => {
             let ty = program
@@ -1845,7 +1854,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::ServerHeader
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
-            | OpaqueKind::ServerAction,
+            | OpaqueKind::ServerAction
+            | OpaqueKind::SqlValue,
         )
         | TypeKind::JsonError => Ok(true),
         TypeKind::Nominal { .. } if is_distinct_type(program, ty) => contains_managed(
@@ -1896,7 +1906,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             OpaqueKind::HttpError
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
-            | OpaqueKind::ServerError,
+            | OpaqueKind::ServerError
+            | OpaqueKind::DbError,
         )
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
@@ -1942,7 +1953,8 @@ fn root_descriptor_node(
             | OpaqueKind::ServerHeader
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
-            | OpaqueKind::ServerAction,
+            | OpaqueKind::ServerAction
+            | OpaqueKind::SqlValue,
         ) => Ok(RootDescriptorNode::Pointer {
             size: layout.size(),
             align: layout.align(),
@@ -2042,7 +2054,8 @@ fn root_descriptor_node(
             OpaqueKind::HttpError
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
-            | OpaqueKind::ServerError,
+            | OpaqueKind::ServerError
+            | OpaqueKind::DbError,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2146,7 +2159,8 @@ fn layout_descriptor_node(
             | OpaqueKind::ServerHeader
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
-            | OpaqueKind::ServerAction,
+            | OpaqueKind::ServerAction
+            | OpaqueKind::SqlValue,
         ) => Ok(RootDescriptorNode::Pointer {
             size: layout.size(),
             align: layout.align(),
@@ -2251,7 +2265,8 @@ fn layout_descriptor_node(
             OpaqueKind::HttpError
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
-            | OpaqueKind::ServerError,
+            | OpaqueKind::ServerError
+            | OpaqueKind::DbError,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2518,6 +2533,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_adapter_submit, builder.func),
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
+            sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2876,6 +2892,10 @@ impl FunctionEmitter<'_, '_> {
                     Constant::HttpError(tag) => (
                         MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
                         Type::HttpError,
+                    ),
+                    Constant::DbError(tag) => (
+                        MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
+                        Type::DbError,
                     ),
                     Constant::RefinementError(tag) => (
                         MachineValue::Scalar(self.builder.ins().iconst(types::I64, i64::from(tag))),
@@ -3545,6 +3565,162 @@ impl FunctionEmitter<'_, '_> {
                 self.builder.switch_to_block(ok);
                 self.define(*result, MachineValue::Unit, Type::Unit)
             }
+            Inst::SqliteCall {
+                result,
+                builtin,
+                arguments,
+                result_type,
+            } => {
+                let operation = sqlite_operation(*builtin).ok_or_else(|| {
+                    CodegenError::Internal("non-SQLite builtin reached SQLite codegen".to_owned())
+                })?;
+                if arguments.len() > 3 {
+                    return Err(CodegenError::Internal(
+                        "SQLite builtin exceeds dispatcher arity".to_owned(),
+                    ));
+                }
+                let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    24,
+                    3,
+                ));
+                let arg_address = self.builder.ins().stack_addr(types::I64, arg_slot, 0);
+                for (index, (argument, argument_type)) in
+                    arguments.iter().zip(builtin.parameter_types()).enumerate()
+                {
+                    let mut value = self.scalar(*argument)?;
+                    let value_type =
+                        machine_type(self.program, *argument_type).ok_or_else(|| {
+                            CodegenError::Internal("SQLite argument has no machine type".to_owned())
+                        })?;
+                    if value_type == types::F64 {
+                        value = self
+                            .builder
+                            .ins()
+                            .bitcast(types::I64, MemFlagsData::new(), value);
+                    } else if value_type != types::I64 {
+                        value = self.builder.ins().uextend(types::I64, value);
+                    }
+                    self.builder.ins().store(
+                        MemFlagsData::trusted(),
+                        value,
+                        arg_address,
+                        i32::try_from(index * 8).map_err(|_| {
+                            CodegenError::Internal("SQLite argument offset overflow".to_owned())
+                        })?,
+                    );
+                }
+                let output_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    16,
+                    3,
+                ));
+                let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
+                let op = self.builder.ins().iconst(types::I32, i64::from(operation));
+                let count = self
+                    .builder
+                    .ins()
+                    .iconst(types::I64, arguments.len() as i64);
+                let (value_array_desc, rows_desc) = if *builtin == BuiltinFunction::SqliteQuery {
+                    (
+                        self.container_descriptor(Type::SqlValueArray)?,
+                        self.container_descriptor(Type::SqlValueArrayArray)?,
+                    )
+                } else {
+                    (
+                        self.builder.ins().iconst(types::I64, 0),
+                        self.builder.ins().iconst(types::I64, 0),
+                    )
+                };
+                let call = self.builder.ins().call(
+                    self.runtime_refs.sqlite_call,
+                    &[op, arg_address, count, value_array_desc, rows_desc, output],
+                );
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let success = self.builder.ins().icmp(IntCC::Equal, status, zero);
+                self.builder.ins().brif(success, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+                if *result_type == Type::Unit {
+                    self.define(*result, MachineValue::Unit, Type::Unit)
+                } else {
+                    let tag =
+                        self.builder
+                            .ins()
+                            .load(types::I64, MemFlagsData::trusted(), output, 0);
+                    let payload =
+                        self.builder
+                            .ins()
+                            .load(types::I64, MemFlagsData::trusted(), output, 8);
+                    if let TypeKind::Result(ok_type, error_type) =
+                        self.program.types.kind(*result_type)
+                    {
+                        let layout = self.layouts.layout(*result_type).ok_or_else(|| {
+                            CodegenError::Internal("SQLite result type has no layout".to_owned())
+                        })?;
+                        let slot = create_stack_slot(self.builder, layout);
+                        let address = self.builder.ins().stack_addr(types::I64, slot, 0);
+                        let tag32 = self.builder.ins().ireduce(types::I32, tag);
+                        self.builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), tag32, address, 0);
+                        let error_offset = self
+                            .layouts
+                            .variant_field_offset(*result_type, 0, 0)
+                            .ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "SQLite Result error payload has no offset".to_owned(),
+                                )
+                            })?;
+                        if *ok_type != Type::Unit {
+                            let ok_offset = self
+                                .layouts
+                                .variant_field_offset(*result_type, 1, 0)
+                                .ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "SQLite Result success payload has no offset".to_owned(),
+                                )
+                            })?;
+                            self.builder.ins().store(
+                                MemFlagsData::trusted(),
+                                payload,
+                                address,
+                                ok_offset as i32,
+                            );
+                        }
+                        // The runtime encodes DbError as a small integer in the same word.
+                        self.builder.ins().store(
+                            MemFlagsData::trusted(),
+                            payload,
+                            address,
+                            error_offset as i32,
+                        );
+                        let _ = error_type;
+                        self.define(*result, MachineValue::Aggregate(address), *result_type)
+                    } else {
+                        let value_type =
+                            machine_type(self.program, *result_type).ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "SQLite scalar result has no machine type".to_owned(),
+                                )
+                            })?;
+                        let value = if value_type == types::I64 {
+                            payload
+                        } else if value_type == types::F64 {
+                            self.builder
+                                .ins()
+                                .bitcast(types::F64, MemFlagsData::new(), payload)
+                        } else {
+                            self.builder.ins().ireduce(value_type, payload)
+                        };
+                        self.define(*result, MachineValue::Scalar(value), *result_type)
+                    }
+                }
+            }
             Inst::HttpServerValue {
                 result,
                 op,
@@ -4092,10 +4268,55 @@ impl FunctionEmitter<'_, '_> {
                 self.define(*result, MachineValue::Aggregate(value), Type::BytesFsResult)
             }
             Inst::ResourceClose { result, resource } => {
+                let resource_type = self.value_type(*resource)?;
                 let resource = self.scalar(*resource)?;
-                self.builder
-                    .ins()
-                    .call(self.runtime_refs.fs_close_read, &[resource]);
+                if resource_type == Type::SqliteConnection {
+                    let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        8,
+                        3,
+                    ));
+                    let args = self.builder.ins().stack_addr(types::I64, arg_slot, 0);
+                    self.builder
+                        .ins()
+                        .store(MemFlagsData::trusted(), resource, args, 0);
+                    let output_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        16,
+                        3,
+                    ));
+                    let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
+                    let op = self
+                        .builder
+                        .ins()
+                        .iconst(types::I32, i64::from(scatto_abi::sqlite::SQLITE_OP_CLOSE));
+                    let count = self.builder.ins().iconst(types::I64, 1);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let call = self.builder.ins().call(
+                        self.runtime_refs.sqlite_call,
+                        &[op, args, count, zero, zero, output],
+                    );
+                    let status = self.call_result(call)?;
+                    let ok = self.builder.create_block();
+                    let fail = self.builder.create_block();
+                    let status_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, status, 0);
+                    self.builder.ins().brif(status_ok, ok, &[], fail, &[]);
+                    self.builder.switch_to_block(ok);
+                    let tag =
+                        self.builder
+                            .ins()
+                            .load(types::I64, MemFlagsData::trusted(), output, 0);
+                    let tag_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 1);
+                    let done = self.builder.create_block();
+                    self.builder.ins().brif(tag_ok, done, &[], fail, &[]);
+                    self.builder.switch_to_block(fail);
+                    self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                    self.builder.switch_to_block(done);
+                } else {
+                    self.builder
+                        .ins()
+                        .call(self.runtime_refs.fs_close_read, &[resource]);
+                }
                 self.define(*result, MachineValue::Unit, Type::Unit)
             }
             Inst::FsWriteAtomic { result, path, data } => {
@@ -6693,6 +6914,20 @@ fn declare_runtime_imports(
             ],
             Some(types::I32),
         )?,
+        sqlite_call: import(
+            module,
+            scatto_abi::sqlite::SQLITE_RUNTIME_CALL_SYMBOL,
+            call_conv,
+            &[
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
     })
 }
 
@@ -6867,6 +7102,30 @@ fn create_stack_slot(builder: &mut FunctionBuilder<'_>, layout: scatto_mir::Layo
         u32::try_from(layout.size()).expect("verified layout fits the stack-slot size"),
         align_shift,
     ))
+}
+
+fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
+    use scatto_abi::sqlite::*;
+    Some(match builtin {
+        BuiltinFunction::SqliteOpenReadOnly => SQLITE_OP_OPEN_READ_ONLY,
+        BuiltinFunction::SqliteOpenReadWrite => SQLITE_OP_OPEN_READ_WRITE,
+        BuiltinFunction::SqliteQuery => SQLITE_OP_QUERY,
+        BuiltinFunction::SqliteExecute => SQLITE_OP_EXECUTE,
+        BuiltinFunction::SqliteClose => SQLITE_OP_CLOSE,
+        BuiltinFunction::SqlValueNull => SQLITE_OP_VALUE_NULL,
+        BuiltinFunction::SqlValueInt => SQLITE_OP_VALUE_INT,
+        BuiltinFunction::SqlValueFloat => SQLITE_OP_VALUE_FLOAT,
+        BuiltinFunction::SqlValueText => SQLITE_OP_VALUE_TEXT,
+        BuiltinFunction::SqlValueBlob => SQLITE_OP_VALUE_BLOB,
+        BuiltinFunction::SqlValueBool => SQLITE_OP_VALUE_BOOL,
+        BuiltinFunction::SqlValueAsInt => SQLITE_OP_VALUE_AS_INT,
+        BuiltinFunction::SqlValueAsFloat => SQLITE_OP_VALUE_AS_FLOAT,
+        BuiltinFunction::SqlValueAsText => SQLITE_OP_VALUE_AS_TEXT,
+        BuiltinFunction::SqlValueAsBlob => SQLITE_OP_VALUE_AS_BLOB,
+        BuiltinFunction::SqlValueAsBool => SQLITE_OP_VALUE_AS_BOOL,
+        BuiltinFunction::SqlValueIsNull => SQLITE_OP_VALUE_IS_NULL,
+        _ => return None,
+    })
 }
 
 fn usize_to_i64(value: usize) -> Result<i64, CodegenError> {

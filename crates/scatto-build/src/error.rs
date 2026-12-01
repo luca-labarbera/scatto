@@ -129,6 +129,7 @@ pub enum BuildError {
     RuntimeArchiveMissing(PathBuf),
     MissingNetworkAdapter,
     MissingHttpServerAdapter,
+    MissingSqliteAdapter,
     Lower(LowerError),
     Codegen(CodegenError),
     Link(LinkError),
@@ -157,6 +158,7 @@ impl BuildError {
             Self::RuntimeArchiveMissing(_) => 2,
             Self::MissingNetworkAdapter => 2,
             Self::MissingHttpServerAdapter => 2,
+            Self::MissingSqliteAdapter => 2,
             Self::Codegen(CodegenError::UnsupportedTarget(_)) => 4,
             Self::Lower(_)
             | Self::Codegen(_)
@@ -190,6 +192,11 @@ impl fmt::Display for BuildError {
                 formatter,
                 "program uses std.http_server but the server adapter archive ({} or SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE) is missing",
                 scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME
+            ),
+            Self::MissingSqliteAdapter => write!(
+                formatter,
+                "program uses std.sqlite but the SQLite adapter archive ({} or SCATTO_SQLITE_ADAPTER_ARCHIVE) is missing",
+                scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
             ),
             Self::Lower(error) => write!(formatter, "MIR lowering failed: {error}"),
             Self::Codegen(error) => write!(formatter, "native code generation failed: {error}"),

@@ -273,6 +273,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
+        | Inst::SqliteCall { result, .. }
         | Inst::HttpServerValue { result, .. }
         | Inst::HttpServerStartTask { result, .. }
         | Inst::HttpServerStopTask { result, .. }
@@ -332,6 +333,7 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::Aggregate { fields, .. } => fields.clone(),
         Inst::Extract { base, .. } | Inst::ExtractVariant { base, .. } => vec![*base],
         Inst::Call { arguments, .. } | Inst::TaskCreate { arguments, .. } => arguments.clone(),
+        Inst::SqliteCall { arguments, .. } => arguments.clone(),
         Inst::TaskAwait { task, .. } => vec![*task],
         Inst::TaskCombinator { first, second, .. } => {
             let mut values = vec![*first];

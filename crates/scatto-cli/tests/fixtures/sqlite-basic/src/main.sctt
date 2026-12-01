@@ -1,0 +1,44 @@
+import std.io
+import std.array
+import std.sqlite
+
+fn show_cell(cell: SqlValue) -> Result<Unit, DbError> effects [Console] {
+    let value = sqlite.as_int(cell)?
+    io.print_int(value)
+    return Ok(())
+}
+
+fn show_row(row: Array<SqlValue>) -> Result<Unit, DbError> effects [Console] {
+    let cell = array.get(row, 0)
+    return match cell {
+        Some(value) => show_cell(value),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn show_rows(rows: Array<Array<SqlValue>>) -> Result<Unit, DbError> effects [Console] {
+    let row = array.get(rows, 0)
+    return match row {
+        Some(value) => show_row(value),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn run_database() -> Result<Unit, DbError> effects [Database, FileRead, FileWrite, Console] {
+    let connection = sqlite.open_readwrite("./data/scatto.db")?
+    using database = connection
+    let _created = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS values_table (value INTEGER)", array.empty())?
+    let no_parameters: Array<SqlValue> = array.empty()
+    let parameters = array.push(no_parameters, sqlite.int_value(42))
+    let _inserted = sqlite.execute(database, "INSERT INTO values_table (value) VALUES (?)", parameters)?
+    let rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
+    return show_rows(rows)
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let status = run_database()
+    let _reported = match status {
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print("sqlite: operation failed"),
+    }
+}

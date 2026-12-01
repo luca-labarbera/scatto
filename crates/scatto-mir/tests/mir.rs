@@ -244,7 +244,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::JsonAsString { result, .. }
                 | Inst::JsonAsInt { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
-                | Inst::TestAssertBool { result, .. } => ids.push(*result),
+                | Inst::TestAssertBool { result, .. }
+                | Inst::SqliteCall { result, .. } => ids.push(*result),
                 Inst::StoreLocal { .. } => {}
             }
         }

@@ -36,7 +36,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M5.4 | rewrite verification + optional model adapter | original untouched, differential fixtures, failure evidence, max repair count, opt-in transfer |
 | M5.5 | std.sql interface/codec and validate | typed values/parameters, explicit schema policy, no invented reflection |
 | M6.1 | official config/cli/testkit packages | locked offline sample and release gate |
-| M6.2 | net/html/sqlite packages | local compatibility tests, prepared statements, prebuilt archive/size data |
+| M6.2 | IN PROGRESS | `std.sqlite` first source slice executes parameterized open/query/execute with affine close and optional native archive; persistent statement/schema binding, source transactions, migration tests and release archive/size data remain open |
 | M6.3 | web/postgres/redis | local service fixtures, typed errors and concurrency limits |
 | M6.4 | crawl/jobs/ai/mcp | authorization, rate/cost/bounds, mock providers, no secret logs |
 | M6.5 | strict TS importer, then Rust importer | equivalent golden fixtures; unsupported dynamic/macro/ownership cases explicitly blocked |
@@ -103,8 +103,8 @@ full acceptance criteria and safety boundaries live in
 | X2.2 | M5.2 | IN PROGRESS | `scatto schema COMMAND... [--json]` is implemented from the live Clap registry with schema v1, actual arguments, availability and catalog side-effect classes. `scatto explain CODE [--json]` resolves exact stable diagnostic metadata from the shared diagnostics registry under ADR 0069. ADR 0072 adds `scatto skills show` and Markdown export with explicit atomic output safety under OPEN D109. ADR 0073 adds deterministic retrieval-only `scatto ask QUERY` over shared search evidence, with human stdout, bounded matches, no-match status and read-only follow-ups under OPEN D110; owner review remains open, and model-assisted ask is X2.4. |
 | X2.3 | M5.2 | IN PROGRESS | The M5.2 read-only semantic tools include the six under ADR 0064 and two agent-action tools under ADR 0065. ADR 0074 adds `scatto_search`, `scatto_explain` and `scatto_schema`, reusing the existing retrieval function, diagnostic registry and live Clap schema serializer with fixed-root and stale-revision checks. ADR 0075 adds read-only `scatto_doctor` and `scatto_audit`, reusing shared doctor/audit JSON functions and the schema-v1 contracts with fixed-root validation and no mutation. Recipe and ask tools remain future slices; X2.3 is not complete. |
 | X2.4 | M5.4 | PLANNED | Opt-in model-assisted ask and A2 evaluation. |
-| X3.1 | M3.4 + M4.5 | PLANNED | Cosigned native adapter descriptors and copied buffers. |
-| X3.2 | M5.5 + M6.2 | PLANNED | SQLite schema/query binding with prepared statements. |
+| X3.1 | M3.4 + M4.5 | IN PROGRESS | SQLite adapter ABI v1 has fixed C layouts, safe copied buffers, generation-safe opaque resources and status/error tests; broader cross-platform release packaging remains open. |
+| X3.2 | M5.5 + M6.2 | IN PROGRESS | First source API uses real prepared statements internally and typed copied codecs; schema/query binding, stale schema checks and source transaction/rollback tests remain open. |
 | X3.3 | M3.5 + M4.2 + M4.5 | PLANNED | Framed process bridge and generated Go SDK. |
 | X3.4 | X3.3 + M6 | PLANNED | Go orchestrator recipes with explicit retry semantics. |
 | X3.5 | M6.3 + X3.2 | PLANNED | PostgreSQL/Redis typed interfaces; other bindings require ADR. |

@@ -2604,6 +2604,19 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::HttpError))
             }
+            Constructor::DbError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "DbError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::DbError))
+            }
             Constructor::ServerMethod(_) => {
                 if !arguments.is_empty() {
                     self.constructor_arity(0, arguments.len(), span);
@@ -4030,6 +4043,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::DbError(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::DbError)
+                ) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::ServerMethod(_) => {
                 if matches!(
                     self.types.kind(expected_type),
@@ -4211,7 +4235,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 | OpaqueKind::ServerRoute
                 | OpaqueKind::ServerHeader
                 | OpaqueKind::ServerResponse
-                | OpaqueKind::ServerRequest,
+                | OpaqueKind::ServerRequest
+                | OpaqueKind::SqlValue,
             )
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);
@@ -4453,6 +4478,45 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     ),
                     (
                         Constructor::HttpError(scatto_hir::HttpErrorVariant::Cancelled),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::Opaque(OpaqueKind::DbError) => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::Denied),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::NotFound),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::InvalidPath),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::Limit),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::Sqlite),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::TypeMismatch),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::InvalidUtf8),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::InvalidHandle),
                         Vec::new(),
                     ),
                 ],

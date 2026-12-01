@@ -149,6 +149,7 @@ pub enum Constant {
     Integer { value: i128, ty: Type },
     Float { bits: u64, ty: Type },
     HttpError(u32),
+    DbError(u32),
     RefinementError(u32),
     ServerMethod(u32),
     ServerError(u32),
@@ -406,6 +407,12 @@ pub enum Inst {
     HttpClose {
         result: ValueId,
         response: ValueId,
+    },
+    SqliteCall {
+        result: ValueId,
+        builtin: scatto_hir::BuiltinFunction,
+        arguments: Vec<ValueId>,
+        result_type: Type,
     },
     HttpServerValue {
         result: ValueId,

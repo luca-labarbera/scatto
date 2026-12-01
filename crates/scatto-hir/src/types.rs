@@ -83,6 +83,18 @@ impl Type {
     pub const RefinementError: Self = Self(69);
     pub const SessionOptions: Self = Self(70);
     pub const SessionOptionsResult: Self = Self(71);
+    pub const SqliteConnection: Self = Self(72);
+    pub const DbError: Self = Self(73);
+    pub const SqlValue: Self = Self(74);
+    pub const SqliteConnectionDbResult: Self = Self(75);
+    pub const SqliteIntDbResult: Self = Self(76);
+    pub const SqliteFloatDbResult: Self = Self(77);
+    pub const SqliteStringDbResult: Self = Self(78);
+    pub const SqliteBytesDbResult: Self = Self(79);
+    pub const SqlValueArray: Self = Self(80);
+    pub const SqlValueArrayArray: Self = Self(81);
+    pub const SqliteRowsDbResult: Self = Self(82);
+    pub const SqliteUnitDbResult: Self = Self(83);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -212,6 +224,7 @@ pub enum ResourceKind {
     ReadFile,
     Response,
     Server,
+    SqliteConnection,
 }
 
 /// Opaque http values without a general source constructor.
@@ -236,6 +249,8 @@ pub enum OpaqueKind {
     ServerMethod,
     ServerError,
     ServerAction,
+    DbError,
+    SqlValue,
 }
 
 impl TypeKind {
@@ -497,6 +512,45 @@ impl Default for TypeTable {
                 Type::SessionOptionsResult,
                 TypeKind::Result(Type::SessionOptions, Type::HttpError),
             ),
+            (
+                Type::SqliteConnection,
+                TypeKind::Resource(ResourceKind::SqliteConnection),
+            ),
+            (Type::DbError, TypeKind::Opaque(OpaqueKind::DbError)),
+            (Type::SqlValue, TypeKind::Opaque(OpaqueKind::SqlValue)),
+            (
+                Type::SqliteConnectionDbResult,
+                TypeKind::Result(Type::SqliteConnection, Type::DbError),
+            ),
+            (
+                Type::SqliteIntDbResult,
+                TypeKind::Result(Type::Int, Type::DbError),
+            ),
+            (
+                Type::SqliteFloatDbResult,
+                TypeKind::Result(Type::Float, Type::DbError),
+            ),
+            (
+                Type::SqliteStringDbResult,
+                TypeKind::Result(Type::String, Type::DbError),
+            ),
+            (
+                Type::SqliteBytesDbResult,
+                TypeKind::Result(Type::Bytes, Type::DbError),
+            ),
+            (Type::SqlValueArray, TypeKind::Array(Type::SqlValue)),
+            (
+                Type::SqlValueArrayArray,
+                TypeKind::Array(Type::SqlValueArray),
+            ),
+            (
+                Type::SqliteRowsDbResult,
+                TypeKind::Result(Type::SqlValueArrayArray, Type::DbError),
+            ),
+            (
+                Type::SqliteUnitDbResult,
+                TypeKind::Result(Type::Unit, Type::DbError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -599,12 +653,14 @@ impl TypeTable {
 
     /// Whether this resource has a reviewed runtime close path.
     ///
-    /// `Response` is affine but has no per-kind close symbol in this slice
-    /// (M4.3a), so it is deliberately not closable: `using` bindings and
-    /// checkpoint cleanup must fail closed rather than route a `Response`
-    /// handle into the `ReadFile` close path.
+    /// `Response` remains affine but has no per-kind close symbol in this
+    /// slice, so it is deliberately not closable. Files and SQLite connections
+    /// have distinct reviewed close paths.
     pub fn is_closable_resource(&self, ty: Type) -> bool {
-        matches!(self.kind(ty), TypeKind::Resource(ResourceKind::ReadFile))
+        matches!(
+            self.kind(ty),
+            TypeKind::Resource(ResourceKind::ReadFile | ResourceKind::SqliteConnection)
+        )
     }
 
     pub fn task_payload(&self, ty: Type) -> Option<Type> {
@@ -833,6 +889,7 @@ impl TypeTable {
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
             TypeKind::Resource(ResourceKind::Server) => "Server".to_owned(),
+            TypeKind::Resource(ResourceKind::SqliteConnection) => "Connection".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
             TypeKind::EnvError => "EnvError".to_owned(),
             TypeKind::RandomError => "RandomError".to_owned(),
@@ -853,6 +910,8 @@ impl TypeTable {
             TypeKind::Opaque(OpaqueKind::ServerMethod) => "ServerMethod".to_owned(),
             TypeKind::Opaque(OpaqueKind::ServerError) => "ServerError".to_owned(),
             TypeKind::Opaque(OpaqueKind::ServerAction) => "ServerAction".to_owned(),
+            TypeKind::Opaque(OpaqueKind::DbError) => "DbError".to_owned(),
+            TypeKind::Opaque(OpaqueKind::SqlValue) => "SqlValue".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

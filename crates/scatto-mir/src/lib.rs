@@ -20,6 +20,7 @@ pub use model::{
     Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
 };
 pub use scatto_hir::{
-    NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type, TypeKind, TypeTable,
+    BuiltinFunction, NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type, TypeKind,
+    TypeTable,
 };
 pub use verify::{VerifyError, verify};

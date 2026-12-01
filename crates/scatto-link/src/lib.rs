@@ -14,6 +14,7 @@ pub enum LinkInputKind {
     RuntimeArchive,
     AdapterArchive,
     HttpServerAdapterArchive,
+    SqliteAdapterArchive,
 }
 
 impl fmt::Display for LinkInputKind {
@@ -23,6 +24,7 @@ impl fmt::Display for LinkInputKind {
             Self::RuntimeArchive => formatter.write_str("runtime archive"),
             Self::AdapterArchive => formatter.write_str("network adapter archive"),
             Self::HttpServerAdapterArchive => formatter.write_str("HTTP server adapter archive"),
+            Self::SqliteAdapterArchive => formatter.write_str("SQLite adapter archive"),
         }
     }
 }
@@ -160,6 +162,26 @@ impl SystemLinker {
         http_server_archive: Option<&Path>,
         output: &Path,
     ) -> Result<(), LinkError> {
+        self.link_objects_with_sqlite_adapter(
+            objects,
+            runtime_archive,
+            adapter_archive,
+            http_server_archive,
+            None,
+            output,
+        )
+    }
+
+    /// Links the base runtime and optional network, HTTP server and SQLite adapters.
+    pub fn link_objects_with_sqlite_adapter(
+        &self,
+        objects: &[&Path],
+        runtime_archive: &Path,
+        adapter_archive: Option<&Path>,
+        http_server_archive: Option<&Path>,
+        sqlite_adapter_archive: Option<&Path>,
+        output: &Path,
+    ) -> Result<(), LinkError> {
         if objects.is_empty() {
             return Err(LinkError::EmptyObjects);
         }
@@ -172,6 +194,9 @@ impl SystemLinker {
         }
         if let Some(http_server_archive) = http_server_archive {
             require_file(LinkInputKind::HttpServerAdapterArchive, http_server_archive)?;
+        }
+        if let Some(sqlite_adapter_archive) = sqlite_adapter_archive {
+            require_file(LinkInputKind::SqliteAdapterArchive, sqlite_adapter_archive)?;
         }
 
         let parent = output
@@ -197,6 +222,7 @@ impl SystemLinker {
             runtime_archive,
             adapter_archive,
             http_server_archive,
+            sqlite_adapter_archive,
             &temporary_output,
         );
         let result = command.output().map_err(|source| LinkError::CannotStart {
@@ -230,6 +256,7 @@ fn configure_linker_command(
     runtime_archive: &Path,
     adapter_archive: Option<&Path>,
     http_server_archive: Option<&Path>,
+    sqlite_adapter_archive: Option<&Path>,
     output: &Path,
 ) {
     #[cfg(target_os = "macos")]
@@ -248,6 +275,9 @@ fn configure_linker_command(
     }
     if let Some(http_server_archive) = http_server_archive {
         command.arg(http_server_archive);
+    }
+    if let Some(sqlite_adapter_archive) = sqlite_adapter_archive {
+        command.arg(sqlite_adapter_archive);
     }
 
     #[cfg(target_os = "linux")]
@@ -410,7 +440,7 @@ mod tests {
         let output = Path::new("program");
 
         let mut without = Command::new("cc");
-        configure_linker_command(&mut without, &[object], runtime, None, None, output);
+        configure_linker_command(&mut without, &[object], runtime, None, None, None, output);
         let arguments = link_arguments(&without);
         assert!(
             arguments
@@ -424,7 +454,15 @@ mod tests {
         );
 
         let mut with = Command::new("cc");
-        configure_linker_command(&mut with, &[object], runtime, Some(adapter), None, output);
+        configure_linker_command(
+            &mut with,
+            &[object],
+            runtime,
+            Some(adapter),
+            None,
+            None,
+            output,
+        );
         let arguments = link_arguments(&with);
         let runtime_index = arguments
             .iter()

@@ -872,6 +872,17 @@ impl<'a> FunctionLowerer<'a> {
                     return Ok(result);
                 }
                 if matches!(
+                    self.types.kind(expression.ty),
+                    scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::DbError)
+                ) {
+                    let result = self.new_value();
+                    self.emit_value(Inst::Const {
+                        result,
+                        value: Constant::DbError(constructor_tag(*target)),
+                    })?;
+                    return Ok(result);
+                }
+                if matches!(
                     target,
                     Constructor::ServerMethod(_) | Constructor::ServerError(_)
                 ) {
@@ -1709,6 +1720,33 @@ impl<'a> FunctionLowerer<'a> {
                         self.emit_value(Inst::HttpClose {
                             result,
                             response: *response,
+                        })
+                    }
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::SqliteOpenReadOnly
+                        | BuiltinFunction::SqliteOpenReadWrite
+                        | BuiltinFunction::SqliteQuery
+                        | BuiltinFunction::SqliteExecute
+                        | BuiltinFunction::SqliteClose
+                        | BuiltinFunction::SqlValueNull
+                        | BuiltinFunction::SqlValueInt
+                        | BuiltinFunction::SqlValueFloat
+                        | BuiltinFunction::SqlValueText
+                        | BuiltinFunction::SqlValueBlob
+                        | BuiltinFunction::SqlValueBool
+                        | BuiltinFunction::SqlValueAsInt
+                        | BuiltinFunction::SqlValueAsFloat
+                        | BuiltinFunction::SqlValueAsText
+                        | BuiltinFunction::SqlValueAsBlob
+                        | BuiltinFunction::SqlValueAsBool
+                        | BuiltinFunction::SqlValueIsNull),
+                    ) => {
+                        let result = self.new_value();
+                        self.emit_value(Inst::SqliteCall {
+                            result,
+                            builtin: *builtin,
+                            arguments: values,
+                            result_type: expression.ty,
                         })
                     }
                     CallTarget::Builtin(
@@ -2600,6 +2638,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpGet { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }
+            | Inst::SqliteCall { result, .. }
             | Inst::HttpServerValue { result, .. }
             | Inst::HttpServerStartTask { result, .. }
             | Inst::HttpServerStopTask { result, .. }
@@ -2764,6 +2803,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
+        Constructor::DbError(variant) => variant.index(),
         Constructor::ServerMethod(variant) => variant.index(),
         Constructor::ServerError(variant) => variant.index(),
         Constructor::ServerAction(variant) => variant.index(),

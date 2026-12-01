@@ -9,12 +9,13 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, Constructor, ElseBranch, EnvErrorVariant,
-    FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm, HirPattern,
-    HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant, JsonErrorVariant,
-    LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget, NumericErrorVariant, Parameter,
-    PathErrorVariant, RandomErrorVariant, ServerActionVariant, ServerErrorVariant,
-    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, Constructor, DbErrorVariant, ElseBranch,
+    EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm,
+    HirPattern, HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant,
+    JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
+    NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, ServerActionVariant,
+    ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
+    ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -960,6 +961,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = ServerErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::ServerError(variant));
+            }
+            if first == "DbError"
+                && let Some(variant) = DbErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::DbError(variant));
             }
             if first == "PathError"
                 && let Some(variant) = PathErrorVariant::from_name(&parts.segments[1].text)

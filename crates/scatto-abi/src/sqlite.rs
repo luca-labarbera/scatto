@@ -9,6 +9,26 @@ pub const SQLITE_ADAPTER_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_close";
 pub const SQLITE_ADAPTER_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_execute";
 pub const SQLITE_ADAPTER_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_query";
 pub const SQLITE_ADAPTER_FREE_BUFFER_SYMBOL: &str = "scatto_sqlite_adapter_free_buffer";
+pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
+pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
+
+pub const SQLITE_OP_OPEN_READ_ONLY: i32 = 1;
+pub const SQLITE_OP_OPEN_READ_WRITE: i32 = 2;
+pub const SQLITE_OP_QUERY: i32 = 3;
+pub const SQLITE_OP_EXECUTE: i32 = 4;
+pub const SQLITE_OP_CLOSE: i32 = 5;
+pub const SQLITE_OP_VALUE_NULL: i32 = 6;
+pub const SQLITE_OP_VALUE_INT: i32 = 7;
+pub const SQLITE_OP_VALUE_FLOAT: i32 = 8;
+pub const SQLITE_OP_VALUE_TEXT: i32 = 9;
+pub const SQLITE_OP_VALUE_BLOB: i32 = 10;
+pub const SQLITE_OP_VALUE_BOOL: i32 = 11;
+pub const SQLITE_OP_VALUE_AS_INT: i32 = 12;
+pub const SQLITE_OP_VALUE_AS_FLOAT: i32 = 13;
+pub const SQLITE_OP_VALUE_AS_TEXT: i32 = 14;
+pub const SQLITE_OP_VALUE_AS_BLOB: i32 = 15;
+pub const SQLITE_OP_VALUE_AS_BOOL: i32 = 16;
+pub const SQLITE_OP_VALUE_IS_NULL: i32 = 17;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;
