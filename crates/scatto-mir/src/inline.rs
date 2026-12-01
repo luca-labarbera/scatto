@@ -86,12 +86,8 @@ pub fn inline_program(program: &mut Program, config: InlineConfig) -> InlineStat
     let mut remaining_sites = vec![MAX_CALL_SITES_PER_CALLER; program.functions.len()];
 
     for pass_index in 0..MAX_INLINE_PASSES {
-        let pass = inline_program_pass(
-            program,
-            config,
-            &mut remaining_growth,
-            &mut remaining_sites,
-        );
+        let pass =
+            inline_program_pass(program, config, &mut remaining_growth, &mut remaining_sites);
         if pass_index == 0 {
             total.eligible_callees = pass.eligible_callees;
         }
