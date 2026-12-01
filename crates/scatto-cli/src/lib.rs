@@ -13,7 +13,7 @@ mod skills;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -27,7 +27,8 @@ use scatto_build::{
     test_plan, update_dependencies,
 };
 use scatto_contracts::{
-    ValidationReport, contract_hash, diff as contract_diff, emit_typescript_bundle,
+    MAX_DOCUMENT_BYTES, ValidationReport, contract_hash, diff as contract_diff,
+    emit_typescript_bundle,
     output::{SdkOutputState, inspect_typescript, publish_openapi, publish_typescript},
     parse_and_validate,
 };
@@ -1436,7 +1437,13 @@ fn run_contract(
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
     let read = |path: &str| -> io::Result<Vec<u8>> {
-        fs::read(path).map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
+        let file = fs::File::open(path)
+            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_DOCUMENT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        Ok(bytes)
     };
     let mut validate = |bytes: &[u8]| -> io::Result<Result<_, u8>> {
         match parse_and_validate(bytes) {
