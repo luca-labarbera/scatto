@@ -5,6 +5,7 @@ mod doctor;
 mod explain;
 mod mcp;
 mod metadata;
+mod rewrite;
 mod search;
 mod semantic;
 mod skills;
@@ -66,6 +67,8 @@ const ARG_SAFE: &str = "safe";
 const ARG_AFFECTED: &str = "affected";
 const ARG_CHANGED: &str = "changed";
 const ARG_PLAN: &str = "plan";
+const ARG_FROM: &str = "from";
+const ARG_SOURCE: &str = "source";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -100,6 +103,8 @@ const COMMAND_LIMIT: &str = "limit";
 const COMMAND_PRUNE: &str = "prune";
 const COMMAND_AUDIT: &str = "audit";
 const COMMAND_DOC: &str = "doc";
+const COMMAND_REWRITE: &str = "rewrite";
+const COMMAND_SCAN: &str = "scan";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -701,6 +706,37 @@ pub fn command() -> Command {
                 .about("Verify and install every locked package from the local registry"),
         )
         .subcommand(
+            Command::new(COMMAND_REWRITE)
+                .about("Inventory source projects for a staged migration")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    Command::new(COMMAND_SCAN)
+                        .about("Create a read-only syntax inventory (currently Go)")
+                        .arg(
+                            Arg::new(ARG_SOURCE)
+                                .required(true)
+                                .value_name("SOURCE_DIR")
+                                .help("Go module root to scan without executing its code"),
+                        )
+                        .arg(
+                            Arg::new(ARG_FROM)
+                                .long(ARG_FROM)
+                                .value_name("LANGUAGE")
+                                .value_parser(["go"])
+                                .required(true)
+                                .help("Source language importer to use (currently go)"),
+                        )
+                        .arg(
+                            Arg::new(ARG_OUTPUT)
+                                .long("out")
+                                .value_name("NEW_DIR")
+                                .required(true)
+                                .help("New output directory outside the source tree"),
+                        ),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_CACHE)
                 .about("Inspect and bound rebuildable build artifacts")
                 .subcommand(
@@ -907,6 +943,19 @@ where
         Some((COMMAND_REMOVE, matches)) => run_remove(matches, stdout, stderr),
         Some((COMMAND_UPDATE, _)) => run_update(stdout, stderr),
         Some((COMMAND_FETCH, _)) => run_fetch(stdout, stderr),
+        Some((COMMAND_REWRITE, matches)) => match matches.subcommand() {
+            Some((COMMAND_SCAN, matches)) => rewrite::scan(
+                matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
+                matches.get_one::<String>(ARG_FROM).map(String::as_str),
+                matches.get_one::<String>(ARG_OUTPUT).map(String::as_str),
+                stdout,
+                stderr,
+            ),
+            _ => {
+                command().write_help(stderr)?;
+                Ok(EXIT_USAGE)
+            }
+        },
         Some((COMMAND_CACHE, matches)) => run_cache(matches, stdout, stderr),
         _ => {
             command().write_help(stderr)?;
@@ -1953,6 +2002,53 @@ mod tests {
                 .unwrap()
                 .contains("language server")
         );
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn rewrite_scan_exposes_only_the_go_importer() {
+        let accepted = command().try_get_matches_from([
+            "scatto",
+            "rewrite",
+            "scan",
+            "./legacy",
+            "--from",
+            "go",
+            "--out",
+            "./migration",
+        ]);
+        assert!(accepted.is_ok());
+
+        let rejected = command().try_get_matches_from([
+            "scatto",
+            "rewrite",
+            "scan",
+            "./legacy",
+            "--from",
+            "python",
+            "--out",
+            "./migration",
+        ]);
+        assert!(rejected.is_err());
+    }
+
+    #[test]
+    fn rewrite_scan_documents_its_output_and_execution_boundary() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        let code = run(
+            ["scatto", "rewrite", "scan", "--help"],
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+
+        assert_eq!(code, 0);
+        let help = String::from_utf8(stdout).unwrap();
+        assert!(help.contains("without executing its code"));
+        assert!(help.contains("--from <LANGUAGE>"));
+        assert!(help.contains("--out <NEW_DIR>"));
         assert!(stderr.is_empty());
     }
 }

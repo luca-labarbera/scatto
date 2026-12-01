@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-importer-manifest.schema.json",
+  "title": "Scatto Go Importer Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "source_language", "importer", "snapshot_hash", "modules", "license_files"],
+  "properties": {
+    "schema": { "const": 1 },
+    "source_language": { "const": "go" },
+    "importer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "protocol"],
+      "properties": {
+        "name": { "const": "scatto-go-importer" },
+        "version": { "type": "string", "minLength": 1 },
+        "protocol": { "const": 1 }
+      }
+    },
+    "snapshot_hash": { "$ref": "#/$defs/sha256" },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "$ref": "#/$defs/relativePath" },
+          "module_path": { "type": "string" },
+          "go_version": { "type": "string" },
+          "sha256": { "$ref": "#/$defs/sha256" }
+        }
+      }
+    },
+    "license_files": { "type": "array", "items": { "$ref": "#/$defs/fileRecord" } }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "relativePath": { "type": "string", "minLength": 1, "not": { "pattern": "(^/|(^|/)\\.\\.(/|$))" } },
+    "fileRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-importer-inventory.schema.json",
+  "title": "Scatto Go Importer Inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "snapshot_hash", "analysis", "files", "special_files", "diagnostics"],
+  "properties": {
+    "schema": { "const": 1 },
+    "snapshot_hash": { "$ref": "#/$defs/sha256" },
+    "analysis": { "const": "go_syntax_only" },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/goFile" } },
+    "special_files": { "type": "array", "items": { "$ref": "#/$defs/specialFile" } },
+    "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "relativePath": { "type": "string", "minLength": 1, "not": { "pattern": "(^/|(^|/)\\.\\.(/|$))" } },
+    "goFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "test", "generated", "imports", "declarations", "has_unsafe", "uses_cgo"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "package": { "type": "string" },
+        "test": { "type": "boolean" },
+        "generated": { "type": "boolean" },
+        "build_constraints": { "type": "array", "items": { "type": "string" } },
+        "imports": { "type": "array", "items": { "$ref": "#/$defs/import" } },
+        "declarations": { "type": "array", "items": { "$ref": "#/$defs/declaration" } },
+        "go_generate": { "type": "array", "items": { "type": "string" } },
+        "has_unsafe": { "type": "boolean" },
+        "uses_cgo": { "type": "boolean" },
+        "parse_error": { "type": "string" }
+      }
+    },
+    "import": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": { "path": { "type": "string" }, "alias": { "type": "string" } }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "exported", "start_byte", "end_byte"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["function", "type", "const", "var"] },
+        "exported": { "type": "boolean" },
+        "receiver": { "type": "string" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 },
+        "signature": { "type": "string" }
+      }
+    },
+    "specialFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "kind": { "enum": ["go_assembly", "c_source", "c_header", "native_object", "go_workspace", "go_checksum_file"] },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "message"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "kind": { "const": "parse_error" },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

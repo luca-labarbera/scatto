@@ -4624,6 +4624,90 @@ fn validate_doc_check_schema(value: &Value) {
 }
 
 #[test]
+fn go_importer_artifact_schemas_accept_the_v1_inventory_contract() {
+    let hash = "a".repeat(64);
+    let manifest = serde_json::json!({
+        "schema": 1,
+        "source_language": "go",
+        "importer": {"name": "scatto-go-importer", "version": "0.1.0", "protocol": 1},
+        "snapshot_hash": hash,
+        "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
+        "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-importer-manifest.schema.json",
+        &manifest,
+        "Go importer manifest",
+    );
+
+    let inventory = serde_json::json!({
+        "schema": 1,
+        "snapshot_hash": hash,
+        "analysis": "go_syntax_only",
+        "files": [{
+            "path": "main.go",
+            "sha256": "d".repeat(64),
+            "package": "main",
+            "test": false,
+            "generated": false,
+            "build_constraints": ["go:build darwin"],
+            "imports": [{"path": "unsafe"}],
+            "declarations": [{
+                "name": "Run", "kind": "function", "exported": true,
+                "start_byte": 20, "end_byte": 50, "signature": "func()"
+            }],
+            "has_unsafe": true,
+            "uses_cgo": false
+        }],
+        "special_files": [{"path": "native.c", "kind": "c_source", "sha256": "e".repeat(64)}],
+        "diagnostics": [{"path": "bad.go", "kind": "parse_error", "message": "unexpected token"}]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-importer-inventory.schema.json",
+        &inventory,
+        "Go importer inventory",
+    );
+
+    let summary = serde_json::json!({
+        "schema": 1,
+        "status": "scanned",
+        "snapshot_hash": hash,
+        "files": 1,
+        "symbols": 1,
+        "blocked_files": 0
+    });
+    validate_schema(
+        "../../schemas/extensions/go-importer-summary.schema.json",
+        &summary,
+        "Go importer summary",
+    );
+}
+
+#[test]
+fn rewrite_scan_schema_reports_output_and_helper_effects() {
+    let output = scatto(&["schema", "rewrite", "scan", "--json"]);
+    assert!(output.status.success());
+    let value: Value = serde_json::from_slice(&output.stdout).expect("command schema JSON");
+    assert_eq!(value["command"], "scatto rewrite scan");
+    assert!(
+        value["side_effects"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("writes_artifacts"))
+    );
+    assert!(
+        value["side_effects"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("executes_importer"))
+    );
+    let args = value["arguments"].as_array().expect("command args");
+    assert!(args.iter().any(|arg| arg["name"] == "source"));
+    assert!(args.iter().any(|arg| arg["long"] == "--from"));
+    assert!(args.iter().any(|arg| arg["long"] == "--out"));
+}
+
+#[test]
 fn unknown_run_permission_is_a_usage_error() {
     let project = TempProject::new("permission-unknown");
     project.source(HELLO);

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-importer-summary.schema.json",
+  "title": "Scatto Go Importer Summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "snapshot_hash", "files", "symbols", "blocked_files"],
+  "properties": {
+    "schema": { "const": 1 },
+    "status": { "const": "scanned" },
+    "snapshot_hash": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "files": { "type": "integer", "minimum": 0 },
+    "symbols": { "type": "integer", "minimum": 0 },
+    "blocked_files": { "type": "integer", "minimum": 0 }
+  }
+}

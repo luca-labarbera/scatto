@@ -263,6 +263,28 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["writes_artifacts"],
     },
     CatalogEntry {
+        path: &["rewrite", "scan"],
+        keywords: &[
+            "rewrite",
+            "migration",
+            "go",
+            "inventory",
+            "importer",
+            "syntax",
+            "scan source",
+            "migrazione",
+            "inventario",
+            "scansiona sorgenti",
+        ],
+        aliases: &[
+            "scan a Go source tree for migration",
+            "create a Go syntax inventory",
+            "scan source without executing it",
+            "crea un inventario Go senza eseguire il codice",
+        ],
+        side_effects: &["writes_artifacts", "executes_importer"],
+    },
+    CatalogEntry {
         path: &["run"],
         keywords: &[
             "run",

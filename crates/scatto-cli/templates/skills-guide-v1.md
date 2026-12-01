@@ -51,3 +51,13 @@ scatto test --affected --changed PATH
 ```sh
 scatto test
 ```
+
+## 9. Inventory a Go migration source (optional)
+
+```sh
+scatto rewrite scan ./legacy --from go --out ./migration
+```
+
+This requires the separately installed `scatto-go-importer`. It writes a
+syntax inventory to the explicit output directory; it does not execute or
+modify the source project.

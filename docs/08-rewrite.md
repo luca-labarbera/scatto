@@ -4,6 +4,31 @@
 
 `scatto rewrite` should make it practical to migrate real libraries and services in stages. It is not a textual search/replace, universal transpiler, or guarantee that arbitrary dynamic code can be represented. It never mutates the source project by default, never silently drops functionality, never claims test equivalence unless observed tests pass. A full rewrite and a native wrapper are distinct strategies; report which one is used per module. Preserve source license/attribution, ask operator to approve external model data transfer, never migrate secrets or production databases by default.
 
+## Current implementation
+
+The first M5.3 slice implements `scatto rewrite scan SOURCE --from go --out
+NEW_DIR` through the separately installed `scatto-go-importer`. It reads Go
+modules with Go's standard parser and writes versioned `manifest.json` and
+`inventory.json` files. It records source hashes, module manifests, license
+file names, packages, imports, declarations and byte ranges, tests, build
+constraints, generated-file markers, `go:generate` directives, cgo/unsafe
+usage, native files and syntax errors. It skips common vendored/build output
+directories, does not follow symlinks, enforces file/byte limits, rejects
+overlapping source/output trees and refuses to replace an existing output
+directory. The importer is standard-library-only and performs no network or
+source execution.
+
+This inventory is syntax-only. It does not resolve Go types or dependencies,
+evaluate build constraints, create migration IR/graph/plan artifacts, convert
+source, or verify behavior. Those gates remain open; the command never claims
+that scanning means translation is possible.
+
+Build the helper from its module directory with
+`GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o
+../../target/debug/scatto-go-importer .`. Install it beside `scatto`, put it
+on `PATH`, or set `SCATTO_GO_IMPORTER` to its executable path. Scatto checks
+the helper's name and protocol before invoking it.
+
 ## CLI (M5+)
 
 ```sh

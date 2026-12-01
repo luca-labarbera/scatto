@@ -4009,6 +4009,53 @@ native conformance suite
 exit 0 in 56.00s
 ```
 
+## M5.3 Go importer: syntax inventory slice
+
+Status: IN PROGRESS; this slice is syntax-only and does not complete M5.3.
+ADR 0091 is proposed under open decision D126.
+
+`scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
+`scatto-go-importer` through protocol 1 after checking the helper identity and
+protocol. The Go helper uses only the standard library and `go/parser`; it
+creates hashed inventory data without loading target packages, executing
+project code, running `go generate`, or accessing the network. The manifest
+and inventory record Go modules, license file names, source hashes, imports,
+declarations and byte ranges, tests, build constraints, generated markers,
+cgo/unsafe, native files and syntax diagnostics. Bounds are 50,000 Go files,
+16 MiB per file and 512 MiB total. Symlinks and common generated/build
+directories are not traversed. The output must be a new non-overlapping
+directory and is published from a staging directory.
+
+Semantic type resolution, dependency graph resolution, migration IR, plan,
+conversion rules and differential verification remain open. The importer
+binary is optional and is never a build dependency of Scatto.
+
+Verification on macOS arm64:
+
+```text
+(cd tools/scatto-go-importer && GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
+exit 0
+
+cargo fmt --all -- --check
+exit 0
+
+cargo test -p scatto-cli --locked
+exit 0; 22 CLI library tests, 112 CLI integration tests and 1 LSP stdio test passed
+
+cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
+exit 0
+
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o ../../target/debug/scatto-go-importer .
+exit 0
+
+SCATTO_GO_IMPORTER=target/debug/scatto-go-importer target/debug/scatto rewrite scan <fixture> --from go --out <new-output>
+exit 0; one-file fixture emitted a matching manifest/inventory snapshot hash and the expected function declaration
+```
+
+The fixture contained a module manifest and a single Go function. The scan
+reported that no source code was executed. It is an integration smoke, not a
+semantic-translation or equivalence result.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On

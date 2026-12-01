@@ -1,0 +1,79 @@
+# ADR 0091: Go importer syntax inventory protocol
+
+Status: PROPOSED; implementation is limited to the inventory slice pending
+owner review.
+
+Date: 2026-12-01
+
+## Context
+
+M5.3 begins the rewrite pipeline with an inventory that must not execute the
+source project. The rewrite contract requires a real Go parser, explicit
+unsupported cases, bounded input, stable source identities and an importer
+that is not a mandatory compiler dependency. Running `go list`, loading
+packages or invoking project build hooks would broaden the execution and
+network boundary before Scatto needs semantic dependency resolution.
+
+## Decision
+
+The initial importer is a separately built `scatto-go-importer` executable
+using only Go's standard library. `scatto rewrite scan SOURCE --from go --out
+NEW_DIR` resolves that helper from `SCATTO_GO_IMPORTER`, beside `scatto`, or
+on `PATH`; it validates a JSON version handshake (protocol 1) before invoking
+it. No shell is used, and the source path is passed as one argument.
+
+The `scan` operation uses `go/parser`/`go/ast` and writes two versioned JSON
+artifacts: a manifest with importer/module/license-file identities and a
+snapshot hash, plus a syntax inventory with files, imports, top-level
+declarations, source byte ranges, test/build/generated markers, go:generate
+directives, cgo/unsafe indicators, native files and parse diagnostics. It
+does not type-check, load dependencies, execute source, evaluate build tags,
+or generate a migration plan. Those limitations are emitted as feature limits
+and remain separate M5.3 acceptance work.
+
+Input limits are 50,000 Go files, 16 MiB per inventoried file and 512 MiB
+total. Symlinks and common VCS, vendor and build-output directories are not
+traversed. Source and output trees must not overlap. The destination must not
+already exist; completed JSON is staged before the directory is published.
+
+## Alternatives
+
+- A Rust-only lexical scanner would not satisfy the real-parser requirement.
+- `go list`/package loading could add build-tag, module and toolchain side
+  effects before a sandbox and explicit dependency policy exist.
+- Embedding or automatically compiling the Go helper would make Go a hidden
+  compiler/runtime dependency and complicate ordinary Scatto installation.
+
+## Consequences
+
+- Go migration scanning requires a separately installed helper; normal Scatto
+  compilation does not.
+- The inventory can identify syntax and risk markers, but cannot claim that a
+  symbol is semantically understood or safely convertible.
+- The protocol and artifact schemas can evolve independently of the Scatto
+  runtime ABI; version changes require explicit compatibility handling.
+- M5.3 remains in progress until typed semantic import, migration IR, a pure
+  deterministic subset and golden/equivalence evidence are implemented.
+
+## Verification
+
+The implementation adds Go tests for deterministic inventory output, parse
+errors, generated/build/native markers, safety bounds, overlap and refusal to
+overwrite. CLI tests cover language gating, helper protocol validation and
+the stated execution boundary. Exact commands and results belong in
+`STATUS.md`.
+
+## Migration
+
+No Scatto syntax, runtime ABI or source-file format changes. The first
+protocol version is `1`; the schemas are
+`schemas/extensions/go-importer-manifest.schema.json`,
+`schemas/extensions/go-importer-inventory.schema.json` and
+`schemas/extensions/go-importer-summary.schema.json`.
+
+## Impacted specifications
+
+- `docs/08-rewrite.md`
+- `docs/12-roadmap.md`
+- `docs/00-decisions.md`
+- `STATUS.md`
