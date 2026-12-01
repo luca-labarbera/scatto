@@ -5,10 +5,10 @@ name: release
 # Keyless Sigstore artifact attestation for this private repository requires
 # GitHub Enterprise Cloud, so no attestation job is enabled. When the owner
 # authorizes an entitled plan, add a tags/manual-only attestation job with
-# permissions contents: read, id-token: write, attestations: write and
-# actions/attest pinned by full commit SHA, attesting only the release
-# archives (and the SPDX JSON SBOM once scatto-release emits one). Until
-# then, make no signature claim and add no job that cannot run here.
+# least-privilege contents: read, id-token: write, attestations: write and
+# artifact-metadata: write permissions; pin actions/attest by full commit SHA.
+# Attest only the release archives and SPDX JSON SBOM. Until then, make no
+# signature claim and add no job that cannot run here.
 on:
   push:
     tags: ['v*']

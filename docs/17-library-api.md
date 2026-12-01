@@ -162,6 +162,22 @@ std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, Ht
 std.http.close(response: Response) -> Unit effects [Network]
 ```
 
+M4.3c contract (ADR 0090/D126; implementation staged):
+
+```text
+std.http.session_options(max_idle_connections: Int, max_idle_connections_per_host: Int, max_idle_age_ms: Int, cookie_jar: Bool) -> Result<SessionOptions, HttpError> effects []
+std.http.with_redirect_origin(options: SessionOptions, origin: String) -> Result<SessionOptions, HttpError> effects []
+std.http.session(options: SessionOptions) -> Result<HttpSession, HttpError> effects [Network]
+std.http.session_get(session: HttpSession, url: String, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.session_stream(session: HttpSession, url: String, options: RequestOptions) -> Task<Result<ResponseStream, HttpError>> effects [Network, Task]
+std.http.response_header_values(response: Response, name: String) -> Array<String> effects []
+std.http.stream_next(stream: ResponseStream, max_chunk_bytes: Int) -> Task<Result<Option<Bytes>, HttpError>> effects [Network, Task]
+std.http.stream_status(stream: ResponseStream) -> Int effects []
+std.http.stream_header_values(stream: ResponseStream, name: String) -> Array<String> effects []
+std.http.stream_close(stream: ResponseStream) -> Unit effects [Network]
+std.http.session_close(session: HttpSession) -> Unit effects [Network]
+```
+
 M4.3b implementation note: these calls execute through the opt-in network
 adapter and a TLS-free runtime. `RequestOptions` is an immutable versioned
 managed byte payload produced by `defaults()` (30 s timeout, 5 redirects, 8 MiB
@@ -178,7 +194,7 @@ feature also accepts the test-only `SCATTO_NET_TEST_TIMEOUT_MS` clamp so the
 committed local-TLS timeout matrix finishes quickly. Neither facility is part
 of the public language or adapter contract.
 
-Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. Response affine, `status`/header accessor borrows, body_bytes/body_text consume response, even on failure. `RequestOptions` stores timeout_ms, max_redirects, max_body_bytes and immutable header records; the pure `options`/`header`/`with_header` helpers build it without record-update syntax. HTTP version preference is fixed to the transport profile. HttpError InvalidUrl, Denied, DNS, Connect, TLS, Timeout, Protocol, BodyLimit, InvalidUtf8, Cancelled. Non-2xx is valid Response, not network error. Header names case-insensitive, value validated; multiple Set-Cookie preserved, no implicit credential forwarding across origins. Async cancellation semantics from 05. Advanced `net` reuses same error types and exposes client settings for authorized compatibility tests, pooled sessions, explicit shutdown and protocol options. Exact profile builder and streaming interfaces remain deferred pending the M4.3 advanced-net contract; do not invent `net.emulate` or a profile catalog. The initial local adapter spike has characterized credential isolation, redirect-count/downgrade behavior and current connection reuse; it found no per-origin redirect allowlist and no reusable session pool yet. The advanced slice must keep same-origin redirects as the default, allow explicit HTTPS-origin configuration, avoid an implicit cookie jar while permitting explicit cookie/session behavior, and provide bounded cancellable pull streaming and bounded configurable pooling with explicit shutdown. These high-level choices were owner-approved on 2026-12-01; exact source signatures and bounds must be recorded before exposing the API.
+Task-returning signatures here are synchronous function declarations returning lazy task (implementation via async lowering); call site awaits. `Response` remains affine. `response_header_values` borrows response/stream state, preserving repeated values such as `Set-Cookie`. `body_bytes`/`body_text` consume the buffered response; `stream_next` borrows a `ResponseStream` for one cancellable pull, returns `None` at EOF, and leaves it live until explicit close or scope cleanup. `HttpSession` and `ResponseStream` are direct affine resources and are not permitted in user aggregates. `using` closes in reverse lexical order; closing a session cancels its operations and closes streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin Authorization/Cookie headers are never forwarded automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. The optional adapter performs all blocking network I/O; no managed poll blocks. The API remains absent until its ABI/MIR/runtime/conformance gates pass. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
 
 ## Initial package contracts
 

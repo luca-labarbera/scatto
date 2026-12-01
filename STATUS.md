@@ -13,8 +13,9 @@ stdio semantic/agent-action tools under ADR 0064/0065. The provisional X2.3
 slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
 total; X2.2 and X2.3 are still in progress. M4.5 packaging is verified by the
-first green hosted release-workflow run; its SPDX SBOM is locally verified
-under ADR 0089/D125. M5.1 distinct types, transparent aliases and
+first green hosted release-workflow run; SPDX SBOM and generated notice
+inventory are locally verified under ADR 0089/D125, with public release still
+blocked by unresolved notices/signing. M5.1 distinct types, transparent aliases and
 integer refinements are implemented on `main` through `c8305b3`, under ADR
 0071/0084/0085/0087/0088. D108/D121/D122 remain OPEN
 pending owner review; D123, D124 and D018 are locked, so the documented M5.1
@@ -3546,22 +3547,29 @@ successfully in 5m25s. Both `Package aarch64-apple-darwin` and
 toolchain build, deterministic packaging, extracted smoke without Cargo/Rust,
 and unsigned artifact upload.
 
-ADR 0089/D125 adds SPDX JSON generation in commit `95e9c75` (local, not
-push-verified). The SBOM is included in both archives and the output
-directory, hashed in manifest schema 2, and validated against the pinned SPDX
-2.3.1 schema. It uses `NOASSERTION` for missing/non-SPDX Cargo license values,
-lists raw unresolved values and makes no license conclusions. This slice has
-not yet run in hosted release CI. Local verification:
+ADR 0089/D125 adds SPDX JSON and third-party notice generation in commit
+`95e9c75` plus final notice hardening commit `fb9c694` (local, not push-verified).
+Both artifacts are included in both archives and the output directory;
+`release-manifest.json` is schema 3. The SBOM validates against the pinned SPDX
+2.3.1 schema and uses `NOASSERTION` for missing/non-SPDX Cargo license values,
+listing their raw strings without a license conclusion. The notice generator
+preserves the owner-authored preamble, bundles root license and
+NOTICE/COPYRIGHT files into short content-addressed paths that fit both tar
+root lengths, and enumerates unresolved packages. Current inventory: 246
+third-party packages, 3 resolved and 243 unresolved; 155 license texts, 3
+notice/copyright files and 532,049 bundled bytes. `complete=false`; publication
+remains blocked. This slice has not yet run in hosted release CI. Local
+verification:
 
 ```text
 ./scripts/cargo fmt -p scatto-release -- --check
 exit 0
 
 ./scripts/cargo test -p scatto-release --locked --offline
-7 passed, 0 failed, 1 ignored
+16 passed, 0 failed, 2 ignored
 
 ./scripts/cargo test -p scatto-release --locked --offline -- --ignored
-1 passed; real workspace inventory: 273 packages, 11 NOASSERTION
+2 passed; SPDX inventory 273 packages, 11 NOASSERTION; notices inventory 246 packages, 3 resolved, 243 unresolved
 
 ./scripts/cargo clippy -p scatto-release --all-targets --locked --offline -- -D warnings
 exit 0
@@ -3569,14 +3577,15 @@ exit 0
 ./scripts/cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked --offline
 exit 0; scatto --version --json reported ABI 0.24.0, target aarch64-apple-darwin
 
-CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-sbom-a --source-commit 048fa60ab2130e2f3b5151d353e379656e25acb1
-CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-sbom-b --source-commit 048fa60ab2130e2f3b5151d353e379656e25acb1
-identical output hashes across the two directories; source commit 048fa60ab2130e2f3b5151d353e379656e25acb1
-SPDX SHA-256 both runs: 557aa2d3bb009a91f87efcae38ee54c82baaf62a2662d07aeb2ea21f613237aa
-toolchain SHA-256 both runs: d168ade01397304e2d718fc576b55667df89742db7cff88582e76d64e87e4768
-target-kit SHA-256 both runs: 05e300c479cdcad2917012028666ad4166d340da698a24a2c6b0d41383e2fdd5
+CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-notices-a --source-commit fb9c694dd25319991f8f836cba21f4a6a14fcc7a
+CARGO_NET_OFFLINE=true target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --source-root . --output .cache/m45-notices-b --source-commit fb9c694dd25319991f8f836cba21f4a6a14fcc7a
+identical output hashes across the two directories; source commit fb9c694dd25319991f8f836cba21f4a6a14fcc7a
+SPDX SHA-256 both runs: 42b9afa5ddb3a1018029eba5f110193f4beade4314e0270e6da5add645c3e8ba
+THIRD_PARTY_NOTICES.md SHA-256 both runs: 9d76932e8edd5a850d9ce0cfb119372ef79f3e63071fa2268a6a3a6e4fa6d3a8
+toolchain SHA-256 both runs: f8372f655d94d7c6850cdbc561d1f34b8754076b9bf34c941b52890976053bcc
+target-kit SHA-256 both runs: f60cb312df28e7475ccd5e1087186df909197c8912c552bfba4680bf8d7dcda6
 
-target/release/scatto-release smoke --archive .cache/m45-sbom-a/scatto-0.1.0-aarch64-apple-darwin.tar.gz --work-dir .cache/m45-sbom-smoke
+target/release/scatto-release smoke --archive .cache/m45-notices-a/scatto-0.1.0-aarch64-apple-darwin.tar.gz --work-dir .cache/m45-notices-smoke
 status=ok; extracted check/build/run/doctor/version smoke passed
 ```
 
@@ -3619,25 +3628,40 @@ Owner approved the high-level policy on 2026-12-01: safe defaults must not
 remove capabilities; users may explicitly configure HTTPS redirect origins,
 cookie/session behavior, bounded cancellable pull streaming, and bounded
 connection pooling with explicit shutdown. Exact source signatures, resource
-bounds and the redirect credential policy still need a locked M4.3c contract
-before compiler/API exposure.
+bounds and the redirect credential policy are now locked under ADR 0090/D126.
+The contract targets runtime ABI `0.25.0` and client-adapter ABI `4`; neither
+target has landed yet.
 
-The test-only adapter spike landed locally in `5dc6275` and `1897801`. It
-proves that the pinned `ureq` transport rejects HTTPS-to-HTTP downgrade,
+The test-only adapter spike landed locally in `5dc6275` and `1897801`; the
+bounded persistent-Agent slice is `fa1fb22`, and pull-stream feasibility test
+is `0cd1d76` (all local, not pushed). The pinned `ureq` transport rejects HTTPS-to-HTTP downgrade,
 enforces `max_redirects`, strips Authorization and Cookie across a cross-origin
 redirect while retaining ordinary headers, and keeps no cookie jar across
 independent requests. A keep-alive local TLS server observes two accepted
-connections for two sequential calls: the current implementation creates an
-Agent per request and does not pool. There is no per-origin redirect allowlist
-yet; cross-origin HTTPS redirects are currently followed. The explicit
-`RedirectAuthHeaders::Never` setting now pins credential stripping in both
+connections for two sequential calls before pooling was introduced. A retained
+`scatto-net::Client` now pools through explicit bounded `PoolOptions` (default
+10 idle connections, 3 per host, 15-second idle age; caps 64 total, 16 per
+host, age 1..=300 seconds); zero connection counts disable idle reuse.
+`Client::shutdown` closes idle and in-flight connections and makes later
+requests fail closed. The module-level `get()` remains one-shot. There is no
+per-origin redirect allowlist yet; cross-origin HTTPS redirects are currently
+followed. `RedirectAuthHeaders::Never` pins credential stripping in both
 production and test builders.
 
+`Body::into_reader` tests prove pull reads, incremental byte limits and prompt
+connection release on drop. They are test-only feasibility evidence; there is
+still no Scatto streaming API or adapter streaming ABI, no public session API,
+cookie jar, explicit redirect-origin option or response-header accessor. Raw
+TCP/UDP socket APIs also remain undefined pending an owner contract; the
+existing “Socket affine” extension describes adapter-owned native connections.
+
 Verification on macOS arm64: `./scripts/cargo fmt -p scatto-net -- --check`,
-`./scripts/cargo test -p scatto-net --locked --offline` (10 unit + 3 validation
-tests), and `./scripts/cargo clippy -p scatto-net --all-targets --locked
---offline -- -D warnings` all passed. No source API, runtime ABI or compiler
-change was made by the spike.
+`./scripts/cargo test -p scatto-net --locked --offline` (14 unit + 4 validation
+tests), `./scripts/cargo test -p scatto-net --features test-support --locked
+--offline`, `./scripts/cargo clippy -p scatto-net --all-targets --all-features
+--locked --offline -- -D warnings` and adapter `cargo check` passed. The two
+streaming tests passed 50 repeated runs on the isolated macOS target. No Scatto
+source API, runtime ABI or compiler change was made by these slices.
 
 ## M4.4 Local HTTP server: bounded serving and packaging
 
