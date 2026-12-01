@@ -702,7 +702,10 @@ impl TypeTable {
     }
 
     pub fn is_generic_resource_close(&self, ty: Type) -> bool {
-        matches!(self.kind(ty), TypeKind::Resource(ResourceKind::ReadFile))
+        matches!(
+            self.kind(ty),
+            TypeKind::Resource(ResourceKind::ReadFile | ResourceKind::SqliteConnection)
+        )
     }
 
     pub fn task_payload(&self, ty: Type) -> Option<Type> {
@@ -1065,6 +1068,7 @@ mod tests {
         assert!(table.is_closable_resource(Type::ResponseStream));
         assert!(table.is_direct_resource(Type::ResponseStream));
         assert!(table.is_generic_resource_close(Type::ReadFile));
+        assert!(table.is_generic_resource_close(Type::SqliteConnection));
         assert!(!table.is_generic_resource_close(Type::HttpSession));
         assert!(!table.is_generic_resource_close(Type::ResponseStream));
         assert!(table.contains_resource(Type::HttpSessionResult));
