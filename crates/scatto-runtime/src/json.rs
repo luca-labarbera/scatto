@@ -11,6 +11,9 @@ use crate::{
 
 const JSON_MAX_DEPTH: usize = 128;
 const JSON_MAX_NODES: usize = 1_000_000;
+const JSON_INITIAL_NODE_CAPACITY_MAX: usize = 4_096;
+const JSON_INITIAL_REF_CAPACITY_MAX: usize = 16_384;
+const JSON_INITIAL_DATA_CAPACITY_MAX: usize = 64 * 1024;
 const JSON_MAX_PATH_BYTES: usize = 1_048_576;
 const JSON_RESULT_SIZE: usize = 24;
 const JSON_RESULT_TAG_OFFSET: usize = 0;
@@ -477,11 +480,10 @@ struct DocumentBuilder {
 
 impl DocumentBuilder {
     fn with_input_capacity(input_bytes: usize) -> Self {
-        let node_capacity = (input_bytes / 8).clamp(8, JSON_MAX_NODES);
-        let ref_capacity = (input_bytes / 4).clamp(4, JSON_MAX_NODES.saturating_mul(4));
+        let (node_capacity, data_capacity, ref_capacity) = initial_capacities(input_bytes);
         Self {
             nodes: Vec::with_capacity(node_capacity),
-            data: Vec::with_capacity(input_bytes.min(GC_MAX_ALLOCATION)),
+            data: Vec::with_capacity(data_capacity),
             refs: Vec::with_capacity(ref_capacity),
         }
     }
@@ -537,6 +539,14 @@ impl DocumentBuilder {
         }
         Ok(payload)
     }
+}
+
+fn initial_capacities(input_bytes: usize) -> (usize, usize, usize) {
+    (
+        (input_bytes / 8).clamp(8, JSON_INITIAL_NODE_CAPACITY_MAX),
+        input_bytes.min(JSON_INITIAL_DATA_CAPACITY_MAX),
+        (input_bytes / 4).clamp(4, JSON_INITIAL_REF_CAPACITY_MAX),
+    )
 }
 
 fn append_data(data: &mut Vec<u8>, node: &mut FlatNode, bytes: &[u8]) -> Result<(), JsonFailure> {
@@ -1507,6 +1517,18 @@ mod tests {
             ErrorKind::Limit
         );
         assert!(document_sizes(1, 1, 0).is_ok());
+    }
+
+    #[test]
+    fn initial_capacities_stay_bounded_for_maximum_input() {
+        assert_eq!(
+            initial_capacities(GC_MAX_ALLOCATION),
+            (
+                JSON_INITIAL_NODE_CAPACITY_MAX,
+                JSON_INITIAL_DATA_CAPACITY_MAX,
+                JSON_INITIAL_REF_CAPACITY_MAX,
+            )
+        );
     }
 
     #[test]
