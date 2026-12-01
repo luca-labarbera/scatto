@@ -1329,6 +1329,7 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
         }
         "GO-011" => parameters.is_empty(),
         "GO-012" => parameters.len() == 1 && parameters[0].ty == "Int",
+        "GO-013" => parameters.is_empty(),
         "GO-010" => {
             parameters.len() == 2 && parameters.iter().all(|parameter| parameter.ty == "Int")
         }
@@ -1350,7 +1351,11 @@ fn is_source_identifier(value: &str) -> bool {
 }
 
 fn verification_result_type(rule_id: &str) -> &'static str {
-    if rule_id == "GO-012" { "Int" } else { "Bool" }
+    if matches!(rule_id, "GO-012" | "GO-013") {
+        "Int"
+    } else {
+        "Bool"
+    }
 }
 
 fn build_verify_fixtures(
@@ -1432,6 +1437,7 @@ fn build_verify_fixtures(
             .into_iter()
             .map(|value| vec![value.to_string()])
             .collect(),
+        "GO-013" => vec![vec![]],
         _ => {
             return Err(format!(
                 "candidate {} uses an unsupported verification rule",
@@ -1455,6 +1461,12 @@ fn build_verify_fixtures(
                     }),
                 "GO-012" => inputs
                     .first()
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .map(FixtureResult::Int),
+                "GO-013" => candidate
+                    .target_source
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("return "))
                     .and_then(|value| value.parse::<i64>().ok())
                     .map(FixtureResult::Int),
                 _ => None,
@@ -1559,17 +1571,19 @@ fn append_custom_fixtures(
             }
             let expected_result = if has_expected {
                 let expected = case.get("expected").expect("key presence checked");
-                Some(if candidate.candidate.rule_id == "GO-012" {
-                    FixtureResult::Int(expected.as_i64().ok_or_else(|| {
+                Some(
+                    if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+                        FixtureResult::Int(expected.as_i64().ok_or_else(|| {
                         format!(
                             "custom case {id} expected result must be a signed 64-bit JSON integer"
                         )
                     })?)
-                } else {
-                    FixtureResult::Bool(expected.as_bool().ok_or_else(|| {
-                        format!("custom case {id} expected result must be a JSON boolean")
-                    })?)
-                })
+                    } else {
+                        FixtureResult::Bool(expected.as_bool().ok_or_else(|| {
+                            format!("custom case {id} expected result must be a JSON boolean")
+                        })?)
+                    },
+                )
             } else {
                 None
             };
@@ -2133,7 +2147,7 @@ fn parse_go_fixture_result(
         .strip_prefix(fixture_id)
         .and_then(|value| value.strip_prefix('='))
         .ok_or_else(|| format!("generated Go fixture output for {fixture_id} is malformed"))?;
-    if rule_id == "GO-012" {
+    if verification_result_type(rule_id) == "Int" {
         value
             .parse::<i64>()
             .map(FixtureResult::Int)
@@ -2154,7 +2168,7 @@ fn parse_scatto_fixture_result(
     fixture_id: &str,
     rule_id: &str,
 ) -> Result<FixtureResult, String> {
-    if rule_id == "GO-012" {
+    if verification_result_type(rule_id) == "Int" {
         return line
             .parse::<i64>()
             .map(FixtureResult::Int)
@@ -2256,7 +2270,7 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
         let rule_id = string(candidate, "rule_id")?;
         if !matches!(
             rule_id.as_str(),
-            "GO-008" | "GO-009" | "GO-010" | "GO-011" | "GO-012"
+            "GO-008" | "GO-009" | "GO-010" | "GO-011" | "GO-012" | "GO-013"
         ) {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
@@ -2492,7 +2506,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact deterministic GO-008, GO-009, GO-010, GO-011 and GO-012 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-008, GO-009, GO-010, GO-011, GO-012 and GO-013 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -3038,7 +3052,8 @@ mod tests {
                 {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
                 {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}},
                 {"name":"D", "source_path":"d.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-011", "target_name":"d", "target_source":"pub fn d() -> Bool { return true }"}},
-                {"name":"E", "source_path":"e.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-012", "target_name":"e", "target_source":"pub fn e(value: Int) -> Int { return value }"}}
+                {"name":"E", "source_path":"e.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-012", "target_name":"e", "target_source":"pub fn e(value: Int) -> Int { return value }"}},
+                {"name":"F", "source_path":"f.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-013", "target_name":"f", "target_source":"pub fn f() -> Int { return -42 }"}}
             ]
         });
         let candidates = collect_deterministic_candidates(&package).expect("supported rules");
@@ -3047,7 +3062,32 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.rule_id.as_str())
                 .collect::<Vec<_>>(),
-            ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"]
+            ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"]
+        );
+    }
+
+    #[test]
+    fn go013_builds_one_expected_signed_integer_fixture() {
+        let candidate = RewriteCandidate {
+            source_path: "constant.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Minimum".to_owned(),
+            rule_id: "GO-013".to_owned(),
+            target_name: "minimum".to_owned(),
+            target_source: "pub fn minimum() -> Int {\n    return -9223372036854775808\n}"
+                .to_owned(),
+        };
+
+        let parameters = parse_target_parameters(&candidate).unwrap();
+        let fixtures = build_verify_fixtures(&candidate, &parameters).unwrap();
+
+        assert!(parameters.is_empty());
+        assert_eq!(fixtures.len(), 1);
+        assert!(fixtures[0].inputs.is_empty());
+        assert_eq!(
+            fixtures[0].expected_result,
+            Some(FixtureResult::Int(i64::MIN))
         );
     }
 

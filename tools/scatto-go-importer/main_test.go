@@ -510,7 +510,7 @@ func Literal() int64 { return 7 }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 3 {
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 4 {
 		t.Fatalf("unexpected int64 identity analysis: %+v", result.ir)
 	}
 	symbols := make(map[string]irSymbol)
@@ -528,10 +528,98 @@ func Literal() int64 { return 7 }
 			t.Fatalf("unexpected GO-012 candidate for %s: %+v", name, symbol)
 		}
 	}
-	for _, name := range []string{"Call", "helper", "Changed", "WithComment", "WithDoc", "Alias", "NamedResult", "Method", "Generic", "TooMany", "Main", "Literal"} {
+	for _, name := range []string{"Call", "helper", "Changed", "WithComment", "WithDoc", "Alias", "NamedResult", "Method", "Generic", "TooMany", "Main"} {
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
 			t.Fatalf("near-miss integer identity %s was proposed: %+v", name, symbols[name])
 		}
+	}
+	literal := symbols["Literal"]
+	if literal.Status != "rewrite_candidate" || literal.RewriteCandidate == nil ||
+		literal.RewriteCandidate.RuleID != "GO-013" || literal.RewriteCandidate.TargetSource != "pub fn literal() -> Int {\n    return 7\n}" {
+		t.Fatalf("integer literal function did not use GO-013: %+v", literal)
+	}
+}
+
+func TestMigrationIRProposesOnlyExactInt64ConstantFunctions(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/int64-constants\n\ngo 1.26\n")
+	writeFixture(t, root, "constants.go", `package constants
+const limit int64 = 64
+func Zero() int64 { return 0 }
+func Positive() int64 { return 42 }
+func Negative() int64 { return -42 }
+func Minimum() int64 { return -9223372036854775808 }
+func Maximum() int64 { return 9223372036854775807 }
+func Named() int64 { return limit }
+func Arithmetic() int64 { return 40 + 2 }
+func Hexadecimal() int64 { return 0x2a }
+func Binary() int64 { return 0b101010 }
+func Octal() int64 { return 0o52 }
+func UnaryPlus() int64 { return +42 }
+func WithStatement() int64 { _ = 1; return 42 }
+func WithParameter(value bool) int64 { return 42 }
+func NamedResult() (value int64) { return 42 }
+func WithComment() int64 { // comment
+	return 42
+}
+// doc comment
+func WithDoc() int64 { return 42 }
+type Gate struct{}
+func (Gate) Method() int64 { return 42 }
+func Generic[T any]() int64 { return 42 }
+`)
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 5 {
+		t.Fatalf("unexpected int64 constant analysis: %+v", result.ir)
+	}
+	symbols := make(map[string]irSymbol)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		symbols[symbol.Name] = symbol
+	}
+	want := map[string]string{
+		"Zero":     "pub fn zero() -> Int {\n    return 0\n}",
+		"Positive": "pub fn positive() -> Int {\n    return 42\n}",
+		"Negative": "pub fn negative() -> Int {\n    return -42\n}",
+		"Minimum":  "pub fn minimum() -> Int {\n    return -9223372036854775808\n}",
+		"Maximum":  "pub fn maximum() -> Int {\n    return 9223372036854775807\n}",
+	}
+	for name, source := range want {
+		symbol := symbols[name]
+		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil ||
+			symbol.RewriteCandidate.RuleID != "GO-013" || symbol.RewriteCandidate.TargetSource != source {
+			t.Fatalf("unexpected GO-013 candidate for %s: %+v", name, symbol)
+		}
+	}
+	for _, name := range []string{
+		"Named", "Arithmetic", "Hexadecimal", "Binary", "Octal", "UnaryPlus",
+		"WithStatement", "WithParameter", "NamedResult", "WithComment", "WithDoc", "Method", "Generic",
+	} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
+			t.Fatalf("near-miss integer constant %s was proposed: %+v", name, symbols[name])
+		}
+	}
+}
+
+func TestMigrationIRBlocksOutOfRangeInt64ConstantFunction(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/int64-constant-overflow\n\ngo 1.26\n")
+	writeFixture(t, root, "overflow.go", `package overflow
+func TooLarge() int64 { return 9223372036854775808 }
+`)
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 0 || result.ir.BlockedPackages != 1 || result.ir.RewriteCandidates != 0 {
+		t.Fatalf("out-of-range int64 constant was not blocked: %+v", result.ir)
+	}
+	if got := result.ir.Packages[0].Status; got != "blocked" {
+		t.Fatalf("out-of-range package status = %q, want blocked", got)
 	}
 }
 

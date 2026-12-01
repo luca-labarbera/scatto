@@ -47,7 +47,7 @@
       "properties": {
         "symbol": { "type": "string", "minLength": 1 },
         "source_path": { "type": "string", "minLength": 1 },
-        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"] },
+        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
         "status": { "enum": ["fixtures_passed", "fixture_failed"] },
         "fixture_count": { "type": "integer", "minimum": 1 },
         "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }

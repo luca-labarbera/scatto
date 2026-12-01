@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion       = "0.9.0"
+	importerVersion       = "0.10.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -780,6 +780,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
+				} else if candidate := int64ConstantCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
 				} else if candidate := int64ComparisonCandidate(file, fn, object, info); candidate != nil {
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
@@ -1028,6 +1032,62 @@ func int64IdentityCandidate(file *ast.File, fn *ast.FuncDecl, object types.Objec
 	}
 	target := fmt.Sprintf("%sfn %s(%s: Int) -> Int {\n    return %s\n}", visibility, targetName, parameterName.Name, parameterName.Name)
 	return &rewriteCandidate{RuleID: "GO-012", TargetName: targetName, TargetSource: target}
+}
+
+func int64ConstantCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil ||
+		len(fn.Body.List) != 1 || fn.Type.Params != nil && len(fn.Type.Params.List) != 0 ||
+		fn.Type.Results == nil || len(fn.Type.Results.List) != 1 || len(fn.Type.Results.List[0].Names) != 0 {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	resultType, ok := fn.Type.Results.List[0].Type.(*ast.Ident)
+	if !ok || resultType.Name != "int64" {
+		return nil
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Params().Len() != 0 || signature.Results().Len() != 1 ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Int64]) {
+		return nil
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 || !decimalInt64Literal(returned.Results[0]) {
+		return nil
+	}
+	value, ok := info.Types[returned.Results[0]]
+	if !ok || value.Value == nil || value.Value.Kind() != constant.Int {
+		return nil
+	}
+	constantValue, exact := constant.Int64Val(value.Value)
+	if !exact {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	target := fmt.Sprintf("%sfn %s() -> Int {\n    return %d\n}", visibility, targetName, constantValue)
+	return &rewriteCandidate{RuleID: "GO-013", TargetName: targetName, TargetSource: target}
+}
+
+func decimalInt64Literal(expression ast.Expr) bool {
+	switch node := expression.(type) {
+	case *ast.BasicLit:
+		return node.Kind == token.INT && isDecimalIntegerLiteral(node.Value)
+	case *ast.UnaryExpr:
+		literal, ok := node.X.(*ast.BasicLit)
+		return node.Op == token.SUB && ok && literal.Kind == token.INT && isDecimalIntegerLiteral(literal.Value)
+	default:
+		return false
+	}
 }
 
 func renderBoolPredicateExpression(expression ast.Expr, parameters map[string]bool, info *types.Info, depth int) (string, bool) {

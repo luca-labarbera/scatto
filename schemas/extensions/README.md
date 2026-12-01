@@ -27,7 +27,7 @@ standalone documents are not emitted by that slice.
 `sandbox-plan.schema.json` remains draft-only until its ticket emits and tests
 it.
 `go-migration-report.schema.json` validates the read-only, snapshot-bound
-`scatto rewrite report` output. GO-008 through GO-012 are listed in the
+`scatto rewrite report` output. GO-008 through GO-013 are listed in the
 migration plan and conversion reports as deterministic candidates.
 Equivalence remains unverified.
 D146/ADR 0108 locks version 2 of `go-conversion-report.schema.json`, with
@@ -35,7 +35,7 @@ generated UTF-8 byte spans for each candidate. The verifier checks those spans
 against a fresh scan and the complete generated source; version-1 reports must
 be regenerated before verification.
 `go-verification-report.schema.json` records only the bounded fixture results
-for explicitly approved GO-008/009/010/011/012 candidate execution; finite fixture
+for explicitly approved GO-008/009/010/011/012/013 candidate execution; finite fixture
 coverage is not a proof of universal equivalence. Compilation and execution
 stages are reported separately from each fixture's Bool or Int result, and
 compile/run failures retain the failed stage and bounded diagnostic under

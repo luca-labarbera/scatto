@@ -4952,7 +4952,7 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
     let manifest = serde_json::json!({
         "schema": 1,
         "source_language": "go",
-        "importer": {"name": "scatto-go-importer", "version": "0.9.0", "protocol": 2},
+        "importer": {"name": "scatto-go-importer", "version": "0.10.0", "protocol": 2},
         "snapshot_hash": hash,
         "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
         "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
@@ -5087,7 +5087,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     fs::create_dir_all(&root).unwrap();
     let hash = "a".repeat(64);
     fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
-        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.9.0", "protocol":2},
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.10.0", "protocol":2},
         "snapshot_hash":hash, "modules":[{"path":"go.mod", "module_path":"example.test/leaf", "sha256":"b".repeat(64)}], "license_files":[]
     })).unwrap()).unwrap();
     fs::write(
@@ -5432,6 +5432,185 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
         "{}",
         String::from_utf8_lossy(&check.stderr)
     );
+}
+
+#[test]
+fn go013_constant_int64_functions_convert_and_verify_at_signed_boundaries() {
+    let project = TempProject::new("go013-constants");
+    let source_root = project.root.join("go");
+    fs::create_dir(&source_root).unwrap();
+    fs::write(
+        source_root.join("go.mod"),
+        "module example.test/constants\n\ngo 1.26.1\n",
+    )
+    .unwrap();
+    let go_source = "package constants\n\nconst named int64 = 64\n\nfunc Limit() int64 { return 64 }\nfunc Minimum() int64 { return -9223372036854775808 }\nfunc Maximum() int64 { return 9223372036854775807 }\nfunc Named() int64 { return named }\nfunc Arithmetic() int64 { return 40 + 2 }\nfunc Hexadecimal() int64 { return 0x2a }\nfunc UnaryPlus() int64 { return +42 }\nfunc WithParameter(value bool) int64 { return 64 }\n";
+    fs::write(source_root.join("constants.go"), go_source).unwrap();
+    fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
+
+    let importer_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scatto-go-importer");
+    let importer = project.root.join(if cfg!(windows) {
+        "scatto-go-importer.exe"
+    } else {
+        "scatto-go-importer"
+    });
+    let go_cache = target_root().join("tmp").join("go013-go-cache");
+    fs::create_dir_all(&go_cache).unwrap();
+    let build_importer = Command::new("go")
+        .args(["build", "-o"])
+        .arg(&importer)
+        .arg(".")
+        .current_dir(importer_dir)
+        .env("GOCACHE", go_cache)
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .output()
+        .expect("Go must be available to build the fixture importer");
+    assert!(
+        build_importer.status.success(),
+        "Go importer build failed:\n{}",
+        String::from_utf8_lossy(&build_importer.stderr)
+    );
+
+    let source = source_root.to_str().unwrap();
+    let importer_path = importer.to_str().unwrap();
+    let migration = project.root.join("migration");
+    let migration_path = migration.to_str().unwrap();
+    let importer_env = [("SCATTO_GO_IMPORTER", importer_path)];
+    let scan = project.command_with_env(
+        &[
+            "rewrite",
+            "scan",
+            source,
+            "--from",
+            "go",
+            "--out",
+            migration_path,
+        ],
+        &importer_env,
+    );
+    assert_eq!(
+        scan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let ir: Value =
+        serde_json::from_slice(&fs::read(migration.join("migration-ir.json")).unwrap()).unwrap();
+    assert_eq!(ir["rewrite_candidates"], 3);
+    for symbol in ir["packages"][0]["symbols"].as_array().unwrap() {
+        match symbol["name"].as_str().unwrap() {
+            "Limit" | "Minimum" | "Maximum" => {
+                assert_eq!(symbol["rewrite_candidate"]["rule_id"], "GO-013");
+            }
+            "Named" | "Arithmetic" | "Hexadecimal" | "UnaryPlus" | "WithParameter" => {
+                assert_eq!(symbol["status"], "manual");
+            }
+            _ => {}
+        }
+    }
+
+    let converted = project.root.join("converted");
+    let converted_path = converted.to_str().unwrap();
+    let convert = project.command_with_env(
+        &[
+            "rewrite",
+            "convert",
+            migration_path,
+            "--module",
+            "example.test/constants",
+            "--source",
+            source,
+            "--out",
+            converted_path,
+            "--mode",
+            "deterministic",
+            "--json",
+        ],
+        &importer_env,
+    );
+    assert_eq!(
+        convert.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&convert.stderr)
+    );
+    let conversion: Value = serde_json::from_slice(&convert.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-conversion-report.schema.json",
+        &conversion,
+        "GO-013 conversion report",
+    );
+    assert_eq!(
+        conversion["converted_symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|symbol| symbol["rule_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["GO-013", "GO-013", "GO-013"]
+    );
+
+    let converted_source = fs::read_to_string(converted.join("src/converted.sctt")).unwrap();
+    assert!(converted_source.contains("pub fn limit() -> Int {\n    return 64\n}"));
+    assert!(
+        converted_source.contains("pub fn minimum() -> Int {\n    return -9223372036854775808\n}")
+    );
+    assert!(
+        converted_source.contains("pub fn maximum() -> Int {\n    return 9223372036854775807\n}")
+    );
+
+    let host_path = std::env::var("PATH").expect("test runner PATH must be present");
+    let verify_env = [
+        ("SCATTO_GO_IMPORTER", importer_path),
+        ("PATH", host_path.as_str()),
+    ];
+    let verify = project.command_with_env(
+        &[
+            "rewrite",
+            "verify",
+            migration_path,
+            "--module",
+            "example.test/constants",
+            "--source",
+            source,
+            "--converted",
+            converted_path,
+            "--approve-execution",
+            "--offline",
+            "--json",
+        ],
+        &verify_env,
+    );
+    assert_eq!(
+        verify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let report: Value = serde_json::from_slice(&verify.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &report,
+        "GO-013 verification report",
+    );
+    assert_eq!(report["fixture_count"], 3);
+    assert!(report["symbols"].as_array().unwrap().iter().all(|symbol| {
+        symbol["rule_id"] == "GO-013"
+            && symbol["status"] == "fixtures_passed"
+            && symbol["cases"][0]["matched"] == true
+    }));
+    assert!(report["symbols"].as_array().unwrap().iter().any(|symbol| {
+        symbol["symbol"] == "Minimum"
+            && symbol["cases"][0]["source_result"] == i64::MIN
+            && symbol["cases"][0]["target_result"] == i64::MIN
+    }));
+    assert!(report["symbols"].as_array().unwrap().iter().any(|symbol| {
+        symbol["symbol"] == "Maximum"
+            && symbol["cases"][0]["source_result"] == i64::MAX
+            && symbol["cases"][0]["target_result"] == i64::MAX
+    }));
 }
 
 #[test]
