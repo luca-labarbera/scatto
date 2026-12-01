@@ -4,10 +4,11 @@
 //! types to Scatto and it is not yet wired into generated code.
 
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use cookie_store::{CookieStore, RawCookie};
+use publicsuffix::List as PublicSuffixList;
 use ureq::Agent;
 use url::Url;
 
@@ -376,7 +377,9 @@ impl Client {
             redirects: config.redirects.clone(),
             cookie_jar: config.cookie_jar.then(|| {
                 Arc::new(Mutex::new(CookieJar {
-                    cookies: CookieStore::new(),
+                    cookies: CookieStore::new_with_public_suffix(Some(
+                        public_suffix_list().clone(),
+                    )),
                     closed: false,
                 }))
             }),
@@ -503,6 +506,14 @@ impl Client {
 fn lock_cookie_jar(jar: &Arc<Mutex<CookieJar>>) -> std::sync::MutexGuard<'_, CookieJar> {
     jar.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn public_suffix_list() -> &'static PublicSuffixList {
+    static LIST: OnceLock<PublicSuffixList> = OnceLock::new();
+    LIST.get_or_init(|| {
+        PublicSuffixList::from_bytes(include_bytes!("../data/public_suffix_list.dat"))
+            .expect("vendored public suffix list must parse")
+    })
 }
 
 fn cookie_header_for_request(

@@ -7,8 +7,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
-cookie_store = { version = "=0.22.1", default-features = false, features = ["preserve_order"] }
+cookie_store = { version = "=0.22.1", default-features = false, features = ["preserve_order", "public_suffix"] }
 libc.workspace = true
+publicsuffix = { version = "=2.3.0" }
 rustls.workspace = true
 rustls-pemfile.workspace = true
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }

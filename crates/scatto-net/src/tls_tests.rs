@@ -660,6 +660,39 @@ fn cookie_jar_applies_domain_path_and_secure_rules() {
 }
 
 #[test]
+fn public_suffix_list_rejects_supercookies_and_keeps_normal_domain_scope() {
+    let site = url::Url::parse("https://www.example.com/").unwrap();
+    let api = url::Url::parse("https://api.example.com/").unwrap();
+    let mut store = cookie_store::CookieStore::new_with_public_suffix(Some(
+        crate::public_suffix_list().clone(),
+    ));
+
+    assert_eq!(
+        store.parse("super=1; Domain=com; Path=/", &site),
+        Err(cookie_store::CookieError::PublicSuffix)
+    );
+    assert!(
+        store
+            .parse("shared=1; Domain=example.com; Path=/", &site)
+            .is_ok()
+    );
+    assert!(
+        store
+            .get_request_values(&api)
+            .any(|(name, value)| name == "shared" && value == "1")
+    );
+
+    let host = url::Url::parse("https://hostonly.example.net/").unwrap();
+    let sibling = url::Url::parse("https://sub.hostonly.example.net/").unwrap();
+    assert!(store.parse("host=1; Path=/", &host).is_ok());
+    assert!(
+        !store
+            .get_request_values(&sibling)
+            .any(|(name, _)| name == "host")
+    );
+}
+
+#[test]
 fn cross_origin_redirect_drops_explicit_credentials_but_keeps_scoped_jar_cookies() {
     let pki = TestPki::generate();
     let landing = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"landing")]);
