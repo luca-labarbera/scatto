@@ -4216,6 +4216,15 @@ packages, dependencies first, with lexical tie-breaking; blocked packages and
 cycles are omitted. The helper remains optional and is not a compiler
 dependency.
 
+D146/ADR 0108 is owner-approved. Conversion report schema v2 adds a
+half-open generated UTF-8 byte range (`target_start_byte`,
+`target_end_byte`) for each converted symbol in `src/converted.sctt`. Ranges are
+computed from the exact emitted bytes; `rewrite verify` checks them against
+fresh candidates as well as the exact generated source. Version-1 conversion
+reports must be regenerated with `scatto rewrite convert`; source and scan
+snapshot remain unchanged. The finite fixture report still records
+`equivalence: unverified`.
+
 Verification on macOS arm64:
 
 ```text
@@ -4290,6 +4299,43 @@ The protocol-2 same-module smoke additionally confirmed two resolved packages,
 the recorded local import edge, and the dependency-first order in CLI output.
 This remains planning evidence, not source conversion or differential
 equivalence.
+
+D146 source-map verification on the integrated main checkout (`519a5d2` plus
+uncommitted source-map changes, D145 and two local performance commits) used
+Rust 1.97.1 and SSD-backed Cargo cache/target. The clean-source candidate
+tests were previously exercised on `1cc8348`; the following targeted tests
+were rerun after D145 was present on the shared checkout:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-cli --lib rewrite::tests::go008_conversion_writes_a_new_type_checked_library_and_unverified_report -- --exact
+exit 0; generated range slices match the exact emitted UTF-8 source.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli go_conversion_report_schema_keeps_conversion_equivalence_unverified -- --exact
+exit 0; schema v2 requires target spans and still rejects equivalence overclaims.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli go010_convert_cli_writes_and_type_checks_integer_predicate_library -- --exact
+exit 0; five supported candidates receive ordered, in-bounds generated ranges.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures -- --exact
+exit 0; 57 automatic and 6 custom fixtures pass; verifier rejects a tampered target start offset.
+
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0 with `SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/target/debug/libscatto_http_server_adapter.a`; all enabled workspace targets pass, including CLI 123/123, D145 SQL row-kind 2/2, runtime 199 passed/23 ignored, native HTTP 18/18 and native HTTP server 4/4.
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+exit 0
+```
+
+The first workspace run without the explicit server-adapter archive had 122
+CLI tests pass and stopped at the four HTTP-server fixtures because their
+harness could not locate the archive. Rebuilding the adapter and setting the
+`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE` path resolved this test setup issue; the
+complete rerun passed. Full workspace Clippy is still pending for this
+combined local checkout and is recorded separately from these source-map
+gates.
 
 `scatto rewrite plan MIGRATION_DIR [--json]` now reads the three artifacts
 without writing. It checks matching snapshot hashes, rejects symlink/non-file
@@ -4392,9 +4438,24 @@ exit 0
 
 The full workspace test suite has not been run for this slice.
 
-M5.5 next ticket (D145/ADR 0107): proposed `SqlKind` descriptors and reusable
-positional row validation. It remains documentation-only until the owner
-approves the exact source API and error contract.
+M5.5 D145/ADR 0107 is implemented: six closed `SqlKind` constructors and
+`std.sql.validate_row` check exact row width and each positional storage tag.
+The new end-to-end CLI test also verifies no-coercion behavior for SQLite
+Bool bindings and rejects forging `SqlKind` from Int. Declarative schemas and
+generic drivers remain open.
+
+Verification on macOS arm64:
+
+```text
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli --test sql_row_kind sql_kind_validates_closed_tags_width_and_sqlite_bool_storage -- --exact
+exit 0
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli --test sql_row_kind sql_kind_descriptor_cannot_be_forged_from_int -- --exact
+exit 0; E2001 at bytes 58..59.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target CARGO_BUILD_JOBS=1 cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
+exit 0
+```
 
 ## Audit follow-up
 

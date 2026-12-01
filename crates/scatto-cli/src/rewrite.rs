@@ -992,6 +992,12 @@ struct RewriteCandidate {
     target_source: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetByteRange {
+    start: u64,
+    end: u64,
+}
+
 #[derive(Debug)]
 struct VerifyParameter {
     name: String,
@@ -1034,7 +1040,7 @@ fn validate_conversion_for_verify(
     snapshot_hash: &str,
     candidates: &[RewriteCandidate],
 ) -> Result<(), String> {
-    if report.get("schema").and_then(Value::as_u64) != Some(1)
+    if report.get("schema").and_then(Value::as_u64) != Some(2)
         || report.get("status").and_then(Value::as_str) != Some("converted_candidate")
         || report.get("source_language").and_then(Value::as_str) != Some("go")
         || report.get("source_module").and_then(Value::as_str) != Some(module)
@@ -1056,7 +1062,8 @@ fn validate_conversion_for_verify(
             "conversion report candidate count differs from the fresh source scan".to_owned(),
         );
     }
-    for (record, candidate) in converted.iter().zip(candidates) {
+    let (_, target_ranges) = converted_target_source_and_ranges(candidates);
+    for ((record, candidate), target_range) in converted.iter().zip(candidates).zip(target_ranges) {
         if record.get("source_path").and_then(Value::as_str) != Some(candidate.source_path.as_str())
             || record.get("symbol").and_then(Value::as_str) != Some(candidate.symbol.as_str())
             || record.get("rule_id").and_then(Value::as_str) != Some(candidate.rule_id.as_str())
@@ -1065,11 +1072,13 @@ fn validate_conversion_for_verify(
                 != Some(candidate.target_name.as_str())
             || record.get("start_byte").and_then(Value::as_u64) != Some(candidate.source_start)
             || record.get("end_byte").and_then(Value::as_u64) != Some(candidate.source_end)
+            || record.get("target_start_byte").and_then(Value::as_u64) != Some(target_range.start)
+            || record.get("target_end_byte").and_then(Value::as_u64) != Some(target_range.end)
             || record.get("status").and_then(Value::as_str)
                 != Some("type_checked_equivalence_unverified")
         {
             return Err(format!(
-                "conversion report entry for {} does not match the fresh source scan",
+                "conversion report entry for {} does not match the fresh source scan and generated source map",
                 candidate.symbol
             ));
         }
@@ -1078,13 +1087,28 @@ fn validate_conversion_for_verify(
 }
 
 fn converted_target_source(candidates: &[RewriteCandidate]) -> String {
-    let mut source = candidates
-        .iter()
-        .map(|candidate| candidate.target_source.trim())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    converted_target_source_and_ranges(candidates).0
+}
+
+fn converted_target_source_and_ranges(
+    candidates: &[RewriteCandidate],
+) -> (String, Vec<TargetByteRange>) {
+    let mut source = String::new();
+    let mut ranges = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if !source.is_empty() {
+            source.push_str("\n\n");
+        }
+        let target = candidate.target_source.trim();
+        let start = source.len() as u64;
+        source.push_str(target);
+        ranges.push(TargetByteRange {
+            start,
+            end: source.len() as u64,
+        });
+    }
     source.push('\n');
-    source
+    (source, ranges)
 }
 
 fn read_json_file(path: &Path, label: &str) -> Result<Value, String> {
@@ -2421,12 +2445,7 @@ fn build_converted_library(
     fs::write(staging.join("scatto.toml"), manifest).map_err(|error| error.to_string())?;
     let copied_license_files = copy_license_files(source_root, staging, source_manifest)?;
     fs::create_dir(staging.join("src")).map_err(|error| error.to_string())?;
-    let mut source = candidates
-        .iter()
-        .map(|candidate| candidate.target_source.trim().to_owned())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    source.push('\n');
+    let (source, target_ranges) = converted_target_source_and_ranges(candidates);
     fs::write(staging.join("src/converted.sctt"), source).map_err(|error| error.to_string())?;
     let project = Project::open(staging).map_err(|error| error.to_string())?;
     let checked = project.check().map_err(|error| error.to_string())?;
@@ -2435,7 +2454,8 @@ fn build_converted_library(
     }
     let converted = candidates
         .iter()
-        .map(|candidate| {
+        .zip(target_ranges)
+        .map(|(candidate, target_range)| {
             json!({
                 "source_path": candidate.source_path,
                 "start_byte": candidate.source_start,
@@ -2443,13 +2463,15 @@ fn build_converted_library(
                 "symbol": candidate.symbol,
                 "rule_id": candidate.rule_id,
                 "target_path": "src/converted.sctt",
+                "target_start_byte": target_range.start,
+                "target_end_byte": target_range.end,
                 "target_name": candidate.target_name,
                 "status": "type_checked_equivalence_unverified",
             })
         })
         .collect::<Vec<_>>();
     let report = json!({
-        "schema": 1,
+        "schema": 2,
         "status": "converted_candidate",
         "source_language": "go",
         "source_module": module,
@@ -3203,11 +3225,25 @@ mod tests {
             &[json!({"source_path":"adult.go", "symbol":"Add", "status":"manual", "reason":"overflow-sensitive arithmetic"})],
         )
         .expect("generated Scatto project should type-check");
+        assert_eq!(report["schema"], 2);
         assert_eq!(report["type_checked"], true);
         assert_eq!(report["equivalence"], "unverified");
         assert_eq!(report["source_modified"], false);
         assert_eq!(report["copied_license_files"][0], "LICENSE");
         assert_eq!(report["skipped_symbols"][0]["symbol"], "Add");
+        let target_source = fs::read(stage.join("src/converted.sctt")).unwrap();
+        let start = report["converted_symbols"][0]["target_start_byte"]
+            .as_u64()
+            .unwrap() as usize;
+        let end = report["converted_symbols"][0]["target_end_byte"]
+            .as_u64()
+            .unwrap() as usize;
+        assert_eq!(start, 0);
+        assert_eq!(end, target_source.len() - 1);
+        assert_eq!(
+            &target_source[start..end],
+            b"pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
+        );
         assert_eq!(fs::read(stage.join("LICENSE")).unwrap(), b"MIT\n");
         assert!(stage.join("src/converted.sctt").is_file());
         assert!(stage.join("migration-report.json").is_file());

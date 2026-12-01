@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema", "status", "source_language", "source_module", "snapshot_hash", "mode", "target_package", "type_checked", "equivalence", "source_modified", "copied_license_files", "converted_symbols", "skipped_symbols", "limitations"],
   "properties": {
-    "schema": { "const": 1 },
+    "schema": { "const": 2 },
     "status": { "const": "converted_candidate" },
     "source_language": { "const": "go" },
     "source_module": { "type": "string", "minLength": 1 },
@@ -23,7 +23,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source_path", "start_byte", "end_byte", "symbol", "rule_id", "target_path", "target_name", "status"],
+        "required": ["source_path", "start_byte", "end_byte", "symbol", "rule_id", "target_path", "target_start_byte", "target_end_byte", "target_name", "status"],
         "properties": {
           "source_path": { "type": "string", "minLength": 1 },
           "start_byte": { "type": "integer", "minimum": 0 },
@@ -31,6 +31,8 @@
           "symbol": { "type": "string", "minLength": 1 },
           "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"] },
           "target_path": { "const": "src/converted.sctt" },
+          "target_start_byte": { "type": "integer", "minimum": 0 },
+          "target_end_byte": { "type": "integer", "minimum": 0 },
           "target_name": { "type": "string", "minLength": 1 },
           "status": { "const": "type_checked_equivalence_unverified" }
         }

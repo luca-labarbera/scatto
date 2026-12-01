@@ -5211,7 +5211,7 @@ fn rewrite_report_cli_rejects_stale_snapshot_artifacts() {
 #[test]
 fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
     let report = serde_json::json!({
-        "schema": 1,
+        "schema": 2,
         "status": "converted_candidate",
         "source_language": "go",
         "source_module": "example.test/app",
@@ -5223,8 +5223,8 @@ fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
         "source_modified": false,
         "copied_license_files": ["LICENSE"],
         "converted_symbols": [
-            {"source_path":"adult.go", "start_byte":12, "end_byte":55, "symbol":"IsAdult", "rule_id":"GO-008", "target_path":"src/converted.sctt", "target_name":"is_adult", "status":"type_checked_equivalence_unverified"},
-            {"source_path":"compare.go", "start_byte":12, "end_byte":60, "symbol":"Less", "rule_id":"GO-010", "target_path":"src/converted.sctt", "target_name":"less", "status":"type_checked_equivalence_unverified"}
+            {"source_path":"adult.go", "start_byte":12, "end_byte":55, "symbol":"IsAdult", "rule_id":"GO-008", "target_path":"src/converted.sctt", "target_start_byte":0, "target_end_byte":40, "target_name":"is_adult", "status":"type_checked_equivalence_unverified"},
+            {"source_path":"compare.go", "start_byte":12, "end_byte":60, "symbol":"Less", "rule_id":"GO-010", "target_path":"src/converted.sctt", "target_start_byte":42, "target_end_byte":91, "target_name":"less", "status":"type_checked_equivalence_unverified"}
         ],
         "skipped_symbols": [{"source_path":"adult.go", "symbol":"Add", "status":"manual", "reason":"no deterministic rewrite rule matched"}],
         "limitations": ["behavior equivalence was not tested"]
@@ -5234,11 +5234,22 @@ fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
         &report,
         "Go conversion report",
     );
-    let mut overclaim = report;
-    overclaim["equivalence"] = serde_json::json!("verified");
+    assert_eq!(report["schema"], 2);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../schemas/extensions/go-conversion-report.schema.json");
     let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let mut missing_target_span = report.clone();
+    missing_target_span["converted_symbols"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("target_end_byte");
+    assert!(
+        !jsonschema::validator_for(&schema)
+            .unwrap()
+            .is_valid(&missing_target_span)
+    );
+    let mut overclaim = report;
+    overclaim["equivalence"] = serde_json::json!("verified");
     assert!(
         !jsonschema::validator_for(&schema)
             .unwrap()
@@ -5378,6 +5389,7 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
         "Go conversion report",
     );
     assert_eq!(report["type_checked"], true);
+    assert_eq!(report["schema"], 2);
     assert_eq!(
         report["converted_symbols"]
             .as_array()
@@ -5391,10 +5403,22 @@ fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
         report["converted_symbols"][0]["target_path"],
         "src/converted.sctt"
     );
+    let converted_source = fs::read(output.join("src/converted.sctt")).unwrap();
     assert_eq!(
-        fs::read_to_string(output.join("src/converted.sctt")).unwrap(),
-        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n\npub fn complex(left: Bool, right: Bool, third: Bool, fourth: Bool) -> Bool {\n    return ((left && !(right || !left)) || (third && fourth))\n}\n\npub fn always_ready() -> Bool {\n    return true\n}\n\npub fn identity(value: Int) -> Int {\n    return value\n}\n\npub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}\n"
+        converted_source,
+        b"pub fn ready(value: Bool) -> Bool {\n    return value\n}\n\npub fn complex(left: Bool, right: Bool, third: Bool, fourth: Bool) -> Bool {\n    return ((left && !(right || !left)) || (third && fourth))\n}\n\npub fn always_ready() -> Bool {\n    return true\n}\n\npub fn identity(value: Int) -> Int {\n    return value\n}\n\npub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}\n"
     );
+    let mut previous_end = 0;
+    for symbol in report["converted_symbols"].as_array().unwrap() {
+        let start = symbol["target_start_byte"].as_u64().unwrap() as usize;
+        let end = symbol["target_end_byte"].as_u64().unwrap() as usize;
+        assert!(start >= previous_end && start < end && end <= converted_source.len());
+        let mapped = std::str::from_utf8(&converted_source[start..end]).unwrap();
+        let target_name = symbol["target_name"].as_str().unwrap();
+        assert!(mapped.starts_with(&format!("pub fn {target_name}(")));
+        assert!(!mapped.contains("\n\n"));
+        previous_end = end;
+    }
     assert_eq!(fs::read(output.join("LICENSE")).unwrap(), b"MIT\n");
     assert_eq!(
         fs::read(source_root.join("app.go")).unwrap(),
@@ -5558,6 +5582,21 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
                 .iter()
                 .all(|case| case["matched"] == true)
     }));
+
+    let conversion_report_path = converted.join("migration-report.json");
+    let original_conversion_report = fs::read(&conversion_report_path).unwrap();
+    let mut tampered_source_map: Value =
+        serde_json::from_slice(&original_conversion_report).unwrap();
+    tampered_source_map["converted_symbols"][0]["target_start_byte"] = serde_json::json!(1);
+    fs::write(
+        &conversion_report_path,
+        serde_json::to_vec(&tampered_source_map).unwrap(),
+    )
+    .unwrap();
+    let rejected_source_map = project.command_with_env(&verify_args, &verify_env);
+    assert_eq!(rejected_source_map.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected_source_map.stderr).contains("generated source map"));
+    fs::write(&conversion_report_path, original_conversion_report).unwrap();
 
     let custom_fixtures = serde_json::json!({
         "schema": 1,
