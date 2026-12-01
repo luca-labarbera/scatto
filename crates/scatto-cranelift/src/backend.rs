@@ -2005,7 +2005,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
             | OpaqueKind::ServerError
-            | OpaqueKind::DbError,
+            | OpaqueKind::DbError
+            | OpaqueKind::SqlKind,
         )
         | TypeKind::Resource(_)
         | TypeKind::Parameter(_) => Ok(false),
@@ -2153,7 +2154,8 @@ fn root_descriptor_node(
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
             | OpaqueKind::ServerError
-            | OpaqueKind::DbError,
+            | OpaqueKind::DbError
+            | OpaqueKind::SqlKind,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2364,7 +2366,8 @@ fn layout_descriptor_node(
             | OpaqueKind::RefinementError
             | OpaqueKind::ServerMethod
             | OpaqueKind::ServerError
-            | OpaqueKind::DbError,
+            | OpaqueKind::DbError
+            | OpaqueKind::SqlKind,
         )
         | TypeKind::Resource(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -3951,17 +3954,23 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .iconst(types::I64, arguments.len() as i64);
                 let value_array_desc = if matches!(
-                    builtin,
-                    BuiltinFunction::SqliteQuery | BuiltinFunction::SqliteQueryInt
+                    *builtin,
+                    BuiltinFunction::SqliteQuery
+                        | BuiltinFunction::SqliteQueryInt
+                        | BuiltinFunction::SqlValidateRow
                 ) {
                     self.container_descriptor(Type::SqlValueArray)?
                 } else {
                     self.builder.ins().iconst(types::I64, 0)
                 };
-                let rows_desc = if *builtin == BuiltinFunction::SqliteQuery {
-                    self.container_descriptor(Type::SqlValueArrayArray)?
-                } else {
-                    self.builder.ins().iconst(types::I64, 0)
+                let rows_desc = match *builtin {
+                    BuiltinFunction::SqliteQuery => {
+                        self.container_descriptor(Type::SqlValueArrayArray)?
+                    }
+                    BuiltinFunction::SqlValidateRow => {
+                        self.container_descriptor(Type::SqlKindArray)?
+                    }
+                    _ => self.builder.ins().iconst(types::I64, 0),
                 };
                 let call = self.builder.ins().call(
                     self.runtime_refs.sqlite_call,
@@ -7635,6 +7644,13 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqlValueAsBlob => SQLITE_OP_VALUE_AS_BLOB,
         BuiltinFunction::SqlValueAsBool => SQLITE_OP_VALUE_AS_BOOL,
         BuiltinFunction::SqlValueIsNull => SQLITE_OP_VALUE_IS_NULL,
+        BuiltinFunction::SqlKindNull => SQLITE_OP_KIND_NULL,
+        BuiltinFunction::SqlKindInt => SQLITE_OP_KIND_INT,
+        BuiltinFunction::SqlKindFloat => SQLITE_OP_KIND_FLOAT,
+        BuiltinFunction::SqlKindText => SQLITE_OP_KIND_TEXT,
+        BuiltinFunction::SqlKindBlob => SQLITE_OP_KIND_BLOB,
+        BuiltinFunction::SqlKindBool => SQLITE_OP_KIND_BOOL,
+        BuiltinFunction::SqlValidateRow => SQLITE_OP_VALIDATE_ROW,
         _ => return None,
     })
 }

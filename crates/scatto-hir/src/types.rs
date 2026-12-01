@@ -102,6 +102,8 @@ impl Type {
     pub const ResponseStreamHttpResult: Self = Self(88);
     pub const OptionBytes: Self = Self(89);
     pub const StreamChunkHttpResult: Self = Self(90);
+    pub const SqlKind: Self = Self(91);
+    pub const SqlKindArray: Self = Self(92);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -260,6 +262,7 @@ pub enum OpaqueKind {
     ServerAction,
     DbError,
     SqlValue,
+    SqlKind,
 }
 
 impl TypeKind {
@@ -585,6 +588,8 @@ impl Default for TypeTable {
                 Type::StreamChunkHttpResult,
                 TypeKind::Result(Type::OptionBytes, Type::HttpError),
             ),
+            (Type::SqlKind, TypeKind::Opaque(OpaqueKind::SqlKind)),
+            (Type::SqlKindArray, TypeKind::Array(Type::SqlKind)),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -959,6 +964,7 @@ impl TypeTable {
             TypeKind::Opaque(OpaqueKind::ServerAction) => "ServerAction".to_owned(),
             TypeKind::Opaque(OpaqueKind::DbError) => "DbError".to_owned(),
             TypeKind::Opaque(OpaqueKind::SqlValue) => "SqlValue".to_owned(),
+            TypeKind::Opaque(OpaqueKind::SqlKind) => "SqlKind".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

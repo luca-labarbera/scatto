@@ -4294,7 +4294,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 | OpaqueKind::ServerHeader
                 | OpaqueKind::ServerResponse
                 | OpaqueKind::ServerRequest
-                | OpaqueKind::SqlValue,
+                | OpaqueKind::SqlValue
+                | OpaqueKind::SqlKind,
             )
             | TypeKind::Resource(_) => {
                 let expanded = expand_wildcard_rows(rows, rest);

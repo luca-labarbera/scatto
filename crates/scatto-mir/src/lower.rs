@@ -1895,7 +1895,14 @@ impl<'a> FunctionLowerer<'a> {
                         | BuiltinFunction::SqlValueAsText
                         | BuiltinFunction::SqlValueAsBlob
                         | BuiltinFunction::SqlValueAsBool
-                        | BuiltinFunction::SqlValueIsNull),
+                        | BuiltinFunction::SqlValueIsNull
+                        | BuiltinFunction::SqlKindNull
+                        | BuiltinFunction::SqlKindInt
+                        | BuiltinFunction::SqlKindFloat
+                        | BuiltinFunction::SqlKindText
+                        | BuiltinFunction::SqlKindBlob
+                        | BuiltinFunction::SqlKindBool
+                        | BuiltinFunction::SqlValidateRow),
                     ) => {
                         let result = self.new_value();
                         self.emit_value(Inst::SqliteCall {

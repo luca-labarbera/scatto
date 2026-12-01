@@ -96,9 +96,10 @@ unsafe extern "C" {
 
 /// Dispatches typed `std.sqlite` builtins. All machine words are passed by
 /// value in `args`; managed String and Array values are GC-rooted by the caller.
-/// `array_descriptor` is Array<SqlValue> and `rows_descriptor` is the outer
-/// Array<Array<SqlValue>> descriptor. `output` receives two native-endian
-/// u64s matching the compiler's internal Result ABI.
+/// `array_descriptor` is Array<SqlValue> for query and row-validation calls.
+/// `rows_descriptor` is Array<Array<SqlValue>> for query calls and
+/// Array<SqlKind> for row-validation calls. `output` receives two
+/// native-endian u64s matching the compiler's internal Result ABI.
 ///
 /// # Safety
 ///
@@ -153,6 +154,13 @@ fn dispatch(
         abi::SQLITE_OP_QUERY => query(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_QUERY_INT => query_int(args),
         abi::SQLITE_OP_QUERY_INT2 => query_int2(args),
+        abi::SQLITE_OP_KIND_NULL => kind_value(args, abi::SQLITE_VALUE_NULL),
+        abi::SQLITE_OP_KIND_INT => kind_value(args, abi::SQLITE_VALUE_INT),
+        abi::SQLITE_OP_KIND_FLOAT => kind_value(args, abi::SQLITE_VALUE_FLOAT),
+        abi::SQLITE_OP_KIND_TEXT => kind_value(args, abi::SQLITE_VALUE_TEXT),
+        abi::SQLITE_OP_KIND_BLOB => kind_value(args, abi::SQLITE_VALUE_BLOB),
+        abi::SQLITE_OP_KIND_BOOL => kind_value(args, abi::SQLITE_VALUE_BOOL),
+        abi::SQLITE_OP_VALIDATE_ROW => validate_row(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_EXECUTE => execute(args),
         abi::SQLITE_OP_CLOSE => close(args),
         abi::SQLITE_OP_VALUE_NULL => make_value(args, abi::SQLITE_VALUE_NULL, &[]),
@@ -748,6 +756,85 @@ fn is_null(args: &[u64]) -> SqliteResultWords {
     }
     let is_null = value_record(args[0]).is_ok_and(|(tag, _)| tag == abi::SQLITE_VALUE_NULL);
     ok(u64::from(is_null))
+}
+
+fn kind_value(args: &[u64], kind: u32) -> SqliteResultWords {
+    if !args.is_empty() {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    ok(u64::from(kind))
+}
+
+fn validate_row(
+    args: &[u64],
+    row_descriptor: *const ObjectDescriptor,
+    schema_descriptor: *const ObjectDescriptor,
+) -> SqliteResultWords {
+    if args.len() != 2 || args.contains(&0) {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    if row_descriptor.is_null() || schema_descriptor.is_null() {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+
+    let row_descriptor = unsafe { &*row_descriptor };
+    let schema_descriptor = unsafe { &*schema_descriptor };
+    let (row_header, row_data_offset, row_element_size, row_stride) =
+        array_header(args[0] as usize, row_descriptor);
+    let (schema_header, schema_data_offset, schema_element_size, schema_stride) =
+        array_header(args[1] as usize, schema_descriptor);
+    if row_header.length > abi::SQLITE_MAX_COLUMNS || schema_header.length > abi::SQLITE_MAX_COLUMNS
+    {
+        return err(DB_ERROR_LIMIT);
+    }
+    if row_header.length != schema_header.length
+        || row_element_size != std::mem::size_of::<usize>()
+        || schema_element_size != std::mem::size_of::<u64>()
+    {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+
+    for index in 0..row_header.length {
+        let Some(row_offset) = (args[0] as usize)
+            .checked_add(row_data_offset)
+            .and_then(|base| {
+                index
+                    .checked_mul(row_stride)
+                    .and_then(|offset| base.checked_add(offset))
+            })
+        else {
+            return err(DB_ERROR_LIMIT);
+        };
+        let Some(schema_offset) =
+            (args[1] as usize)
+                .checked_add(schema_data_offset)
+                .and_then(|base| {
+                    index
+                        .checked_mul(schema_stride)
+                        .and_then(|offset| base.checked_add(offset))
+                })
+        else {
+            return err(DB_ERROR_LIMIT);
+        };
+        // SAFETY: `array_header` validated each object extent and element
+        // layout; indices are bounded by the validated array lengths.
+        let (row_value, kind) = unsafe {
+            (
+                ptr::read_unaligned(row_offset as *const usize),
+                ptr::read_unaligned(schema_offset as *const u64),
+            )
+        };
+        if row_value == 0 || kind > u64::from(abi::SQLITE_VALUE_BOOL) {
+            return err(DB_ERROR_TYPE_MISMATCH);
+        }
+        let Ok((actual_kind, _)) = value_record(row_value as u64) else {
+            return err(DB_ERROR_TYPE_MISMATCH);
+        };
+        if kind != u64::from(actual_kind) {
+            return err(DB_ERROR_TYPE_MISMATCH);
+        }
+    }
+    ok(0)
 }
 
 fn status_result(status: u32, payload: u64) -> SqliteResultWords {

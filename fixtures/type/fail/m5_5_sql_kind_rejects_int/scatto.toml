@@ -1,0 +1,5 @@
+[package]
+name = "sql_kind_rejects_int"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"

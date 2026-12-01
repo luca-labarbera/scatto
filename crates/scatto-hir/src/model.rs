@@ -902,6 +902,13 @@ pub enum BuiltinFunction {
     SqlValueAsBlob,
     SqlValueAsBool,
     SqlValueIsNull,
+    SqlKindNull,
+    SqlKindInt,
+    SqlKindFloat,
+    SqlKindText,
+    SqlKindBlob,
+    SqlKindBool,
+    SqlValidateRow,
 }
 
 const EFFECTS_SQLITE_READ: &[Effect] = &[Effect::Database, Effect::FileRead, Effect::FileWrite];
@@ -1012,6 +1019,13 @@ impl BuiltinFunction {
         Self::SqlValueAsBlob,
         Self::SqlValueAsBool,
         Self::SqlValueIsNull,
+        Self::SqlKindNull,
+        Self::SqlKindInt,
+        Self::SqlKindFloat,
+        Self::SqlKindText,
+        Self::SqlKindBlob,
+        Self::SqlKindBool,
+        Self::SqlValidateRow,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -1116,6 +1130,13 @@ impl BuiltinFunction {
             Self::SqlValueAsBlob => "as_blob",
             Self::SqlValueAsBool => "as_bool",
             Self::SqlValueIsNull => "is_null",
+            Self::SqlKindNull => "null_kind",
+            Self::SqlKindInt => "int_kind",
+            Self::SqlKindFloat => "float_kind",
+            Self::SqlKindText => "text_kind",
+            Self::SqlKindBlob => "blob_kind",
+            Self::SqlKindBool => "bool_kind",
+            Self::SqlValidateRow => "validate_row",
         }
     }
 
@@ -1215,7 +1236,14 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
-            | Self::SqlValueIsNull => BuiltinModule::StdSql,
+            | Self::SqlValueIsNull
+            | Self::SqlKindNull
+            | Self::SqlKindInt
+            | Self::SqlKindFloat
+            | Self::SqlKindText
+            | Self::SqlKindBlob
+            | Self::SqlKindBool
+            | Self::SqlValidateRow => BuiltinModule::StdSql,
         }
     }
 
@@ -1342,6 +1370,13 @@ impl BuiltinFunction {
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
             | Self::SqlValueIsNull => &[Type::SqlValue],
+            Self::SqlKindNull
+            | Self::SqlKindInt
+            | Self::SqlKindFloat
+            | Self::SqlKindText
+            | Self::SqlKindBlob
+            | Self::SqlKindBool => &[],
+            Self::SqlValidateRow => &[Type::SqlValueArray, Type::SqlKindArray],
         }
     }
 
@@ -1428,6 +1463,13 @@ impl BuiltinFunction {
             Self::SqlValueAsBlob => Type::SqliteBytesDbResult,
             Self::SqlValueAsBool => Type::SqliteBoolDbResult,
             Self::SqlValueIsNull => Type::Bool,
+            Self::SqlKindNull
+            | Self::SqlKindInt
+            | Self::SqlKindFloat
+            | Self::SqlKindText
+            | Self::SqlKindBlob
+            | Self::SqlKindBool => Type::SqlKind,
+            Self::SqlValidateRow => Type::SqliteUnitDbResult,
         }
     }
 
@@ -1528,7 +1570,14 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
-            | Self::SqlValueIsNull => &[],
+            | Self::SqlValueIsNull
+            | Self::SqlKindNull
+            | Self::SqlKindInt
+            | Self::SqlKindFloat
+            | Self::SqlKindText
+            | Self::SqlKindBlob
+            | Self::SqlKindBool
+            | Self::SqlValidateRow => &[],
         }
     }
 
@@ -1696,6 +1745,13 @@ impl BuiltinFunction {
             (BuiltinModule::StdSql, "as_blob") => Some(Self::SqlValueAsBlob),
             (BuiltinModule::StdSql, "as_bool") => Some(Self::SqlValueAsBool),
             (BuiltinModule::StdSql, "is_null") => Some(Self::SqlValueIsNull),
+            (BuiltinModule::StdSql, "null_kind") => Some(Self::SqlKindNull),
+            (BuiltinModule::StdSql, "int_kind") => Some(Self::SqlKindInt),
+            (BuiltinModule::StdSql, "float_kind") => Some(Self::SqlKindFloat),
+            (BuiltinModule::StdSql, "text_kind") => Some(Self::SqlKindText),
+            (BuiltinModule::StdSql, "blob_kind") => Some(Self::SqlKindBlob),
+            (BuiltinModule::StdSql, "bool_kind") => Some(Self::SqlKindBool),
+            (BuiltinModule::StdSql, "validate_row") => Some(Self::SqlValidateRow),
             _ => None,
         }
     }

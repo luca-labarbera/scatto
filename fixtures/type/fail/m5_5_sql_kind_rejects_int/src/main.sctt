@@ -1,0 +1,11 @@
+import std.sql
+
+fn invalid_kind() -> SqlKind {
+    return 1
+}
+
+fn valid_kind() -> SqlKind {
+    return sql.int_kind()
+}
+
+fn main() -> Unit {}

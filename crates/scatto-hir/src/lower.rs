@@ -838,6 +838,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Connection"
             | "DbError"
             | "SqlValue"
+            | "SqlKind"
             | "HttpSession"
             | "ResponseStream"
             | "FsError"
@@ -1463,6 +1464,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "Connection" => Some(Type::SqliteConnection),
         "DbError" => Some(Type::DbError),
         "SqlValue" => Some(Type::SqlValue),
+        "SqlKind" => Some(Type::SqlKind),
         "FsError" => Some(Type::FsError),
         "EnvError" => Some(Type::EnvError),
         "RandomError" => Some(Type::RandomError),

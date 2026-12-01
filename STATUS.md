@@ -4333,9 +4333,8 @@ The first workspace run without the explicit server-adapter archive had 122
 CLI tests pass and stopped at the four HTTP-server fixtures because their
 harness could not locate the archive. Rebuilding the adapter and setting the
 `SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE` path resolved this test setup issue; the
-complete rerun passed. Full workspace Clippy is still pending for this
-combined local checkout and is recorded separately from these source-map
-gates.
+complete rerun passed. The combined checkout also passed workspace Clippy
+with `-D warnings` after this all-targets run.
 
 `scatto rewrite plan MIGRATION_DIR [--json]` now reads the three artifacts
 without writing. It checks matching snapshot hashes, rejects symlink/non-file
@@ -4392,7 +4391,8 @@ python3 -m json.tool schemas/extensions/go-verification-fixtures.schema.json
 exit 0
 ```
 
-The full workspace test suite has not been run for this slice.
+The complete workspace all-targets suite and workspace Clippy also pass with
+D145 included; details are recorded in the M5.3 integration entry above.
 
 ## M5.5 SQL typed values and validation
 
@@ -4441,8 +4441,8 @@ The full workspace test suite has not been run for this slice.
 M5.5 D145/ADR 0107 is implemented: six closed `SqlKind` constructors and
 `std.sql.validate_row` check exact row width and each positional storage tag.
 The new end-to-end CLI test also verifies no-coercion behavior for SQLite
-Bool bindings and rejects forging `SqlKind` from Int. Declarative schemas and
-generic drivers remain open.
+Bool bindings, all six positional tag mismatches, and rejects forging
+`SqlKind` from Int. Declarative schemas and generic drivers remain open.
 
 Verification on macOS arm64:
 

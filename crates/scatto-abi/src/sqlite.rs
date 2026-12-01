@@ -38,6 +38,13 @@ pub const SQLITE_OP_VALUE_AS_BOOL: i32 = 16;
 pub const SQLITE_OP_VALUE_IS_NULL: i32 = 17;
 pub const SQLITE_OP_QUERY_INT: i32 = 18;
 pub const SQLITE_OP_QUERY_INT2: i32 = 19;
+pub const SQLITE_OP_KIND_NULL: i32 = 20;
+pub const SQLITE_OP_KIND_INT: i32 = 21;
+pub const SQLITE_OP_KIND_FLOAT: i32 = 22;
+pub const SQLITE_OP_KIND_TEXT: i32 = 23;
+pub const SQLITE_OP_KIND_BLOB: i32 = 24;
+pub const SQLITE_OP_KIND_BOOL: i32 = 25;
+pub const SQLITE_OP_VALIDATE_ROW: i32 = 26;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;

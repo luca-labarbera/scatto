@@ -84,6 +84,13 @@ std.sql.as_text(value: SqlValue) -> Result<String, DbError>
 std.sql.as_blob(value: SqlValue) -> Result<Bytes, DbError>
 std.sql.as_bool(value: SqlValue) -> Result<Bool, DbError>
 std.sql.is_null(value: SqlValue) -> Bool
+std.sql.null_kind() -> SqlKind
+std.sql.int_kind() -> SqlKind
+std.sql.float_kind() -> SqlKind
+std.sql.text_kind() -> SqlKind
+std.sql.blob_kind() -> SqlKind
+std.sql.bool_kind() -> SqlKind
+std.sql.validate_row(row: Array<SqlValue>, schema: Array<SqlKind>) -> Result<Unit, DbError>
 ```
 
 Constructors are pure and produce the opaque value they return. The `as_*`
@@ -127,8 +134,13 @@ contract; the CLI SQL fixture exercises a two-column Int/Text projection.
 
 This slice does not define a driver trait, generic query API, prepared
 statement handle, schema inference, reflection, transactions or migrations.
-A later source-level contract must define how drivers and declarative row
-schemas are represented before those features enter M5.5.
+`SqlKind` is a closed opaque descriptor; only the six constructors above can
+create one, and it cannot be converted to an integer. `validate_row` requires
+exact width and matching per-position tags, returns `DbError.TypeMismatch` on
+either mismatch and performs no coercion or allocation. Null is one exact kind;
+nullability policy is left to the caller's projection/decoder. A later
+source-level contract must define how drivers and declarative record schemas
+are represented before those features enter M5.5.
 
 ## JSON design
 
