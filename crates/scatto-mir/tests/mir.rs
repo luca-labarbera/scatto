@@ -218,6 +218,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ArraySet { result, .. }
                 | Inst::MapEmpty { result, .. }
                 | Inst::MapGet { result, .. }
+                | Inst::MapContainsKey { result, .. }
                 | Inst::MapInsert { result, .. }
                 | Inst::MapInsertUnique { result, .. }
                 | Inst::FsOpen { result, .. }

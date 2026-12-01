@@ -228,7 +228,7 @@ fn proven_unique_maps(
                                 }]) if target == local && value == inserted
                             )
                     }
-                    Inst::MapGet { map, .. } => map == result,
+                    Inst::MapGet { map, .. } | Inst::MapContainsKey { map, .. } => map == result,
                     _ => false,
                 };
                 if !allowed || return_values.contains(result) {
@@ -290,6 +290,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapGet { result, .. }
+        | Inst::MapContainsKey { result, .. }
         | Inst::MapInsert { result, .. }
         | Inst::MapInsertUnique { result, .. }
         | Inst::FsOpen { result, .. }
@@ -397,6 +398,7 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*array, *index, *value],
         Inst::MapGet { map, key, .. } => vec![*map, *key],
+        Inst::MapContainsKey { map, key, .. } => vec![*map, *key],
         Inst::MapInsert {
             map, key, value, ..
         } => vec![*map, *key, *value],

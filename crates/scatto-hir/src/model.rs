@@ -768,6 +768,7 @@ pub enum BuiltinFunction {
     ArraySet,
     MapEmpty,
     MapGet,
+    MapContainsKey,
     MapInsert,
     FsOpen,
     FsRead,
@@ -845,6 +846,7 @@ impl BuiltinFunction {
         Self::ArraySet,
         Self::MapEmpty,
         Self::MapGet,
+        Self::MapContainsKey,
         Self::MapInsert,
         Self::FsOpen,
         Self::FsRead,
@@ -918,6 +920,7 @@ impl BuiltinFunction {
             Self::ArrayLen => "len",
             Self::ArrayIsEmpty => "is_empty",
             Self::ArrayGet | Self::MapGet => "get",
+            Self::MapContainsKey => "contains_key",
             Self::ArrayPush => "push",
             Self::ArraySet => "set",
             Self::MapInsert => "insert",
@@ -994,7 +997,9 @@ impl BuiltinFunction {
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet => BuiltinModule::StdArray,
-            Self::MapEmpty | Self::MapGet | Self::MapInsert => BuiltinModule::StdMap,
+            Self::MapEmpty | Self::MapGet | Self::MapContainsKey | Self::MapInsert => {
+                BuiltinModule::StdMap
+            }
             Self::FsOpen
             | Self::FsRead
             | Self::FsReadChunk
@@ -1065,6 +1070,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapGet
+            | Self::MapContainsKey
             | Self::MapInsert => &[],
             Self::FsOpen => &[Type::String],
             Self::FsRead => &[Type::String, Type::Int],
@@ -1142,6 +1148,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapGet
+            | Self::MapContainsKey
             | Self::MapInsert => Type::Error,
             Self::FsOpen => Type::ReadFileResult,
             Self::FsRead => Type::BytesFsResult,
@@ -1200,6 +1207,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapGet
+            | Self::MapContainsKey
             | Self::MapInsert
             | Self::PathNormalize
             | Self::PathJoin
@@ -1298,6 +1306,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
             (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
+            (BuiltinModule::StdMap, "contains_key") => Some(Self::MapContainsKey),
             (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
             (BuiltinModule::StdFs, "open") => Some(Self::FsOpen),
             (BuiltinModule::StdFs, "read") => Some(Self::FsRead),
@@ -1396,6 +1405,7 @@ impl BuiltinFunction {
                 | Self::ArraySet
                 | Self::MapEmpty
                 | Self::MapGet
+                | Self::MapContainsKey
                 | Self::MapInsert
         )
     }

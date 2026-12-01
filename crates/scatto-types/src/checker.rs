@@ -5205,7 +5205,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         BuiltinFunction::ArraySet if index == 2 => Some(Ty::Known(element)),
                         _ => None,
                     };
-                    checked.push(self.check_expression_expected(argument, reachable, expected));
+                    let checked_argument =
+                        self.check_expression_expected(argument, reachable, expected);
+                    if let Some(expected) = expected {
+                        self.expect_type(
+                            checked_argument.ty,
+                            expected,
+                            &checked_argument.span,
+                            "array operation argument",
+                        );
+                    }
+                    checked.push(checked_argument);
                 }
                 let array_type = self.types.array(element);
                 let return_type = match function {
@@ -5261,11 +5271,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     return_type: Ty::Known(result),
                 }
             }
-            BuiltinFunction::MapGet | BuiltinFunction::MapInsert => {
-                let arity = if function == BuiltinFunction::MapGet {
-                    2
-                } else {
+            BuiltinFunction::MapGet
+            | BuiltinFunction::MapContainsKey
+            | BuiltinFunction::MapInsert => {
+                let arity = if function == BuiltinFunction::MapInsert {
                     3
+                } else {
+                    2
                 };
                 let Some(explicit_types) =
                     self.container_type_arguments(function, type_arguments, 2, span)
@@ -5319,17 +5331,29 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 for (index, argument) in arguments.iter().enumerate().skip(1) {
                     let expected = match (function, index) {
-                        (BuiltinFunction::MapGet, 1) | (BuiltinFunction::MapInsert, 1) => {
-                            Some(Ty::Known(key))
-                        }
+                        (BuiltinFunction::MapGet, 1)
+                        | (BuiltinFunction::MapContainsKey, 1)
+                        | (BuiltinFunction::MapInsert, 1) => Some(Ty::Known(key)),
                         (BuiltinFunction::MapInsert, 2) => Some(Ty::Known(value)),
                         _ => None,
                     };
-                    checked.push(self.check_expression_expected(argument, reachable, expected));
+                    let checked_argument =
+                        self.check_expression_expected(argument, reachable, expected);
+                    if let Some(expected) = expected {
+                        self.expect_type(
+                            checked_argument.ty,
+                            expected,
+                            &checked_argument.span,
+                            "map key/value argument",
+                        );
+                    }
+                    checked.push(checked_argument);
                 }
                 let map_type = self.types.map(key, value);
                 let return_type = if function == BuiltinFunction::MapGet {
                     self.types.option(value)
+                } else if function == BuiltinFunction::MapContainsKey {
+                    Type::Bool
                 } else {
                     map_type
                 };

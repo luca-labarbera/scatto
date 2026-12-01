@@ -93,6 +93,22 @@ fn verified_mir_executes_with_checked_native_semantics() {
     let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
     let cases = [
         NativeCase {
+            name: "map-contains-key-gc-managed",
+            source: "\
+import std.map as map
+fn main() -> Int {
+    let empty = map.empty<String, String>()
+    let filled = map.insert(empty, \"present\", \"value\")
+    if map.contains_key(filled, \"present\") && !map.contains_key(filled, \"missing\") {
+        return 42
+    }
+    return 0
+}
+",
+            exit_code: 42,
+            stderr: "",
+        },
+        NativeCase {
             name: "calls-bool-unit-and-arithmetic",
             source: "\
 fn is_true() -> Bool {
@@ -850,7 +866,9 @@ fn main() -> Int {
             )
             .expect("link native program");
         let mut command = Command::new(&executable);
-        if case.name.starts_with("array-iteration-gc-") {
+        if case.name.starts_with("array-iteration-gc-")
+            || case.name.starts_with("map-contains-key-gc-")
+        {
             command.env("SCATTO_GC_STRESS", "1");
         }
         let output = command.output().expect("execute native program");

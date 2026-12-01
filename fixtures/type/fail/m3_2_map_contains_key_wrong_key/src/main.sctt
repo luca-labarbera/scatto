@@ -1,0 +1,7 @@
+import std.map as map
+
+fn main() -> Unit {
+    let empty = map.empty<String, Int>()
+    let wrong: Int = 1
+    let _ = map.contains_key(empty, wrong)
+}

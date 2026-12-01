@@ -1828,6 +1828,31 @@ fn verify_instruction(
             })?;
             define_value(function, block, *result, result_type, values, seen_values)
         }
+        Inst::MapContainsKey { result, map, key } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, _) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.contains_key argument must be Map",
+                ));
+            };
+            if value_type(function, block, *key, values)? != *key_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.contains_key key type does not match the map key type",
+                ));
+            }
+            if !is_hash_capable(program, *key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.contains_key key type is not Hash-capable",
+                ));
+            }
+            define_value(function, block, *result, Type::Bool, values, seen_values)
+        }
         Inst::MapInsert {
             result,
             map,

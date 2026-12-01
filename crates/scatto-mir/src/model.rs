@@ -491,6 +491,11 @@ pub enum Inst {
         map: ValueId,
         key: ValueId,
     },
+    MapContainsKey {
+        result: ValueId,
+        map: ValueId,
+        key: ValueId,
+    },
     MapInsert {
         result: ValueId,
         map: ValueId,

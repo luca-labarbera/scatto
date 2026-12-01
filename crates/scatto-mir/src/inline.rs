@@ -748,6 +748,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapGet { result, .. }
+        | Inst::MapContainsKey { result, .. }
         | Inst::MapInsert { result, .. }
         | Inst::MapInsertUnique { result, .. }
         | Inst::FsOpen { result, .. }
@@ -864,6 +865,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*array, *index, *value],
         Inst::MapGet { map, key, .. } => vec![*map, *key],
+        Inst::MapContainsKey { map, key, .. } => vec![*map, *key],
         Inst::MapInsert {
             map, key, value, ..
         }
@@ -1031,7 +1033,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(index);
             apply(value);
         }
-        Inst::MapGet { map, key, .. } => {
+        Inst::MapGet { map, key, .. } | Inst::MapContainsKey { map, key, .. } => {
             apply(map);
             apply(key);
         }

@@ -1739,6 +1739,7 @@ fn instruction_result_type(
                 .ok_or_else(|| CodegenError::Internal("map.get result has no type".to_owned()))?;
             (*result, ty)
         }
+        Inst::MapContainsKey { result, .. } => (*result, Type::Bool),
         Inst::MapInsert { result, map, .. } | Inst::MapInsertUnique { result, map, .. } => {
             let ty = values.get(map).copied().ok_or_else(|| {
                 CodegenError::Internal("map.insert argument has no inferred type".to_owned())
@@ -3989,6 +3990,26 @@ impl FunctionEmitter<'_, '_> {
                 let address = self.call_result(call)?;
                 let value = self.option_from_address(option_ty, address)?;
                 self.define(*result, MachineValue::Aggregate(value), option_ty)
+            }
+            Inst::MapContainsKey { result, map, key } => {
+                let map_ty = self.value_type(*map)?;
+                let TypeKind::Map(key_ty, _) = self.program.types.kind(map_ty) else {
+                    return Err(CodegenError::Internal(
+                        "map.contains_key argument is not a map".to_owned(),
+                    ));
+                };
+                let key_kind = map_key_kind(self.program, *key_ty)?;
+                let map = self.scalar(*map)?;
+                let key_word = self.scalar_as_i64(*key)?;
+                let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.map_get, &[map, key_kind, key_word]);
+                let address = self.call_result(call)?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let present = self.builder.ins().icmp(IntCC::NotEqual, address, zero);
+                self.define(*result, MachineValue::Scalar(present), Type::Bool)
             }
             Inst::MapInsert {
                 result,

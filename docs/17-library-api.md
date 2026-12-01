@@ -24,6 +24,7 @@ std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
+std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
 ```
 
