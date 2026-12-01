@@ -1177,7 +1177,7 @@ fn write_escaped(
             0x0c => b"\\f",
             0x00..=0x1f => {
                 const HEX: &[u8; 16] = b"0123456789abcdef";
-                let mut escaped = [b'\\', b'u', b'0', b'0', b'0', b'0'];
+                let mut escaped = *b"\\u0000";
                 escaped[4] = HEX[(byte >> 4) as usize];
                 escaped[5] = HEX[(byte & 0x0f) as usize];
                 push_bytes(output, &escaped, document, index)?;
