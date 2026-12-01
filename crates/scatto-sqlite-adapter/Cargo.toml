@@ -1,0 +1,13 @@
+[package]
+name = "scatto-sqlite-adapter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Bounded SQLite adapter foundation for Scatto"
+
+[workspace]
+
+[dependencies]
+rusqlite = { version = "=0.43.0", features = ["bundled", "hooks"] }

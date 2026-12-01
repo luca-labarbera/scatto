@@ -1,0 +1,737 @@
+//! Bounded, parameterized SQLite operations for the future Scatto adapter ABI.
+//!
+//! This crate deliberately exposes a Rust API only. It does not define the
+//! Scatto C ABI, runtime resource table, or manifest path-policy integration.
+
+use std::fmt;
+use std::path::Path;
+use std::str;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::types::{Value as SqliteValue, ValueRef};
+use rusqlite::{Connection as SqliteConnection, OpenFlags, Transaction as SqliteTransaction};
+
+pub const MAX_SQL_BYTES: usize = 1024 * 1024;
+pub const MAX_PARAMETERS: usize = 256;
+pub const MAX_ROWS: usize = 10_000;
+pub const MAX_COLUMNS: usize = 256;
+pub const MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenMode {
+    ReadOnly,
+    ReadWrite,
+    Create,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Blob(Vec<u8>),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    InvalidLimit,
+    Sqlite,
+    TypeMismatch,
+    InvalidUtf8,
+    ResultLimit,
+}
+
+#[derive(Debug)]
+pub struct Error {
+    kind: ErrorKind,
+    message: String,
+}
+
+impl Error {
+    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::new(ErrorKind::Sqlite, error.to_string())
+    }
+}
+
+pub struct Database {
+    connection: SqliteConnection,
+    transaction_control_allowed: Arc<AtomicBool>,
+}
+
+impl Database {
+    pub fn open(
+        path: impl AsRef<Path>,
+        mode: OpenMode,
+        busy_timeout: Duration,
+    ) -> Result<Self, Error> {
+        if busy_timeout > MAX_BUSY_TIMEOUT {
+            return Err(Error::new(
+                ErrorKind::InvalidLimit,
+                "SQLite busy timeout exceeds 30000 ms",
+            ));
+        }
+
+        let flags = match mode {
+            OpenMode::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
+            OpenMode::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
+            OpenMode::Create => OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        };
+        let mut connection = SqliteConnection::open_with_flags(path, flags)?;
+        connection.busy_timeout(busy_timeout)?;
+        connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+        connection.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA,
+            false,
+        )?;
+
+        let transaction_control_allowed = Arc::new(AtomicBool::new(false));
+        let authorizer_transaction_control = Arc::clone(&transaction_control_allowed);
+        connection.authorizer(Some(move |context: AuthContext<'_>| {
+            authorize_action(
+                context.action,
+                mode,
+                authorizer_transaction_control.load(Ordering::Acquire),
+            )
+        }))?;
+
+        Ok(Self {
+            connection,
+            transaction_control_allowed,
+        })
+    }
+
+    pub fn execute(&self, sql: &str, parameters: &[Value]) -> Result<usize, Error> {
+        validate_request(sql, parameters)?;
+        let values = bind_values(parameters);
+        let changed = self
+            .connection
+            .prepare(sql)?
+            .execute(rusqlite::params_from_iter(values))?;
+        Ok(changed)
+    }
+
+    pub fn query(&self, sql: &str, parameters: &[Value]) -> Result<QueryResult, Error> {
+        validate_request(sql, parameters)?;
+        query_on(&self.connection, sql, parameters)
+    }
+
+    pub fn transaction<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let transaction = {
+            let _permit =
+                TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+            self.connection.transaction()?
+        };
+        let mut transaction = Transaction {
+            inner: Some(transaction),
+            transaction_control_allowed: Arc::clone(&self.transaction_control_allowed),
+        };
+        match operation(&mut transaction) {
+            Ok(value) => {
+                let _permit =
+                    TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+                transaction.finish_commit()?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _permit =
+                    TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+                transaction.finish_rollback()?;
+                Err(error)
+            }
+        }
+    }
+}
+
+/// A transaction controlled by [`Database::transaction`].
+///
+/// The callback can issue bound SQL, while the adapter owns finalization.
+/// The wrapper intentionally has no public `commit` or `rollback` methods.
+///
+/// ```compile_fail
+/// use scatto_sqlite_adapter::Transaction;
+///
+/// fn close_early(transaction: &mut Transaction<'_>) {
+///     transaction.commit();
+/// }
+/// ```
+pub struct Transaction<'connection> {
+    inner: Option<SqliteTransaction<'connection>>,
+    transaction_control_allowed: Arc<AtomicBool>,
+}
+
+impl Transaction<'_> {
+    pub fn execute(&mut self, sql: &str, parameters: &[Value]) -> Result<usize, Error> {
+        validate_request(sql, parameters)?;
+        let values = bind_values(parameters);
+        let changed = self
+            .active()?
+            .prepare(sql)?
+            .execute(rusqlite::params_from_iter(values))?;
+        Ok(changed)
+    }
+
+    pub fn query(&self, sql: &str, parameters: &[Value]) -> Result<QueryResult, Error> {
+        validate_request(sql, parameters)?;
+        query_on(self.active()?, sql, parameters)
+    }
+
+    fn active(&self) -> Result<&SqliteTransaction<'_>, Error> {
+        self.inner
+            .as_ref()
+            .filter(|transaction| !transaction.is_autocommit())
+            .ok_or_else(transaction_finished)
+    }
+
+    fn finish_commit(&mut self) -> Result<(), Error> {
+        self.active()?;
+        self.inner
+            .take()
+            .ok_or_else(transaction_finished)?
+            .commit()?;
+        Ok(())
+    }
+
+    fn finish_rollback(&mut self) -> Result<(), Error> {
+        let transaction = self.inner.take().ok_or_else(transaction_finished)?;
+        if !transaction.is_autocommit() {
+            transaction.rollback()?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Transaction<'_> {
+    fn drop(&mut self) {
+        if let Some(transaction) = self.inner.take() {
+            let _permit =
+                TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+            drop(transaction);
+        }
+    }
+}
+
+struct TransactionControlPermit(Arc<AtomicBool>);
+
+impl TransactionControlPermit {
+    fn new(allowed: Arc<AtomicBool>) -> Self {
+        allowed.store(true, Ordering::Release);
+        Self(allowed)
+    }
+}
+
+impl Drop for TransactionControlPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn authorize_action(
+    action: AuthAction<'_>,
+    mode: OpenMode,
+    transaction_control_allowed: bool,
+) -> Authorization {
+    use AuthAction as Action;
+
+    let allowed = match action {
+        Action::Attach { .. }
+        | Action::Detach { .. }
+        | Action::Pragma { .. }
+        | Action::Savepoint { .. } => false,
+        Action::Transaction { .. } => transaction_control_allowed,
+        Action::Function { function_name }
+            if function_name.eq_ignore_ascii_case("load_extension")
+                || function_name.eq_ignore_ascii_case("fts3_tokenizer") =>
+        {
+            false
+        }
+        Action::Unknown { .. } => false,
+        Action::Read { .. } | Action::Select | Action::Recursive | Action::Function { .. } => true,
+        _ => mode != OpenMode::ReadOnly,
+    };
+
+    if allowed {
+        Authorization::Allow
+    } else {
+        Authorization::Deny
+    }
+}
+
+fn transaction_finished() -> Error {
+    Error::new(ErrorKind::Sqlite, "transaction has already finished")
+}
+
+fn validate_request(sql: &str, parameters: &[Value]) -> Result<(), Error> {
+    if sql.is_empty() || sql.len() > MAX_SQL_BYTES || parameters.len() > MAX_PARAMETERS {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "SQL must be non-empty and at most 1 MiB with at most 256 parameters",
+        ));
+    }
+    let mut transfer_bytes = 0usize;
+    for parameter in parameters {
+        match parameter {
+            Value::Text(value) if value.len() > MAX_CELL_BYTES => {
+                return Err(Error::new(
+                    ErrorKind::InvalidLimit,
+                    "text parameter exceeds 64 MiB",
+                ));
+            }
+            Value::Blob(value) if value.len() > MAX_CELL_BYTES => {
+                return Err(Error::new(
+                    ErrorKind::InvalidLimit,
+                    "blob parameter exceeds 64 MiB",
+                ));
+            }
+            Value::Float(value) if !value.is_finite() => {
+                return Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "SQLite float parameters must be finite",
+                ));
+            }
+            _ => {}
+        }
+        transfer_bytes = transfer_bytes.saturating_add(value_size(parameter));
+        if transfer_bytes > MAX_TRANSFER_BYTES {
+            return Err(Error::new(
+                ErrorKind::InvalidLimit,
+                "SQL parameters exceed 64 MiB in total",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn bind_values(parameters: &[Value]) -> Vec<SqliteValue> {
+    parameters
+        .iter()
+        .map(|value| match value {
+            Value::Null => SqliteValue::Null,
+            Value::Int(value) => SqliteValue::Integer(*value),
+            Value::Float(value) => SqliteValue::Real(*value),
+            Value::Text(value) => SqliteValue::Text(value.clone()),
+            Value::Blob(value) => SqliteValue::Blob(value.clone()),
+            Value::Bool(value) => SqliteValue::Integer(i64::from(*value)),
+        })
+        .collect()
+}
+
+fn query_on(
+    connection: &SqliteConnection,
+    sql: &str,
+    parameters: &[Value],
+) -> Result<QueryResult, Error> {
+    let values = bind_values(parameters);
+    let mut statement = connection.prepare(sql)?;
+    if !statement.readonly() {
+        return Err(Error::new(
+            ErrorKind::Sqlite,
+            "query accepts read-only SQL statements",
+        ));
+    }
+    if statement.column_count() > MAX_COLUMNS || statement.parameter_count() != parameters.len() {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "query column or parameter count is invalid",
+        ));
+    }
+
+    let columns = statement
+        .column_names()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut transfer_bytes = columns.iter().map(String::len).sum::<usize>();
+    if transfer_bytes > MAX_TRANSFER_BYTES {
+        return Err(Error::new(
+            ErrorKind::ResultLimit,
+            "query column names exceed 64 MiB in total",
+        ));
+    }
+    let mut rows = statement.query(rusqlite::params_from_iter(values))?;
+    let mut result = QueryResult {
+        columns,
+        rows: Vec::new(),
+    };
+    while let Some(row) = rows.next()? {
+        if result.rows.len() == MAX_ROWS {
+            return Err(Error::new(
+                ErrorKind::ResultLimit,
+                "query exceeds 10000 rows",
+            ));
+        }
+        let mut values = Vec::with_capacity(result.columns.len());
+        for index in 0..result.columns.len() {
+            let raw = row.get_ref(index)?;
+            transfer_bytes = transfer_bytes.saturating_add(value_ref_size(raw));
+            if transfer_bytes > MAX_TRANSFER_BYTES {
+                return Err(Error::new(
+                    ErrorKind::ResultLimit,
+                    "query result exceeds 64 MiB in total",
+                ));
+            }
+            values.push(read_value(raw)?);
+        }
+        result.rows.push(values);
+    }
+    Ok(result)
+}
+
+fn value_size(value: &Value) -> usize {
+    match value {
+        Value::Text(value) => value.len(),
+        Value::Blob(value) => value.len(),
+        Value::Null | Value::Int(_) | Value::Float(_) | Value::Bool(_) => 8,
+    }
+}
+
+fn value_ref_size(value: ValueRef<'_>) -> usize {
+    match value {
+        ValueRef::Text(value) | ValueRef::Blob(value) => value.len(),
+        ValueRef::Null | ValueRef::Integer(_) | ValueRef::Real(_) => 8,
+    }
+}
+
+fn read_value(value: ValueRef<'_>) -> Result<Value, Error> {
+    match value {
+        ValueRef::Null => Ok(Value::Null),
+        ValueRef::Integer(value) => Ok(Value::Int(value)),
+        ValueRef::Real(value) if value.is_finite() => Ok(Value::Float(value)),
+        ValueRef::Real(_) => Err(Error::new(
+            ErrorKind::TypeMismatch,
+            "SQLite returned a non-finite float",
+        )),
+        ValueRef::Text(bytes) if bytes.len() <= MAX_CELL_BYTES => {
+            let text = str::from_utf8(bytes).map_err(|_| {
+                Error::new(ErrorKind::InvalidUtf8, "SQLite text is not valid UTF-8")
+            })?;
+            Ok(Value::Text(text.to_owned()))
+        }
+        ValueRef::Blob(bytes) if bytes.len() <= MAX_CELL_BYTES => Ok(Value::Blob(bytes.to_vec())),
+        ValueRef::Text(_) | ValueRef::Blob(_) => Err(Error::new(
+            ErrorKind::ResultLimit,
+            "SQLite cell exceeds 64 MiB",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestDatabase {
+        path: std::path::PathBuf,
+        database: Option<Database>,
+    }
+
+    impl TestDatabase {
+        fn new() -> Self {
+            static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos();
+            let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/tmp")
+                .join(format!("sqlite-{}-{nonce}-{sequence}", std::process::id()));
+            fs::create_dir_all(&root).expect("create fixture directory");
+            let path = root.join("fixture.sqlite");
+            let database = Database::open(&path, OpenMode::Create, Duration::ZERO)
+                .expect("open fixture database");
+            Self {
+                path,
+                database: Some(database),
+            }
+        }
+
+        fn database(&self) -> &Database {
+            self.database.as_ref().expect("fixture database")
+        }
+
+        fn database_mut(&mut self) -> &mut Database {
+            self.database.as_mut().expect("fixture database")
+        }
+    }
+
+    impl Drop for TestDatabase {
+        fn drop(&mut self) {
+            drop(self.database.take());
+            let _ = fs::remove_dir_all(self.path.parent().expect("fixture parent"));
+        }
+    }
+
+    #[test]
+    fn query_binds_injection_shaped_text_as_data() {
+        let fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (value TEXT NOT NULL)", &[])
+            .expect("create table");
+        let literal = "x'); DROP TABLE records; --";
+        fixture
+            .database()
+            .execute(
+                "INSERT INTO records(value) VALUES (?1)",
+                &[Value::Text(literal.into())],
+            )
+            .expect("insert bound text");
+
+        let rows = fixture
+            .database()
+            .query("SELECT value FROM records", &[])
+            .expect("read row");
+
+        assert_eq!(rows.rows[0], [Value::Text(literal.into())]);
+    }
+
+    #[test]
+    fn query_preserves_null_and_validates_actual_sqlite_types() {
+        let fixture = TestDatabase::new();
+        let rows = fixture
+            .database()
+            .query("SELECT NULL, 42, 1.5, 'text', X'0102'", &[])
+            .expect("read typed values");
+
+        assert_eq!(
+            rows.rows[0],
+            [
+                Value::Null,
+                Value::Int(42),
+                Value::Float(1.5),
+                Value::Text("text".into()),
+                Value::Blob(vec![1, 2]),
+            ]
+        );
+    }
+
+    #[test]
+    fn transaction_commits_success_and_rolls_back_errors() {
+        let mut fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (value INTEGER NOT NULL)", &[])
+            .expect("create table");
+        fixture
+            .database_mut()
+            .transaction(|transaction| {
+                transaction.execute("INSERT INTO records VALUES (1)", &[])?;
+                Ok(())
+            })
+            .expect("commit transaction");
+        let failure = fixture.database_mut().transaction::<()>(|transaction| {
+            transaction.execute("INSERT INTO records VALUES (2)", &[])?;
+            Err(Error::new(ErrorKind::Sqlite, "abort transaction"))
+        });
+        assert_eq!(
+            failure.expect_err("operation error").to_string(),
+            "abort transaction"
+        );
+        let rows = fixture
+            .database()
+            .query("SELECT value FROM records ORDER BY value", &[])
+            .expect("read committed state");
+
+        assert_eq!(rows.rows.len(), 1);
+    }
+
+    #[test]
+    fn transaction_callback_cannot_commit_or_rollback_with_raw_sql() {
+        let mut fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (value INTEGER NOT NULL)", &[])
+            .expect("create table");
+
+        fixture
+            .database_mut()
+            .transaction(|transaction| {
+                transaction.execute("INSERT INTO records VALUES (1)", &[])?;
+                assert!(transaction.execute("COMMIT", &[]).is_err());
+                assert!(transaction.execute("ROLLBACK", &[]).is_err());
+                Ok(())
+            })
+            .expect("outer transaction commits");
+
+        let rows = fixture
+            .database()
+            .query("SELECT value FROM records", &[])
+            .expect("read committed state");
+        assert_eq!(rows.rows, [[Value::Int(1)]]);
+    }
+
+    #[test]
+    fn implicit_rollback_cannot_leave_later_writes_in_autocommit() {
+        let mut fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (value INTEGER UNIQUE)", &[])
+            .unwrap();
+
+        let error = fixture
+            .database_mut()
+            .transaction(|transaction| {
+                transaction.execute("INSERT INTO records VALUES (1)", &[])?;
+                let conflict = transaction
+                    .execute("INSERT OR ROLLBACK INTO records VALUES (1)", &[])
+                    .unwrap_err();
+                assert!(
+                    transaction
+                        .execute("INSERT INTO records VALUES (2)", &[])
+                        .is_err()
+                );
+                Err::<(), _>(conflict)
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("UNIQUE constraint"));
+        assert!(
+            fixture
+                .database()
+                .query("SELECT value FROM records", &[])
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn read_only_open_rejects_writes() {
+        let fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (value INTEGER)", &[])
+            .expect("create table");
+        let readonly = Database::open(&fixture.path, OpenMode::ReadOnly, Duration::ZERO)
+            .expect("open read-only database");
+
+        let error = readonly
+            .execute("INSERT INTO records VALUES (1)", &[])
+            .expect_err("read-only write rejected");
+
+        assert_eq!(error.kind(), ErrorKind::Sqlite);
+    }
+
+    #[test]
+    fn query_rejects_write_statements_and_parameter_mismatch() {
+        let fixture = TestDatabase::new();
+        let write = fixture
+            .database()
+            .query("CREATE TABLE records (value INTEGER)", &[])
+            .expect_err("query is read-only");
+        let mismatch = fixture
+            .database()
+            .query("SELECT ?1", &[])
+            .expect_err("parameter count mismatch");
+
+        assert_eq!(write.kind(), ErrorKind::Sqlite);
+        assert_eq!(mismatch.kind(), ErrorKind::InvalidLimit);
+    }
+
+    #[test]
+    fn execute_and_query_reject_sqlite_control_statements() {
+        let fixture = TestDatabase::new();
+
+        for sql in [
+            "ATTACH DATABASE ':memory:' AS other",
+            "DETACH DATABASE other",
+            "PRAGMA user_version",
+            "PRAGMA user_version = 7",
+            "BEGIN",
+            "BEGIN IMMEDIATE",
+            "COMMIT",
+            "ROLLBACK",
+            "SAVEPOINT nested",
+            "RELEASE SAVEPOINT nested",
+        ] {
+            assert!(
+                fixture.database().execute(sql, &[]).is_err(),
+                "execute must reject {sql}"
+            );
+            assert!(
+                fixture.database().query(sql, &[]).is_err(),
+                "query must reject {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn execute_and_query_reject_multiple_statements() {
+        let fixture = TestDatabase::new();
+
+        assert!(
+            fixture
+                .database()
+                .execute("SELECT 1; SELECT 2", &[])
+                .is_err()
+        );
+        assert!(fixture.database().query("SELECT 1; SELECT 2", &[]).is_err());
+    }
+
+    #[test]
+    fn read_only_connection_rejects_pragma_and_attach() {
+        let fixture = TestDatabase::new();
+        let readonly = Database::open(&fixture.path, OpenMode::ReadOnly, Duration::ZERO)
+            .expect("open read-only database");
+
+        assert!(readonly.query("PRAGMA user_version", &[]).is_err());
+        assert!(
+            readonly
+                .execute("ATTACH DATABASE ':memory:' AS other", &[])
+                .is_err()
+        );
+        assert!(readonly.query("SELECT 1", &[]).is_ok());
+    }
+
+    #[test]
+    fn open_rejects_busy_timeout_above_limit() {
+        let result = Database::open(
+            ":memory:",
+            OpenMode::Create,
+            MAX_BUSY_TIMEOUT + Duration::from_millis(1),
+        );
+        let error = match result {
+            Ok(_) => panic!("timeout limit must reject oversized value"),
+            Err(error) => error,
+        };
+
+        assert_eq!(error.kind(), ErrorKind::InvalidLimit);
+    }
+}

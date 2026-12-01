@@ -4348,6 +4348,29 @@ workspace suite.
 
 ## Next ticket
 
+### M6.2 / X3.1-X3.2 SQLite adapter foundation (in progress)
+
+`crates/scatto-sqlite-adapter` is an isolated Rust foundation using pinned
+`rusqlite` 0.43.0 and bundled `libsqlite3-sys` 0.40.0. Its local integration
+tests use real temporary SQLite files and cover prepared binding of
+injection-shaped text, NULL and runtime SQLite type copying, explicit
+read-only opens, query statement/parameter validation, bounded busy timeout,
+transaction commit/rollback, prevention of writes after an implicit rollback,
+raw ATTACH/DETACH/PRAGMA/transaction/savepoint
+rejection and single-statement enforcement. SQLite's authorizer provides the
+action policy; the `Transaction` wrapper exposes no commit/rollback operation
+to the callback. SQL text remains trusted input and this crate is not an SQL
+or OS sandbox. On macOS arm64, `cargo test --offline --locked --manifest-path
+crates/scatto-sqlite-adapter/Cargo.toml` passed 11 tests and one compile-fail
+doctest. Clippy with `--all-targets -- -D warnings` passed with the same
+manifest and dedicated SSD target directory.
+This does not complete M6.2 or X3.1/X3.2. The crate is not in the Scatto
+workspace and has no Scatto source package, runtime handle table, Database
+effect lowering, filesystem capability integration, adapter ABI/descriptor,
+builder/linker selection or target release archive. Those shared ABI/runtime
+and release files require a separate coordinated slice before Scatto programs
+can import `sqlite`.
+
 M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
 M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential
 scope under ADR 0035. M4.2 is verified for the approved N=1 two-child
