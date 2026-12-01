@@ -302,6 +302,8 @@ thread_local! {
 
 #[cfg(test)]
 static NATIVE_ENTER_COUNT: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static NATIVE_EXIT_WAIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(test))]
 pub(crate) fn claim_managed_thread() {
@@ -652,6 +654,8 @@ fn exit_native_quiescent() {
     if let Some(registration) = current_worker_registration() {
         let mut state = registry_lock();
         while state.stop_requested {
+            #[cfg(test)]
+            NATIVE_EXIT_WAIT_COUNT.fetch_add(1, Ordering::Release);
             state = registry()
                 .changed
                 .wait(state)
@@ -952,6 +956,11 @@ pub(crate) fn native_enter_count() -> u64 {
 }
 
 #[cfg(test)]
+fn native_exit_wait_count() -> u64 {
+    NATIVE_EXIT_WAIT_COUNT.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
 pub(crate) struct TestWorkerGuard {
     id: WorkerId,
 }
@@ -1240,8 +1249,8 @@ mod tests {
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (resume_tx, resume_rx) = std::sync::mpsc::channel();
-        let (about_to_return_tx, about_to_return_rx) = std::sync::mpsc::channel();
         let (returned_tx, returned_rx) = std::sync::mpsc::channel();
+        let wait_count_before = native_exit_wait_count();
         let handle = thread::spawn(move || {
             let worker_guard = begin_test_worker_thread().expect("second worker");
             let mut entry = RootEntry {
@@ -1254,9 +1263,6 @@ mod tests {
                 .send(worker_guard.id())
                 .expect("report native worker");
             resume_rx.recv().expect("wait for collection snapshot");
-            about_to_return_tx
-                .send(())
-                .expect("report native return attempt");
             drop(native);
             returned_tx.send(()).expect("report native return");
         });
@@ -1276,10 +1282,13 @@ mod tests {
         );
 
         resume_tx.send(()).expect("allow native return attempt");
-        about_to_return_rx
-            .recv()
-            .expect("worker reaches native return while GC is active");
-        assert!(returned_rx.try_recv().is_err());
+        let wait_deadline = Instant::now() + Duration::from_millis(500);
+        while native_exit_wait_count() == wait_count_before && Instant::now() < wait_deadline {
+            thread::yield_now();
+        }
+        let return_wait_observed = native_exit_wait_count() > wait_count_before;
+        let early_return = returned_rx.try_recv();
+        let returned_while_gc_active = early_return.is_ok();
         assert!(
             snapshot
                 .roots
@@ -1288,12 +1297,23 @@ mod tests {
         );
 
         finish_gc(snapshot);
-        returned_rx
-            .recv_timeout(Duration::from_millis(500))
-            .expect("native boundary returns after GC releases the stop");
+        let returned_after_release =
+            early_return.is_ok() || returned_rx.recv_timeout(Duration::from_millis(500)).is_ok();
         handle.join().expect("native worker exits cleanly");
         assert_eq!(registered_worker_count(), 1);
         assert!(!stop_requested());
+        assert!(
+            return_wait_observed,
+            "native boundary did not enter the GC stop wait"
+        );
+        assert!(
+            !returned_while_gc_active,
+            "native boundary returned before GC released the stop"
+        );
+        assert!(
+            returned_after_release,
+            "native boundary did not return after GC released the stop"
+        );
     }
 
     /// Fixed-seed generator for the P2c three-worker interleavings. The

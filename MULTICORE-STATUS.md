@@ -843,8 +843,10 @@ exactly one managed worker. This does not close the source-level T-P05 case.
 - `native_worker_roots_stay_frozen_until_gc_releases_the_boundary` keeps a
   worker inside `NativeBoundary` with a published root while GC freezes the
   snapshot, then attempts to return from native code during the active stop.
-  The root remains present and the boundary cannot return until `finish_gc`
-  releases the rendezvous. Targeted command passed:
+  A test-only counter signals from inside the boundary's stop wait, avoiding a
+  scheduler-timing inference from a pre-drop message. The root remains present
+  and the boundary returns only after `finish_gc` releases the rendezvous.
+  Targeted command passed:
   `cargo test -p scatto-runtime native_worker_roots_stay_frozen_until_gc_releases_the_boundary -- --nocapture`.
 - Runtime library: 131 passed, 0 failed, 19 ignored.
 - Current runtime library suite after the native-root lifecycle case:
