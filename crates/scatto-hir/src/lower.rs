@@ -835,6 +835,9 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "TextError"
             | "IndexError"
             | "ReadFile"
+            | "Connection"
+            | "DbError"
+            | "SqlValue"
             | "FsError"
             | "EnvError"
             | "RandomError"
@@ -1455,6 +1458,9 @@ fn builtin_type(name: &str) -> Option<Type> {
         "TextError" => Some(Type::TextError),
         "IndexError" => Some(Type::IndexError),
         "ReadFile" => Some(Type::ReadFile),
+        "Connection" => Some(Type::SqliteConnection),
+        "DbError" => Some(Type::DbError),
+        "SqlValue" => Some(Type::SqlValue),
         "FsError" => Some(Type::FsError),
         "EnvError" => Some(Type::EnvError),
         "RandomError" => Some(Type::RandomError),

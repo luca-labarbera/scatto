@@ -684,6 +684,7 @@ fn infer_value_types(
                 .get(target.as_u32() as usize)
                 .filter(|function| function.id == *target)
                 .map(|function| function.signature.return_type),
+            Inst::SqliteCall { result_type, .. } => Some(*result_type),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -699,6 +700,7 @@ fn constant_type(value: Constant) -> Type {
         Constant::Bool(_) => Type::Bool,
         Constant::Integer { ty, .. } | Constant::Float { ty, .. } => ty,
         Constant::HttpError(_) => Type::HttpError,
+        Constant::DbError(_) => Type::DbError,
         Constant::RefinementError(_) => Type::RefinementError,
         Constant::ServerMethod(_) => Type::ServerMethod,
         Constant::ServerError(_) => Type::ServerError,
@@ -731,6 +733,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
+        | Inst::SqliteCall { result, .. }
         | Inst::HttpServerValue { result, .. }
         | Inst::HttpServerStartTask { result, .. }
         | Inst::HttpServerStopTask { result, .. }
@@ -831,6 +834,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
             ..
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
+        Inst::SqliteCall { arguments, .. } => arguments.clone(),
         Inst::HttpServerValue { arguments, .. } => arguments.clone(),
         Inst::HttpServerStartTask {
             options, routes, ..
@@ -982,6 +986,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(max_bytes);
         }
         Inst::HttpClose { response, .. } => apply(response),
+        Inst::SqliteCall { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerValue { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerStartTask {
             options, routes, ..

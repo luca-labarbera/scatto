@@ -1,0 +1,92 @@
+//! C-compatible contract for the optional SQLite adapter.
+//!
+//! The ABI uses bounded copied parameter records. Variable values are UTF-8
+//! bytes for `TEXT` and arbitrary bytes for `BLOB`; scalar payloads are LE
+//! bytes. Query buffers belong to the adapter and must be released with
+//! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
+
+/// SQLite adapter ABI version expected by `scatto_runtime`.
+pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 1;
+
+pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
+pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
+pub const SQLITE_ADAPTER_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_close";
+pub const SQLITE_ADAPTER_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_execute";
+pub const SQLITE_ADAPTER_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_query";
+pub const SQLITE_ADAPTER_FREE_BUFFER_SYMBOL: &str = "scatto_sqlite_adapter_free_buffer";
+pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
+pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
+
+pub const SQLITE_OP_OPEN_READ_ONLY: i32 = 1;
+pub const SQLITE_OP_OPEN_READ_WRITE: i32 = 2;
+pub const SQLITE_OP_QUERY: i32 = 3;
+pub const SQLITE_OP_EXECUTE: i32 = 4;
+pub const SQLITE_OP_CLOSE: i32 = 5;
+pub const SQLITE_OP_VALUE_NULL: i32 = 6;
+pub const SQLITE_OP_VALUE_INT: i32 = 7;
+pub const SQLITE_OP_VALUE_FLOAT: i32 = 8;
+pub const SQLITE_OP_VALUE_TEXT: i32 = 9;
+pub const SQLITE_OP_VALUE_BLOB: i32 = 10;
+pub const SQLITE_OP_VALUE_BOOL: i32 = 11;
+pub const SQLITE_OP_VALUE_AS_INT: i32 = 12;
+pub const SQLITE_OP_VALUE_AS_FLOAT: i32 = 13;
+pub const SQLITE_OP_VALUE_AS_TEXT: i32 = 14;
+pub const SQLITE_OP_VALUE_AS_BLOB: i32 = 15;
+pub const SQLITE_OP_VALUE_AS_BOOL: i32 = 16;
+pub const SQLITE_OP_VALUE_IS_NULL: i32 = 17;
+
+pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
+pub const SQLITE_MAX_PARAMETERS: usize = 256;
+pub const SQLITE_MAX_ROWS: usize = 10_000;
+pub const SQLITE_MAX_COLUMNS: usize = 256;
+pub const SQLITE_MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
+pub const SQLITE_MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
+
+/// Input/output value tags in the adapter's copied value wire format.
+pub const SQLITE_VALUE_NULL: u32 = 0;
+pub const SQLITE_VALUE_INT: u32 = 1;
+pub const SQLITE_VALUE_FLOAT: u32 = 2;
+pub const SQLITE_VALUE_TEXT: u32 = 3;
+pub const SQLITE_VALUE_BLOB: u32 = 4;
+pub const SQLITE_VALUE_BOOL: u32 = 5;
+/// Each record is `tag:u32 LE, payload_len:u32 LE, payload:[u8]`.
+pub const SQLITE_VALUE_RECORD_HEADER_SIZE: usize = 8;
+/// Query result starts `columns:u32 LE, rows:u32 LE`, then column-name records
+/// (`length:u32 LE, utf8 bytes`) followed by row-major value records.
+pub const SQLITE_QUERY_RESULT_HEADER_SIZE: usize = 8;
+
+pub const SQLITE_OPEN_READ_ONLY: u32 = 0;
+pub const SQLITE_OPEN_READ_WRITE: u32 = 1;
+pub const SQLITE_OPEN_CREATE: u32 = 2;
+
+pub const SQLITE_STATUS_OK: u32 = 0;
+pub const SQLITE_STATUS_INVALID_ARGUMENT: u32 = 1;
+pub const SQLITE_STATUS_INVALID_HANDLE: u32 = 2;
+pub const SQLITE_STATUS_LIMIT: u32 = 3;
+pub const SQLITE_STATUS_SQLITE: u32 = 4;
+pub const SQLITE_STATUS_TYPE: u32 = 5;
+pub const SQLITE_STATUS_INVALID_UTF8: u32 = 6;
+pub const SQLITE_STATUS_PANIC: u32 = 7;
+
+pub const SQLITE_MAX_PATH_BYTES: usize = 1024 * 1024;
+pub const SQLITE_MAX_BUSY_TIMEOUT_MS: u64 = 30_000;
+
+/// Opaque connection token for the singleton process-lifetime adapter registry.
+/// It packs a one-based slot index in the low word and a nonzero generation in
+/// the high word. Zero is reserved as invalid; this is never a pointer. The
+/// adapter exposes one process-lifetime registry, so registry identity is
+/// checked internally and need not be transported in the token.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct SqliteHandle(pub u64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_has_fixed_c_layout() {
+        assert_eq!(std::mem::size_of::<SqliteHandle>(), 8);
+        assert_eq!(std::mem::align_of::<SqliteHandle>(), 8);
+    }
+}

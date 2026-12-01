@@ -1,4 +1,5 @@
 pub mod http_server;
+pub mod sqlite;
 
 pub const ABI_VERSION: &str = "0.25.0";
 

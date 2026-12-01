@@ -23,7 +23,8 @@ use scatto_build::{
     add_dependency, context as semantic_context, create_project, fetch_dependencies,
     impact as semantic_impact, inspect as semantic_inspect, parse_add_argument, propose_fix,
     references as semantic_references, remove_dependency, resolve_http_server_adapter_archive,
-    resolve_net_adapter_archive, resolve_runtime_archive, test_plan, update_dependencies,
+    resolve_net_adapter_archive, resolve_runtime_archive, resolve_sqlite_adapter_archive,
+    test_plan, update_dependencies,
 };
 use scatto_effects::Capability;
 use scatto_package::ResolverEnvironment;
@@ -2051,6 +2052,9 @@ fn build_options(release: bool) -> Result<BuildOptions, String> {
     if let Some(adapter_archive) = configured_http_server_adapter_archive()? {
         options = options.with_http_server_adapter_archive(adapter_archive);
     }
+    if let Some(adapter_archive) = configured_sqlite_adapter_archive()? {
+        options = options.with_sqlite_adapter_archive(adapter_archive);
+    }
     options.profile = if release {
         BuildProfile::Release
     } else {
@@ -2078,6 +2082,14 @@ fn configured_http_server_adapter_archive() -> Result<Option<PathBuf>, String> {
         .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
     let explicit = env::var_os("SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE").map(PathBuf::from);
     resolve_http_server_adapter_archive(explicit.as_deref(), &executable)
+        .map_err(|error| error.to_string())
+}
+
+fn configured_sqlite_adapter_archive() -> Result<Option<PathBuf>, String> {
+    let executable = env::current_exe()
+        .map_err(|error| format!("cannot locate the compiler executable: {error}"))?;
+    let explicit = env::var_os("SCATTO_SQLITE_ADAPTER_ARCHIVE").map(PathBuf::from);
+    resolve_sqlite_adapter_archive(explicit.as_deref(), &executable)
         .map_err(|error| error.to_string())
 }
 

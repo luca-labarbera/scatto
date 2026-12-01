@@ -16,6 +16,38 @@ fn scatto(args: &[&str]) -> Output {
         .expect("scatto process must start")
 }
 
+#[test]
+fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sqlite-basic");
+    let check = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args(["check", "--locked"])
+        .current_dir(&fixture)
+        .output()
+        .expect("scatto check process must start");
+    assert!(
+        check.status.success(),
+        "SQLite source fixture should type-check:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let build = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .arg("build")
+        .current_dir(&fixture)
+        .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+        .env_remove("SCATTO_SQLITE_ADAPTER_ARCHIVE")
+        .output()
+        .expect("scatto build process must start");
+    assert!(
+        !build.status.success(),
+        "build without SQLite adapter must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("SQLite adapter archive"),
+        "missing adapter diagnostic should be actionable:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+}
+
 fn runtime_archive() -> &'static Path {
     static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
     ARCHIVE.get_or_init(|| {

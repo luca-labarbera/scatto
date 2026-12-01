@@ -141,6 +141,58 @@ pub enum Visibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DbErrorVariant {
+    Denied,
+    NotFound,
+    InvalidPath,
+    Limit,
+    Sqlite,
+    TypeMismatch,
+    InvalidUtf8,
+    InvalidHandle,
+}
+
+impl DbErrorVariant {
+    pub const ALL: [Self; 8] = [
+        Self::Denied,
+        Self::NotFound,
+        Self::InvalidPath,
+        Self::Limit,
+        Self::Sqlite,
+        Self::TypeMismatch,
+        Self::InvalidUtf8,
+        Self::InvalidHandle,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Denied => 0,
+            Self::NotFound => 1,
+            Self::InvalidPath => 2,
+            Self::Limit => 3,
+            Self::Sqlite => 4,
+            Self::TypeMismatch => 5,
+            Self::InvalidUtf8 => 6,
+            Self::InvalidHandle => 7,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Denied" => Some(Self::Denied),
+            "NotFound" => Some(Self::NotFound),
+            "InvalidPath" => Some(Self::InvalidPath),
+            "Limit" => Some(Self::Limit),
+            "Sqlite" => Some(Self::Sqlite),
+            "TypeMismatch" => Some(Self::TypeMismatch),
+            "InvalidUtf8" => Some(Self::InvalidUtf8),
+            "InvalidHandle" => Some(Self::InvalidHandle),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Constructor {
     Nominal {
         declaration: NominalTypeId,
@@ -163,6 +215,7 @@ pub enum Constructor {
     ServerMethod(ServerMethodVariant),
     ServerError(ServerErrorVariant),
     ServerAction(ServerActionVariant),
+    DbError(DbErrorVariant),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -688,6 +741,7 @@ pub enum BuiltinModule {
     StdTest,
     StdHttp,
     StdHttpServer,
+    StdSqlite,
 }
 
 impl BuiltinModule {
@@ -708,6 +762,7 @@ impl BuiltinModule {
             Self::StdTest => "std.test",
             Self::StdHttp => "std.http",
             Self::StdHttpServer => "std.http_server",
+            Self::StdSqlite => "std.sqlite",
         }
     }
 
@@ -728,6 +783,7 @@ impl BuiltinModule {
             "std.test" => Some(Self::StdTest),
             "std.http" => Some(Self::StdHttp),
             "std.http_server" => Some(Self::StdHttpServer),
+            "std.sqlite" => Some(Self::StdSqlite),
             _ => None,
         }
     }
@@ -815,7 +871,28 @@ pub enum BuiltinFunction {
     HttpServerStart,
     HttpServerRun,
     HttpServerStop,
+    SqliteOpenReadOnly,
+    SqliteOpenReadWrite,
+    SqliteQuery,
+    SqliteExecute,
+    SqliteClose,
+    SqlValueNull,
+    SqlValueInt,
+    SqlValueFloat,
+    SqlValueText,
+    SqlValueBlob,
+    SqlValueBool,
+    SqlValueAsInt,
+    SqlValueAsFloat,
+    SqlValueAsText,
+    SqlValueAsBlob,
+    SqlValueAsBool,
+    SqlValueIsNull,
 }
+
+const EFFECTS_SQLITE_READ: &[Effect] = &[Effect::Database, Effect::FileRead, Effect::FileWrite];
+const EFFECTS_SQLITE_WRITE: &[Effect] = &[Effect::Database, Effect::FileRead, Effect::FileWrite];
+const EFFECTS_SQLITE_CLOSE: &[Effect] = &[Effect::Database, Effect::FileRead, Effect::FileWrite];
 
 impl BuiltinFunction {
     pub const ALL: &'static [Self] = &[
@@ -893,6 +970,23 @@ impl BuiltinFunction {
         Self::HttpServerStart,
         Self::HttpServerRun,
         Self::HttpServerStop,
+        Self::SqliteOpenReadOnly,
+        Self::SqliteOpenReadWrite,
+        Self::SqliteQuery,
+        Self::SqliteExecute,
+        Self::SqliteClose,
+        Self::SqlValueNull,
+        Self::SqlValueInt,
+        Self::SqlValueFloat,
+        Self::SqlValueText,
+        Self::SqlValueBlob,
+        Self::SqlValueBool,
+        Self::SqlValueAsInt,
+        Self::SqlValueAsFloat,
+        Self::SqlValueAsText,
+        Self::SqlValueAsBlob,
+        Self::SqlValueAsBool,
+        Self::SqlValueIsNull,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -969,6 +1063,23 @@ impl BuiltinFunction {
             Self::HttpServerStart => "start",
             Self::HttpServerRun => "run",
             Self::HttpServerStop => "stop",
+            Self::SqliteOpenReadOnly => "open_readonly",
+            Self::SqliteOpenReadWrite => "open_readwrite",
+            Self::SqliteQuery => "query",
+            Self::SqliteExecute => "execute",
+            Self::SqliteClose => "close",
+            Self::SqlValueNull => "null_value",
+            Self::SqlValueInt => "int_value",
+            Self::SqlValueFloat => "float_value",
+            Self::SqlValueText => "text_value",
+            Self::SqlValueBlob => "blob_value",
+            Self::SqlValueBool => "bool_value",
+            Self::SqlValueAsInt => "as_int",
+            Self::SqlValueAsFloat => "as_float",
+            Self::SqlValueAsText => "as_text",
+            Self::SqlValueAsBlob => "as_blob",
+            Self::SqlValueAsBool => "as_bool",
+            Self::SqlValueIsNull => "is_null",
         }
     }
 
@@ -1041,6 +1152,23 @@ impl BuiltinFunction {
             | Self::HttpServerStart
             | Self::HttpServerRun
             | Self::HttpServerStop => BuiltinModule::StdHttpServer,
+            Self::SqliteOpenReadOnly
+            | Self::SqliteOpenReadWrite
+            | Self::SqliteQuery
+            | Self::SqliteExecute
+            | Self::SqliteClose
+            | Self::SqlValueNull
+            | Self::SqlValueInt
+            | Self::SqlValueFloat
+            | Self::SqlValueText
+            | Self::SqlValueBlob
+            | Self::SqlValueBool
+            | Self::SqlValueAsInt
+            | Self::SqlValueAsFloat
+            | Self::SqlValueAsText
+            | Self::SqlValueAsBlob
+            | Self::SqlValueAsBool
+            | Self::SqlValueIsNull => BuiltinModule::StdSqlite,
         }
     }
 
@@ -1122,6 +1250,23 @@ impl BuiltinFunction {
             Self::HttpServerStart => &[Type::ServerOptions, Type::ServerRouteArray],
             Self::HttpServerRun => &[Type::Server, Type::Error],
             Self::HttpServerStop => &[Type::Server],
+            Self::SqliteOpenReadOnly | Self::SqliteOpenReadWrite => &[Type::String],
+            Self::SqliteQuery | Self::SqliteExecute => {
+                &[Type::SqliteConnection, Type::String, Type::SqlValueArray]
+            }
+            Self::SqliteClose => &[Type::SqliteConnection],
+            Self::SqlValueNull => &[],
+            Self::SqlValueInt => &[Type::Int],
+            Self::SqlValueFloat => &[Type::Float],
+            Self::SqlValueText => &[Type::String],
+            Self::SqlValueBlob => &[Type::Bytes],
+            Self::SqlValueBool => &[Type::Bool],
+            Self::SqlValueAsInt
+            | Self::SqlValueAsFloat
+            | Self::SqlValueAsText
+            | Self::SqlValueAsBlob
+            | Self::SqlValueAsBool
+            | Self::SqlValueIsNull => &[Type::SqlValue],
         }
     }
 
@@ -1183,6 +1328,21 @@ impl BuiltinFunction {
             Self::HttpServerHeaderName | Self::HttpServerHeaderValue => Type::String,
             Self::HttpServerHeaderValues => Type::StringArray,
             Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop => Type::Error,
+            Self::SqliteOpenReadOnly | Self::SqliteOpenReadWrite => Type::SqliteConnectionDbResult,
+            Self::SqliteQuery => Type::SqliteRowsDbResult,
+            Self::SqliteExecute => Type::SqliteIntDbResult,
+            Self::SqliteClose => Type::SqliteUnitDbResult,
+            Self::SqlValueNull
+            | Self::SqlValueInt
+            | Self::SqlValueFloat
+            | Self::SqlValueText
+            | Self::SqlValueBlob
+            | Self::SqlValueBool => Type::SqlValue,
+            Self::SqlValueAsInt => Type::SqliteIntDbResult,
+            Self::SqlValueAsFloat => Type::SqliteFloatDbResult,
+            Self::SqlValueAsText => Type::SqliteStringDbResult,
+            Self::SqlValueAsBlob => Type::SqliteBytesDbResult,
+            Self::SqlValueAsBool | Self::SqlValueIsNull => Type::Bool,
         }
     }
 
@@ -1257,6 +1417,21 @@ impl BuiltinFunction {
             Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop => {
                 &[Effect::Network, Effect::Task]
             }
+            Self::SqliteOpenReadOnly | Self::SqliteQuery => EFFECTS_SQLITE_READ,
+            Self::SqliteOpenReadWrite | Self::SqliteExecute => EFFECTS_SQLITE_WRITE,
+            Self::SqliteClose => EFFECTS_SQLITE_CLOSE,
+            Self::SqlValueNull
+            | Self::SqlValueInt
+            | Self::SqlValueFloat
+            | Self::SqlValueText
+            | Self::SqlValueBlob
+            | Self::SqlValueBool
+            | Self::SqlValueAsInt
+            | Self::SqlValueAsFloat
+            | Self::SqlValueAsText
+            | Self::SqlValueAsBlob
+            | Self::SqlValueAsBool
+            | Self::SqlValueIsNull => &[],
         }
     }
 
@@ -1273,6 +1448,12 @@ impl BuiltinFunction {
             }
             Self::HttpClose => &[ParameterMode::Consume],
             Self::HttpServerRun | Self::HttpServerStop => &[ParameterMode::Consume],
+            Self::SqliteQuery | Self::SqliteExecute => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::SqliteClose => &[ParameterMode::Consume],
             _ => &[],
         }
     }
@@ -1353,6 +1534,23 @@ impl BuiltinFunction {
             (BuiltinModule::StdHttpServer, "start") => Some(Self::HttpServerStart),
             (BuiltinModule::StdHttpServer, "run") => Some(Self::HttpServerRun),
             (BuiltinModule::StdHttpServer, "stop") => Some(Self::HttpServerStop),
+            (BuiltinModule::StdSqlite, "open_readonly") => Some(Self::SqliteOpenReadOnly),
+            (BuiltinModule::StdSqlite, "open_readwrite") => Some(Self::SqliteOpenReadWrite),
+            (BuiltinModule::StdSqlite, "query") => Some(Self::SqliteQuery),
+            (BuiltinModule::StdSqlite, "execute") => Some(Self::SqliteExecute),
+            (BuiltinModule::StdSqlite, "close") => Some(Self::SqliteClose),
+            (BuiltinModule::StdSqlite, "null_value") => Some(Self::SqlValueNull),
+            (BuiltinModule::StdSqlite, "int_value") => Some(Self::SqlValueInt),
+            (BuiltinModule::StdSqlite, "float_value") => Some(Self::SqlValueFloat),
+            (BuiltinModule::StdSqlite, "text_value") => Some(Self::SqlValueText),
+            (BuiltinModule::StdSqlite, "blob_value") => Some(Self::SqlValueBlob),
+            (BuiltinModule::StdSqlite, "bool_value") => Some(Self::SqlValueBool),
+            (BuiltinModule::StdSqlite, "as_int") => Some(Self::SqlValueAsInt),
+            (BuiltinModule::StdSqlite, "as_float") => Some(Self::SqlValueAsFloat),
+            (BuiltinModule::StdSqlite, "as_text") => Some(Self::SqlValueAsText),
+            (BuiltinModule::StdSqlite, "as_blob") => Some(Self::SqlValueAsBlob),
+            (BuiltinModule::StdSqlite, "as_bool") => Some(Self::SqlValueAsBool),
+            (BuiltinModule::StdSqlite, "is_null") => Some(Self::SqlValueIsNull),
             _ => None,
         }
     }

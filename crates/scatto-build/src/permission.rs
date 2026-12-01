@@ -172,6 +172,8 @@ pub(crate) fn function_policy_diagnostics(
         function_reaches_builtin_module(program, function.id, BuiltinModule::StdHttp);
     let uses_http_server =
         function_reaches_builtin_module(program, function.id, BuiltinModule::StdHttpServer);
+    let uses_sqlite =
+        function_reaches_builtin_module(program, function.id, BuiltinModule::StdSqlite);
     for effect in &function.actual_effects {
         if matches!(effect, Effect::Network) && uses_http_server {
             let capability = Capability::NetworkListen;
@@ -234,6 +236,11 @@ pub(crate) fn function_policy_diagnostics(
             continue;
         }
 
+        if *effect == Effect::Database && uses_sqlite {
+            // SQLite's concrete FileRead/FileWrite effects are checked above;
+            // it receives no generic database grant that could authorize other adapters.
+            continue;
+        }
         if matches!(effect, Effect::Database | Effect::Native) {
             diagnostics.push(policy_error(
                 &function.name_span,

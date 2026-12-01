@@ -4436,7 +4436,7 @@ workspace suite.
 
 ## Next ticket
 
-### M6.2 / X3.1-X3.2 SQLite adapter foundation (in progress)
+### M6.2 / X3.1-X3.2 SQLite source bridge (partial; remaining work open)
 
 `crates/scatto-sqlite-adapter` is an isolated Rust foundation using pinned
 `rusqlite` 0.43.0 and bundled `libsqlite3-sys` 0.40.0. Its local integration
@@ -4448,16 +4448,32 @@ raw ATTACH/DETACH/PRAGMA/transaction/savepoint
 rejection and single-statement enforcement. SQLite's authorizer provides the
 action policy; the `Transaction` wrapper exposes no commit/rollback operation
 to the callback. SQL text remains trusted input and this crate is not an SQL
-or OS sandbox. On macOS arm64, `cargo test --offline --locked --manifest-path
-crates/scatto-sqlite-adapter/Cargo.toml` passed 11 tests and one compile-fail
-doctest. Clippy with `--all-targets -- -D warnings` passed with the same
-manifest and dedicated SSD target directory.
-This does not complete M6.2 or X3.1/X3.2. The crate is not in the Scatto
-workspace and has no Scatto source package, runtime handle table, Database
-effect lowering, filesystem capability integration, adapter ABI/descriptor,
-builder/linker selection or target release archive. Those shared ABI/runtime
-and release files require a separate coordinated slice before Scatto programs
-can import `sqlite`.
+or OS sandbox. Its standalone checks passed 20 unit tests and one doctest.
+
+ADR 0097 adds a first Scatto source bridge: compiler-recognized
+`std.sqlite.open_readonly/open_readwrite/query/execute/close`, the closed
+`SqlValue` codec/conversion set, typed `DbError`, an affine connection, copied
+bounded ABI buffers, optional native archive selection/linkage, and a runtime
+bridge that materializes nested arrays with GC-safe rooting. The adapter stays
+outside the Scatto workspace and is linked only when checked source reaches
+`std.sqlite`. Read-only opens keep SQLite's primary-database readonly flag but
+require `FileRead` and `FileWrite` roots and grants because WAL may create or
+update `-shm`/`-wal` sidecars. Canonical path/sidecar checks are policy
+preflight and retain TOCTOU exposure; they are not an OS sandbox.
+
+Evidence on macOS arm64: `cargo check -p scatto-cli --locked` passed;
+`scatto check --locked` on `crates/scatto-cli/tests/fixtures/sqlite-basic`
+passed; `scatto build` linked the runtime and adapter archives; restricted
+`scatto run --allow filesystem_read --allow filesystem_write` printed `42`
+and `0` after a real CREATE/INSERT/SELECT flow. The runtime child reports six
+focused SQLite tests, GC stress and Clippy `-D warnings` passed. The adapter
+reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
+
+This remains a partial M6.2/X3.1/X3.2 slice. Explicit prepared-statement
+resources, schema/query binding and stale-schema checks, transactions exposed
+to Scatto source, migration tooling, Linux e2e and target release packaging are
+open. The adapter's SQL authorizer and Scatto's path preflight do not make SQL
+text or the process an OS sandbox.
 
 M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
 M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential

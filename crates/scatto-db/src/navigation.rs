@@ -652,6 +652,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::HttpError(variant) => {
             format!("```scatto\nHttpError.{}\n```", variant.name())
         }
+        Constructor::DbError(variant) => {
+            format!("```scatto\nDbError.{variant:?}\n```")
+        }
         Constructor::ServerMethod(variant) => {
             format!("```scatto\nServerMethod.{variant:?}\n```")
         }

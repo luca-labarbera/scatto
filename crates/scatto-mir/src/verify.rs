@@ -1369,6 +1369,38 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Unit, values, seen_values)
         }
+        Inst::SqliteCall {
+            result,
+            builtin,
+            arguments,
+            result_type,
+        } => {
+            let expected = builtin.parameter_types();
+            if arguments.len() != expected.len() {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "SQLite builtin has wrong arity",
+                ));
+            }
+            for (argument, expected) in arguments.iter().zip(expected) {
+                if value_type(function, block, *argument, values)? != *expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "SQLite builtin argument has wrong type",
+                    ));
+                }
+            }
+            if builtin.return_type() != *result_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "SQLite builtin result type mismatch",
+                ));
+            }
+            define_value(function, block, *result, *result_type, values, seen_values)
+        }
         Inst::HttpServerValue {
             result,
             op,
@@ -2525,6 +2557,17 @@ fn constant_type(
                     function,
                     Some(block),
                     format!("HttpError constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
+        Constant::DbError(tag) => {
+            if tag <= 7 {
+                Ok(Type::DbError)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("DbError constant tag {tag} is outside the closed tag set"),
                 ))
             }
         }
