@@ -1285,17 +1285,25 @@ fn query_int2_with_statement(
             "query_int2 requires exactly two parameters",
         ));
     }
-    let mut rows = statement.query(rusqlite::params![first, second])?;
-    let row = rows
-        .next()?
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, "query_int2 returned no rows"))?;
-    match row.get_ref(0)? {
-        ValueRef::Integer(value) => Ok(value),
-        _ => Err(Error::new(
+    let value = statement
+        .query_row(rusqlite::params![first, second], |row| {
+            Ok(match row.get_ref(0)? {
+                ValueRef::Integer(value) => Some(value),
+                _ => None,
+            })
+        })
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => {
+                Error::new(ErrorKind::NotFound, "query_int2 returned no rows")
+            }
+            error => error.into(),
+        })?;
+    value.ok_or_else(|| {
+        Error::new(
             ErrorKind::TypeMismatch,
             "query_int2 result column must have SQLite INTEGER storage class",
-        )),
-    }
+        )
+    })
 }
 
 fn query_int_with_statement(
@@ -2156,6 +2164,13 @@ mod tests {
         assert_eq!(
             database
                 .query_int2("SELECT ?1 * 0.0 + ?2", 1, 2)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT CAST(?1 AS TEXT) || ?2", 1, 2)
                 .unwrap_err()
                 .kind(),
             ErrorKind::TypeMismatch
