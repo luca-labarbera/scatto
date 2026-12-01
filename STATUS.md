@@ -4104,7 +4104,7 @@ Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
-exit 0; 13 tests passed, including dependency-first ordering and cycle exclusion
+exit 0; 15 tests passed, including GO-009 candidates and near-misses, dependency-first ordering and cycle exclusion
 
 python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
@@ -4139,6 +4139,22 @@ exit 0; two packages in one module resolved recursively and the leaf predicate s
 scatto rewrite convert <migration-dir> --module example.test/adult --source <Go-root> --out <new-library> --mode deterministic --json
 exit 0; GO-008 was type-checked into a fresh library, `Add` was listed as manual, LICENSE was copied after digest verification, report marked equivalence unverified, and original Go source SHA-256 remained unchanged.
 
+```
+
+GO-009 and migration report additions were checked separately:
+
+```text
+cargo test -p scatto-cli rewrite_
+exit 0; 4 CLI library tests and 4 integration tests passed, including read-only report and stale-snapshot rejection.
+
+cargo test -p scatto-cli --test cli go009_convert_cli_writes_and_type_checks_library -- --exact
+exit 0; GO-009 was discovered by the real importer, converted into a new type-checked library, source remained unchanged, and the report left equivalence unverified.
+
+go test ./...
+exit 0; all 15 importer tests passed, including methods and named Bool types remaining manual.
+
+cargo fmt --all -- --check
+exit 0
 ```
 
 The protocol-2 same-module smoke additionally confirmed two resolved packages,
