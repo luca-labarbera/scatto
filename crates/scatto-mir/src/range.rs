@@ -1,8 +1,9 @@
-//! Narrow, conservative range proofs for checked signed `Int` arithmetic.
+//! Narrow, conservative range proofs for checked integer arithmetic.
 //!
 //! This pass tracks constants written and read within a single MIR block. It
 //! proves only `+`, `-` and `*` when both operands have known intervals and the
-//! complete result interval fits signed 64-bit `Int`. Parameters, call results,
+//! complete result interval fits the exact `Int`, I8/I16/I32, or U8/U16/U32
+//! domain. Parameters, call results,
 //! values crossing a basic-block edge, and every unsupported operation are
 //! `Top`. There is no branch reasoning or loop induction.
 //!
@@ -12,16 +13,49 @@
 
 use std::collections::BTreeMap;
 
-use crate::Type;
 use crate::model::{BinaryOp, Constant, Function, FunctionId, Inst, LocalId, Program, ValueId};
+use crate::{Type, TypeKind};
 
-const INT_MIN: i128 = i64::MIN as i128;
-const INT_MAX: i128 = i64::MAX as i128;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Domain {
+    lo: i128,
+    hi: i128,
+}
+
+fn integer_domain(program: &Program, ty: Type) -> Option<Domain> {
+    let TypeKind::Integer { bits, signed } = program.types.kind(ty) else {
+        return None;
+    };
+    match (*bits, *signed) {
+        (64, true) => Some(Domain {
+            lo: i64::MIN as i128,
+            hi: i64::MAX as i128,
+        }),
+        (8 | 16 | 32, true) => {
+            let magnitude = 1_i128 << (*bits - 1);
+            Some(Domain {
+                lo: -magnitude,
+                hi: magnitude - 1,
+            })
+        }
+        (8 | 16 | 32, false) => Some(Domain {
+            lo: 0,
+            hi: (1_i128 << *bits) - 1,
+        }),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interval {
     lo: i64,
     hi: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AbstractValue {
+    ty: Type,
+    interval: Interval,
 }
 
 impl Interval {
@@ -90,7 +124,7 @@ impl std::error::Error for RangeProofError {}
 pub fn prove_program(program: &Program) -> RangeProofs {
     let mut proofs = RangeProofs::default();
     for function in &program.functions {
-        prove_function(function, &mut proofs);
+        prove_function(program, function, &mut proofs);
     }
     proofs
 }
@@ -106,22 +140,30 @@ pub fn verify_proofs(program: &Program, proofs: &RangeProofs) -> Result<(), Rang
     }
 }
 
-fn prove_function(function: &Function, proofs: &mut RangeProofs) {
+fn prove_function(program: &Program, function: &Function, proofs: &mut RangeProofs) {
     for block in &function.blocks {
-        let mut values = BTreeMap::<ValueId, Option<Interval>>::new();
-        let mut locals = BTreeMap::<LocalId, Option<Interval>>::new();
+        let mut values = BTreeMap::<ValueId, Option<AbstractValue>>::new();
+        let mut locals = BTreeMap::<LocalId, Option<AbstractValue>>::new();
 
         for (index, instruction) in block.instructions.iter().enumerate() {
             match instruction {
                 Inst::Const {
                     result,
-                    value:
-                        Constant::Integer {
-                            value,
-                            ty: Type::Int,
-                        },
+                    value: Constant::Integer { value, ty },
                 } => {
-                    values.insert(*result, interval(*value, *value));
+                    values.insert(
+                        *result,
+                        integer_domain(program, *ty).and_then(|domain| {
+                            if *value < domain.lo || *value > domain.hi {
+                                None
+                            } else {
+                                Some(AbstractValue {
+                                    ty: *ty,
+                                    interval: interval(*value, *value)?,
+                                })
+                            }
+                        }),
+                    );
                 }
                 Inst::LoadLocal { result, local } => {
                     values.insert(*result, locals.get(local).copied().flatten());
@@ -135,14 +177,21 @@ fn prove_function(function: &Function, proofs: &mut RangeProofs) {
                     left,
                     right,
                 } => {
-                    let left_interval = values.get(left).copied().flatten();
-                    let right_interval = values.get(right).copied().flatten();
-                    let proof = left_interval.zip(right_interval).and_then(
-                        |(left_interval, right_interval)| {
-                            arithmetic_proof(*operator, left_interval, right_interval)
-                        },
+                    let left_value = values.get(left).copied().flatten();
+                    let right_value = values.get(right).copied().flatten();
+                    let proof = left_value.zip(right_value).and_then(|(left, right)| {
+                        (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
+                            arithmetic_proof(program, ty, *operator, left.interval, right.interval)
+                        })
+                    });
+                    let result_ty = left_value.map(|value| value.ty);
+                    values.insert(
+                        *result,
+                        proof.zip(result_ty).map(|(proof, ty)| AbstractValue {
+                            ty,
+                            interval: proof.result,
+                        }),
                     );
-                    values.insert(*result, proof.map(|proof| proof.result));
                     if let Some(proof) = proof {
                         proofs
                             .proofs
@@ -166,15 +215,25 @@ fn recompute_expected(program: &Program) -> RangeProofs {
     let mut expected = RangeProofs::default();
     for function in &program.functions {
         for block in &function.blocks {
-            let mut intervals = BTreeMap::<ValueId, Option<Interval>>::new();
-            let mut local_intervals = BTreeMap::<LocalId, Option<Interval>>::new();
+            let mut intervals = BTreeMap::<ValueId, Option<AbstractValue>>::new();
+            let mut local_intervals = BTreeMap::<LocalId, Option<AbstractValue>>::new();
             for (instruction_index, instruction) in block.instructions.iter().enumerate() {
                 let derived = match instruction {
                     Inst::Const {
                         result,
                         value: Constant::Integer { value, ty },
-                    } if *ty == Type::Int => {
-                        intervals.insert(*result, interval(*value, *value));
+                    } => {
+                        let abstract_value = integer_domain(program, *ty).and_then(|domain| {
+                            if *value < domain.lo || *value > domain.hi {
+                                None
+                            } else {
+                                Some(AbstractValue {
+                                    ty: *ty,
+                                    interval: interval(*value, *value)?,
+                                })
+                            }
+                        });
+                        intervals.insert(*result, abstract_value);
                         None
                     }
                     Inst::LoadLocal { result, local } => {
@@ -191,13 +250,27 @@ fn recompute_expected(program: &Program) -> RangeProofs {
                         left,
                         right,
                     } => {
-                        let witness = intervals
-                            .get(left)
-                            .copied()
-                            .flatten()
-                            .zip(intervals.get(right).copied().flatten())
-                            .and_then(|(left, right)| arithmetic_proof(*operator, left, right));
-                        intervals.insert(*result, witness.map(|proof| proof.result));
+                        let left_value = intervals.get(left).copied().flatten();
+                        let right_value = intervals.get(right).copied().flatten();
+                        let witness = left_value.zip(right_value).and_then(|(left, right)| {
+                            (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
+                                arithmetic_proof(
+                                    program,
+                                    ty,
+                                    *operator,
+                                    left.interval,
+                                    right.interval,
+                                )
+                            })
+                        });
+                        let result_ty = left_value.map(|value| value.ty);
+                        intervals.insert(
+                            *result,
+                            witness.zip(result_ty).map(|(proof, ty)| AbstractValue {
+                                ty,
+                                interval: proof.result,
+                            }),
+                        );
                         witness.map(|proof| {
                             (
                                 (function.id.as_u32(), block.id.as_u32(), instruction_index),
@@ -221,7 +294,14 @@ fn recompute_expected(program: &Program) -> RangeProofs {
     expected
 }
 
-fn arithmetic_proof(operator: BinaryOp, left: Interval, right: Interval) -> Option<CheckedProof> {
+fn arithmetic_proof(
+    program: &Program,
+    ty: Type,
+    operator: BinaryOp,
+    left: Interval,
+    right: Interval,
+) -> Option<CheckedProof> {
+    let domain = integer_domain(program, ty)?;
     let (lo, hi) = match operator {
         BinaryOp::Add => (
             i128::from(left.lo).checked_add(i128::from(right.lo))?,
@@ -242,7 +322,7 @@ fn arithmetic_proof(operator: BinaryOp, left: Interval, right: Interval) -> Opti
         }
         _ => return None,
     };
-    if lo < INT_MIN || hi > INT_MAX {
+    if lo < domain.lo || hi > domain.hi {
         return None;
     }
     Some(CheckedProof {
@@ -257,7 +337,7 @@ fn arithmetic_proof(operator: BinaryOp, left: Interval, right: Interval) -> Opti
 }
 
 fn interval(lo: i128, hi: i128) -> Option<Interval> {
-    if lo > hi || lo < INT_MIN || hi > INT_MAX {
+    if lo > hi || lo < i64::MIN as i128 || hi > i64::MAX as i128 {
         return None;
     }
     Some(Interval {
@@ -357,12 +437,13 @@ mod tests {
     use crate::model::{Block, Function, Local, LocalKind, Program, Signature, Terminator};
 
     fn constant(result: u32, value: i128) -> Inst {
+        typed_constant(result, value, Type::Int)
+    }
+
+    fn typed_constant(result: u32, value: i128, ty: Type) -> Inst {
         Inst::Const {
             result: ValueId::new(result),
-            value: Constant::Integer {
-                value,
-                ty: Type::Int,
-            },
+            value: Constant::Integer { value, ty },
         }
     }
 
@@ -547,5 +628,119 @@ mod tests {
             verify_proofs(&program, &proofs),
             Err(RangeProofError::InvalidProofSet)
         );
+    }
+
+    #[test]
+    fn proves_fixed_width_arithmetic_only_inside_exact_domains() {
+        let program = program(vec![
+            typed_constant(0, -128, Type::I8),
+            typed_constant(1, 127, Type::I8),
+            typed_constant(2, 100, Type::I8),
+            typed_constant(3, 27, Type::I8),
+            binary(4, BinaryOp::Add, 2, 3),
+            typed_constant(5, -100, Type::I8),
+            typed_constant(6, -28, Type::I8),
+            binary(7, BinaryOp::Subtract, 5, 6),
+            typed_constant(8, 10, Type::I8),
+            typed_constant(9, -12, Type::I8),
+            binary(10, BinaryOp::Multiply, 8, 9),
+            binary(11, BinaryOp::Add, 1, 3),
+            typed_constant(12, 0, Type::U8),
+            typed_constant(13, 255, Type::U8),
+            typed_constant(14, 200, Type::U8),
+            typed_constant(15, 55, Type::U8),
+            binary(16, BinaryOp::Add, 14, 15),
+            binary(17, BinaryOp::Add, 13, 15),
+            typed_constant(18, 30_000, Type::I16),
+            typed_constant(19, 2_767, Type::I16),
+            binary(20, BinaryOp::Add, 18, 19),
+            typed_constant(21, 60_000, Type::U16),
+            typed_constant(22, 5_535, Type::U16),
+            binary(23, BinaryOp::Add, 21, 22),
+            typed_constant(24, i32::MAX as i128, Type::I32),
+            typed_constant(25, 1, Type::I32),
+            binary(26, BinaryOp::Add, 24, 25),
+            typed_constant(27, u32::MAX as i128, Type::U32),
+            typed_constant(28, 1, Type::U32),
+            binary(29, BinaryOp::Add, 27, 28),
+        ]);
+        let proofs = prove_program(&program);
+        assert_eq!(proofs.len(), 6);
+        for index in [4, 7, 10, 16, 20, 23] {
+            assert!(
+                proofs
+                    .get(FunctionId::new(0), crate::BlockId::new(0), index)
+                    .is_some()
+            );
+        }
+        for index in [11, 17, 26, 29] {
+            assert!(
+                proofs
+                    .get(FunctionId::new(0), crate::BlockId::new(0), index)
+                    .is_none()
+            );
+        }
+        verify_proofs(&program, &proofs).expect("fixed-width proofs");
+    }
+
+    #[test]
+    fn independent_verifier_rejects_omitted_fixed_width_proof() {
+        let program = program(vec![
+            typed_constant(0, 100, Type::U8),
+            typed_constant(1, 20, Type::U8),
+            binary(2, BinaryOp::Add, 0, 1),
+        ]);
+        let mut proofs = prove_program(&program);
+        assert_eq!(proofs.len(), 1);
+        proofs.proofs.remove(&(0, 0, 2));
+        assert_eq!(
+            verify_proofs(&program, &proofs),
+            Err(RangeProofError::InvalidProofSet)
+        );
+    }
+
+    #[test]
+    fn proves_fixed_width_minimum_and_maximum_values() {
+        let domains = [
+            (Type::I8, i8::MIN as i128, i8::MAX as i128),
+            (Type::I16, i16::MIN as i128, i16::MAX as i128),
+            (Type::I32, i32::MIN as i128, i32::MAX as i128),
+            (Type::U8, 0, u8::MAX as i128),
+            (Type::U16, 0, u16::MAX as i128),
+            (Type::U32, 0, u32::MAX as i128),
+        ];
+        let mut instructions = Vec::new();
+        let mut expected = Vec::new();
+        for (index, (ty, minimum, maximum)) in domains.into_iter().enumerate() {
+            let base = (index as u32) * 6;
+            instructions.extend([
+                typed_constant(base, minimum, ty),
+                typed_constant(base + 1, 0, ty),
+                binary(base + 2, BinaryOp::Add, base, base + 1),
+                typed_constant(base + 3, maximum, ty),
+                typed_constant(base + 4, 0, ty),
+                binary(base + 5, BinaryOp::Add, base + 3, base + 4),
+            ]);
+            expected.push((base + 2, minimum));
+            expected.push((base + 5, maximum));
+        }
+        let program = program(instructions);
+        let proofs = prove_program(&program);
+        assert_eq!(proofs.len(), expected.len());
+        for (instruction_index, value) in expected {
+            assert_eq!(
+                proofs
+                    .get(
+                        FunctionId::new(0),
+                        crate::BlockId::new(0),
+                        instruction_index as usize
+                    )
+                    .expect("boundary proof")
+                    .result
+                    .lo(),
+                i64::try_from(value).expect("fixed-width value fits proof representation")
+            );
+        }
+        verify_proofs(&program, &proofs).expect("fixed-width boundary proofs");
     }
 }

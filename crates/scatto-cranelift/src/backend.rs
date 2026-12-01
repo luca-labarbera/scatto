@@ -3278,12 +3278,12 @@ impl FunctionEmitter<'_, '_> {
                         self.float_compare(*operator, *left, *right)?
                     }
                     _ if is_integer_type(self.program, operand_ty) => {
-                        let proved_no_overflow = operand_ty == Type::Int
-                            && self.range_proofs.contains(
-                                self.function.id,
-                                block,
-                                instruction_index,
-                            );
+                        let has_proof =
+                            self.range_proofs
+                                .contains(self.function.id, block, instruction_index);
+                        let supported_proof_type = operand_ty == Type::Int
+                            || matches!(integer_bits(self.program, operand_ty)?, 8 | 16 | 32);
+                        let proved_no_overflow = has_proof && supported_proof_type;
                         self.integer_binary(
                             *operator,
                             *left,
@@ -6177,7 +6177,7 @@ impl FunctionEmitter<'_, '_> {
         let right = self.scalar(right)?;
         match operator {
             BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
-                if proved_no_overflow && signed && ty == Type::Int {
+                if proved_no_overflow {
                     return Ok(match operator {
                         BinaryOp::Add => self.builder.ins().iadd(left, right),
                         BinaryOp::Subtract => self.builder.ins().isub(left, right),

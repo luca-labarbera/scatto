@@ -5043,6 +5043,43 @@ cargo clippy --locked -p scatto-mir -p scatto-cranelift -p scatto-conformance --
 exit 0
 ```
 
+## O5 fixed-width exact range proofs (ADR 0114/D152)
+
+Status: IMPLEMENTED for checked `Binary` add, subtract and multiply on signed
+`Int`, `I8`, `I16`, `I32` and unsigned `U8`, `U16`, `U32`. The proof pass binds
+each tracked value to its MIR integer type, uses checked `i128` endpoint
+arithmetic, and emits only ranges wholly inside that exact type domain. The
+independent verifier reconstructs the complete expected set, including typed
+constant/local propagation, and rejects both altered and omitted proofs.
+Release Cranelift omits the overflow flag only at these verified sites; Debug
+and every unproven site retain checked arithmetic. `U64`, `CheckedNumeric`,
+branch/loop facts, sign plans and division/remainder remain outside this slice.
+No syntax, public API, ABI or performance claim is added.
+
+Verification on macOS arm64 with Rust 1.97.1 and SSD target
+`/Volumes/SSD/Codex/scatto/target-o5-fixed-width`:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo test --offline --locked -p scatto-mir range::tests
+exit 0; 8 focused MIR tests passed, including signed/unsigned min/max, valid
+add/subtract/multiply, overflow rejection, tampered proof and omitted proof.
+
+cargo test --offline --locked -p scatto-cranelift --lib
+exit 0; 7 backend unit tests passed.
+
+cargo test --offline --locked -p scatto-conformance --test native_range -- --nocapture
+exit 0; native Debug and Release match for safe and overflowing I8, I32, U8,
+U16 and U32 boundary additions, safe I8 subtraction/multiplication and
+overflowing I8 multiplication. Trap cases preserve the integer-overflow
+diagnostic.
+
+cargo clippy --offline --locked -p scatto-mir -p scatto-cranelift -p scatto-conformance --all-targets -- -D warnings
+exit 0
+```
+
 ## Release-only unique `Array.set` chains (ADR 0112/D150)
 
 Status: VERIFIED for a narrow Release-only slice. ABI `0.30.0` adds the

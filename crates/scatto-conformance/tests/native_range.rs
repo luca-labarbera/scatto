@@ -21,6 +21,7 @@ struct Case {
     source: &'static str,
     exit_code: i32,
     stderr: &'static str,
+    has_proof: bool,
 }
 
 fn work_dir() -> PathBuf {
@@ -125,12 +126,91 @@ fn release_range_proofs_preserve_values_and_overflow_traps() {
             source: "fn main() -> Int {\n    let x = 20\n    let y = x + 22\n    return y\n}\n",
             exit_code: 42,
             stderr: "",
+            has_proof: true,
         },
         Case {
             name: "constant-add-overflow",
             source: "fn main() -> Int {\n    let x = 9223372036854775807\n    let y = x + 1\n    return y\n}\n",
             exit_code: 70,
             stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
+        Case {
+            name: "i8-boundary-safe",
+            source: "fn main() -> Int {\n    let left: I8 = 120\n    let right: I8 = 7\n    let result: I8 = left + right\n    if result == 127 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "i8-boundary-overflow",
+            source: "fn main() -> Int {\n    let left: I8 = 127\n    let right: I8 = 1\n    let result: I8 = left + right\n    if result == 0 { return 42 }\n    return 43\n}\n",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
+        Case {
+            name: "u16-boundary-safe",
+            source: "fn main() -> Int {\n    let left: U16 = 65534\n    let right: U16 = 1\n    let result: U16 = left + right\n    if result == 65535 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "u8-boundary-overflow",
+            source: "fn main() -> Int {\n    let left: U8 = 255\n    let right: U8 = 1\n    let result: U8 = left + right\n    if result == 0 { return 42 }\n    return 43\n}\n",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
+        Case {
+            name: "i32-boundary-safe",
+            source: "fn main() -> Int {\n    let left: I32 = 2147483646\n    let right: I32 = 1\n    let result: I32 = left + right\n    if result == 2147483647 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "i32-boundary-overflow",
+            source: "fn main() -> Int {\n    let left: I32 = 2147483647\n    let right: I32 = 1\n    let result: I32 = left + right\n    if result == 0 { return 42 }\n    return 43\n}\n",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
+        Case {
+            name: "u32-boundary-safe",
+            source: "fn main() -> Int {\n    let left: U32 = 4294967294\n    let right: U32 = 1\n    let result: U32 = left + right\n    if result == 4294967295 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "u32-boundary-overflow",
+            source: "fn main() -> Int {\n    let left: U32 = 4294967295\n    let right: U32 = 1\n    let result: U32 = left + right\n    if result == 0 { return 42 }\n    return 43\n}\n",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
+        Case {
+            name: "i8-subtract-safe",
+            source: "fn main() -> Int {\n    let left: I8 = 100\n    let right: I8 = -27\n    let result: I8 = left - right\n    if result == 127 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "i8-multiply-safe",
+            source: "fn main() -> Int {\n    let left: I8 = 10\n    let right: I8 = 12\n    let result: I8 = left * right\n    if result == 120 { return 42 }\n    return 43\n}\n",
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "i8-multiply-overflow",
+            source: "fn main() -> Int {\n    let left: I8 = 20\n    let right: I8 = 10\n    let result: I8 = left * right\n    if result == 0 { return 42 }\n    return 43\n}\n",
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
         },
     ];
 
@@ -144,13 +224,18 @@ fn release_range_proofs_preserve_values_and_overflow_traps() {
         assert_int_return(&program);
 
         let proofs = scatto_mir::prove_program(&program);
-        if index == 0 {
+        if case.has_proof {
             assert!(
                 !proofs.is_empty(),
-                "safe constant addition should be proved"
+                "{} safe fixed-width operation should be proved",
+                case.name
             );
         } else {
-            assert!(proofs.is_empty(), "overflow must remain checked");
+            assert!(
+                proofs.is_empty(),
+                "{} overflow must remain checked",
+                case.name
+            );
         }
         scatto_mir::verify_proofs(&program, &proofs).expect("proof verification");
 
