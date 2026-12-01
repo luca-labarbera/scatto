@@ -60,8 +60,12 @@ reserved words.
 MIR and native tests cover repeated loop appends, allocation growth, aliasing,
 an ignored push after a committed push, a result diverted to another local,
 unsupported element kinds, and Debug/Release behavior under GC stress. A
-separate on/off repeated-push benchmark fixture is included; performance claims
-require measured paired evidence and are not inferred from the fixture alone.
+separate paired on/off repeated-push benchmark measured 6.564 ms immutable and
+2.515 ms optimized (2.684x paired median speedup) for 4,096 appends on macOS
+arm64. The measurement includes process startup and applies only to this
+synthetic loop. Raw samples are in
+`benches/raw/array-push-paired-ab-2026-12-01.json`; it does not establish general
+Array performance.
 
 ## Impacted specifications
 

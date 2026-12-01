@@ -20,5 +20,9 @@ python3 benches/opt/array_push/run.py \
   --output benches/raw/array-push-paired-ab.json
 ```
 
-No measurements are included until the paired run is performed. This synthetic
-workload alone does not establish general Array performance.
+On macOS arm64, a paired 21-sample run from compiler commit `f375179` measured
+6.564 ms for immutable push and 2.515 ms with the proof-gated path, a paired
+median speedup of 2.684x. The timing includes process startup and covers this
+4096-append scalar loop only; it is not a general Array performance claim.
+Raw samples are in
+[`benches/raw/array-push-paired-ab-2026-12-01.json`](../../raw/array-push-paired-ab-2026-12-01.json).

@@ -5092,8 +5092,11 @@ that push as its only consumer; the result has exactly one use, a direct store
 back to the candidate local before any subsequent local read. Aliases, ignored
 or diverted results, managed elements and unsupported control/resource paths
 remain immutable. Growth is geometric with exact-length fallback when geometric
-slack exceeds `GC_MAX_ALLOCATION` but the exact append fits. No benchmark has
-been run, so no performance gain is claimed.
+slack exceeds `GC_MAX_ALLOCATION` but the exact append fits. A paired A/B run
+for 4,096 scalar appends measured 6.564 ms immutable versus 2.515 ms optimized,
+a 2.684x median speedup on macOS arm64. The run includes process startup and
+does not establish general Array performance. Raw samples:
+`benches/raw/array-push-paired-ab-2026-12-01.json`.
 
 Verification on macOS arm64, using `/Volumes/SSD/Codex/scatto/target/array-push`:
 
@@ -5129,5 +5132,5 @@ cargo clippy --offline --locked -p scatto-mir -p scatto-runtime -p scatto-cranel
 exit 0
 ```
 
-`benches/opt/array_push` adds the isolated on/off 4,096-append workload and
-paired runner. No raw measurements are committed before a paired run.
+`benches/opt/array_push` contains the isolated on/off 4,096-append workload,
+paired runner and raw measurements.
