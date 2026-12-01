@@ -31,6 +31,10 @@ fn run_database() -> Result<Unit, DbError> effects [Database, FileRead, FileWrit
     let no_parameters: Array<SqlValue> = array.empty()
     let parameters = array.push(no_parameters, sqlite.int_value(42))
     let _inserted = sqlite.execute(database, "INSERT INTO values_table (value) VALUES (?)", parameters)?
+    let scalar = sqlite.query_int(database, "SELECT value FROM values_table ORDER BY rowid DESC", array.empty())?
+    if scalar != 42 {
+        return Err(DbError.TypeMismatch)
+    }
     let rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
     return show_rows(rows)
 }

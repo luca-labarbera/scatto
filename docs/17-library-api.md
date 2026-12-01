@@ -208,6 +208,7 @@ Task-returning signatures here are synchronous function declarations returning l
 std.sqlite.open_readonly(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.open_readwrite(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.query(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.query_int(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 ```
@@ -219,6 +220,11 @@ and `is_null`. Queries and executions prepare one SQLite statement and bind
 all values positionally; SQL values must not be interpolated into SQL text.
 `query` returns copied rows as arrays of cells, preserving SQLite's runtime
 storage class; `as_*` reports `DbError.TypeMismatch` on incompatible values.
+`query_int` is the scalar fast path: it requires one result column whose first
+row has SQLite INTEGER storage class, returns `DbError.NotFound` for no rows,
+and returns the first matching row when more than one exists. It binds the same
+bounded parameter array and rejects write statements; it does not materialize
+query result arrays or inspect later rows.
 This first slice does not expose statement handles, schema generation/binding,
 transactions or migrations and does not complete M6.2/X3.2.
 

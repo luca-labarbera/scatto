@@ -1726,6 +1726,7 @@ impl<'a> FunctionLowerer<'a> {
                         builtin @ (BuiltinFunction::SqliteOpenReadOnly
                         | BuiltinFunction::SqliteOpenReadWrite
                         | BuiltinFunction::SqliteQuery
+                        | BuiltinFunction::SqliteQueryInt
                         | BuiltinFunction::SqliteExecute
                         | BuiltinFunction::SqliteClose
                         | BuiltinFunction::SqlValueNull

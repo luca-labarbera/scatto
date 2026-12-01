@@ -54,6 +54,7 @@ pub enum ErrorKind {
     InvalidLimit,
     InvalidHandle,
     HandleLimit,
+    NotFound,
     Sqlite,
     TypeMismatch,
     InvalidUtf8,
@@ -382,6 +383,7 @@ fn ffi_status(result: Result<(), Error>) -> u32 {
             }
             ErrorKind::TypeMismatch => SQLITE_STATUS_TYPE,
             ErrorKind::InvalidUtf8 => SQLITE_STATUS_INVALID_UTF8,
+            ErrorKind::NotFound => SQLITE_STATUS_NOT_FOUND,
             ErrorKind::Sqlite => SQLITE_STATUS_SQLITE,
         },
     }
@@ -575,6 +577,57 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_query(
             buffer_out.write(pointer);
             length_out.write(length);
         }
+        Ok(())
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Returns the first row's single INTEGER column without encoding a result buffer.
+///
+/// # Safety
+///
+/// `sql` and, when non-empty, `parameters` must point to live byte ranges of
+/// their stated sizes. `value_out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_query_int(
+    handle: scatto_abi::sqlite::SqliteHandle,
+    sql: *const u8,
+    sql_len: usize,
+    parameters: *const u8,
+    parameters_len: usize,
+    value_out: *mut i64,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if sql.is_null() || value_out.is_null() || (parameters_len != 0 && parameters.is_null()) {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    if sql_len == 0 || sql_len > SQLITE_MAX_SQL_BYTES || parameters_len > SQLITE_MAX_TRANSFER_BYTES
+    {
+        return SQLITE_STATUS_LIMIT;
+    }
+    // SAFETY: pointers are non-null and lengths bounded; contents are copied.
+    let sql_bytes = unsafe { slice::from_raw_parts(sql, sql_len) }.to_vec();
+    let parameter_bytes = if parameters_len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: checked above with the same bounded slice contract.
+        unsafe { slice::from_raw_parts(parameters, parameters_len) }.to_vec()
+    };
+    let sql = match str::from_utf8(&sql_bytes) {
+        Ok(sql) => sql.to_owned(),
+        Err(_) => return SQLITE_STATUS_INVALID_UTF8,
+    };
+    let values = match decode_values(&parameter_bytes) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let value = with_ffi_database(handle, |database| database.query_int(&sql, &values))?;
+        // SAFETY: output is non-null and writable by caller contract.
+        unsafe { value_out.write(value) };
         Ok(())
     }));
     match result {
@@ -852,6 +905,13 @@ impl Database {
         query_on(&self.connection, sql, parameters)
     }
 
+    /// Returns the first row's single INTEGER column without materializing a
+    /// query-result buffer. Further rows are intentionally ignored.
+    pub fn query_int(&self, sql: &str, parameters: &[Value]) -> Result<i64, Error> {
+        validate_request(sql, parameters)?;
+        query_int_on(&self.connection, sql, parameters)
+    }
+
     pub fn transaction<T>(
         &mut self,
         operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, Error>,
@@ -1113,6 +1173,44 @@ fn query_on(
         result.rows.push(values);
     }
     Ok(result)
+}
+
+fn query_int_on(
+    connection: &SqliteConnection,
+    sql: &str,
+    parameters: &[Value],
+) -> Result<i64, Error> {
+    let values = bind_values(parameters);
+    let mut statement = connection.prepare(sql)?;
+    if !statement.readonly() {
+        return Err(Error::new(
+            ErrorKind::Sqlite,
+            "query_int accepts read-only SQL statements",
+        ));
+    }
+    if statement.column_count() != 1 {
+        return Err(Error::new(
+            ErrorKind::TypeMismatch,
+            "query_int requires exactly one output column",
+        ));
+    }
+    if statement.parameter_count() != parameters.len() {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "query_int parameter count is invalid",
+        ));
+    }
+    let mut rows = statement.query(rusqlite::params_from_iter(values))?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "query_int returned no rows"))?;
+    match row.get_ref(0)? {
+        ValueRef::Integer(value) => Ok(value),
+        _ => Err(Error::new(
+            ErrorKind::TypeMismatch,
+            "query_int result column must have SQLite INTEGER storage class",
+        )),
+    }
 }
 
 fn value_size(value: &Value) -> usize {
@@ -1406,7 +1504,10 @@ mod tests {
                 &mut handle,
             )
         };
-        assert_eq!(scatto_sqlite_adapter_abi(), 1);
+        assert_eq!(
+            scatto_sqlite_adapter_abi(),
+            scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION
+        );
         assert_eq!(status, scatto_abi::sqlite::SQLITE_STATUS_OK);
         assert_ne!(handle.0, 0);
         assert_ne!(handle.0 >> 32, 0);
@@ -1418,6 +1519,98 @@ mod tests {
             scatto_sqlite_adapter_close(handle),
             scatto_abi::sqlite::SQLITE_STATUS_INVALID_HANDLE
         );
+    }
+
+    #[test]
+    fn c_abi_query_int_is_scalar_parameterized_and_maps_failures() {
+        use scatto_abi::sqlite::*;
+        let fixture = TestDatabase::new();
+        let path = fixture
+            .path
+            .to_str()
+            .expect("UTF-8 fixture path")
+            .as_bytes();
+        let mut handle = SqliteHandle::default();
+        // SAFETY: path is a live byte slice and handle is writable output.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    path.as_ptr(),
+                    path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut handle,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+
+        let mut result = -1_i64;
+        let sql = b"SELECT 42 UNION ALL SELECT 99";
+        // SAFETY: SQL slice and output satisfy query_int's ABI contract.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_query_int(
+                    handle,
+                    sql.as_ptr(),
+                    sql.len(),
+                    std::ptr::null(),
+                    0,
+                    &mut result,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(result, 42);
+
+        let sql = b"SELECT ?1";
+        let mut parameters = Vec::new();
+        parameters.extend_from_slice(&SQLITE_VALUE_INT.to_le_bytes());
+        parameters.extend_from_slice(&8_u32.to_le_bytes());
+        parameters.extend_from_slice(&73_i64.to_le_bytes());
+        // SAFETY: bounded wire data and scalar output live through the call.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_query_int(
+                    handle,
+                    sql.as_ptr(),
+                    sql.len(),
+                    parameters.as_ptr(),
+                    parameters.len(),
+                    &mut result,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(result, 73);
+
+        for (sql, expected) in [
+            (&b"SELECT 1 WHERE 0"[..], SQLITE_STATUS_NOT_FOUND),
+            (&b"SELECT 1.0"[..], SQLITE_STATUS_TYPE),
+            (&b"SELECT 1, 2"[..], SQLITE_STATUS_TYPE),
+            (
+                &b"CREATE TABLE blocked (id INTEGER)"[..],
+                SQLITE_STATUS_SQLITE,
+            ),
+        ] {
+            let before = result;
+            // SAFETY: SQL slice and output are valid for each bounded call.
+            assert_eq!(
+                unsafe {
+                    scatto_sqlite_adapter_query_int(
+                        handle,
+                        sql.as_ptr(),
+                        sql.len(),
+                        std::ptr::null(),
+                        0,
+                        &mut result,
+                    )
+                },
+                expected
+            );
+            assert_eq!(result, before, "failed query must not mutate output");
+        }
+        assert_eq!(scatto_sqlite_adapter_close(handle), SQLITE_STATUS_OK);
     }
 
     #[test]
@@ -1740,6 +1933,46 @@ mod tests {
 
         assert_eq!(write.kind(), ErrorKind::Sqlite);
         assert_eq!(mismatch.kind(), ErrorKind::InvalidLimit);
+    }
+
+    #[test]
+    fn query_int_returns_first_integer_without_requiring_single_row() {
+        let fixture = TestDatabase::new();
+        let result = fixture
+            .database()
+            .query_int(
+                "SELECT value FROM (SELECT ?1 AS value UNION ALL SELECT 99)",
+                &[Value::Int(42)],
+            )
+            .expect("first integer row");
+        assert_eq!(result, 42);
+    }
+
+    #[test]
+    fn query_int_requires_one_integer_column_and_a_row() {
+        let fixture = TestDatabase::new();
+        let database = fixture.database();
+        let no_rows = database
+            .query_int("SELECT 1 WHERE 0", &[])
+            .expect_err("empty result is NotFound");
+        let two_columns = database
+            .query_int("SELECT 1, 2", &[])
+            .expect_err("multiple result columns rejected");
+        let wrong_storage_class = database
+            .query_int("SELECT 1.0", &[])
+            .expect_err("REAL is not INTEGER storage class");
+        let parameter_mismatch = database
+            .query_int("SELECT ?1", &[])
+            .expect_err("all parameters must be supplied");
+        let write_statement = database
+            .query_int("CREATE TABLE records (value INTEGER)", &[])
+            .expect_err("write statement rejected");
+
+        assert_eq!(no_rows.kind(), ErrorKind::NotFound);
+        assert_eq!(two_columns.kind(), ErrorKind::TypeMismatch);
+        assert_eq!(wrong_storage_class.kind(), ErrorKind::TypeMismatch);
+        assert_eq!(parameter_mismatch.kind(), ErrorKind::InvalidLimit);
+        assert_eq!(write_statement.kind(), ErrorKind::Sqlite);
     }
 
     #[test]

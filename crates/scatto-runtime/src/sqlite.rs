@@ -75,6 +75,14 @@ unsafe extern "C" {
         buffer_out: *mut *mut u8,
         length_out: *mut usize,
     ) -> u32;
+    fn scatto_sqlite_adapter_query_int(
+        handle: AdapterHandle,
+        sql: *const u8,
+        sql_len: usize,
+        parameters: *const u8,
+        parameters_len: usize,
+        value_out: *mut i64,
+    ) -> u32;
     fn scatto_sqlite_adapter_free_buffer(buffer: *mut u8, length: usize);
 }
 
@@ -102,7 +110,8 @@ pub unsafe extern "C" fn scatto_rt_sqlite_call(
     if output.is_null() || (argc > 0 && args.is_null()) {
         return 1;
     }
-    if unsafe { scatto_sqlite_adapter_abi() } != abi::SQLITE_ADAPTER_ABI_VERSION {
+    let adapter_abi = unsafe { scatto_sqlite_adapter_abi() };
+    if !adapter_abi_matches(adapter_abi) {
         unsafe { write_result(output, err(DB_ERROR_SQLITE)) };
         return 0;
     }
@@ -120,6 +129,10 @@ pub unsafe extern "C" fn scatto_rt_sqlite_call(
     0
 }
 
+fn adapter_abi_matches(version: u64) -> bool {
+    version == abi::SQLITE_ADAPTER_ABI_VERSION
+}
+
 fn dispatch(
     op: i32,
     args: &[u64],
@@ -130,6 +143,7 @@ fn dispatch(
         abi::SQLITE_OP_OPEN_READ_ONLY => open(args, false),
         abi::SQLITE_OP_OPEN_READ_WRITE => open(args, true),
         abi::SQLITE_OP_QUERY => query(args, array_descriptor, rows_descriptor),
+        abi::SQLITE_OP_QUERY_INT => query_int(args),
         abi::SQLITE_OP_EXECUTE => execute(args),
         abi::SQLITE_OP_CLOSE => close(args),
         abi::SQLITE_OP_VALUE_NULL => make_value(args, abi::SQLITE_VALUE_NULL, &[]),
@@ -366,6 +380,41 @@ fn query(
         Ok(rows) => ok(rows as u64),
         Err(error) => err(error),
     }
+}
+
+fn query_int(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 3 || args.contains(&0) {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let handle = AdapterHandle(args[0]);
+    let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
+    let Ok(sql) = str::from_utf8(sql) else {
+        return err(DB_ERROR_INVALID_UTF8);
+    };
+    if sql.is_empty() || sql.len() > abi::SQLITE_MAX_SQL_BYTES {
+        return err(DB_ERROR_LIMIT);
+    }
+    let parameters = match encode_parameters(args[2] as usize) {
+        Ok(parameters) => parameters,
+        Err(error) => return err(error),
+    };
+    let mut value = 0_i64;
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: the managed inputs remain rooted by the caller; encoded
+        // parameters and output slot stay live for the complete adapter call.
+        unsafe {
+            scatto_sqlite_adapter_query_int(
+                handle,
+                sql.as_ptr(),
+                sql.len(),
+                parameters.as_ptr(),
+                parameters.len(),
+                &mut value,
+            )
+        }
+    };
+    status_result(status, value as u64)
 }
 
 struct QueryBuffer {
@@ -675,6 +724,7 @@ fn error_from_adapter_status(status: u32) -> u64 {
         abi::SQLITE_STATUS_INVALID_HANDLE => DB_ERROR_INVALID_HANDLE,
         abi::SQLITE_STATUS_LIMIT => DB_ERROR_LIMIT,
         abi::SQLITE_STATUS_TYPE => DB_ERROR_TYPE_MISMATCH,
+        abi::SQLITE_STATUS_NOT_FOUND => DB_ERROR_NOT_FOUND,
         abi::SQLITE_STATUS_INVALID_UTF8 => DB_ERROR_INVALID_UTF8,
         abi::SQLITE_STATUS_INVALID_ARGUMENT => DB_ERROR_INVALID_PATH,
         _ => DB_ERROR_SQLITE,
@@ -887,6 +937,10 @@ mod tests {
             DB_ERROR_TYPE_MISMATCH
         );
         assert_eq!(
+            error_from_adapter_status(abi::SQLITE_STATUS_NOT_FOUND),
+            DB_ERROR_NOT_FOUND
+        );
+        assert_eq!(
             error_from_adapter_status(abi::SQLITE_STATUS_INVALID_UTF8),
             DB_ERROR_INVALID_UTF8
         );
@@ -894,6 +948,13 @@ mod tests {
             error_from_adapter_status(abi::SQLITE_STATUS_SQLITE),
             DB_ERROR_SQLITE
         );
+    }
+
+    #[test]
+    fn adapter_abi_mismatch_fails_closed() {
+        assert!(adapter_abi_matches(abi::SQLITE_ADAPTER_ABI_VERSION));
+        assert!(!adapter_abi_matches(abi::SQLITE_ADAPTER_ABI_VERSION - 1));
+        assert!(!adapter_abi_matches(abi::SQLITE_ADAPTER_ABI_VERSION + 1));
     }
 
     #[test]

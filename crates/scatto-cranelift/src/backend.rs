@@ -3621,16 +3621,18 @@ impl FunctionEmitter<'_, '_> {
                     .builder
                     .ins()
                     .iconst(types::I64, arguments.len() as i64);
-                let (value_array_desc, rows_desc) = if *builtin == BuiltinFunction::SqliteQuery {
-                    (
-                        self.container_descriptor(Type::SqlValueArray)?,
-                        self.container_descriptor(Type::SqlValueArrayArray)?,
-                    )
+                let value_array_desc = if matches!(
+                    builtin,
+                    BuiltinFunction::SqliteQuery | BuiltinFunction::SqliteQueryInt
+                ) {
+                    self.container_descriptor(Type::SqlValueArray)?
                 } else {
-                    (
-                        self.builder.ins().iconst(types::I64, 0),
-                        self.builder.ins().iconst(types::I64, 0),
-                    )
+                    self.builder.ins().iconst(types::I64, 0)
+                };
+                let rows_desc = if *builtin == BuiltinFunction::SqliteQuery {
+                    self.container_descriptor(Type::SqlValueArrayArray)?
+                } else {
+                    self.builder.ins().iconst(types::I64, 0)
                 };
                 let call = self.builder.ins().call(
                     self.runtime_refs.sqlite_call,
@@ -7110,6 +7112,7 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqliteOpenReadOnly => SQLITE_OP_OPEN_READ_ONLY,
         BuiltinFunction::SqliteOpenReadWrite => SQLITE_OP_OPEN_READ_WRITE,
         BuiltinFunction::SqliteQuery => SQLITE_OP_QUERY,
+        BuiltinFunction::SqliteQueryInt => SQLITE_OP_QUERY_INT,
         BuiltinFunction::SqliteExecute => SQLITE_OP_EXECUTE,
         BuiltinFunction::SqliteClose => SQLITE_OP_CLOSE,
         BuiltinFunction::SqlValueNull => SQLITE_OP_VALUE_NULL,

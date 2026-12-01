@@ -142,6 +142,26 @@ pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
 
+## Optional SQLite adapter (ABI 2)
+
+These are adapter-owned symbols, outside `ALL_RUNTIME_SYMBOLS`. SQLite query
+operations execute synchronously on the managed owner thread behind the
+runtime `NativeBoundary`; no adapter thread calls generated Scatto code.
+
+| Entry point | Affinity | Blocking | Managed | Effect | N>1 gate |
+|---|---|---|---|---|---|
+| `scatto_sqlite_adapter_abi` | I | N | none | internal | scalar version handshake |
+| `scatto_sqlite_adapter_open` | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_close` | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_execute` | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_query_int` | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_query` | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_free_buffer` | P | N | none | Database | adapter-owned buffer lifetime |
+
+ABI 2 adds the scalar integer query symbol and `NOT_FOUND` status. The runtime
+requires an exact version match and maps a mismatch to `DbError.Sqlite`. See
+`docs/04-runtime-abi.md` and ADR 0099 for argument, type and row semantics.
+
 ## Optional HTTP server adapter (ABI 1)
 
 These symbols belong to the independent, opt-in

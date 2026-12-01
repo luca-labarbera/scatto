@@ -4686,3 +4686,22 @@ runtime improved paired medians 8.53% at 4,000 keys, 7.95% at 16,000 and
 8.28% at 4,000 keys × 8. The combined build remained about 6%, 16% and 27%
 slower than Rust respectively. Raw data is in
 `benches/raw/map-growth-final-ab.json`.
+
+## M6.2 SQLite scalar query fast path
+
+Ticket: D137 / ADR 0099. SQLite adapter ABI 2 adds
+`std.sqlite.query_int(connection, sql, params)` which
+returns the first row's single SQLite INTEGER value through a scalar adapter
+ABI, avoiding nested `Array<Array<SqlValue>>` materialization. Empty results
+map to `DbError.NotFound`; non-INTEGER storage classes and multiple columns
+map to `TypeMismatch`. The call retains read-only statement checks, parameter
+binding/count limits, the adapter authorizer and panic boundary, runtime native
+boundary, and the same GC-rooted connection/SQL/parameters inputs.
+
+Evidence: adapter tests cover first-row behavior, NotFound, multiple columns,
+REAL storage class, parameter-count mismatch and rejected write statements.
+The CLI SQLite fixture type-checks with this API. A release Scatto build and
+run linked the release runtime/adapter archives in a temporary project and
+printed `42` then `0`. Workspace test/Clippy/fmt evidence is recorded in the
+implementation commit. The performance effect is unmeasured pending the
+separate benchmark runner; no speed claim is made here.

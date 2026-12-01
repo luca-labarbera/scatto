@@ -552,6 +552,19 @@ queue, cancellable idle accept and copied completion data. The server adapter
 symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly as the client adapter
 symbols are.
 
+## M6.2 SQLite adapter ABI 2
+
+The optional `libscatto_sqlite_adapter.a` handshake is ABI `2`. It adds
+`scatto_sqlite_adapter_query_int(handle, sql, sql_len, parameters,
+parameters_len, value_out)` and the `SQLITE_STATUS_NOT_FOUND` status. The
+scalar operation prepares one read-only statement, checks the parameter count
+and one-column shape, steps only to the first row, and writes an `i64` only
+when SQLite reports INTEGER storage class. It does not allocate or return an
+adapter-owned result buffer. The runtime validates the ABI handshake before
+dispatch; mismatches map to `DbError.Sqlite` and fail closed. General query
+continues to use the copied result-buffer ABI; both paths share the adapter
+registry, parameter bounds, authorizer and panic boundary.
+
 ## Managed-thread affinity (P1)
 
 The first managed heap, root-stack or task operation claims one process-global
