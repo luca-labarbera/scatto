@@ -4104,8 +4104,9 @@ exit 0 in 56.00s
 
 ## M5.3 Go importer: inventory and partial typed IR
 
-Status: IN PROGRESS; the inventory and one preview rule are implemented, but
-M5.3 conversion and equivalence gates remain open. ADR 0091/D127 records the
+Status: IN PROGRESS; the inventory and five narrow deterministic rewrite rules
+are implemented, but M5.3 conversion and equivalence gates remain open.
+ADR 0091/D127 records the
 initial protocol boundary; ADR 0092/D128 proposes partial type analysis.
 
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
@@ -4129,14 +4130,18 @@ Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
 GO-008 emits the exact pure comparison of an `int64` parameter against a
-decimal integer literal. Importer version 0.7.0 adds GO-011 for zero-argument
-functions returning predeclared Bool literals and extends GO-009 to composed
-pure Bool predicates from one to four parameters with `!`, `&&`, `||`, `==` and
+decimal integer literal. Importer version 0.9.0 adds GO-012 for pure `int64`
+identity functions and GO-011 for zero-argument functions returning
+predeclared Bool literals; GO-009 handles composed pure Bool predicates from
+one to four parameters with `!`, `&&`, `||`, `==` and
 `!=`, preserving Go AST grouping and limiting expression-tree depth to 64. The
 verifier enumerates all Bool combinations, up to 16 per four-parameter function.
-GO-010 compares two built-in `int64`
-parameters with `<`, `<=`, `>`, `>=`, `==` or `!=`; it does no arithmetic and
-preserves operand order.
+GO-010 compares two built-in `int64` parameters with `<`, `<=`, `>`, `>=`,
+`==` or `!=`; it does no arithmetic and preserves operand order. GO-011 accepts
+zero-argument functions returning only the predeclared Bool constants. GO-012
+maps a direct single-parameter `int64` identity and never performs arithmetic,
+preserving every signed input. The verifier records its results as JSON signed
+integers alongside Bool results for the earlier predicates.
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
 Calls, literals, comments, methods and other unmatched symbols remain
@@ -4153,7 +4158,7 @@ Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
-exit 0; 16 tests passed, including composed one-to-four-parameter GO-009 candidates, the depth bound and near-misses, GO-010 candidates, dependency-first ordering and cycle exclusion
+exit 0; 17 tests passed, including composed one-to-four-parameter GO-009 candidates, the depth bound and near-misses, GO-010 candidates, GO-011 constants, GO-012 identities and near-misses, dependency-first ordering and cycle exclusion
 
 python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
@@ -4233,24 +4238,26 @@ of a mismatched snapshot.
 
 ## M5.4 Go differential fixture verification
 
-Status: IN PROGRESS; the first deterministic verifier slice is implemented on
-branch `m5.4/rewrite-verify`. ADR 0095/D133 was owner-approved on 2026-12-01.
-Follow-ups add structured stage-failure JSON and bounded custom input cases.
+Status: IN PROGRESS; the deterministic fixture verifier is implemented.
+ADR 0095/D133 was owner-approved on 2026-12-01. This slice adds bounded custom
+input cases and typed GO-012 Int-result comparisons.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
 Go snapshot and individual source-file hash, validates the conversion report,
 and rejects a converted target file that differs from the fresh candidates.
-It copies only exact GO-008/009/010/011 pure functions into generated Go and Scatto
+It copies only exact GO-008/009/010/011/012 pure functions into generated Go and Scatto
 harnesses under a temporary directory on the same volume. It never runs the
 source project's entrypoint, test suite, imports, generators or build scripts.
 The report separates compile/type-check/run status from per-input results and
 marks the original suite `not_run`; `fixture_passed` covers only the finite
-recorded inputs and is not a proof of universal equivalence. Optional
-`--fixtures CASES.json` adds validated Bool/Int64 inputs to the automatic
-matrix; an optional expected Bool checks both runtimes against an independent
-oracle. GO-011 adds one zero-input automatic fixture for each constant helper.
-The end-to-end report shows 52 automatic plus 5 custom cases. Unsafe
+recorded inputs and is not a proof of universal equivalence. Bool and signed
+Int results retain their JSON scalar types. Optional
+`--fixtures CASES.json` adds validated Bool/Int64 inputs and expected results
+to the automatic matrix. GO-011 adds one zero-input automatic fixture per
+constant helper; GO-012 checks five signed identity boundary values. Int
+results and optional expected values stay numeric in the report. The
+end-to-end report shows 57 automatic plus 6 custom cases. Unsafe
 IDs and inputs with the wrong parameter type are rejected before harness
 generation. With `--json`, failed compile/type-check/run stages return a
 structured failure report.
@@ -4258,11 +4265,14 @@ structured failure report.
 Verification on macOS arm64:
 
 ```text
-CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration type-checks and differentially verifies a four-parameter GO-009 function across all 16 Bool inputs plus a GO-011 zero-input helper, adds five custom typed cases with expected results, exercises a deliberate oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli rewrite_verify
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration converts GO-009/011/012/010 in one type-checked library, then verifies a four-parameter GO-009 function across all 16 Bool inputs, a GO-011 zero-input helper and GO-012 across signed boundaries. It adds six custom typed cases including an Int result expectation, exercises a deliberate Bool-oracle mismatch, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
-CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target CARGO_BUILD_JOBS=1 cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
 exit 0
+
+(cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOPROXY=off GOSUMDB=off go test ./...)
+exit 0; all 17 importer tests passed.
 
 cargo fmt --all -- --check
 exit 0

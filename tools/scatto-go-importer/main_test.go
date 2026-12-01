@@ -431,7 +431,7 @@ type Count = int64
 func Alias(left, right Count) bool { return left < right }
 func Mixed(left int64, right int) bool { return left < int64(right) }
 func TooMany(left, middle, right int64) bool { return left < right }
-func identity(value int64) int64 { return value }
+func identity(value int64) int64 { return value + 1 }
 type Gate struct{}
 func (Gate) Method(left, right int64) bool { return left < right }
 func Generic[T ~int64](left, right T) bool { return left < right }
@@ -476,6 +476,61 @@ func Compare_Pair(left, right int64) bool { return left > right }
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil ||
 			symbols[name].Reason != "target name collides with another source symbol" {
 			t.Fatalf("GO-010 collision was not kept manual for %s: %+v", name, symbols[name])
+		}
+	}
+}
+
+func TestMigrationIRProposesOnlyExactPureInt64Identity(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/int64-identity\n\ngo 1.26\n")
+	writeFixture(t, root, "identity.go", `package identity
+func Identity(value int64) int64 { return value }
+func identityPrivate(value int64) int64 { return value }
+func Call(value int64) int64 { return helper(value) }
+func helper(value int64) int64 { return value + 1 }
+func Changed(value int64) int64 { value++; return value }
+func WithComment(value int64) int64 { // comment
+	return value
+}
+// doc comment
+func WithDoc(value int64) int64 { return value }
+type Count = int64
+func Alias(value Count) Count { return value }
+func NamedResult(value int64) (result int64) { return value }
+type Gate struct{}
+func (Gate) Method(value int64) int64 { return value }
+func Generic[T ~int64](value T) T { return value }
+func TooMany(a, b int64) int64 { return a }
+func mainValue(value int64) int64 { return value }
+func Main(value int64) int64 { return value }
+func Literal() int64 { return 7 }
+`)
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 3 {
+		t.Fatalf("unexpected int64 identity analysis: %+v", result.ir)
+	}
+	symbols := make(map[string]irSymbol)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		symbols[symbol.Name] = symbol
+	}
+	want := map[string]string{
+		"Identity":        "pub fn identity(value: Int) -> Int {\n    return value\n}",
+		"identityPrivate": "fn identity_private(value: Int) -> Int {\n    return value\n}",
+		"mainValue":       "fn main_value(value: Int) -> Int {\n    return value\n}",
+	}
+	for name, source := range want {
+		symbol := symbols[name]
+		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil || symbol.RewriteCandidate.RuleID != "GO-012" || symbol.RewriteCandidate.TargetSource != source {
+			t.Fatalf("unexpected GO-012 candidate for %s: %+v", name, symbol)
+		}
+	}
+	for _, name := range []string{"Call", "helper", "Changed", "WithComment", "WithDoc", "Alias", "NamedResult", "Method", "Generic", "TooMany", "Main", "Literal"} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
+			t.Fatalf("near-miss integer identity %s was proposed: %+v", name, symbols[name])
 		}
 	}
 }

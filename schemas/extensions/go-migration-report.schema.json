@@ -43,7 +43,7 @@
       "type": "object",
       "required": ["rule_id", "target_name", "target_source"],
       "properties": {
-        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011"] },
+        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"] },
         "target_name": { "type": "string" },
         "target_source": { "type": "string" }
       }
@@ -55,7 +55,7 @@
         "package": { "type": "string" },
         "source_path": { "type": "string" },
         "symbol": { "type": "string" },
-        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011"] },
+        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"] },
         "target_name": { "type": "string" },
         "target_source": { "type": "string" }
       }

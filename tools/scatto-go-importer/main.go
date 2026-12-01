@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion       = "0.7.0"
+	importerVersion       = "0.9.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -776,6 +776,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
+				} else if candidate := int64IdentityCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
 				} else if candidate := int64ComparisonCandidate(file, fn, object, info); candidate != nil {
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
@@ -975,6 +979,55 @@ func boolConstantCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object
 	}
 	target := fmt.Sprintf("%sfn %s() -> Bool {\n    return %s\n}", visibility, targetName, value.Name)
 	return &rewriteCandidate{RuleID: "GO-011", TargetName: targetName, TargetSource: target}
+}
+
+func int64IdentityCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 1 ||
+		fn.Type.Params == nil || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) != 1 {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	parameterName := fn.Type.Params.List[0].Names[0]
+	parameterType, ok := fn.Type.Params.List[0].Type.(*ast.Ident)
+	if !ok || parameterType.Name != "int64" || parameterName.Name == "_" || !isASCIIGoIdentifier(parameterName.Name) {
+		return nil
+	}
+	if fn.Type.Results == nil || len(fn.Type.Results.List) != 1 || len(fn.Type.Results.List[0].Names) != 0 {
+		return nil
+	}
+	resultType, ok := fn.Type.Results.List[0].Type.(*ast.Ident)
+	if !ok || resultType.Name != "int64" {
+		return nil
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Params().Len() != 1 || signature.Results().Len() != 1 ||
+		!types.Identical(signature.Params().At(0).Type(), types.Typ[types.Int64]) ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Int64]) ||
+		signature.Params().At(0).Name() != parameterName.Name {
+		return nil
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 {
+		return nil
+	}
+	returnedName, ok := returned.Results[0].(*ast.Ident)
+	if !ok || returnedName.Name != parameterName.Name || info.Uses[returnedName] != signature.Params().At(0) {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	target := fmt.Sprintf("%sfn %s(%s: Int) -> Int {\n    return %s\n}", visibility, targetName, parameterName.Name, parameterName.Name)
+	return &rewriteCandidate{RuleID: "GO-012", TargetName: targetName, TargetSource: target}
 }
 
 func renderBoolPredicateExpression(expression ast.Expr, parameters map[string]bool, info *types.Info, depth int) (string, bool) {

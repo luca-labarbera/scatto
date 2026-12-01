@@ -63,6 +63,10 @@ GO-011 accepts zero-parameter, non-method, non-generic functions with one
 built-in `bool` result and a single return of the predeclared `true` or `false`
 constant. It rejects shadowed identifiers, comments, extra statements,
 parameters and calls; conversion emits the matching Bool literal.
+GO-012 accepts one explicitly declared built-in `int64` parameter and result
+and returns the same parameter object. Aliases, named results, arithmetic,
+calls, methods, generics, comments and extra statements remain manual. The
+identity mapping preserves the complete signed domain to Scatto `Int`.
 
 Each package IR record includes its canonical import path and same-module
 `depends_on` edges. `conversion_order` is a deterministic topological ordering
@@ -89,19 +93,20 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
   separately bounded resolver can reproduce their selected Go environment.
 - The IR is intentionally partial: it does not model ownership, effects,
   control-flow equivalence, dependency APIs or wire-format behavior.
-- GO-008/GO-009/GO-010 do not establish differential equivalence. GO-001 overflow,
+- GO-008/GO-009/GO-010/GO-011/GO-012 do not establish differential equivalence. GO-001 overflow,
   `(T,error)`, pointers, aggregates and all other recipes remain manual or
   blocked.
-- M5.3 remains in progress; only the narrow GO-008/GO-009/GO-010 conversion rules are implemented.
+- M5.3 remains in progress; only the narrow GO-008/GO-009/GO-010/GO-011/GO-012 conversion rules are implemented.
   The broader conversion pipeline and differential verification remain open.
-  ADR 0095 adds only finite GO-008/GO-009/GO-010 fixture evidence; universal
+  ADR 0095 adds only finite GO-008/GO-009/GO-010/GO-011/GO-012 fixture evidence; universal
   equivalence and source-project test execution remain open.
 
 ## Verification
 
-Go tests cover the GO-008 through GO-011 golden snippets, overflow-sensitive
-arithmetic remaining manual, imports/build constraints and shadowed builtin
-types being blocked. Rust tests type-check the generated library, validate snapshot
+Go tests cover the GO-008 through GO-012 golden snippets, overflow-sensitive
+arithmetic and GO-012 near-misses remaining manual, imports/build constraints
+and shadowed builtin types being blocked. Rust tests type-check the generated
+library, validate snapshot
 freshness, and ensure the conversion report cannot claim equivalence. The
 conversion command does not execute the Go source or generated program.
 `STATUS.md` records exact commands and outcomes.

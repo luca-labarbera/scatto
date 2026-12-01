@@ -4,7 +4,7 @@ Status: ACCEPTED (owner-approved 2026-12-01)
 
 ## Context
 
-M5.3 can stage the narrow pure GO-008 through GO-011 subset into a fresh
+M5.3 can stage the narrow pure GO-008 through GO-012 subset into a fresh
 Scatto library, but type-check success does not establish behavioral
 equivalence. M5.4 needs executable evidence while preserving the source tree
 and avoiding the source project's entrypoint, test suite, imports, generators
@@ -14,7 +14,7 @@ and build scripts.
 
 Add `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
-[--json]` for GO-008/009/010/011
+[--json]` for GO-008/009/010/011/012
 only. The explicit `--approve-execution` flag is required. The verifier
 re-scans the Go root, requires the migration and conversion reports to match
 that snapshot, and checks that the converted source is exactly the generated
@@ -23,18 +23,23 @@ into generated Go and Scatto harnesses in a temporary directory, builds them
 offline and compares their boolean outputs.
 
 Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
-Bool truth table for each candidate (up to 16 inputs at four parameters), a
-zero-input GO-011 case and a 5-by-5 signed `int64` ordering matrix for GO-010. The
+Bool truth table for each candidate (up to 16 inputs at four parameters), one
+zero-input GO-011 case, GO-012 signed identity values, and a 5-by-5 signed
+`int64` ordering matrix for GO-010. Go and Scatto outputs may be Bool or Int,
+depending on the candidate rule. The
 versioned report stores each input and both results. `fixture_passed` means
 only that these recorded finite cases matched; it is not a proof over all
 inputs. Compilation and execution failures return a structured report with the
 failed stage and bounded diagnostic. Project tests are marked `not_run`.
+GO-012 outputs and optional expectations are signed Int64 numbers; Bool rules
+continue to use JSON booleans. The verification report schema encodes both
+result types explicitly.
 Optional custom fixtures contain only candidate names, bounded case IDs and
 typed JSON Bool/Int64 inputs. Their schema is separate from the report schema;
 the verifier validates exact arity/type and case limits before rendering any
 source. They add rows to the automatic matrix and do not replace it. The report
 counts automatic and custom cases separately and tags each row with its origin.
-An optional expected Bool provides an independent oracle; a case passes only
+An optional expected Bool or Int provides an independent oracle; a case passes only
 when Go and Scatto agree with each other and with that value.
 Input is limited to 1 MiB, 512 custom cases overall, 256 per candidate, and
 48 ASCII alphanumeric/underscore/hyphen bytes per case ID.
@@ -42,7 +47,7 @@ Input is limited to 1 MiB, 512 custom cases overall, 256 per candidate, and
 The runner uses filtered environment variables and a temporary working
 directory. It does not claim an OS sandbox. The harness contains no user
 entrypoint, imports, calls, loops, file/network effects or generated build
-scripts; only fresh-scan functions accepted by the three rules are copied in.
+scripts; only fresh-scan functions accepted by the supported rewrite rules are copied in.
 Source and converted projects remain unchanged, and the temporary directory is
 removed on exit.
 
@@ -69,7 +74,7 @@ removed on exit.
 ## Tests and migration
 
 Test consent and offline gates, stale snapshots, tampered conversion output,
-GO-008/009/010/011 fixture matrices, typed custom input/expectation validation,
+GO-008/009/010/011/012 fixture matrices, typed custom input/expectation validation,
 mismatch evidence and unchanged source and converted directories. The command adds
 schema-v1 verification report and fixture-input schemas; it does not change
 source syntax, runtime ABI or existing migration artifacts.

@@ -47,7 +47,7 @@
       "properties": {
         "symbol": { "type": "string", "minLength": 1 },
         "source_path": { "type": "string", "minLength": 1 },
-        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011"] },
+        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"] },
         "status": { "enum": ["fixtures_passed", "fixture_failed"] },
         "fixture_count": { "type": "integer", "minimum": 1 },
         "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
@@ -61,9 +61,18 @@
         "id": { "type": "string", "minLength": 1 },
         "kind": { "enum": ["automatic", "custom"] },
         "inputs": { "type": "array", "items": { "type": "string" } },
-        "expected_result": { "type": "boolean" },
-        "source_result": { "type": "boolean" },
-        "target_result": { "type": "boolean" },
+        "expected_result": { "oneOf": [
+          { "type": "boolean" },
+          { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 }
+        ] },
+        "source_result": { "oneOf": [
+          { "type": "boolean" },
+          { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 }
+        ] },
+        "target_result": { "oneOf": [
+          { "type": "boolean" },
+          { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 }
+        ] },
         "matched": { "type": "boolean" }
       }
     },

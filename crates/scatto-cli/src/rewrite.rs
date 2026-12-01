@@ -998,12 +998,27 @@ struct VerifyParameter {
     ty: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct VerifyFixture {
     id: String,
     inputs: Vec<String>,
     kind: &'static str,
-    expected_result: Option<bool>,
+    expected_result: Option<FixtureResult>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum FixtureResult {
+    Bool(bool),
+    Int(i64),
+}
+
+impl FixtureResult {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Bool(value) => json!(value),
+            Self::Int(value) => json!(value),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -1241,8 +1256,12 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
             candidate.symbol
         ));
     }
-    if header[close + 1..].trim() != "-> Bool {" {
-        return Err(format!("candidate {} must return Bool", candidate.symbol));
+    let result_type = verification_result_type(&candidate.rule_id);
+    if header[close + 1..].trim() != format!("-> {result_type} {{") {
+        return Err(format!(
+            "candidate {} must return {result_type}",
+            candidate.symbol
+        ));
     }
     let raw_parameters = &header[open + 1..close];
     let parameters = if raw_parameters.trim().is_empty() {
@@ -1277,6 +1296,7 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
                 && parameters.iter().all(|parameter| parameter.ty == "Bool")
         }
         "GO-011" => parameters.is_empty(),
+        "GO-012" => parameters.len() == 1 && parameters[0].ty == "Int",
         "GO-010" => {
             parameters.len() == 2 && parameters.iter().all(|parameter| parameter.ty == "Int")
         }
@@ -1295,6 +1315,10 @@ fn is_source_identifier(value: &str) -> bool {
     let mut bytes = value.bytes();
     matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn verification_result_type(rule_id: &str) -> &'static str {
+    if rule_id == "GO-012" { "Int" } else { "Bool" }
 }
 
 fn build_verify_fixtures(
@@ -1372,6 +1396,10 @@ fn build_verify_fixtures(
                 .collect()
         }
         "GO-011" => vec![vec![]],
+        "GO-012" => [i64::MIN, -1, 0, 1, i64::MAX]
+            .into_iter()
+            .map(|value| vec![value.to_string()])
+            .collect(),
         _ => {
             return Err(format!(
                 "candidate {} uses an unsupported verification rule",
@@ -1382,15 +1410,33 @@ fn build_verify_fixtures(
     Ok(raw_inputs
         .into_iter()
         .enumerate()
-        .map(|(index, inputs)| VerifyFixture {
-            id: format!(
-                "{}-{}-{index:04}",
-                candidate.rule_id.to_ascii_lowercase(),
-                candidate.target_name
-            ),
-            inputs,
-            kind: "automatic",
-            expected_result: None,
+        .map(|(index, inputs)| {
+            let expected_result = match candidate.rule_id.as_str() {
+                "GO-011" => candidate
+                    .target_source
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("return "))
+                    .and_then(|value| match value {
+                        "true" => Some(FixtureResult::Bool(true)),
+                        "false" => Some(FixtureResult::Bool(false)),
+                        _ => None,
+                    }),
+                "GO-012" => inputs
+                    .first()
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .map(FixtureResult::Int),
+                _ => None,
+            };
+            VerifyFixture {
+                id: format!(
+                    "{}-{}-{index:04}",
+                    candidate.rule_id.to_ascii_lowercase(),
+                    candidate.target_name
+                ),
+                inputs,
+                kind: "automatic",
+                expected_result,
+            }
         })
         .collect())
 }
@@ -1480,13 +1526,18 @@ fn append_custom_fixtures(
                 return Err(format!("custom fixtures repeat case id {id} for {symbol}"));
             }
             let expected_result = if has_expected {
-                Some(
-                    case.get("expected")
-                        .and_then(Value::as_bool)
-                        .ok_or_else(|| {
-                            format!("custom case {id} expected result must be a JSON boolean")
-                        })?,
-                )
+                let expected = case.get("expected").expect("key presence checked");
+                Some(if candidate.candidate.rule_id == "GO-012" {
+                    FixtureResult::Int(expected.as_i64().ok_or_else(|| {
+                        format!(
+                            "custom case {id} expected result must be a signed 64-bit JSON integer"
+                        )
+                    })?)
+                } else {
+                    FixtureResult::Bool(expected.as_bool().ok_or_else(|| {
+                        format!("custom case {id} expected result must be a JSON boolean")
+                    })?)
+                })
             } else {
                 None
             };
@@ -1559,14 +1610,25 @@ fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<St
             ));
         }
         for fixture in &candidate.fixtures {
-            writeln!(
-                source,
-                "    {fmt_alias}.Printf(\"{}=%t\\n\", {}({}))",
-                fixture.id,
-                candidate.candidate.symbol,
-                fixture.inputs.join(", ")
-            )
-            .map_err(|error| error.to_string())?;
+            if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+                writeln!(
+                    source,
+                    "    {fmt_alias}.Printf(\"{}=%d\\n\", {}({}))",
+                    fixture.id,
+                    candidate.candidate.symbol,
+                    fixture.inputs.join(", ")
+                )
+                .map_err(|error| error.to_string())?;
+            } else {
+                writeln!(
+                    source,
+                    "    {fmt_alias}.Printf(\"{}=%t\\n\", {}({}))",
+                    fixture.id,
+                    candidate.candidate.symbol,
+                    fixture.inputs.join(", ")
+                )
+                .map_err(|error| error.to_string())?;
+            }
         }
     }
     source.push_str("}\n");
@@ -1587,15 +1649,25 @@ fn render_scatto_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Resul
     source.push_str("fn main() -> Unit effects [Console] {\n");
     for candidate in candidates {
         for fixture in &candidate.fixtures {
-            writeln!(
-                source,
-                "    let _ = match {}({}) {{\n        true => {io_alias}.print(\"{}=true\"),\n        false => {io_alias}.print(\"{}=false\"),\n    }}",
-                candidate.candidate.target_name,
-                fixture.inputs.join(", "),
-                fixture.id,
-                fixture.id
-            )
-            .map_err(|error| error.to_string())?;
+            if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+                writeln!(
+                    source,
+                    "    {io_alias}.print_int({}({}))",
+                    candidate.candidate.target_name,
+                    fixture.inputs.join(", ")
+                )
+                .map_err(|error| error.to_string())?;
+            } else {
+                writeln!(
+                    source,
+                    "    let _ = match {}({}) {{\n        true => {io_alias}.print(\"{}=true\"),\n        false => {io_alias}.print(\"{}=false\"),\n    }}",
+                    candidate.candidate.target_name,
+                    fixture.inputs.join(", "),
+                    fixture.id,
+                    fixture.id
+                )
+                .map_err(|error| error.to_string())?;
+            }
         }
     }
     source.push_str("}\n");
@@ -1910,23 +1982,32 @@ fn build_verification_report(
     for candidate in candidates {
         let mut cases = Vec::with_capacity(candidate.fixtures.len());
         for fixture in &candidate.fixtures {
-            let source_result = parse_boolean_result(source_lines[line_index], &fixture.id)?;
-            let target_result = parse_boolean_result(target_lines[line_index], &fixture.id)?;
+            let source_result = parse_go_fixture_result(
+                source_lines[line_index],
+                &fixture.id,
+                &candidate.candidate.rule_id,
+            )?;
+            let target_result = parse_scatto_fixture_result(
+                target_lines[line_index],
+                &fixture.id,
+                &candidate.candidate.rule_id,
+            )?;
             let matched = source_result == target_result
                 && fixture
                     .expected_result
-                    .is_none_or(|expected| source_result == expected);
+                    .as_ref()
+                    .is_none_or(|expected| &source_result == expected);
             failed |= !matched;
             let mut case = json!({
                 "id": fixture.id,
                 "kind": fixture.kind,
                 "inputs": fixture.inputs,
-                "source_result": source_result,
-                "target_result": target_result,
+                "source_result": source_result.to_json(),
+                "target_result": target_result.to_json(),
                 "matched": matched,
             });
-            if let Some(expected) = fixture.expected_result {
-                case["expected_result"] = json!(expected);
+            if let Some(expected) = &fixture.expected_result {
+                case["expected_result"] = expected.to_json();
             }
             cases.push(case);
             line_index += 1;
@@ -2011,15 +2092,50 @@ fn build_verification_failure_report(
     })
 }
 
-fn parse_boolean_result(line: &str, fixture_id: &str) -> Result<bool, String> {
+fn parse_go_fixture_result(
+    line: &str,
+    fixture_id: &str,
+    rule_id: &str,
+) -> Result<FixtureResult, String> {
+    let value = line
+        .strip_prefix(fixture_id)
+        .and_then(|value| value.strip_prefix('='))
+        .ok_or_else(|| format!("generated Go fixture output for {fixture_id} is malformed"))?;
+    if rule_id == "GO-012" {
+        value
+            .parse::<i64>()
+            .map(FixtureResult::Int)
+            .map_err(|_| format!("generated Go fixture result for {fixture_id} is not Int"))
+    } else {
+        match value {
+            "true" => Ok(FixtureResult::Bool(true)),
+            "false" => Ok(FixtureResult::Bool(false)),
+            _ => Err(format!(
+                "generated Go fixture result for {fixture_id} is not Bool"
+            )),
+        }
+    }
+}
+
+fn parse_scatto_fixture_result(
+    line: &str,
+    fixture_id: &str,
+    rule_id: &str,
+) -> Result<FixtureResult, String> {
+    if rule_id == "GO-012" {
+        return line
+            .parse::<i64>()
+            .map(FixtureResult::Int)
+            .map_err(|_| format!("generated Scatto fixture result for {fixture_id} is not Int"));
+    }
     match line
         .strip_prefix(fixture_id)
         .and_then(|value| value.strip_prefix('='))
     {
-        Some("true") => Ok(true),
-        Some("false") => Ok(false),
+        Some("true") => Ok(FixtureResult::Bool(true)),
+        Some("false") => Ok(FixtureResult::Bool(false)),
         _ => Err(format!(
-            "generated fixture output for {fixture_id} is malformed"
+            "generated Scatto fixture output for {fixture_id} is malformed"
         )),
     }
 }
@@ -2106,7 +2222,10 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
                 .ok_or_else(|| format!("module {import_path} has a candidate with invalid {field}"))
         };
         let rule_id = string(candidate, "rule_id")?;
-        if !matches!(rule_id.as_str(), "GO-008" | "GO-009" | "GO-010" | "GO-011") {
+        if !matches!(
+            rule_id.as_str(),
+            "GO-008" | "GO-009" | "GO-010" | "GO-011" | "GO-012"
+        ) {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
             ));
@@ -2343,7 +2462,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact deterministic GO-008, GO-009, GO-010 and GO-011 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-008, GO-009, GO-010, GO-011 and GO-012 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -2888,7 +3007,8 @@ mod tests {
                 {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
                 {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
                 {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}},
-                {"name":"D", "source_path":"d.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-011", "target_name":"d", "target_source":"pub fn d() -> Bool { return true }"}}
+                {"name":"D", "source_path":"d.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-011", "target_name":"d", "target_source":"pub fn d() -> Bool { return true }"}},
+                {"name":"E", "source_path":"e.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-012", "target_name":"e", "target_source":"pub fn e(value: Int) -> Int { return value }"}}
             ]
         });
         let candidates = collect_deterministic_candidates(&package).expect("supported rules");
@@ -2897,7 +3017,7 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.rule_id.as_str())
                 .collect::<Vec<_>>(),
-            ["GO-008", "GO-009", "GO-010", "GO-011"]
+            ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012"]
         );
     }
 
@@ -2959,6 +3079,24 @@ mod tests {
         assert_eq!(go011_fixtures.len(), 1);
         assert!(go011_fixtures[0].inputs.is_empty());
 
+        let go012 = RewriteCandidate {
+            source_path: "identity.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Identity".to_owned(),
+            rule_id: "GO-012".to_owned(),
+            target_name: "identity".to_owned(),
+            target_source: "pub fn identity(value: Int) -> Int {\n    return value\n}".to_owned(),
+        };
+        let go012_parameters = parse_target_parameters(&go012).unwrap();
+        let go012_fixtures = build_verify_fixtures(&go012, &go012_parameters).unwrap();
+        assert_eq!(go012_fixtures.len(), 5);
+        assert_eq!(go012_fixtures[0].inputs, [i64::MIN.to_string()]);
+        assert_eq!(
+            go012_fixtures[0].expected_result,
+            Some(FixtureResult::Int(i64::MIN))
+        );
+
         let prepared = [PreparedVerifyCandidate {
             candidate: go010,
             original_function: "func Less(left, right int64) bool { return left < right }"
@@ -2981,6 +3119,33 @@ mod tests {
         assert_eq!(report["status"], "fixture_failed");
         assert_eq!(report["symbols"][0]["status"], "fixture_failed");
         assert_eq!(report["symbols"][0]["cases"][0]["matched"], false);
+
+        let identity_fixtures = vec![PreparedVerifyCandidate {
+            candidate: go012,
+            original_function: "func Identity(value int64) int64 { return value }".to_owned(),
+            fixtures: vec![go012_fixtures[0].clone()],
+        }];
+        let int_report = build_verification_report(
+            "example.test/app",
+            &"b".repeat(64),
+            &identity_fixtures,
+            &format!("{}={}\n", go012_fixtures[0].id, i64::MIN),
+            &format!("{}\n", i64::MIN),
+        )
+        .unwrap();
+        assert_eq!(int_report["status"], "fixture_passed");
+        assert_eq!(
+            int_report["symbols"][0]["cases"][0]["source_result"],
+            i64::MIN
+        );
+        assert_eq!(
+            int_report["symbols"][0]["cases"][0]["target_result"],
+            i64::MIN
+        );
+        assert_eq!(
+            int_report["symbols"][0]["cases"][0]["expected_result"],
+            i64::MIN
+        );
     }
 
     #[test]
