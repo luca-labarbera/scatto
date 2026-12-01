@@ -4784,7 +4784,7 @@ separate benchmark runner; no speed claim is made here.
 
 ## M6.2 SQLite direct two-integer scalar query
 
-Ticket: D139 / ADR 0101. Adapter ABI 3 adds
+Ticket: D138 / ADR 0100. Adapter ABI 3 adds
 `std.sqlite.query_int2(connection, sql, first, second) -> Result<Int, DbError>`.
 It accepts exactly two integer bind parameters and returns the first row's one
 SQLite INTEGER column using a direct two-i64 adapter ABI call. It preserves
