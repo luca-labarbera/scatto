@@ -1,0 +1,88 @@
+{
+  "schema": "scatto-http-cross-language-summary-v1",
+  "measured_checkout_commit": "8fea027830728564a4066eec3056def45100809b",
+  "checkout_dirty": true,
+  "runtime_abi": "0.31.0",
+  "network_adapter_abi": 5,
+  "host": {
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu_model": "Apple M4 Pro"
+  },
+  "toolchains": {
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "go": "go version go1.26.1 darwin/arm64"
+  },
+  "workload": {
+    "transport": "HTTPS TLS 1.2+ over loopback",
+    "body_bytes": 1048576,
+    "requests_per_process": 1,
+    "operation": "GET, bounded body materialization, UTF-8 validation and full character count"
+  },
+  "method": {
+    "rounds": 21,
+    "executions_per_sample": 3,
+    "warmups": 3,
+    "order": "alternating",
+    "resource_samples": 5,
+    "rss": "/usr/bin/time -l maximum resident set size"
+  },
+  "summary": {
+    "Scatto": {
+      "median_ms": 4.369583,
+      "p95_ms": 4.651625,
+      "min_ms": 4.060333,
+      "max_ms": 5.033666,
+      "median_peak_rss_bytes": 6520832,
+      "binary_bytes": 3968304,
+      "binary_sha256": "7da014d58a13353a94719df71da7f145cb591d0ddf776fb01adfdb1d75481033"
+    },
+    "Rust": {
+      "median_ms": 4.202791,
+      "p95_ms": 4.528083,
+      "min_ms": 3.828667,
+      "max_ms": 4.561375,
+      "median_peak_rss_bytes": 6242304,
+      "binary_bytes": 3583008,
+      "binary_sha256": "d175d315fe644f99ab21813333390999dfa897f83c61bb955b076220c2ea8360"
+    },
+    "Go": {
+      "median_ms": 6.691083,
+      "p95_ms": 6.972208,
+      "min_ms": 6.11525,
+      "max_ms": 7.016375,
+      "median_peak_rss_bytes": 12779520,
+      "binary_bytes": 8088850,
+      "binary_sha256": "28da5f5947d906acd20df406d0f1832a43108359f43260aeb1e13bfee83be1a9"
+    }
+  },
+  "compile_builds_ms": {
+    "Scatto": {
+      "cold_ms": 290.233791,
+      "warm_ms": 48.698917
+    },
+    "Rust": {
+      "cold_ms": 11154.4775,
+      "warm_ms": 76.044208
+    },
+    "Go": {
+      "cold_ms": 3683.773625,
+      "warm_ms": 94.983916
+    }
+  },
+  "relative": {
+    "scatto_wall_vs_rust_percent": 3.9686008654724825,
+    "scatto_wall_below_go_percent": 34.69542972340949
+  },
+  "limitations": [
+    "one M4 Pro macOS run; no cross-host conclusion",
+    "local loopback HTTPS, one request per process; includes process startup and TLS setup",
+    "Scatto was slightly slower than Rust in this profile and faster than Go"
+  ],
+  "full_raw_report": {
+    "external_path": "/Volumes/SSD/Codex/scatto/performance-evidence/http-cross-language-main-8fea027-2026-12-01.json",
+    "sha256": "8da6c1dfd1b95ad10b1f8ef654fa26c63af9e664e0f742844613feb161e6146e",
+    "bytes": 4036
+  }
+}

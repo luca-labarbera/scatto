@@ -1,0 +1,94 @@
+{
+  "schema": "scatto-sqlite-autocommit-summary-v1",
+  "measured_checkout_commit": "5b28c28",
+  "query_int2_adapter_change_commit": "5b28c28",
+  "runtime_abi": "0.31.0",
+  "sqlite_adapter_abi": 3,
+  "profile": "autocommit-v1",
+  "workload": {
+    "rows_seeded": 10000,
+    "point_reads": 2000,
+    "inserts": 128,
+    "updates": 128,
+    "same_sql_and_bound_values": true,
+    "transactions": "normal per-statement autocommit; no explicit transaction API",
+    "process_startup_and_connection_open_close_timed": true
+  },
+  "method": {
+    "warmups_per_variant": 40,
+    "measured_samples_per_variant": 50,
+    "language_order": "alternating by sample",
+    "database_copy_and_compilation_timed": false
+  },
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64"
+  },
+  "sqlite": {
+    "version": "3.54.1",
+    "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "all_engine_versions_and_compile_options_match": true,
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "seed_bytes": 258048
+  },
+  "results": {
+    "python": {
+      "status": "ok",
+      "samples": 50,
+      "median_wall_ms": 96.967229,
+      "p95_wall_ms": 101.25120899999999,
+      "median_cpu_ms": 88.03,
+      "median_peak_rss_bytes": 25755648
+    },
+    "rust": {
+      "status": "ok",
+      "samples": 50,
+      "median_wall_ms": 41.383771,
+      "p95_wall_ms": 44.25025,
+      "median_cpu_ms": 34.024,
+      "median_peak_rss_bytes": 3850240
+    },
+    "go": {
+      "status": "ok",
+      "samples": 50,
+      "median_wall_ms": 58.9584795,
+      "p95_wall_ms": 61.001459000000004,
+      "median_cpu_ms": 52.7285,
+      "median_peak_rss_bytes": 12132352
+    },
+    "scatto": {
+      "status": "ok",
+      "samples": 50,
+      "median_wall_ms": 39.628563,
+      "p95_wall_ms": 42.561125,
+      "median_cpu_ms": 32.504999999999995,
+      "median_peak_rss_bytes": 4341760
+    }
+  },
+  "scatto_vs_rust": {
+    "paired_samples": 50,
+    "median_ratio_scatto_over_rust": 0.9590447735808444,
+    "median_difference_ms": -1.6876460000000009,
+    "bootstrap_95_percent_interval_for_median_ratio": [
+      0.9464425186912135,
+      0.9704997871903565
+    ],
+    "bootstrap_resamples": 50000,
+    "random_seed": 3105
+  },
+  "scatto_artifact_sha256": {
+    "runtime": "4cfab3af4df8b6ef5637f0f716b6446aa3bd214f86af9e55505d19d89b454fed",
+    "sqlite_adapter": "59de10fdf72b36ab42a217b1831cdf92c1240e1c003cf054bd5dab1263dfb91e"
+  },
+  "raw_samples": {
+    "path": "benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.jsonl",
+    "sha256": "093bb4184ef7fc323a953c72f86bb64e437745ba8e5631bde0d120a35be23fa8",
+    "bytes": 130311
+  },
+  "limitations": [
+    "one M4 Pro macOS run; no cross-host conclusion",
+    "autocommit workload only; no explicit transaction throughput",
+    "not a general SQLite or language-wide performance claim"
+  ]
+}

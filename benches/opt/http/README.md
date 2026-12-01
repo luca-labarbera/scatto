@@ -39,6 +39,26 @@ traffic itself is loopback-only. The `.build` directory is retained; `--keep`
 retains the generated certificate and server scratch directory as well.
 
 Every report records the host, toolchains, ABI, artifact hashes and samples.
-Smoke runs are functional checks only. Compare performance only from full
-profiles run on the same host, toolchains and power/cache conditions; no
-historical result in this repository is a current performance claim.
+Smoke runs are functional checks only. The profile below is one local
+measurement; compare results only on the same host, toolchains and power/cache
+conditions. Historical results are not current performance claims.
+
+## Full profile, macOS arm64
+
+On 2026-12-01, a 1 MiB body run used 21 rounds, 3 executions per sample, 3
+warmups and 5 RSS samples. All clients passed the exact-output check. Runtime
+ABI was `0.31.0`; the loopback server and Scatto native adapter used this
+checkout's artifacts.
+
+| Client | Median wall time | P95 wall time | Median peak RSS |
+| --- | ---: | ---: | ---: |
+| Scatto | 4.370 ms | 4.652 ms | 6.22 MiB |
+| Rust | 4.203 ms | 4.528 ms | 5.95 MiB |
+| Go | 6.691 ms | 6.972 ms | 12.19 MiB |
+
+Scatto was about 4.0% slower than Rust and 34.7% faster than Go in this
+single-request loopback workload. Cold/warm build times were 290/49 ms for
+Scatto, 11,154/76 ms for Rust and 3,684/95 ms for Go. The checkout had
+uncommitted local changes during the run, so treat this as workload-specific
+evidence rather than a release claim. A compact summary is in
+[`benches/raw/http-cross-language-main-8fea027-2026-12-01.json`](../../raw/http-cross-language-main-8fea027-2026-12-01.json).

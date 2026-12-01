@@ -1,0 +1,127 @@
+{
+  "schema": "scatto-sqlite-cached-scalar-summary-v1",
+  "base_commit": "8fea027",
+  "candidate_adapter_commit": "5b28c28",
+  "runtime_abi": "0.31.0",
+  "sqlite_adapter_abi": 3,
+  "profile": "cached-scalar-v1",
+  "workload": {
+    "operation": "2000 read-only parameterized integer point reads per process",
+    "scatto_api": "std.sqlite.query_int2",
+    "same_sql_and_bound_values": true,
+    "process_startup_and_connection_open_close_timed": true
+  },
+  "method": {
+    "warmups_per_variant": 20,
+    "measured_samples_per_variant": 20,
+    "language_order": "alternating by sample",
+    "database_copy_and_compilation_timed": false
+  },
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64"
+  },
+  "sqlite": {
+    "version": "3.54.1",
+    "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "all_native_engines_match": true,
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "seed_bytes": 258048
+  },
+  "results": {
+    "python": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 66.56845799999999,
+      "p95_wall_ms": 69.25425,
+      "median_cpu_ms": 64.26650000000001,
+      "median_peak_rss_bytes": 25657344
+    },
+    "python_cached": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 64.73333349999999,
+      "p95_wall_ms": 65.824375,
+      "median_cpu_ms": 62.3755,
+      "median_peak_rss_bytes": 25673728
+    },
+    "rust": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 13.476417000000001,
+      "p95_wall_ms": 13.799916000000001,
+      "median_cpu_ms": 11.8345,
+      "median_peak_rss_bytes": 3719168
+    },
+    "rust_cached": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 11.299604,
+      "p95_wall_ms": 11.615666000000001,
+      "median_cpu_ms": 9.859,
+      "median_peak_rss_bytes": 3735552
+    },
+    "go": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 31.588541999999997,
+      "p95_wall_ms": 32.662666,
+      "median_cpu_ms": 30.093,
+      "median_peak_rss_bytes": 11780096
+    },
+    "go_prepared": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 28.865728999999998,
+      "p95_wall_ms": 30.191833000000003,
+      "median_cpu_ms": 27.3915,
+      "median_peak_rss_bytes": 11517952
+    },
+    "scatto": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 11.578896,
+      "p95_wall_ms": 12.11075,
+      "median_cpu_ms": 10.1055,
+      "median_peak_rss_bytes": 3932160
+    }
+  },
+  "scatto_vs_rust_cached": {
+    "paired_samples": 20,
+    "median_ratio_scatto_over_rust_cached": 1.0156139779029791,
+    "bootstrap_95_percent_interval_for_median_ratio": [
+      1.0122025698174757,
+      1.0339444582882342
+    ],
+    "bootstrap_resamples": 50000,
+    "random_seed": 3103
+  },
+  "query_int2_adapter_micro_ab": {
+    "method": "Scatto-only, 40 warmups and 40 measured per run; baseline before and after candidate",
+    "baseline_before_median_ms": 11.353,
+    "candidate_median_ms": 11.215,
+    "baseline_after_median_ms": 11.409,
+    "combined_baseline_median_ms": 11.385,
+    "candidate_speedup_percent": 1.49,
+    "bootstrap_95_percent_interval_for_candidate_minus_baseline_ms": [
+      -0.238,
+      -0.013
+    ],
+    "raw_samples_committed": false
+  },
+  "native_archive_sha256": {
+    "runtime": "4cfab3af4df8b6ef5637f0f716b6446aa3bd214f86af9e55505d19d89b454fed",
+    "sqlite_adapter": "59de10fdf72b36ab42a217b1831cdf92c1240e1c003cf054bd5dab1263dfb91e"
+  },
+  "raw_samples": {
+    "path": "benches/raw/sqlite-cached-scalar-query-int2-queryrow-2026-12-01.jsonl",
+    "sha256": "44937001b2e02ea74ad11f332372244165d20de92c7ea590706cc88a366109c2",
+    "bytes": 102305
+  },
+  "limitations": [
+    "one M4 Pro macOS run; no cross-host conclusion",
+    "Scatto remains slightly slower than Rust prepare_cached in the full profile",
+    "not a general SQLite or language-wide performance claim"
+  ]
+}

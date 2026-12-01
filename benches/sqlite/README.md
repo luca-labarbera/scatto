@@ -192,13 +192,12 @@ A separate quick run is recorded in
 [`results/quick-query-int-2026-12-01.json`](results/quick-query-int-2026-12-01.json);
 it also has Scatto 5.1% above Rust and is exploratory only.
 
-### Current ABI 0.31.0 rerun
+### ABI 0.31.0 cached-scalar baseline
 
-The latest `cached-scalar-v1` run was rebuilt from the checkout at `6bb7692`
-with runtime ABI `0.31.0` and SQLite adapter ABI 3. It used the same private
-SQLite 3.54.1 engine/source ID and compile options for every driver, with 20
-warmups and 20 measured samples per variant. All checksum, read-only database
-hash and engine-identity checks passed.
+This 20-warmup/20-sample rerun used the original `Rows`/`next` implementation
+of `query_int2`, runtime ABI `0.31.0` and SQLite adapter ABI 3. Every driver
+used the same private SQLite 3.54.1 engine/source ID and compile options. All
+checksum, read-only database hash and engine-identity checks passed.
 
 | Variant | Median wall time | Median peak RSS |
 | --- | ---: | ---: |
@@ -220,6 +219,59 @@ data are in
 [`benches/raw/sqlite-cached-scalar-query-int2-current-2026-12-01.json`](../raw/sqlite-cached-scalar-query-int2-current-2026-12-01.json)
 and
 [`benches/raw/sqlite-cached-scalar-query-int2-current-2026-12-01.jsonl`](../raw/sqlite-cached-scalar-query-int2-current-2026-12-01.jsonl).
+
+### `query_row` fetch follow-up
+
+The adapter now fetches the first row with `Statement::query_row`, retaining
+the same read-only/column/parameter checks, exact `ValueRef::Integer` check,
+cache-key policy and `NotFound` mapping. Adapter tests cover TEXT/REAL
+type-mismatch and empty-result behavior. A Scatto-only A/B with 40 warmups and
+40 measurements per run recorded 11.385 ms for the baseline and 11.215 ms for
+the new fetch path (1.49% lower); the candidate-minus-baseline interval was
+[-0.238, -0.013] ms. The raw A/B samples were not retained.
+
+A separate 20-warmup/20-sample cross-language run with the new adapter produced:
+
+| Variant | Median wall time | Median peak RSS |
+| --- | ---: | ---: |
+| Scatto `query_int2` via `query_row` | 11.579 ms | 3.75 MiB |
+| Rust `query_row` uncached | 13.476 ms | 3.55 MiB |
+| Rust `prepare_cached`, capacity 1 | 11.300 ms | 3.56 MiB |
+| Go `QueryRow` | 31.589 ms | 11.23 MiB |
+| Go prepared `Stmt.QueryRow` | 28.866 ms | 10.99 MiB |
+| Python cache disabled | 66.568 ms | 24.49 MiB |
+| Python `cached_statements=1` | 64.733 ms | 24.48 MiB |
+
+Scatto remained 2.5% above Rust's prepared path in this full profile, while
+remaining 14.1% below uncached Rust, 59.9% below prepared Go and 82.1% below
+cached Python. The paired median Scatto/Rust-prepared ratio was 1.016 (20 pairs;
+exploratory 95% bootstrap interval 1.012–1.034). This change narrows the
+adapter path cost but does not close the Rust-prepared gap. Summary and raw
+samples:
+[`benches/raw/sqlite-cached-scalar-query-int2-queryrow-2026-12-01.json`](../raw/sqlite-cached-scalar-query-int2-queryrow-2026-12-01.json),
+[`benches/raw/sqlite-cached-scalar-query-int2-queryrow-2026-12-01.jsonl`](../raw/sqlite-cached-scalar-query-int2-queryrow-2026-12-01.jsonl).
+
+### `autocommit-v1` mixed workload (ABI 0.31.0)
+
+A 40-warmup/50-sample run covered 2,000 point reads, 128 inserts and 128
+updates using normal per-statement autocommit. It retained the same SQLite
+3.54.1 identity/compile-option checks, seed-copy timing boundary and result
+oracle; all variants passed. Medians were:
+
+| Variant | Median wall time | Median peak RSS |
+| --- | ---: | ---: |
+| Scatto | 39.629 ms | 4.14 MiB |
+| Rust | 41.384 ms | 3.67 MiB |
+| Go | 58.958 ms | 11.56 MiB |
+| Python | 96.967 ms | 24.56 MiB |
+
+Scatto was 4.2% below Rust's median in this workload. The paired median ratio
+was 0.959 for Scatto/Rust, with an exploratory 95% bootstrap interval of
+0.946–0.970 across 50 pairs. This measures the mixed autocommit workload only;
+the separate read-only prepared profile remains close to Rust. Summary and raw
+samples:
+[`benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.json`](../raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.json),
+[`benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.jsonl`](../raw/sqlite-autocommit-v1-abi0.31-2026-12-01.jsonl).
 
 ## Transactional profile
 
