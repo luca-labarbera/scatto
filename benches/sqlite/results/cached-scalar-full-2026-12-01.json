@@ -1,0 +1,150 @@
+{
+  "artifacts_sha256": {
+    "go_executable": "cdc5ddca10f919dc2910b10893b0d4ea996c17ba2a52ebf7af2e6195cd8b48e6",
+    "python_executable": "87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634",
+    "rust_executable": "149419cc9f69f20ca1e2292f1c00bb7bfd1490df23e219f2734a9232706d7fd6",
+    "scatto_program": "56e09b1aef27759c2ce72a0e778f80019a005c6f66a66ffb3251543cfa984d1a",
+    "scatto_runtime_archive": "572c18ee89857ec31f4f82ae009b7ead3aac1d06572218c19d2ecc42354a8d11",
+    "scatto_sqlite_adapter_archive": "2f7db91c86e1c72dce0f51e0475880e99034d353f05f57a89b824a26674578e0"
+  },
+  "benchmark": "cached-scalar-v1",
+  "classification": "10-sample full-profile observation; no general language performance claim",
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "machine": "arm64",
+    "memory_bytes": 25769803776,
+    "power_source_observation": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=36765795)\t100%; charged; 0:00 remaining present: true",
+    "processor": "arm",
+    "system": "macOS-27.3-arm64-arm-64bit-Mach-O"
+  },
+  "recorded_at_utc": "2026-12-01T14:54:58.570262+00:00",
+  "relative_median_wall_time": {
+    "go": 0.41275174832733397,
+    "go_prepared": 0.44959999360993014,
+    "python": 0.1913831049492179,
+    "python_cached": 0.1991892045647651,
+    "rust": 0.9890471501757808,
+    "rust_cached": 1.1552893226547716
+  },
+  "results": {
+    "go": {
+      "max_wall_seconds": 0.034929,
+      "median_cpu_seconds": 0.032525,
+      "median_peak_rss_bytes": 11788288.0,
+      "median_wall_seconds": 0.034092729,
+      "min_wall_seconds": 0.033572708,
+      "p95_wall_seconds_nearest_rank": 0.034929,
+      "samples": 10,
+      "status": "ok"
+    },
+    "go_prepared": {
+      "max_wall_seconds": 0.032283083,
+      "median_cpu_seconds": 0.030060499999999997,
+      "median_peak_rss_bytes": 11591680.0,
+      "median_wall_seconds": 0.0312985625,
+      "min_wall_seconds": 0.030439833,
+      "p95_wall_seconds_nearest_rank": 0.032283083,
+      "samples": 10,
+      "status": "ok"
+    },
+    "python": {
+      "max_wall_seconds": 0.074959417,
+      "median_cpu_seconds": 0.0707955,
+      "median_peak_rss_bytes": 25698304.0,
+      "median_wall_seconds": 0.0735270415,
+      "min_wall_seconds": 0.073177208,
+      "p95_wall_seconds_nearest_rank": 0.074959417,
+      "samples": 10,
+      "status": "ok"
+    },
+    "python_cached": {
+      "max_wall_seconds": 0.072038625,
+      "median_cpu_seconds": 0.0677855,
+      "median_peak_rss_bytes": 25698304.0,
+      "median_wall_seconds": 0.070645563,
+      "min_wall_seconds": 0.069730958,
+      "p95_wall_seconds_nearest_rank": 0.072038625,
+      "samples": 10,
+      "status": "ok"
+    },
+    "rust": {
+      "max_wall_seconds": 0.014788167,
+      "median_cpu_seconds": 0.0125715,
+      "median_peak_rss_bytes": 3719168.0,
+      "median_wall_seconds": 0.014227667,
+      "min_wall_seconds": 0.013852042,
+      "p95_wall_seconds_nearest_rank": 0.014788167,
+      "samples": 10,
+      "status": "ok"
+    },
+    "rust_cached": {
+      "max_wall_seconds": 0.012580583,
+      "median_cpu_seconds": 0.010619,
+      "median_peak_rss_bytes": 3735552.0,
+      "median_wall_seconds": 0.0121803545,
+      "min_wall_seconds": 0.01195675,
+      "p95_wall_seconds_nearest_rank": 0.012580583,
+      "samples": 10,
+      "status": "ok"
+    },
+    "scatto": {
+      "max_wall_seconds": 0.014480708,
+      "median_cpu_seconds": 0.012507999999999998,
+      "median_peak_rss_bytes": 5201920.0,
+      "median_wall_seconds": 0.0140718335,
+      "min_wall_seconds": 0.01364075,
+      "p95_wall_seconds_nearest_rank": 0.014480708,
+      "samples": 10,
+      "status": "ok"
+    }
+  },
+  "sampling": {
+    "measured_samples_per_language": 10,
+    "warmups_per_language": 20
+  },
+  "scatto_commit": "7bbe55516c97432587115b3f003a659c45ae9649",
+  "workload": {
+    "api_variants": {
+      "go": "DB.QueryRow per call",
+      "go_prepared": "DB.Prepare inside timed process then reuse one Stmt.QueryRow",
+      "python": "sqlite3 cached_statements=0",
+      "python_cached": "sqlite3 cached_statements=1",
+      "rust": "query_row; prepare per call, uncached",
+      "rust_cached": "prepare_cached inside each iteration, prepared statement cache capacity 1",
+      "scatto": "std.sqlite.query_int with the adapter one-entry per-connection LRU"
+    },
+    "cache_capacity": 1,
+    "cache_semantics": {
+      "cache_capacity": 1,
+      "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
+      "lookup_differences": "Idiomatic lookup paths differ: Rust per-call prepare_cached, Go persistent Stmt after one Prepare, Python/Scatto per-call cache lookup",
+      "prepare_cost": "Connection startup and first point-query preparation/cache miss are timed; no statement is warmed across processes or samples",
+      "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
+      "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
+      "scatto": "std.sqlite.query_int uses adapter's one-entry per-connection LRU; first prepare miss occurs inside timed point-read loop"
+    },
+    "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
+    "compile_options_count": 51,
+    "compile_options_enumeration_timed": false,
+    "compile_options_identical_across_all_languages": true,
+    "compile_options_sha256": "4f4c13a9e2b8916c75459c30d97122c74fa94f6422148139715a0c798f022fa6",
+    "database_bytes": 258048,
+    "database_read_only": true,
+    "point_reads": 2000,
+    "policy_preflight": {
+      "no_env_grant_denied": true,
+      "outside_filesystem_root_denied": true,
+      "permitted_fixture_oracle_passed": true
+    },
+    "same_query_and_bound_value_sequence": true,
+    "scalar_policy_preflight": {
+      "checksum_oracle_passed": true,
+      "database_unchanged": true,
+      "permitted_readonly_root_passed": true
+    },
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "sqlite_version": "3.54.1",
+    "timing_scope": "single executable startup, read-only SQLite open, version/source query, 2000 parameterized point reads, close; database copy and compiler/build excluded"
+  }
+}

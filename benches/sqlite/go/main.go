@@ -26,8 +26,14 @@ type report struct {
 
 func amount(id int64) int64 { return (id*37 + 11) % 10007 }
 
-func run(path string) (report, error) {
-	db, err := sql.Open("sqlite3", path)
+const pointReadSQL = "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?"
+
+func run(path string, includeCompileOptions, scalarRead, cached bool) (report, error) {
+	dsn := path
+	if scalarRead {
+		dsn = "file:" + path + "?mode=ro"
+	}
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return report{}, err
 	}
@@ -37,8 +43,7 @@ func run(path string) (report, error) {
 	if err = db.QueryRow("SELECT sqlite_version(), sqlite_source_id()").Scan(&out.SQLiteVersion, &out.SQLiteSourceID); err != nil {
 		return out, err
 	}
-	timed := len(os.Args) > 1 && os.Args[1] == "--timed"
-	if !timed {
+	if includeCompileOptions {
 		for optionIndex := 0; ; optionIndex++ {
 			var option string
 			if err = db.QueryRow("SELECT coalesce(sqlite_compileoption_get(?), '')", optionIndex).Scan(&option); err != nil {
@@ -51,10 +56,34 @@ func run(path string) (report, error) {
 		}
 	}
 	sort.Strings(out.CompileOptions)
+	if scalarRead {
+		var pointStatement *sql.Stmt
+		if cached {
+			pointStatement, err = db.Prepare(pointReadSQL)
+			if err != nil {
+				return out, err
+			}
+			defer pointStatement.Close()
+		}
+		for i := int64(0); i < reads; i++ {
+			id := (i*7919)%10000 + 1
+			var value int64
+			if cached {
+				err = pointStatement.QueryRow(id, id%17).Scan(&value)
+			} else {
+				err = db.QueryRow(pointReadSQL, id, id%17).Scan(&value)
+			}
+			if err != nil {
+				return out, err
+			}
+			out.ReadChecksum += value
+		}
+		return out, nil
+	}
 	for i := int64(0); i < reads; i++ {
 		id := (i*7919)%10000 + 1
 		var value int64
-		if err = db.QueryRow("SELECT amount FROM bench_rows WHERE id = ? AND kind = ?", id, id%17).Scan(&value); err != nil {
+		if err = db.QueryRow(pointReadSQL, id, id%17).Scan(&value); err != nil {
 			return out, err
 		}
 		out.ReadChecksum += value
@@ -79,19 +108,25 @@ func run(path string) (report, error) {
 }
 
 func main() {
-	if len(os.Args) < 2 || len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[1] != "--timed") {
+	includeCompileOptions, scalarRead, cached := true, false, false
+	path := ""
+	for _, argument := range os.Args[1:] {
+		switch argument {
+		case "--timed":
+			includeCompileOptions = false
+		case "--scalar-read":
+			scalarRead = true
+		case "--cached":
+			cached = true
+		default:
+			path = argument
+		}
+	}
+	if path == "" {
 		fmt.Fprintln(os.Stderr, "expected database path")
 		os.Exit(2)
 	}
-	path := os.Args[1]
-	if path == "--timed" {
-		if len(os.Args) != 3 {
-			fmt.Fprintln(os.Stderr, "expected database path after --timed")
-			os.Exit(2)
-		}
-		path = os.Args[2]
-	}
-	out, err := run(path)
+	out, err := run(path, includeCompileOptions, scalarRead, cached)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

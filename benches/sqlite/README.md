@@ -81,6 +81,64 @@ warmups and 10 measured samples, preferably on a quiet AC-powered machine.
 Repeat on a dedicated host before making a performance claim. Raw samples are
 never silently discarded; failed runs retain their status and reason.
 
+## `cached-scalar-v1` profile
+
+This separate profile is read-only and isolates repeated integer point reads.
+It copies the same seed, opens each sample read-only, executes the same
+parameterized `SELECT amount FROM bench_rows WHERE id = ? AND kind = ?` 2,000
+times with the same bound values, checks the same read checksum, and closes.
+The timed region includes process and connection startup, the version/source
+query, and the first prepare/cache miss. Engine-options enumeration and build
+work remain in untimed preflight. The seed database hash is checked after every
+sample to prove that it remained unchanged.
+
+Run all variants with:
+
+```sh
+SCATTO_BIN=/path/to/release/scatto \
+SCATTO_RUNTIME_ARCHIVE=/path/to/release/libscatto_runtime.a \
+SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/release/libscatto_sqlite_adapter.a \
+python3 benches/sqlite/run.py --workload cached-scalar-v1 --profile full
+```
+
+The variants are separate result rows: `rust` is uncached `query_row`,
+`rust_cached` calls `prepare_cached` per point read with rusqlite cache
+capacity 1, `go` uses `DB.QueryRow`, `go_prepared` prepares one `Stmt` then
+reuses `Stmt.QueryRow`, `python` uses `cached_statements=0`, and
+`python_cached` uses `cached_statements=1`. Scatto's `scatto` row uses
+`std.sqlite.query_int` and its one-entry per-connection LRU. The languages use
+idiomatic but different lookup paths: Rust and Scatto look up the cached
+statement on each call, Go does one `DB.Prepare` then reuses a persistent
+statement, and Python's sqlite3 connection performs its internal lookup on
+each `execute`. Every mode starts with a cold per-process statement cache; no
+warmup process carries statement state into a measured sample. This profile
+shows both Rust's normal and cached paths, so Scatto's result is compared to
+the closest prepared baseline as well as `query_row`.
+
+The mixed `autocommit-v1` workload remains a separate profile with inserts and
+updates. The read-only cached profile deliberately excludes them so the native
+drivers' insert-cache behavior cannot affect this comparison.
+
+The first full `cached-scalar-v1` run is summarized in
+[`results/cached-scalar-full-2026-12-01.json`](results/cached-scalar-full-2026-12-01.json).
+Each variant has 20 warmups and 10 measured samples, all passing checksum,
+SQLite-identity, and read-only checks:
+
+| Variant | Median wall time |
+| --- | ---: |
+| Scatto `query_int` cached | 14.072 ms |
+| Rust `query_row` uncached | 14.228 ms |
+| Rust `prepare_cached`, capacity 1 | 12.180 ms |
+| Go `QueryRow` | 34.093 ms |
+| Go prepared `Stmt.QueryRow` | 31.299 ms |
+| Python cache disabled | 73.527 ms |
+| Python `cached_statements=1` | 70.646 ms |
+
+On this run Scatto is 1.1% below Rust's uncached path and 15.5% above Rust's
+cached path. This is a workload-specific observation; it is not a general
+performance claim. The raw sample file remains in the temporary run directory
+and is not committed.
+
 The initial quick run is recorded in
 [`results/quick-2026-12-01.json`](results/quick-2026-12-01.json). It is a
 summary artifact; temporary per-sample raw data and build products are not

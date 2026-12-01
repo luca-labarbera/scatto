@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import sys
+from pathlib import Path
 
 READS = 2_000
 WRITES = 128
@@ -10,8 +11,14 @@ def amount(row_id):
     return (row_id * 37 + 11) % 10_007
 
 
-def main(path, include_compile_options=True):
-    db = sqlite3.connect(path, isolation_level=None, cached_statements=0)
+def main(path, include_compile_options=True, scalar_read=False, cached=False):
+    database = f"file:{Path(path).as_posix()}?mode=ro" if scalar_read else path
+    db = sqlite3.connect(
+        database,
+        uri=scalar_read,
+        isolation_level=None,
+        cached_statements=1 if cached else 0,
+    )
     version, source_id = db.execute("SELECT sqlite_version(), sqlite_source_id()").fetchone()
     compile_options = []
     if include_compile_options:
@@ -32,6 +39,15 @@ def main(path, include_compile_options=True):
             "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?",
             (row_id, row_id % 17),
         ).fetchone()[0]
+    if scalar_read:
+        print(json.dumps({
+            "sqlite_version": version,
+            "sqlite_source_id": source_id,
+            "compile_options": compile_options,
+            "read_checksum": read_checksum,
+        }, separators=(",", ":")))
+        db.close()
+        return
     for i in range(WRITES):
         row_id = 10_001 + i
         db.execute(
@@ -61,7 +77,8 @@ def main(path, include_compile_options=True):
 
 if __name__ == "__main__":
     arguments = sys.argv[1:]
-    timed = arguments[0] == "--timed" if arguments else False
-    if timed:
-        arguments = arguments[1:]
-    main(arguments[0], include_compile_options=not timed)
+    timed = "--timed" in arguments
+    scalar_read = "--scalar-read" in arguments
+    cached = "--cached" in arguments
+    path = next(argument for argument in arguments if not argument.startswith("--"))
+    main(path, include_compile_options=not timed, scalar_read=scalar_read, cached=cached)

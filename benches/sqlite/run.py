@@ -18,6 +18,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 NATIVE_LANGS = ("python", "rust", "go")
 LANGS = (*NATIVE_LANGS, "scatto")
+CACHED_SCALAR_LANGS = (
+    "python", "python_cached", "rust", "rust_cached", "go", "go_prepared",
+)
+
+
+def native_language(language: str) -> str:
+    if language.startswith("python"):
+        return "python"
+    if language.startswith("rust"):
+        return "rust"
+    if language.startswith("go"):
+        return "go"
+    return language
 
 SQLITE_3541_FLAGS = (
     "-DSQLITE_CORE", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1", "-DSQLITE_ENABLE_API_ARMOR",
@@ -104,6 +117,12 @@ def build(sqlite: dict, languages: tuple[str, ...]) -> dict[str, list[str]]:
         if missing:
             raise RuntimeError(f"Scatto run requires environment variables: {', '.join(missing)}")
         commands["scatto"] = []  # populated with the prebuilt release artifact in main()
+    if "rust_cached" in languages:
+        commands["rust_cached"] = commands["rust"]
+    if "go_prepared" in languages:
+        commands["go_prepared"] = commands["go"]
+    if "python_cached" in languages:
+        commands["python_cached"] = commands["python"]
     return commands
 
 
@@ -136,21 +155,31 @@ def run_child(argv: list[str], db_path: Path, output_path: Path, error_path: Pat
     rss = usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
     result = None
     parse_error = None
-    if language == "scatto" and stdout:
+    if language.startswith("scatto") and stdout:
         lines = [line for line in stdout.splitlines() if line]
         try:
-            if len(lines) < 7:
-                raise ValueError(f"expected at least 7 output lines, got {len(lines)}")
-            result = {
-                "sqlite_version": lines[0],
-                "sqlite_source_id": lines[1],
-                "read_checksum": int(lines[2]),
-                "row_count": int(lines[3]),
-                "sum": int(lines[4]),
-                "probe_amount": int(lines[5]),
-                "probe_note": lines[6],
-                "compile_options": sorted(lines[7:]),
-            }
+            if language == "scatto_scalar":
+                if len(lines) < 3:
+                    raise ValueError(f"expected at least 3 scalar output lines, got {len(lines)}")
+                result = {
+                    "sqlite_version": lines[0],
+                    "sqlite_source_id": lines[1],
+                    "read_checksum": int(lines[2]),
+                    "compile_options": sorted(lines[3:]),
+                }
+            else:
+                if len(lines) < 7:
+                    raise ValueError(f"expected at least 7 output lines, got {len(lines)}")
+                result = {
+                    "sqlite_version": lines[0],
+                    "sqlite_source_id": lines[1],
+                    "read_checksum": int(lines[2]),
+                    "row_count": int(lines[3]),
+                    "sum": int(lines[4]),
+                    "probe_amount": int(lines[5]),
+                    "probe_note": lines[6],
+                    "compile_options": sorted(lines[7:]),
+                }
         except ValueError as exc:
             parse_error = f"invalid Scatto output: {exc}"
     elif stdout:
@@ -191,6 +220,21 @@ def expected(seed: Path) -> dict:
         "probe_amount": ((1 * 37 + 11) % 10_007) + 7,
         "probe_note": "record-00001-u",
     }
+
+
+def expected_scalar(seed: Path) -> dict:
+    import sqlite3
+
+    db = sqlite3.connect(f"file:{seed}?mode=ro", uri=True)
+    checksum = 0
+    for index in range(2_000):
+        row_id = (index * 7_919) % 10_000 + 1
+        checksum += db.execute(
+            "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?",
+            (row_id, row_id % 17),
+        ).fetchone()[0]
+    db.close()
+    return {"read_checksum": checksum}
 
 
 def nearest_rank(values: list[float], percentile: int) -> float:
@@ -315,15 +359,21 @@ def verify_native_engines(commands: dict[str, list[str]], seed: Path, temp: Path
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=("quick", "full"), default="quick")
-    parser.add_argument("--languages", default=",".join(NATIVE_LANGS))
+    parser.add_argument("--workload", choices=("autocommit-v1", "cached-scalar-v1"), default="autocommit-v1")
+    parser.add_argument("--languages")
     parser.add_argument("--seed-db", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results")
     parser.add_argument("--samples", type=int)
     parser.add_argument("--warmups", type=int)
     args = parser.parse_args()
-    languages = tuple(x.strip() for x in args.languages.split(",") if x.strip())
-    if not languages or any(x not in LANGS for x in languages):
-        parser.error(f"languages must be selected from {','.join(LANGS)}")
+    if args.languages is None:
+        default_languages = NATIVE_LANGS if args.workload == "autocommit-v1" else CACHED_SCALAR_LANGS
+        languages = (*default_languages, "scatto") if args.workload == "cached-scalar-v1" else default_languages
+    else:
+        languages = tuple(x.strip() for x in args.languages.split(",") if x.strip())
+    allowed_languages = LANGS if args.workload == "autocommit-v1" else (*CACHED_SCALAR_LANGS, "scatto")
+    if not languages or any(x not in allowed_languages for x in languages):
+        parser.error(f"languages must be selected from {','.join(allowed_languages)}")
     sample_count = args.samples or (5 if args.profile == "quick" else 10)
     warmups = args.warmups if args.warmups is not None else (3 if args.profile == "quick" else 20)
     if sample_count < 1 or warmups < 0:
@@ -377,8 +427,10 @@ def main() -> None:
             scatto_policy_env = {}
 
         expected_result = expected(seed)
-        engine_probe = verify_native_engines(commands, seed, temp, sqlite) if set(languages).intersection(NATIVE_LANGS) else {}
+        expected_scalar_result = expected_scalar(seed)
+        engine_probe = verify_native_engines(commands, seed, temp, sqlite) if any(native_language(lang) in NATIVE_LANGS for lang in languages) else {}
         scatto_engine = None
+        scatto_scalar_preflight = None
         if "scatto" in languages:
             # Missing Env grant must deny argument access; exact grants must still deny a DB outside data/.
             denied = run_child(
@@ -409,12 +461,36 @@ def main() -> None:
             scatto_engine = {key: actual[key] for key in ("sqlite_version", "sqlite_source_id", "compile_options")}
             if actual["sqlite_version"] != sqlite["version"]:
                 raise RuntimeError(f"Scatto loaded SQLite {actual['sqlite_version']}, expected {sqlite['version']}")
-            if set(languages).intersection(NATIVE_LANGS):
+            if any(native_language(lang) in NATIVE_LANGS for lang in languages):
                 native = next(iter(engine_probe.values()))
                 if scatto_engine["sqlite_source_id"] != native["sqlite_source_id"] or scatto_engine["compile_options"] != native["compile_options"]:
                     raise RuntimeError("Scatto SQLite source id or compile options differ from native benchmark engines")
             if {key: actual.get(key) for key in expected_result} != expected_result:
                 raise RuntimeError("Scatto permitted-policy preflight failed the correctness oracle")
+            if args.workload == "cached-scalar-v1":
+                scalar_db = scatto_project / "data" / "scalar-policy-probe.db"
+                shutil.copyfile(seed, scalar_db)
+                scalar_hash = hashlib.sha256(scalar_db.read_bytes()).hexdigest()
+                scalar_positive = run_child(
+                    [commands["scatto"][0], "./data/scalar-policy-probe.db", "--timed", "--scalar-read"],
+                    scalar_db, temp / "scatto-scalar-probe.stdout", temp / "scatto-scalar-probe.stderr",
+                    language="scatto_scalar", append_db_path=False, cwd=scatto_project,
+                    extra_env=scatto_policy_env, clear_env=True,
+                )
+                scalar_actual = scalar_positive["result"]
+                if scalar_positive["exit_code"] != 0 or scalar_positive["parse_error"] or scalar_actual is None:
+                    raise RuntimeError(f"Scatto read-only scalar-policy probe failed: exit={scalar_positive['exit_code']} stdout={scalar_positive['stdout']!r} stderr={scalar_positive['stderr']!r} parse={scalar_positive['parse_error']!r}")
+                if {key: scalar_actual.get(key) for key in expected_scalar_result} != expected_scalar_result:
+                    raise RuntimeError("Scatto read-only scalar-policy probe failed the checksum oracle")
+                if scalar_actual["sqlite_source_id"] != scatto_engine["sqlite_source_id"]:
+                    raise RuntimeError("Scatto scalar preflight SQLite source id differs from engine preflight")
+                if hashlib.sha256(scalar_db.read_bytes()).hexdigest() != scalar_hash:
+                    raise RuntimeError("Scatto read-only scalar-policy probe modified its database")
+                scatto_scalar_preflight = {
+                    "permitted_readonly_root_passed": True,
+                    "checksum_oracle_passed": True,
+                    "database_unchanged": True,
+                }
 
         binaries = {}
         for lang in languages:
@@ -423,7 +499,7 @@ def main() -> None:
                 binaries[lang] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         manifest = {
             "recorded_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "profile": "autocommit-v1",
+            "profile": args.workload,
             "sample_policy": {"warmups_per_language": warmups, "measured_samples_per_language": sample_count},
             "host": host_details(),
             "python": sys.version.split()[0],
@@ -437,9 +513,27 @@ def main() -> None:
             "binary_hashes": binaries,
             "scatto_artifacts": ({key: {"path": os.environ[key], "sha256": hashlib.sha256(Path(os.environ[key]).read_bytes()).hexdigest()} for key in ("SCATTO_RUNTIME_ARCHIVE", "SCATTO_SQLITE_ADAPTER_ARCHIVE")} if "scatto" in languages else None),
             "driver_versions": {"rust": "rusqlite 0.43.0", "go": "github.com/mattn/go-sqlite3 v1.14.32 (libsqlite3 tag)", "python": "stdlib sqlite3", "scatto": "std.sqlite adapter"},
-            "timing_scope": "single executable startup, SQLite open, same operations, close; database copy and compiler/build excluded",
+            "language_variants": list(languages),
+            "timing_scope": (
+                "single executable startup, read-only SQLite open, version/source query, 2000 parameterized point reads, close; database copy and compiler/build excluded"
+                if args.workload == "cached-scalar-v1" else
+                "single executable startup, SQLite open, mixed operations, close; database copy and compiler/build excluded"
+            ),
+            "cache_profile_semantics": (
+                {
+                    "cache_capacity": 1,
+                    "scatto": "std.sqlite.query_int uses adapter's one-entry per-connection LRU; first prepare miss occurs inside timed point-read loop",
+                    "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
+                    "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
+                    "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
+                    "prepare_cost": "Connection startup and first point-query preparation/cache miss are timed; no statement is warmed across processes or samples",
+                    "lookup_differences": "Idiomatic lookup paths differ: Rust per-call prepare_cached, Go persistent Stmt after one Prepare, Python/Scatto per-call cache lookup",
+                }
+                if args.workload == "cached-scalar-v1" else None
+            ),
             "scatto_execution": "release dist/program launched directly; env cleared and only manifest filesystem roots, SCATTO_ENV_ACCESS_COUNT=0 and SCATTO_ENV_ARGS_ALLOWED=1 installed (matching restricted scatto run --allow env policy)",
             "scatto_policy_preflight": {"no_env_grant_denied": True, "outside_filesystem_root_denied": True, "permitted_fixture_oracle_passed": True},
+            "scatto_scalar_policy_preflight": scatto_scalar_preflight,
             "rss_scope": "per-child wait4 maximum RSS; macOS reports bytes, Linux reports KiB normalized to bytes",
             "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
         }
@@ -450,25 +544,38 @@ def main() -> None:
             for index in range(warmups + sample_count):
                 rotated = order[index % len(order):] + order[:index % len(order)]
                 for lang in rotated:
-                    db_path = scatto_project / "data" / "bench.db" if lang == "scatto" else temp / f"sample-{index}-{lang}.db"
+                    is_scatto = lang == "scatto"
+                    scalar_workload = args.workload == "cached-scalar-v1"
+                    db_path = scatto_project / "data" / "bench.db" if is_scatto else temp / f"sample-{index}-{lang}.db"
                     shutil.copyfile(seed, db_path)
+                    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest() if scalar_workload else None
                     out_path = temp / "stdout.json"
                     err_path = temp / "stderr.txt"
-                    timed_argv = (
-                        [commands[lang][0], "./data/bench.db", "--timed"]
-                        if lang == "scatto"
-                        else [*commands[lang], "--timed"]
-                    )
+                    if scalar_workload:
+                        mode_flags = ["--timed", "--scalar-read"]
+                        if lang in {"python_cached", "rust_cached", "go_prepared"}:
+                            mode_flags.append("--cached")
+                        timed_argv = (
+                            [commands[lang][0], "./data/bench.db", *mode_flags]
+                            if is_scatto else [*commands[lang], *mode_flags]
+                        )
+                    else:
+                        timed_argv = (
+                            [commands[lang][0], "./data/bench.db", "--timed"]
+                            if is_scatto else [*commands[lang], "--timed"]
+                        )
+                    run_language = "scatto_scalar" if is_scatto and scalar_workload else lang
                     measured = run_child(
                         timed_argv, db_path, out_path, err_path,
-                        language=lang, append_db_path=lang != "scatto",
-                        cwd=scatto_project if lang == "scatto" else None,
-                        extra_env=scatto_policy_env if lang == "scatto" else (sqlite_loader_env(sqlite) if lang in NATIVE_LANGS else {}),
-                        clear_env=lang == "scatto",
+                        language=run_language, append_db_path=not is_scatto,
+                        cwd=scatto_project if is_scatto else None,
+                        extra_env=scatto_policy_env if is_scatto else (sqlite_loader_env(sqlite) if native_language(lang) in NATIVE_LANGS else {}),
+                        clear_env=is_scatto,
                     )
                     actual = measured.pop("result")
                     measured.pop("stdout", None)
-                    expected_fields = expected_result
+                    after_hash = hashlib.sha256(db_path.read_bytes()).hexdigest() if scalar_workload else None
+                    expected_fields = expected_scalar_result if scalar_workload else expected_result
                     actual_fields = {key: actual.get(key) for key in expected_fields} if actual else None
                     status, reason = "ok", None
                     if measured["exit_code"] != 0:
@@ -483,6 +590,8 @@ def main() -> None:
                         status, reason = "failed", "SQLite source id differs from preflight"
                     elif actual.get("compile_options"):
                         status, reason = "failed", "timed run unexpectedly included compile-option metadata"
+                    elif scalar_workload and before_hash != after_hash:
+                        status, reason = "failed", "read-only scalar run modified its SQLite database"
                     row = {"language": lang, "sample_index": index - warmups, "warmup": index < warmups, "status": status, "reason": reason, **measured, "sqlite_version": actual.get("sqlite_version") if actual else None, "sqlite_source_id": actual.get("sqlite_source_id") if actual else None}
                     if index >= warmups:
                         sample_rows[lang].append(row)
