@@ -4,10 +4,12 @@
 //! Scatto C ABI, runtime resource table, or manifest path-policy integration.
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::slice;
 use std::str;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -95,6 +97,24 @@ pub struct ConnectionHandle {
     registry: u64,
     slot: u32,
     generation: u32,
+}
+
+impl ConnectionHandle {
+    fn from_abi(handle: scatto_abi::sqlite::SqliteHandle) -> Self {
+        Self {
+            registry: handle.registry_id,
+            slot: handle.slot,
+            generation: handle.generation,
+        }
+    }
+
+    fn to_abi(self) -> scatto_abi::sqlite::SqliteHandle {
+        scatto_abi::sqlite::SqliteHandle {
+            registry_id: self.registry,
+            slot: self.slot,
+            generation: self.generation,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -265,6 +285,106 @@ impl ConnectionRegistry {
 
 fn invalid_handle() -> Error {
     Error::new(ErrorKind::InvalidHandle, "invalid or stale SQLite handle")
+}
+
+static FFI_REGISTRY: OnceLock<Mutex<Option<ConnectionRegistry>>> = OnceLock::new();
+
+fn with_ffi_registry<T>(
+    operation: impl FnOnce(&mut ConnectionRegistry) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let registry = FFI_REGISTRY.get_or_init(|| Mutex::new(None));
+    let mut guard = registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(ConnectionRegistry::new()?);
+    }
+    operation(guard.as_mut().expect("registry initialized"))
+}
+
+fn ffi_status(result: Result<(), Error>) -> u32 {
+    use scatto_abi::sqlite::*;
+    match result {
+        Ok(()) => SQLITE_STATUS_OK,
+        Err(error) => match error.kind() {
+            ErrorKind::InvalidHandle => SQLITE_STATUS_INVALID_HANDLE,
+            ErrorKind::InvalidLimit | ErrorKind::HandleLimit | ErrorKind::ResultLimit => {
+                SQLITE_STATUS_LIMIT
+            }
+            ErrorKind::TypeMismatch => SQLITE_STATUS_TYPE,
+            ErrorKind::InvalidUtf8 => SQLITE_STATUS_INVALID_UTF8,
+            ErrorKind::Sqlite => SQLITE_STATUS_SQLITE,
+        },
+    }
+}
+
+/// Returns the adapter ABI understood by Scatto's optional SQLite bridge.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_sqlite_adapter_abi() -> u64 {
+    scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION
+}
+
+/// Opens a database and writes its opaque token to `output` on success.
+///
+/// # Safety
+///
+/// For nonzero `path_len`, `path` must reference `path_len` readable bytes;
+/// `output` must reference one writable [`scatto_abi::sqlite::SqliteHandle`].
+/// The function copies and validates the input bytes before opening SQLite.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_open(
+    path: *const u8,
+    path_len: usize,
+    mode: u32,
+    busy_timeout_ms: u64,
+    output: *mut scatto_abi::sqlite::SqliteHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if output.is_null() || path.is_null() || path_len == 0 || path_len > SQLITE_MAX_PATH_BYTES {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    // SAFETY: required by this function's C ABI contract; the bytes are copied
+    // into Rust-owned storage before parsing or calling the database library.
+    let path_bytes = unsafe { slice::from_raw_parts(path, path_len) };
+    let path = match str::from_utf8(path_bytes) {
+        Ok(path) => path.to_owned(),
+        Err(_) => return SQLITE_STATUS_INVALID_UTF8,
+    };
+    let mode = match mode {
+        SQLITE_OPEN_READ_ONLY => OpenMode::ReadOnly,
+        SQLITE_OPEN_READ_WRITE => OpenMode::ReadWrite,
+        SQLITE_OPEN_CREATE => OpenMode::Create,
+        _ => return SQLITE_STATUS_INVALID_ARGUMENT,
+    };
+    if busy_timeout_ms > SQLITE_MAX_BUSY_TIMEOUT_MS {
+        return SQLITE_STATUS_LIMIT;
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let database = Database::open(path, mode, Duration::from_millis(busy_timeout_ms))?;
+        with_ffi_registry(|registry| {
+            let handle = registry.insert(database)?;
+            // SAFETY: output is non-null and writable by the caller contract.
+            unsafe { output.write(handle.to_abi()) };
+            Ok(())
+        })
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Closes an adapter connection. Invalid or repeated tokens fail closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::SqliteHandle) -> u32 {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| registry.close(ConnectionHandle::from_abi(handle)))
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => scatto_abi::sqlite::SQLITE_STATUS_PANIC,
+    }
 }
 
 impl From<rusqlite::Error> for Error {
@@ -867,6 +987,64 @@ mod tests {
             .expect_err("retired slots cap");
         assert_eq!(error.kind(), ErrorKind::HandleLimit);
         assert_eq!(registry.slots.len(), MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn c_abi_opens_and_closes_opaque_database_handle() {
+        let fixture = TestDatabase::new();
+        let path = fixture
+            .path
+            .to_str()
+            .expect("UTF-8 fixture path")
+            .as_bytes();
+        let mut handle = scatto_abi::sqlite::SqliteHandle::default();
+        // SAFETY: path is a live byte slice and handle points to writable
+        // storage with the exact ABI layout.
+        let status = unsafe {
+            scatto_sqlite_adapter_open(
+                path.as_ptr(),
+                path.len(),
+                scatto_abi::sqlite::SQLITE_OPEN_READ_WRITE,
+                0,
+                &mut handle,
+            )
+        };
+        assert_eq!(scatto_sqlite_adapter_abi(), 1);
+        assert_eq!(status, scatto_abi::sqlite::SQLITE_STATUS_OK);
+        assert_ne!(handle.registry_id, 0);
+        assert_eq!(handle.generation, 1);
+        assert_eq!(
+            scatto_sqlite_adapter_close(handle),
+            scatto_abi::sqlite::SQLITE_STATUS_OK
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_close(handle),
+            scatto_abi::sqlite::SQLITE_STATUS_INVALID_HANDLE
+        );
+    }
+
+    #[test]
+    fn c_abi_rejects_bad_open_arguments_without_mutating_output() {
+        let mut handle = scatto_abi::sqlite::SqliteHandle {
+            registry_id: 17,
+            slot: 2,
+            generation: 3,
+        };
+        // SAFETY: path is null only with a nonzero length; validation returns
+        // before any pointer is read, and handle is valid output storage.
+        let status = unsafe {
+            scatto_sqlite_adapter_open(
+                std::ptr::null(),
+                1,
+                scatto_abi::sqlite::SQLITE_OPEN_READ_ONLY,
+                0,
+                &mut handle,
+            )
+        };
+        assert_eq!(status, scatto_abi::sqlite::SQLITE_STATUS_INVALID_ARGUMENT);
+        assert_eq!(handle.registry_id, 17);
+        assert_eq!(handle.slot, 2);
+        assert_eq!(handle.generation, 3);
     }
 
     #[test]

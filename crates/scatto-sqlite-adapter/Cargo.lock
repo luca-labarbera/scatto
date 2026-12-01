@@ -120,10 +120,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-abi"
+version = "0.1.0"
+
+[[package]]
 name = "scatto-sqlite-adapter"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "scatto-abi",
 ]
 
 [[package]]

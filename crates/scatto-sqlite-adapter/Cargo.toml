@@ -7,7 +7,11 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "Bounded SQLite adapter foundation for Scatto"
 
+[lib]
+crate-type = ["staticlib", "rlib"]
+
 [workspace]
 
 [dependencies]
+scatto-abi = { path = "../scatto-abi" }
 rusqlite = { version = "=0.43.0", features = ["bundled", "hooks"] }
