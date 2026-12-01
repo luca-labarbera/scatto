@@ -4845,3 +4845,25 @@ SQLite fixture type-checks. A release native Scatto build linked release
 runtime and adapter archives and printed `42` then `0` with the fixture's
 manifest filesystem roots granted. Comparative performance remains pending;
 no speed claim is made before the cached-scalar profile.
+
+## Runtime JSON scalar borrowing
+
+The parser keeps unescaped string contents, object keys and numeric lexemes as
+borrowed slices while building its temporary Rust parse tree. Escaped strings
+remain owned. The flat `Value` builder copies all borrowed bytes into
+Rust-owned buffers before allocating the managed document; the caller frame
+roots the input, and D010's collector is non-moving. JSON limits, UTF-8 checks,
+diagnostics, managed layout and runtime ABI remain unchanged. This port has
+passed static diff review only; current-main tests and comparative benchmarks
+were not run, so no speed claim is recorded.
+
+## O4 bounded scalar inlining follow-up
+
+Release MIR inlining uses at most two snapshots of call-free scalar callees,
+with a default maximum callee size of 64 original instructions. Each caller
+retains cumulative limits of 128 added instructions and 64 call sites across
+both passes. Async/frame functions, resource-bearing locals, non-scalar
+signatures and non-scalar instructions remain excluded; checked arithmetic
+and trap terminators keep their existing MIR forms. This port passed static
+diff review only; current-main tests and benchmarks remain to be run, so it is
+not release-verified and makes no current-main performance claim.
