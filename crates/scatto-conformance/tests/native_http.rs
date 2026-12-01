@@ -199,7 +199,11 @@ fn compile_and_run(
     run_with_deadline(command, Duration::from_secs(10))
 }
 
-fn compile_and_run_without_adapter(source: &str, directory: &Path) -> std::process::Output {
+fn compile_and_run_without_adapter(
+    source: &str,
+    directory: &Path,
+    environment: &[(&str, &str)],
+) -> std::process::Output {
     let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
@@ -220,7 +224,11 @@ fn compile_and_run_without_adapter(source: &str, directory: &Path) -> std::proce
     SystemLinker::new(&linker)
         .link_objects(&[&object_path], &runtime, &executable)
         .expect("link HTTP program");
-    run_with_deadline(Command::new(executable), Duration::from_secs(10))
+    let mut command = Command::new(executable);
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    run_with_deadline(command, Duration::from_secs(10))
 }
 
 fn run_with_deadline(mut command: Command, deadline: Duration) -> std::process::Output {
@@ -434,7 +442,7 @@ fn main() -> Unit effects [Console] {
     return
 }
 ";
-    let output = compile_and_run_without_adapter(source, &directory);
+    let output = compile_and_run_without_adapter(source, &directory, &[("SCATTO_GC_STRESS", "1")]);
     assert!(
         output.status.success(),
         "stderr={:?}",
