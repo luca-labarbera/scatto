@@ -105,6 +105,7 @@ const COMMAND_AUDIT: &str = "audit";
 const COMMAND_DOC: &str = "doc";
 const COMMAND_REWRITE: &str = "rewrite";
 const COMMAND_SCAN: &str = "scan";
+const COMMAND_PLAN: &str = "plan";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -734,6 +735,22 @@ pub fn command() -> Command {
                                 .required(true)
                                 .help("New output directory outside the source tree"),
                         ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_PLAN)
+                        .about("Show a verified read-only migration order from a Go inventory")
+                        .arg(
+                            Arg::new(ARG_SOURCE)
+                                .required(true)
+                                .value_name("MIGRATION_DIR")
+                                .help("Directory containing manifest.json, inventory.json and migration-ir.json"),
+                        )
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long("json")
+                                .action(ArgAction::SetTrue)
+                                .help("Write the versioned schema-v1 migration plan"),
+                        ),
                 ),
         )
         .subcommand(
@@ -948,6 +965,12 @@ where
                 matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
                 matches.get_one::<String>(ARG_FROM).map(String::as_str),
                 matches.get_one::<String>(ARG_OUTPUT).map(String::as_str),
+                stdout,
+                stderr,
+            ),
+            Some((COMMAND_PLAN, matches)) => rewrite::plan(
+                matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
+                matches.get_flag(ARG_JSON),
                 stdout,
                 stderr,
             ),
@@ -2049,6 +2072,23 @@ mod tests {
         assert!(help.contains("without executing its code"));
         assert!(help.contains("--from <LANGUAGE>"));
         assert!(help.contains("--out <NEW_DIR>"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn rewrite_plan_has_explicit_read_only_help_and_json_flag() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(
+            ["scatto", "rewrite", "plan", "--help"],
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        let help = String::from_utf8(stdout).unwrap();
+        assert!(help.contains("read-only migration order"));
+        assert!(help.contains("--json"));
         assert!(stderr.is_empty());
     }
 }

@@ -56,9 +56,11 @@ scatto test
 
 ```sh
 scatto rewrite scan ./legacy --from go --out ./migration
+scatto rewrite plan ./migration --json
 ```
 
 This requires the separately installed `scatto-go-importer`. It writes a
 bounded syntax inventory, partial typed IR and conservative rewrite previews
-to the explicit output directory; it does not execute or modify the source
-project.
+to the explicit output directory. `rewrite plan` reads those artifacts and
+prints a dependency-first conversion order. These commands do not execute or
+modify the source project.

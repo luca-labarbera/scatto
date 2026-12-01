@@ -4144,6 +4144,13 @@ the recorded local import edge, and the dependency-first order in CLI output.
 This remains planning evidence, not source conversion or differential
 equivalence.
 
+`scatto rewrite plan MIGRATION_DIR [--json]` now reads the three artifacts
+without writing. It checks matching snapshot hashes, rejects symlink/non-file
+or over-128-MiB artifact inputs, verifies the dependency-first order, and emits
+schema-v1 JSON or concise human output. The CLI test confirms a valid plan,
+blocked-package/candidate reporting, no output files written, and rejection
+of a mismatched snapshot.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On

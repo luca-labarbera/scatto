@@ -4752,6 +4752,56 @@ fn rewrite_scan_schema_reports_output_and_helper_effects() {
 }
 
 #[test]
+fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
+    let root = target_root().join("tmp").join(format!(
+        "go-plan-cli-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    let hash = "a".repeat(64);
+    fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.2.0", "protocol":2},
+        "snapshot_hash":hash, "modules":[{"path":"go.mod", "module_path":"example.test/leaf", "sha256":"b".repeat(64)}], "license_files":[]
+    })).unwrap()).unwrap();
+    fs::write(
+        root.join("inventory.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema":1, "analysis":"go_syntax_only", "snapshot_hash":hash
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("migration-ir.json"), serde_json::to_vec(&serde_json::json!({
+        "schema":1, "analysis":"partial_go_types_v1", "snapshot_hash":hash, "go_toolchain":"go1.26.1",
+        "resolved_packages":1, "blocked_packages":0, "rewrite_candidates":1,
+        "conversion_order":["example.test/leaf"],
+        "packages":[{"import_path":"example.test/leaf", "directory":"", "name":"leaf", "status":"resolved", "reasons":[], "diagnostics":[], "depends_on":[], "symbols":[{"name":"IsAdult", "source_path":"adult.go", "rewrite_candidate":{"rule_id":"GO-008", "target_name":"is_adult", "target_source":"pub fn is_adult(age: Int) -> Bool { return age >= 18 }"}}]}]
+    })).unwrap()).unwrap();
+
+    let output = scatto(&["rewrite", "plan", root.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-migration-plan.schema.json",
+        &report,
+        "Go migration plan",
+    );
+    assert_eq!(report["conversion_order"][0], "example.test/leaf");
+    assert_eq!(report["rewrite_candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3, "plan is read-only");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn go008_preview_source_is_accepted_by_the_scatto_checker() {
     let project = TempProject::new("go008-preview");
     project.source(

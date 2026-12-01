@@ -263,6 +263,28 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["writes_artifacts"],
     },
     CatalogEntry {
+        path: &["rewrite", "plan"],
+        keywords: &[
+            "rewrite",
+            "migration",
+            "plan",
+            "dependencies",
+            "blocked",
+            "migrazione",
+            "piano",
+            "dipendenze",
+            "bloccati",
+        ],
+        aliases: &[
+            "show a verified Go migration plan",
+            "order packages for conversion",
+            "inspect blocked migration packages",
+            "mostra il piano di migrazione Go",
+            "ordina i pacchetti da convertire",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["rewrite", "scan"],
         keywords: &[
             "rewrite",

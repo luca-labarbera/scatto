@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-migration-plan.schema.json",
+  "title": "Scatto Read-only Go Migration Plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "source_language", "snapshot_hash", "resolved_packages", "blocked_packages", "conversion_order", "packages", "rewrite_candidates", "limitations"],
+  "properties": {
+    "schema": { "const": 1 },
+    "status": { "const": "planned" },
+    "source_language": { "const": "go" },
+    "snapshot_hash": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "resolved_packages": { "type": "integer", "minimum": 0 },
+    "blocked_packages": { "type": "integer", "minimum": 0 },
+    "conversion_order": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } },
+    "rewrite_candidates": { "type": "array", "items": { "$ref": "#/$defs/candidate" } },
+    "limitations": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  },
+  "$defs": {
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["import_path", "directory", "name", "status", "depends_on", "reasons", "symbol_count", "rewrite_candidate_count"],
+      "properties": {
+        "import_path": { "type": "string", "minLength": 1 },
+        "directory": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["resolved", "blocked"] },
+        "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "symbol_count": { "type": "integer", "minimum": 0 },
+        "rewrite_candidate_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package", "source_path", "symbol", "rule_id", "target_name", "target_source"],
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "source_path": { "type": "string", "minLength": 1 },
+        "symbol": { "type": "string", "minLength": 1 },
+        "rule_id": { "const": "GO-008" },
+        "target_name": { "type": "string", "minLength": 1 },
+        "target_source": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

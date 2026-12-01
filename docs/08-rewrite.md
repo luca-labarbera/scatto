@@ -9,6 +9,11 @@
 The first M5.3 slices implement `scatto rewrite scan SOURCE --from go --out
 NEW_DIR` through the separately installed `scatto-go-importer`. It writes
 versioned `manifest.json`, `inventory.json` and `migration-ir.json` artifacts.
+`scatto rewrite plan MIGRATION_DIR [--json]` validates that all three artifacts
+share one snapshot and reports resolved/blocked packages, deterministic
+dependency-first order, and preview candidates. It rejects missing, symlinked,
+oversized or inconsistent artifacts and does not write to the migration
+directory.
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
@@ -38,6 +43,11 @@ limits, rejects overlapping source/output trees and refuses to replace an
 existing output directory. It uses no network and is not a compiler build
 dependency.
 
+The plan command checks that each dependency named by a resolved package is
+present and resolved, and that every resolved package appears once in the
+order with its local dependencies first. It is still an inventory-level
+planning view: it does not select a target module layout or generate files.
+
 Dependency resolution beyond the bounded standard-library subset, the complete
 migration IR, dependency graph/plan, conversion command, source maps and
 differential verification remain open. Scanning never claims that a package
@@ -51,8 +61,16 @@ the helper's name and protocol before invoking it.
 
 ## CLI (M5+)
 
+Implemented today:
+
 ```sh
 scatto rewrite scan ./old --from go --out ./migration
+scatto rewrite plan ./migration --json
+```
+
+The following commands remain design targets and are not implemented yet:
+
+```sh
 scatto rewrite plan ./migration --target ./new --json
 scatto rewrite convert ./migration --module internal/users --mode deterministic
 scatto rewrite convert ./migration --module internal/users --mode assisted
