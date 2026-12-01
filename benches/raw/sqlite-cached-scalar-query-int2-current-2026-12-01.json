@@ -1,0 +1,114 @@
+{
+  "schema": "scatto-sqlite-cached-scalar-summary-v1",
+  "measured_checkout_commit": "6bb7692",
+  "runtime_abi": "0.31.0",
+  "sqlite_adapter_abi": 3,
+  "profile": "cached-scalar-v1",
+  "workload": {
+    "operation": "2000 read-only parameterized integer point reads per process",
+    "scatto_api": "std.sqlite.query_int2",
+    "same_sql_and_bound_values": true,
+    "process_startup_and_connection_open_close_timed": true
+  },
+  "method": {
+    "warmups_per_variant": 20,
+    "measured_samples_per_variant": 20,
+    "language_order": "alternating by sample",
+    "database_copy_and_compilation_timed": false
+  },
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64"
+  },
+  "sqlite": {
+    "version": "3.54.1",
+    "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "all_native_engines_match": true,
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "seed_bytes": 258048
+  },
+  "results": {
+    "python": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 67.32387449999999,
+      "p95_wall_ms": 73.630916,
+      "median_cpu_ms": 64.89999999999999,
+      "median_peak_rss_bytes": 25673728
+    },
+    "python_cached": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 65.267063,
+      "p95_wall_ms": 71.52600000000001,
+      "median_cpu_ms": 62.3945,
+      "median_peak_rss_bytes": 25673728
+    },
+    "rust": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 13.4899375,
+      "p95_wall_ms": 14.701666000000001,
+      "median_cpu_ms": 11.879999999999999,
+      "median_peak_rss_bytes": 3719168
+    },
+    "rust_cached": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 11.450542,
+      "p95_wall_ms": 12.601541000000001,
+      "median_cpu_ms": 9.926499999999999,
+      "median_peak_rss_bytes": 3735552
+    },
+    "go": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 32.0772295,
+      "p95_wall_ms": 33.694250000000004,
+      "median_cpu_ms": 30.5555,
+      "median_peak_rss_bytes": 11796480
+    },
+    "go_prepared": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 28.9991665,
+      "p95_wall_ms": 30.758292,
+      "median_cpu_ms": 27.555,
+      "median_peak_rss_bytes": 11575296
+    },
+    "scatto": {
+      "status": "ok",
+      "samples": 20,
+      "median_wall_ms": 11.645479,
+      "p95_wall_ms": 12.44425,
+      "median_cpu_ms": 10.062,
+      "median_peak_rss_bytes": 3948544
+    }
+  },
+  "scatto_vs_rust_cached": {
+    "paired_samples": 20,
+    "median_ratio_scatto_over_rust_cached": 1.0363452914860056,
+    "median_difference_ms": 0.4145420000000004,
+    "bootstrap_95_percent_interval_for_median_ratio": [
+      0.998024351799982,
+      1.0555016204559804
+    ],
+    "bootstrap_resamples": 20000,
+    "random_seed": 3101
+  },
+  "native_archive_sha256": {
+    "runtime": "4cfab3af4df8b6ef5637f0f716b6446aa3bd214f86af9e55505d19d89b454fed",
+    "sqlite_adapter": "7c84f6ac11f5926c43db723ae13a22747fa96c0349f9988e858cb954da217e7b"
+  },
+  "raw_samples": {
+    "path": "benches/raw/sqlite-cached-scalar-query-int2-current-2026-12-01.jsonl",
+    "sha256": "e2a1db1b5da37483e939a2f705c081220a42498c3272a7f0f04dea5c0733906f",
+    "bytes": 102122
+  },
+  "limitations": [
+    "one M4 Pro macOS run; no cross-host conclusion",
+    "Scatto is close to Rust prepare_cached; the paired interval overlaps parity",
+    "not a general SQLite or language-wide performance claim"
+  ]
+}

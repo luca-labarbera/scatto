@@ -192,6 +192,35 @@ A separate quick run is recorded in
 [`results/quick-query-int-2026-12-01.json`](results/quick-query-int-2026-12-01.json);
 it also has Scatto 5.1% above Rust and is exploratory only.
 
+### Current ABI 0.31.0 rerun
+
+The latest `cached-scalar-v1` run was rebuilt from the checkout at `6bb7692`
+with runtime ABI `0.31.0` and SQLite adapter ABI 3. It used the same private
+SQLite 3.54.1 engine/source ID and compile options for every driver, with 20
+warmups and 20 measured samples per variant. All checksum, read-only database
+hash and engine-identity checks passed.
+
+| Variant | Median wall time | Median peak RSS |
+| --- | ---: | ---: |
+| Scatto `query_int2` cached | 11.645 ms | 3.77 MiB |
+| Rust `query_row` uncached | 13.490 ms | 3.55 MiB |
+| Rust `prepare_cached`, capacity 1 | 11.451 ms | 3.56 MiB |
+| Go `QueryRow` | 32.077 ms | 11.25 MiB |
+| Go prepared `Stmt.QueryRow` | 28.999 ms | 11.04 MiB |
+| Python cache disabled | 67.324 ms | 24.48 MiB |
+| Python `cached_statements=1` | 65.267 ms | 24.48 MiB |
+
+Scatto was 13.7% faster than uncached Rust, 59.8% faster than prepared Go and
+82.2% faster than cached Python in this workload. It remained close to but
+slower than Rust's prepared path: the paired median ratio was 1.036 for
+Scatto/Rust, with an exploratory 95% bootstrap interval of 0.998–1.056 across
+20 pairs. This run does not establish a speed win over prepared Rust or a
+general language-wide advantage. The sanitized summary and complete per-sample
+data are in
+[`benches/raw/sqlite-cached-scalar-query-int2-current-2026-12-01.json`](../raw/sqlite-cached-scalar-query-int2-current-2026-12-01.json)
+and
+[`benches/raw/sqlite-cached-scalar-query-int2-current-2026-12-01.jsonl`](../raw/sqlite-cached-scalar-query-int2-current-2026-12-01.jsonl).
+
 ## Transactional profile
 
 The full B4 transactional profile is pending Scatto transaction support. The
