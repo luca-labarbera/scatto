@@ -4,7 +4,7 @@ Status: ACCEPTED (owner-approved 2026-12-01)
 
 ## Context
 
-M5.3 can stage the narrow pure GO-008, GO-009 and GO-010 subset into a fresh
+M5.3 can stage the narrow pure GO-008 through GO-011 subset into a fresh
 Scatto library, but type-check success does not establish behavioral
 equivalence. M5.4 needs executable evidence while preserving the source tree
 and avoiding the source project's entrypoint, test suite, imports, generators
@@ -14,7 +14,7 @@ and build scripts.
 
 Add `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
-[--json]` for GO-008/009/010
+[--json]` for GO-008/009/010/011
 only. The explicit `--approve-execution` flag is required. The verifier
 re-scans the Go root, requires the migration and conversion reports to match
 that snapshot, and checks that the converted source is exactly the generated
@@ -23,8 +23,8 @@ into generated Go and Scatto harnesses in a temporary directory, builds them
 offline and compares their boolean outputs.
 
 Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
-Bool truth table for each candidate (up to 16 inputs at four parameters), and
-a 5-by-5 signed `int64` ordering matrix for GO-010. The
+Bool truth table for each candidate (up to 16 inputs at four parameters), a
+zero-input GO-011 case and a 5-by-5 signed `int64` ordering matrix for GO-010. The
 versioned report stores each input and both results. `fixture_passed` means
 only that these recorded finite cases matched; it is not a proof over all
 inputs. Compilation and execution failures return a structured report with the
@@ -69,7 +69,7 @@ removed on exit.
 ## Tests and migration
 
 Test consent and offline gates, stale snapshots, tampered conversion output,
-GO-008/009/010 fixture matrices, typed custom input/expectation validation,
+GO-008/009/010/011 fixture matrices, typed custom input/expectation validation,
 mismatch evidence and unchanged source and converted directories. The command adds
 schema-v1 verification report and fixture-input schemas; it does not change
 source syntax, runtime ABI or existing migration artifacts.

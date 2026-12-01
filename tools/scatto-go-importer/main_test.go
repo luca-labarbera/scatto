@@ -316,6 +316,13 @@ func Both(flag, allowed bool) bool { return flag && allowed }
 func Either(flag, allowed bool) bool { return flag || allowed }
 func Same(flag, other bool) bool { return flag == other }
 func Different(flag, other bool) bool { return flag != other }
+func AlwaysReady() bool { return true }
+func NeverReady() bool { return false }
+func True() bool { return true }
+func WithStatement() bool { value := true; return value }
+func HasConstantParameter(flag bool) bool { return true }
+func HasConstantCall() bool { return isReady() }
+func isReady() bool { return true }
 func Nested(left, right bool) bool { return left && !(right || !left) }
 func Grouped(left, right bool) bool { return (left || right) && !right }
 func LeftAssociated(a, b bool) bool { return a || b && a }
@@ -331,7 +338,7 @@ func Literal(flag bool) bool { return flag || true }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 10 {
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 14 {
 		t.Fatalf("unexpected bool predicate resolution: %+v", result.ir)
 	}
 	symbols := make(map[string]irSymbol)
@@ -345,18 +352,27 @@ func Literal(flag bool) bool { return flag || true }
 		"Either":         "pub fn either(flag: Bool, allowed: Bool) -> Bool {\n    return (flag || allowed)\n}",
 		"Same":           "pub fn same(flag: Bool, other: Bool) -> Bool {\n    return (flag == other)\n}",
 		"Different":      "pub fn different(flag: Bool, other: Bool) -> Bool {\n    return (flag != other)\n}",
+		"AlwaysReady":    "pub fn always_ready() -> Bool {\n    return true\n}",
+		"NeverReady":     "pub fn never_ready() -> Bool {\n    return false\n}",
+		"isReady":        "fn is_ready() -> Bool {\n    return true\n}",
+		"Probe":          "pub fn probe() -> Bool {\n    return true\n}",
 		"Nested":         "pub fn nested(left: Bool, right: Bool) -> Bool {\n    return (left && !(right || !left))\n}",
 		"Grouped":        "pub fn grouped(left: Bool, right: Bool) -> Bool {\n    return ((left || right) && !right)\n}",
 		"LeftAssociated": "pub fn left_associated(a: Bool, b: Bool) -> Bool {\n    return (a || (b && a))\n}",
 		"FourWay":        "pub fn four_way(a: Bool, b: Bool, c: Bool, d: Bool) -> Bool {\n    return ((a && !(b || !a)) || (c && d))\n}",
 	}
+	constantBoolCandidates := map[string]bool{"AlwaysReady": true, "NeverReady": true, "isReady": true, "Probe": true}
 	for name, source := range want {
 		symbol := symbols[name]
-		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil || symbol.RewriteCandidate.RuleID != "GO-009" || symbol.RewriteCandidate.TargetSource != source {
+		wantRule := "GO-009"
+		if constantBoolCandidates[name] {
+			wantRule = "GO-011"
+		}
+		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil || symbol.RewriteCandidate.RuleID != wantRule || symbol.RewriteCandidate.TargetSource != source {
 			t.Fatalf("unexpected GO-009 candidate for %s: %+v", name, symbol)
 		}
 	}
-	for _, name := range []string{"Probe", "HasProbe", "Literal", "TooDeep", "TooManyArgs"} {
+	for _, name := range []string{"WithStatement", "HasConstantParameter", "HasConstantCall", "HasProbe", "True", "Literal", "TooDeep", "TooManyArgs"} {
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
 			t.Fatalf("non-matching bool function %s was proposed: %+v", name, symbols[name])
 		}

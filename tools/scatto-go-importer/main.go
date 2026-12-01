@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion       = "0.6.0"
+	importerVersion       = "0.7.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -772,6 +772,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
+				} else if candidate := boolConstantCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
 				} else if candidate := int64ComparisonCandidate(file, fn, object, info); candidate != nil {
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
@@ -927,6 +931,50 @@ func boolPredicateExpression(expression ast.Expr, parameters []string, info *typ
 		parameterSet[parameter] = true
 	}
 	return renderBoolPredicateExpression(expression, parameterSet, info, 0)
+}
+
+func boolConstantCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 1 ||
+		fn.Type.Params != nil && len(fn.Type.Params.List) != 0 {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Params().Len() != 0 || signature.Results().Len() != 1 ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Bool]) ||
+		len(fn.Type.Results.List) != 1 {
+		return nil
+	}
+	resultType, ok := fn.Type.Results.List[0].Type.(*ast.Ident)
+	if !ok || resultType.Name != "bool" {
+		return nil
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 {
+		return nil
+	}
+	value, ok := returned.Results[0].(*ast.Ident)
+	if !ok || (value.Name != "true" && value.Name != "false") {
+		return nil
+	}
+	constant := types.Universe.Lookup(value.Name)
+	if info.Uses[value] != constant || !types.Identical(info.TypeOf(value), types.Typ[types.Bool]) {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || targetName == "true" || targetName == "false" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	target := fmt.Sprintf("%sfn %s() -> Bool {\n    return %s\n}", visibility, targetName, value.Name)
+	return &rewriteCandidate{RuleID: "GO-011", TargetName: targetName, TargetSource: target}
 }
 
 func renderBoolPredicateExpression(expression ast.Expr, parameters map[string]bool, info *types.Info, depth int) (string, bool) {

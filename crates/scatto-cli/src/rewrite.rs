@@ -1276,6 +1276,7 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
             (1..=4).contains(&parameters.len())
                 && parameters.iter().all(|parameter| parameter.ty == "Bool")
         }
+        "GO-011" => parameters.is_empty(),
         "GO-010" => {
             parameters.len() == 2 && parameters.iter().all(|parameter| parameter.ty == "Int")
         }
@@ -1370,6 +1371,7 @@ fn build_verify_fixtures(
                 })
                 .collect()
         }
+        "GO-011" => vec![vec![]],
         _ => {
             return Err(format!(
                 "candidate {} uses an unsupported verification rule",
@@ -2104,7 +2106,7 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
                 .ok_or_else(|| format!("module {import_path} has a candidate with invalid {field}"))
         };
         let rule_id = string(candidate, "rule_id")?;
-        if !matches!(rule_id.as_str(), "GO-008" | "GO-009" | "GO-010") {
+        if !matches!(rule_id.as_str(), "GO-008" | "GO-009" | "GO-010" | "GO-011") {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
             ));
@@ -2341,7 +2343,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact deterministic GO-008, GO-009 and GO-010 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-008, GO-009, GO-010 and GO-011 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -2885,7 +2887,8 @@ mod tests {
             "symbols": [
                 {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
                 {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
-                {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}}
+                {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}},
+                {"name":"D", "source_path":"d.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-011", "target_name":"d", "target_source":"pub fn d() -> Bool { return true }"}}
             ]
         });
         let candidates = collect_deterministic_candidates(&package).expect("supported rules");
@@ -2894,7 +2897,7 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.rule_id.as_str())
                 .collect::<Vec<_>>(),
-            ["GO-008", "GO-009", "GO-010"]
+            ["GO-008", "GO-009", "GO-010", "GO-011"]
         );
     }
 
@@ -2941,6 +2944,20 @@ mod tests {
         assert_eq!(go008_fixtures.len(), 8);
         assert_eq!(go009_fixtures.len(), 4);
         assert_eq!(go010_fixtures.len(), 25);
+
+        let go011 = RewriteCandidate {
+            source_path: "constant.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "AlwaysReady".to_owned(),
+            rule_id: "GO-011".to_owned(),
+            target_name: "always_ready".to_owned(),
+            target_source: "pub fn always_ready() -> Bool {\n    return true\n}".to_owned(),
+        };
+        let go011_parameters = parse_target_parameters(&go011).unwrap();
+        let go011_fixtures = build_verify_fixtures(&go011, &go011_parameters).unwrap();
+        assert_eq!(go011_fixtures.len(), 1);
+        assert!(go011_fixtures[0].inputs.is_empty());
 
         let prepared = [PreparedVerifyCandidate {
             candidate: go010,

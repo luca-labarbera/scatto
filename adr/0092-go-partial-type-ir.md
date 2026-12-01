@@ -33,7 +33,7 @@ network or execute source. Successful checks record Go types, constant values,
 symbol identities and source byte spans. Test files remain inventoried but do
 not participate in package type-checking.
 
-The deterministic rewrite rules are GO-008, GO-009 and GO-010 from
+The deterministic rewrite rules are GO-008, GO-009, GO-010 and GO-011 from
 `docs/18-rewrite-recipes.md`. GO-008 accepts an exported or private, non-method
 function with one `int64` parameter, one `bool` result and a body consisting of one return
 of a parameter-to-integer-literal comparison. The preview maps `int64` to
@@ -59,6 +59,10 @@ one returned comparison between the parameters using `<`, `<=`, `>`, `>=`,
 ordering and equality without encountering Go's wrapping integer arithmetic.
 Calls, literals, aliases, comments, extra statements and other expressions
 remain manual.
+GO-011 accepts zero-parameter, non-method, non-generic functions with one
+built-in `bool` result and a single return of the predeclared `true` or `false`
+constant. It rejects shadowed identifiers, comments, extra statements,
+parameters and calls; conversion emits the matching Bool literal.
 
 Each package IR record includes its canonical import path and same-module
 `depends_on` edges. `conversion_order` is a deterministic topological ordering
@@ -95,7 +99,7 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
 
 ## Verification
 
-Go tests cover the GO-008, GO-009 and GO-010 golden snippets, overflow-sensitive
+Go tests cover the GO-008 through GO-011 golden snippets, overflow-sensitive
 arithmetic remaining manual, imports/build constraints and shadowed builtin
 types being blocked. Rust tests type-check the generated library, validate snapshot
 freshness, and ensure the conversion report cannot claim equivalence. The
