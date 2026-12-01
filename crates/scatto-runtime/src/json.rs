@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ptr;
 use std::str;
@@ -77,13 +78,13 @@ impl JsonFailure {
 }
 
 #[derive(Debug)]
-enum ParsedValue {
+enum ParsedValue<'a> {
     Null,
     Bool(bool),
-    Number(String),
-    String(String),
-    Array(Vec<ParsedValue>),
-    Object(Vec<(String, ParsedValue)>),
+    Number(Cow<'a, str>),
+    String(Cow<'a, str>),
+    Array(Vec<ParsedValue<'a>>),
+    Object(Vec<(Cow<'a, str>, ParsedValue<'a>)>),
 }
 
 struct Parser<'a> {
@@ -103,7 +104,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse(mut self) -> Result<ParsedValue, JsonFailure> {
+    fn parse(mut self) -> Result<ParsedValue<'a>, JsonFailure> {
         self.skip_whitespace();
         let value = self.parse_value(0)?;
         self.skip_whitespace();
@@ -133,7 +134,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_value(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+    fn parse_value(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
         self.nodes = self
             .nodes
             .checked_add(1)
@@ -171,26 +172,37 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_string(&mut self) -> Result<String, JsonFailure> {
+    fn parse_string(&mut self) -> Result<Cow<'a, str>, JsonFailure> {
         if self.bump() != Some(b'"') {
             return Err(self.failure(ErrorKind::Syntax));
         }
-        let mut output = String::new();
         let mut chunk_start = self.position;
+        let mut output = None;
         loop {
             let Some(byte) = self.peek() else {
                 return Err(self.failure(ErrorKind::Syntax));
             };
             match byte {
                 b'"' => {
-                    self.append_chunk(&mut output, chunk_start, self.position)?;
+                    let end = self.position;
                     self.position += 1;
-                    return Ok(output);
+                    if let Some(mut output) = output {
+                        self.append_chunk(&mut output, chunk_start, end)?;
+                        return Ok(Cow::Owned(output));
+                    }
+                    let chunk = self
+                        .input
+                        .get(chunk_start..end)
+                        .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
+                    let text =
+                        str::from_utf8(chunk).map_err(|_| self.failure(ErrorKind::Syntax))?;
+                    return Ok(Cow::Borrowed(text));
                 }
                 b'\\' => {
-                    self.append_chunk(&mut output, chunk_start, self.position)?;
+                    let output = output.get_or_insert_with(String::new);
+                    self.append_chunk(output, chunk_start, self.position)?;
                     self.position += 1;
-                    self.parse_escape(&mut output)?;
+                    self.parse_escape(output)?;
                     chunk_start = self.position;
                 }
                 0x00..=0x1f => return Err(self.failure(ErrorKind::Syntax)),
@@ -263,7 +275,7 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
-    fn parse_number(&mut self) -> Result<String, JsonFailure> {
+    fn parse_number(&mut self) -> Result<Cow<'a, str>, JsonFailure> {
         let start = self.position;
         if self.peek() == Some(b'-') {
             self.position += 1;
@@ -309,10 +321,10 @@ impl<'a> Parser<'a> {
             .get(start..self.position)
             .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
         let token = str::from_utf8(token).map_err(|_| self.failure(ErrorKind::Syntax))?;
-        Ok(token.to_owned())
+        Ok(Cow::Borrowed(token))
     }
 
-    fn parse_array(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+    fn parse_array(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
         if depth >= JSON_MAX_DEPTH {
             return Err(self.failure(ErrorKind::Limit));
         }
@@ -348,7 +360,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_object(&mut self, depth: usize) -> Result<ParsedValue, JsonFailure> {
+    fn parse_object(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
         if depth >= JSON_MAX_DEPTH {
             return Err(self.failure(ErrorKind::Limit));
         }
@@ -414,7 +426,12 @@ struct DocumentBuilder {
 }
 
 impl DocumentBuilder {
-    fn fill(&mut self, index: usize, value: &ParsedValue, parent: u32) -> Result<(), JsonFailure> {
+    fn fill(
+        &mut self,
+        index: usize,
+        value: &ParsedValue<'_>,
+        parent: u32,
+    ) -> Result<(), JsonFailure> {
         let mut node = FlatNode {
             parent,
             ..FlatNode::default()
@@ -495,7 +512,7 @@ fn append_data(data: &mut Vec<u8>, node: &mut FlatNode, bytes: &[u8]) -> Result<
     Ok(())
 }
 
-fn count_nodes(value: &ParsedValue) -> usize {
+fn count_nodes(value: &ParsedValue<'_>) -> usize {
     match value {
         ParsedValue::Null
         | ParsedValue::Bool(_)
@@ -511,7 +528,7 @@ fn count_nodes(value: &ParsedValue) -> usize {
     }
 }
 
-fn measure(value: &ParsedValue, data: &mut usize, refs: &mut usize) {
+fn measure(value: &ParsedValue<'_>, data: &mut usize, refs: &mut usize) {
     match value {
         ParsedValue::Null | ParsedValue::Bool(_) => {}
         ParsedValue::Number(value) | ParsedValue::String(value) => {
@@ -560,7 +577,7 @@ fn document_sizes(
     Ok((payload_size, data_storage_len))
 }
 
-fn build_document(value: &ParsedValue) -> Result<usize, JsonFailure> {
+fn build_document(value: &ParsedValue<'_>) -> Result<usize, JsonFailure> {
     let node_count = count_nodes(value);
     let mut data_len = 0usize;
     let mut ref_count = 0usize;
@@ -578,6 +595,10 @@ fn build_document(value: &ParsedValue) -> Result<usize, JsonFailure> {
         runtime_failure("scatto runtime: invalid JSON node count\n");
     }
 
+    // Parsed scalars may borrow from the caller-managed input. Copy all of
+    // them into Rust-owned buffers before `alloc_raw`, which may collect. The
+    // caller's root frame keeps the input alive for this native call, and the
+    // collector is non-moving.
     let payload = alloc_raw(
         &JSON_DESCRIPTOR as *const ObjectDescriptor as usize,
         payload_size,
