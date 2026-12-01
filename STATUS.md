@@ -4175,8 +4175,11 @@ zero-argument functions returning only the predeclared Bool constants. GO-012
 maps a direct single-parameter `int64` identity and never performs arithmetic,
 preserving every signed input. The verifier records its results as JSON signed
 integers alongside Bool results for the earlier predicates.
-Implementation commit: `bbef59b` adds GO-012 import/conversion and typed Int64
-verification support.
+Implementation commit `bbef59b` adds GO-012 import/conversion and typed Int64
+verification support. D129/GO-009 and D130/GO-010 are now LOCKED; their importer
+near-miss tests and conversion tests passed, and M5.4 end-to-end verification
+covers GO-009's complete four-parameter Bool matrix. D136/GO-011 and
+D142/GO-012 are also LOCKED on the same recorded M5.4 end-to-end evidence.
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
 Calls, literals, comments, methods and other unmatched symbols remain
