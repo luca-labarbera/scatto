@@ -285,6 +285,27 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["rewrite", "convert"],
+        keywords: &[
+            "rewrite",
+            "convert",
+            "migration",
+            "deterministic",
+            "stage",
+            "riscrivi",
+            "converti",
+            "migrazione",
+            "deterministico",
+        ],
+        aliases: &[
+            "convert checked Go candidates into a new Scatto project",
+            "stage deterministic rewrite candidates",
+            "convert a verified subset without changing the source",
+            "converti le anteprime Go in un nuovo progetto Scatto",
+        ],
+        side_effects: &["writes_artifacts", "executes_importer"],
+    },
+    CatalogEntry {
         path: &["rewrite", "scan"],
         keywords: &[
             "rewrite",

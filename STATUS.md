@@ -4087,16 +4087,15 @@ Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
 GO-008 emits one preview candidate for `func IsAdult(age int64) bool { return
-age >= 18 }`. Overflow-sensitive arithmetic and every non-matching shape stay
-manual. The candidate is only recorded in the IR; no source is converted and
-no behavior equivalence is asserted. Full dependency resolution, richer IR
-fields for ownership/CFG/calls/effects, conversion output and differential
-verification remain open. The IR also records local `depends_on` edges and a
+age >= 18 }`. `scatto rewrite convert` now writes only this exact candidate
+into a new Scatto library after checking that the Go source still matches the
+scanned snapshot and type-checking the generated project. Overflow-sensitive
+arithmetic and other unmatched symbols are listed as skipped/manual. The report
+explicitly says `equivalence: unverified`; neither Go nor generated Scatto
+programs are run by conversion. The IR records local `depends_on` edges and a
 deterministic `conversion_order` that topologically orders resolved packages,
-dependencies first, with lexical tie-breaking. Blocked packages and cycles
-are omitted from the order. The CLI reports this as planning metadata; it does
-not convert or write Scatto source. The helper is optional and never a build
-dependency of Scatto.
+dependencies first, with lexical tie-breaking; blocked packages and cycles
+are omitted. The helper remains optional and is not a compiler dependency.
 
 Verification on macOS arm64:
 
@@ -4117,13 +4116,10 @@ cargo test --workspace --locked
 exit 0; all workspace tests passed, including 113 CLI integration tests, 180 runtime tests (22 ignored), 4 native HTTP server tests and conformance fixtures
 
 CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-dependency-plan/target cargo test -p scatto-cli --locked
-exit 0 after dependency-order fields were added; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
+exit 0 after plan and convert were added; 27 CLI library tests, 115 CLI integration tests and 1 LSP stdio test passed
 
 CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-dependency-plan/target cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
 exit 0
-
-cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
-exit 0 after GOCACHE forwarding was added
 
 cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
@@ -4136,6 +4132,9 @@ exit 0; standard-library `strings` import resolved offline, hashes matched, GO-0
 
 SCATTO_GO_IMPORTER=/Volumes/SSD/Codex/scatto/scatto-spec/target/debug/scatto-go-importer /Volumes/SSD/Codex/scatto/m53-go-scan/target/debug/scatto rewrite scan <same-module-fixture> --from go --out <new-output>
 exit 0; two packages in one module resolved recursively and the leaf predicate stayed a GO-008 preview.
+
+scatto rewrite convert <migration-dir> --module example.test/adult --source <Go-root> --out <new-library> --mode deterministic --json
+exit 0; GO-008 was type-checked into a fresh library, `Add` was listed as manual, LICENSE was copied after digest verification, report marked equivalence unverified, and original Go source SHA-256 remained unchanged.
 
 ```
 

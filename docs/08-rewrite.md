@@ -14,6 +14,16 @@ share one snapshot and reports resolved/blocked packages, deterministic
 dependency-first order, and preview candidates. It rejects missing, symlinked,
 oversized or inconsistent artifacts and does not write to the migration
 directory.
+
+`scatto rewrite convert MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
+--out NEW_DIR --mode deterministic [--json]` rechecks the Go source snapshot,
+converts only GO-008 candidates from the selected resolved package into a new
+Scatto library, and type-checks that library before publishing it. The output
+directory must be new and outside both input trees. Manual/blocked symbols
+are listed in `migration-report.json`, which matches
+`schemas/extensions/go-conversion-report.schema.json`; behavior equivalence
+stays explicitly unverified. The original Go project is never modified or
+executed.
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
@@ -59,27 +69,18 @@ Build the protocol-2 helper from its module directory with
 on `PATH`, or set `SCATTO_GO_IMPORTER` to its executable path. Scatto checks
 the helper's name and protocol before invoking it.
 
-## CLI (M5+)
+## Planned CLI extensions
 
-Implemented today:
-
-```sh
-scatto rewrite scan ./old --from go --out ./migration
-scatto rewrite plan ./migration --json
-```
-
-The following commands remain design targets and are not implemented yet:
+The following pipeline slices remain design targets and are not implemented:
 
 ```sh
-scatto rewrite plan ./migration --target ./new --json
-scatto rewrite convert ./migration --module internal/users --mode deterministic
 scatto rewrite convert ./migration --module internal/users --mode assisted
 scatto rewrite verify ./migration --offline
 scatto rewrite report ./migration --json
 scatto rewrite resume ./migration
 ```
 
-Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` only structural verified rules; `assisted` optional pluggable model produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundary when translation impractical, never secretly embed original runtime in a pure Scatto package. `scan`/`plan` read only, do not execute source build scripts. `convert` writes target staging tree and reports. Source/target must not overlap. Resume checks source hashes and invalidates affected plan; no overwriting user edits silently. `verify` may execute original and new only after explicit approval and in isolated fixtures; `--offline` no network. Output reports statuses per symbol, not fabricated percent complete.
+Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` currently converts only the exact GO-008 rule into a fresh type-checked library; `assisted` remains a future optional adapter that produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundaries and never secretly embeds the original runtime. `scan` and `plan` are read only. `convert` rechecks the supplied Go root against the scanned snapshot, writes a new staging tree, type-checks it and reports skipped symbols. Source, migration and target paths must not overlap. `verify` may execute the original and new programs only after explicit approval and in isolated fixtures; `--offline` means no network. Output reports statuses per symbol, never fabricated progress.
 
 ## Pipeline
 

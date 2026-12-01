@@ -4802,6 +4802,41 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
 }
 
 #[test]
+fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
+    let report = serde_json::json!({
+        "schema": 1,
+        "status": "converted_candidate",
+        "source_language": "go",
+        "source_module": "example.test/app",
+        "snapshot_hash": "a".repeat(64),
+        "mode": "deterministic",
+        "target_package": "go_migration",
+        "type_checked": true,
+        "equivalence": "unverified",
+        "source_modified": false,
+        "copied_license_files": ["LICENSE"],
+        "converted_symbols": [{"source_path":"adult.go", "start_byte":12, "end_byte":55, "symbol":"IsAdult", "rule_id":"GO-008", "target_path":"src/converted.sctt", "target_name":"is_adult", "status":"type_checked_equivalence_unverified"}],
+        "skipped_symbols": [{"source_path":"adult.go", "symbol":"Add", "status":"manual", "reason":"no deterministic rewrite rule matched"}],
+        "limitations": ["behavior equivalence was not tested"]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-conversion-report.schema.json",
+        &report,
+        "Go conversion report",
+    );
+    let mut overclaim = report;
+    overclaim["equivalence"] = serde_json::json!("verified");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/go-conversion-report.schema.json");
+    let schema: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(
+        !jsonschema::validator_for(&schema)
+            .unwrap()
+            .is_valid(&overclaim)
+    );
+}
+
+#[test]
 fn go008_preview_source_is_accepted_by_the_scatto_checker() {
     let project = TempProject::new("go008-preview");
     project.source(

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-conversion-report.schema.json",
+  "title": "Scatto Deterministic Go Conversion Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "source_language", "source_module", "snapshot_hash", "mode", "target_package", "type_checked", "equivalence", "source_modified", "copied_license_files", "converted_symbols", "skipped_symbols", "limitations"],
+  "properties": {
+    "schema": { "const": 1 },
+    "status": { "const": "converted_candidate" },
+    "source_language": { "const": "go" },
+    "source_module": { "type": "string", "minLength": 1 },
+    "snapshot_hash": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "mode": { "const": "deterministic" },
+    "target_package": { "type": "string", "minLength": 1 },
+    "type_checked": { "const": true },
+    "equivalence": { "const": "unverified" },
+    "source_modified": { "const": false },
+    "copied_license_files": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "converted_symbols": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_path", "start_byte", "end_byte", "symbol", "rule_id", "target_path", "target_name", "status"],
+        "properties": {
+          "source_path": { "type": "string", "minLength": 1 },
+          "start_byte": { "type": "integer", "minimum": 0 },
+          "end_byte": { "type": "integer", "minimum": 0 },
+          "symbol": { "type": "string", "minLength": 1 },
+          "rule_id": { "const": "GO-008" },
+          "target_path": { "const": "src/converted.sctt" },
+          "target_name": { "type": "string", "minLength": 1 },
+          "status": { "const": "type_checked_equivalence_unverified" }
+        }
+      }
+    },
+    "skipped_symbols": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_path", "symbol", "status", "reason"],
+        "properties": {
+          "source_path": { "type": ["string", "null"] },
+          "symbol": { "type": ["string", "null"] },
+          "status": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "limitations": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+  }
+}

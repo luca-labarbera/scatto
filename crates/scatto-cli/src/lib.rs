@@ -69,6 +69,8 @@ const ARG_CHANGED: &str = "changed";
 const ARG_PLAN: &str = "plan";
 const ARG_FROM: &str = "from";
 const ARG_SOURCE: &str = "source";
+const ARG_MODE: &str = "mode";
+const ARG_MODULE: &str = "module";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -106,6 +108,7 @@ const COMMAND_DOC: &str = "doc";
 const COMMAND_REWRITE: &str = "rewrite";
 const COMMAND_SCAN: &str = "scan";
 const COMMAND_PLAN: &str = "plan";
+const COMMAND_CONVERT: &str = "convert";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
 pub fn command() -> Command {
@@ -751,6 +754,45 @@ pub fn command() -> Command {
                                 .action(ArgAction::SetTrue)
                                 .help("Write the versioned schema-v1 migration plan"),
                         ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_CONVERT)
+                        .about("Write deterministic preview candidates to a new Scatto library after checking the source snapshot")
+                        .arg(
+                            Arg::new(ARG_SOURCE)
+                                .required(true)
+                                .value_name("MIGRATION_DIR"),
+                        )
+                        .arg(
+                            Arg::new(ARG_MODULE)
+                                .long(ARG_MODULE)
+                                .required(true)
+                                .value_name("IMPORT_PATH"),
+                        )
+                        .arg(
+                            Arg::new("source-root")
+                                .long("source")
+                                .required(true)
+                                .value_name("GO_ROOT"),
+                        )
+                        .arg(
+                            Arg::new(ARG_OUTPUT)
+                                .long("out")
+                                .required(true)
+                                .value_name("NEW_DIR"),
+                        )
+                        .arg(
+                            Arg::new(ARG_MODE)
+                                .long(ARG_MODE)
+                                .value_parser(["deterministic"])
+                                .default_value("deterministic"),
+                        )
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long("json")
+                                .action(ArgAction::SetTrue)
+                                .help("Write the conversion report as schema-v1 JSON"),
+                        ),
                 ),
         )
         .subcommand(
@@ -971,6 +1013,18 @@ where
             Some((COMMAND_PLAN, matches)) => rewrite::plan(
                 matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
                 matches.get_flag(ARG_JSON),
+                stdout,
+                stderr,
+            ),
+            Some((COMMAND_CONVERT, matches)) => rewrite::convert(
+                rewrite::ConvertOptions {
+                    migration_directory: matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
+                    module: matches.get_one::<String>(ARG_MODULE).map(String::as_str),
+                    source_root: matches.get_one::<String>("source-root").map(String::as_str),
+                    output_directory: matches.get_one::<String>(ARG_OUTPUT).map(String::as_str),
+                    mode: matches.get_one::<String>(ARG_MODE).map(String::as_str),
+                    json_output: matches.get_flag(ARG_JSON),
+                },
                 stdout,
                 stderr,
             ),
@@ -2089,6 +2143,30 @@ mod tests {
         let help = String::from_utf8(stdout).unwrap();
         assert!(help.contains("read-only migration order"));
         assert!(help.contains("--json"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn rewrite_convert_documents_source_snapshot_and_staging_flags() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(
+            ["scatto", "rewrite", "convert", "--help"],
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        let help = String::from_utf8(stdout).unwrap();
+        for expected in [
+            "--module <IMPORT_PATH>",
+            "--source <GO_ROOT>",
+            "--out <NEW_DIR>",
+            "--mode <mode>",
+            "--json",
+        ] {
+            assert!(help.contains(expected), "missing {expected} in {help}");
+        }
         assert!(stderr.is_empty());
     }
 }

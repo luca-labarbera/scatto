@@ -2,10 +2,13 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use scatto_build::Project;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{EXIT_DIAGNOSTIC, EXIT_INTERNAL, EXIT_USAGE};
 
@@ -13,6 +16,7 @@ const IMPORTER_ENV: &str = "SCATTO_GO_IMPORTER";
 const IMPORTER_NAME: &str = "scatto-go-importer";
 const IMPORTER_PROTOCOL: u64 = 2;
 const MAX_PLAN_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
+static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn scan(
     source: Option<&str>,
@@ -164,6 +168,598 @@ pub(super) fn plan(
         write_plan_human(&report, stdout)?;
     }
     Ok(0)
+}
+
+pub(super) struct ConvertOptions<'a> {
+    pub migration_directory: Option<&'a str>,
+    pub module: Option<&'a str>,
+    pub source_root: Option<&'a str>,
+    pub output_directory: Option<&'a str>,
+    pub mode: Option<&'a str>,
+    pub json_output: bool,
+}
+
+pub(super) fn convert(
+    options: ConvertOptions<'_>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let ConvertOptions {
+        migration_directory,
+        module,
+        source_root,
+        output_directory,
+        mode,
+        json_output,
+    } = options;
+    let (
+        Some(migration_directory),
+        Some(module),
+        Some(source_root),
+        Some(output_directory),
+        Some("deterministic"),
+    ) = (
+        migration_directory,
+        module,
+        source_root,
+        output_directory,
+        mode,
+    )
+    else {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: migration directory, --module, --source, --out and --mode deterministic are required"
+        )?;
+        return Ok(EXIT_USAGE);
+    };
+    let migration = match canonical_existing_directory(migration_directory, "migration") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let source = match canonical_existing_directory(source_root, "source") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    if paths_overlap(&migration, &source) {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: migration artifacts and Go source directories must be separate"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    let (target, parent) = match new_output_path(output_directory) {
+        Ok(paths) => paths,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    if paths_overlap(&target, &source) || paths_overlap(&target, &migration) {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: output must be outside the Go source and migration directories"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    if fs::symlink_metadata(&target).is_ok() {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: output directory already exists"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+
+    let artifacts = match read_plan_artifacts(&migration) {
+        Ok(artifacts) => artifacts,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if let Err(message) = build_plan_report(&artifacts.0, &artifacts.1, &artifacts.2) {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: migration artifacts are inconsistent: {message}"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let snapshot_hash = match required_hash(&artifacts.2, "migration-ir.snapshot_hash") {
+        Ok(value) => value.to_owned(),
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let importer = match resolve_importer() {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    if let Err(message) = check_protocol(&importer) {
+        writeln!(stderr, "scatto rewrite convert: {message}")?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+
+    let (freshness, fresh_manifest, fresh_ir) =
+        match verify_source_snapshot(&importer, &source, &parent) {
+            Ok(snapshot) => snapshot,
+            Err(message) => {
+                writeln!(
+                    stderr,
+                    "scatto rewrite convert: cannot verify source snapshot: {message}"
+                )?;
+                return Ok(EXIT_DIAGNOSTIC);
+            }
+        };
+    if freshness != snapshot_hash {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: Go source changed since scan; run `scatto rewrite scan` again"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
+    let selected = match find_package(&fresh_ir, module) {
+        Ok(package) => package,
+        Err(message) => {
+            writeln!(
+                stderr,
+                "scatto rewrite convert: freshly scanned source: {message}"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let candidates = match collect_go008_candidates(selected) {
+        Ok(candidates) if !candidates.is_empty() => candidates,
+        Ok(_) => {
+            writeln!(
+                stderr,
+                "scatto rewrite convert: freshly scanned module has no GO-008 deterministic candidates"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let skipped_symbols = match collect_skipped_symbols(selected) {
+        Ok(symbols) => symbols,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite convert: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+
+    let staging = match TemporaryDirectory::create(&parent, "scatto-convert") {
+        Ok(directory) => directory,
+        Err(error) => {
+            writeln!(
+                stderr,
+                "scatto rewrite convert: cannot create staging directory: {error}"
+            )?;
+            return Ok(EXIT_INTERNAL);
+        }
+    };
+    let report = match build_converted_library(
+        &staging.path,
+        &source,
+        &fresh_manifest,
+        module,
+        &snapshot_hash,
+        &candidates,
+        &skipped_symbols,
+    ) {
+        Ok(report) => report,
+        Err(message) => {
+            writeln!(
+                stderr,
+                "scatto rewrite convert: generated Scatto library failed checking: {message}"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    if fs::symlink_metadata(&target).is_ok() {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: output appeared during conversion; refusing to replace it"
+        )?;
+        return Ok(EXIT_USAGE);
+    }
+    if let Err(error) = fs::rename(&staging.path, &target) {
+        writeln!(
+            stderr,
+            "scatto rewrite convert: cannot publish checked staging directory: {error}"
+        )?;
+        return Ok(EXIT_INTERNAL);
+    }
+    std::mem::forget(staging);
+    let report_path = target.join("migration-report.json");
+    if json_output {
+        writeln!(stdout, "{report}")?;
+    } else {
+        writeln!(
+            stdout,
+            "Wrote {} type-checked GO-008 candidate(s) to {}; {} other symbol(s) remain manual or blocked. Equivalence is unverified.",
+            candidates.len(),
+            target.display(),
+            skipped_symbols.len()
+        )?;
+        writeln!(stdout, "Report: {}", report_path.display())?;
+    }
+    Ok(0)
+}
+
+#[derive(Debug)]
+struct RewriteCandidate {
+    source_path: String,
+    source_start: u64,
+    source_end: u64,
+    symbol: String,
+    rule_id: String,
+    target_name: String,
+    target_source: String,
+}
+
+fn canonical_existing_directory(path: &str, label: &str) -> Result<PathBuf, String> {
+    let requested = PathBuf::from(path);
+    let metadata = fs::symlink_metadata(&requested)
+        .map_err(|error| format!("{label} directory cannot be inspected: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(format!("{label} path must be a non-symlink directory"));
+    }
+    fs::canonicalize(requested)
+        .map_err(|error| format!("cannot resolve {label} directory: {error}"))
+}
+
+fn new_output_path(path: &str) -> Result<(PathBuf, PathBuf), String> {
+    let requested = PathBuf::from(path);
+    let name = requested
+        .file_name()
+        .ok_or_else(|| "output path must name a new directory".to_owned())?;
+    let parent = requested
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent_metadata = fs::symlink_metadata(parent)
+        .map_err(|error| format!("output parent cannot be inspected: {error}"))?;
+    if parent_metadata.file_type().is_symlink() || !parent_metadata.is_dir() {
+        return Err("output parent must be an existing non-symlink directory".to_owned());
+    }
+    let parent = fs::canonicalize(parent)
+        .map_err(|error| format!("cannot resolve output parent: {error}"))?;
+    Ok((parent.join(name), parent))
+}
+
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+
+fn find_package<'a>(ir: &'a Value, import_path: &str) -> Result<&'a Value, String> {
+    let packages = ir
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "migration IR packages must be an array".to_owned())?;
+    let mut matches = packages
+        .iter()
+        .filter(|package| package.get("import_path").and_then(Value::as_str) == Some(import_path));
+    let Some(package) = matches.next() else {
+        return Err(format!(
+            "module {import_path} is not present in the migration IR"
+        ));
+    };
+    if matches.next().is_some() {
+        return Err(format!(
+            "module {import_path} is ambiguous in the migration IR"
+        ));
+    }
+    if package.get("status").and_then(Value::as_str) != Some("resolved") {
+        return Err(format!(
+            "module {import_path} is blocked and cannot be converted"
+        ));
+    }
+    Ok(package)
+}
+
+fn collect_go008_candidates(package: &Value) -> Result<Vec<RewriteCandidate>, String> {
+    let import_path = package
+        .get("import_path")
+        .and_then(Value::as_str)
+        .unwrap_or("<unknown module>");
+    let symbols = package
+        .get("symbols")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("module {import_path} symbols must be an array"))?;
+    let mut candidates = Vec::new();
+    for symbol in symbols {
+        let Some(candidate) = symbol.get("rewrite_candidate") else {
+            continue;
+        };
+        let string = |object: &Value, field: &str| {
+            object
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("module {import_path} has a candidate with invalid {field}"))
+        };
+        let rule_id = string(candidate, "rule_id")?;
+        if rule_id != "GO-008" {
+            return Err(format!(
+                "module {import_path} contains unsupported deterministic rule {rule_id}"
+            ));
+        }
+        let source_start = symbol
+            .get("start_byte")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "candidate has invalid start_byte".to_owned())?;
+        let source_end = symbol
+            .get("end_byte")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "candidate has invalid end_byte".to_owned())?;
+        if source_end < source_start {
+            return Err("candidate has a reversed source range".to_owned());
+        }
+        candidates.push(RewriteCandidate {
+            source_path: string(symbol, "source_path")?,
+            source_start,
+            source_end,
+            symbol: string(symbol, "name")?,
+            rule_id,
+            target_name: string(candidate, "target_name")?,
+            target_source: string(candidate, "target_source")?,
+        });
+    }
+    candidates.sort_by(|left, right| {
+        (&left.source_path, left.source_start, &left.symbol).cmp(&(
+            &right.source_path,
+            right.source_start,
+            &right.symbol,
+        ))
+    });
+    Ok(candidates)
+}
+
+fn collect_skipped_symbols(package: &Value) -> Result<Vec<Value>, String> {
+    let import_path = package
+        .get("import_path")
+        .and_then(Value::as_str)
+        .unwrap_or("<unknown module>");
+    let symbols = package
+        .get("symbols")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("module {import_path} symbols must be an array"))?;
+    let mut skipped = Vec::new();
+    for symbol in symbols {
+        if symbol.get("rewrite_candidate").is_some() {
+            continue;
+        }
+        skipped.push(json!({
+            "source_path": symbol.get("source_path"),
+            "symbol": symbol.get("name"),
+            "status": symbol.get("status"),
+            "reason": symbol.get("reason"),
+        }));
+    }
+    skipped.sort_by(|left, right| {
+        let left_key = (
+            left["source_path"].as_str().unwrap_or_default(),
+            left["symbol"].as_str().unwrap_or_default(),
+        );
+        let right_key = (
+            right["source_path"].as_str().unwrap_or_default(),
+            right["symbol"].as_str().unwrap_or_default(),
+        );
+        left_key.cmp(&right_key)
+    });
+    Ok(skipped)
+}
+
+fn verify_source_snapshot(
+    importer: &Path,
+    source: &Path,
+    parent: &Path,
+) -> Result<(String, Value, Value), String> {
+    let temporary = TemporaryDirectory::create(parent, "scatto-snapshot")
+        .map_err(|error| format!("cannot create snapshot staging directory: {error}"))?;
+    let output = temporary.path.join("scan");
+    let mut command = Command::new(importer);
+    command
+        .env_clear()
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off");
+    if let Some(cache) = env::var_os("GOCACHE") {
+        command.env("GOCACHE", cache);
+    }
+    let child = command
+        .arg("scan")
+        .arg("--root")
+        .arg(source)
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .map_err(|error| format!("cannot launch Go importer: {error}"))?;
+    if !child.status.success() {
+        return Err(String::from_utf8_lossy(&child.stderr).trim().to_owned());
+    }
+    let summary = parse_summary(&child)?;
+    let artifacts = read_plan_artifacts(&output)?;
+    let report = build_plan_report(&artifacts.0, &artifacts.1, &artifacts.2)
+        .map_err(|error| format!("fresh Go scan returned inconsistent artifacts: {error}"))?;
+    if report["snapshot_hash"].as_str() != Some(summary.snapshot_hash.as_str()) {
+        return Err("fresh Go scan summary does not match its artifacts".to_owned());
+    }
+    Ok((summary.snapshot_hash, artifacts.0, artifacts.2))
+}
+
+fn copy_license_files(
+    source_root: &Path,
+    staging: &Path,
+    manifest: &Value,
+) -> Result<Vec<String>, String> {
+    let records = manifest
+        .get("license_files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "source manifest license_files must be an array".to_owned())?;
+    let mut copied = Vec::new();
+    for record in records {
+        let relative = record
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "license record needs a relative path".to_owned())?;
+        let expected_hash = record
+            .get("sha256")
+            .and_then(Value::as_str)
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| format!("license record {relative} has an invalid SHA-256"))?;
+        let relative_path = Path::new(relative);
+        if relative.contains('\\')
+            || relative_path.as_os_str().is_empty()
+            || relative_path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!(
+                "license path {relative:?} is not a normalized relative path"
+            ));
+        }
+        let mut source_path = source_root.to_path_buf();
+        let components = relative_path.components().collect::<Vec<_>>();
+        for (index, component) in components.iter().enumerate() {
+            source_path.push(component.as_os_str());
+            let metadata = fs::symlink_metadata(&source_path)
+                .map_err(|error| format!("cannot inspect source license {relative}: {error}"))?;
+            if metadata.file_type().is_symlink() {
+                return Err(format!("refusing symlinked license path {relative}"));
+            }
+            if index + 1 == components.len() {
+                if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+                    return Err(format!("license {relative} is not a bounded regular file"));
+                }
+            } else if !metadata.is_dir() {
+                return Err(format!(
+                    "license path {relative} has a non-directory component"
+                ));
+            }
+        }
+        let bytes = fs::read(&source_path)
+            .map_err(|error| format!("cannot read source license {relative}: {error}"))?;
+        let actual_hash = format!("{:x}", Sha256::digest(&bytes));
+        if actual_hash != expected_hash {
+            return Err(format!("source license {relative} changed after scan"));
+        }
+        let target_path = staging.join(relative_path);
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create license output directory: {error}"))?;
+        }
+        fs::write(&target_path, bytes)
+            .map_err(|error| format!("cannot copy license {relative}: {error}"))?;
+        copied.push(relative.to_owned());
+    }
+    copied.sort();
+    Ok(copied)
+}
+
+fn build_converted_library(
+    staging: &Path,
+    source_root: &Path,
+    source_manifest: &Value,
+    module: &str,
+    snapshot_hash: &str,
+    candidates: &[RewriteCandidate],
+    skipped_symbols: &[Value],
+) -> Result<Value, String> {
+    let package_name = "go_migration";
+    let manifest = format!(
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"lib\"\n"
+    );
+    fs::write(staging.join("scatto.toml"), manifest).map_err(|error| error.to_string())?;
+    let copied_license_files = copy_license_files(source_root, staging, source_manifest)?;
+    fs::create_dir(staging.join("src")).map_err(|error| error.to_string())?;
+    let mut source = candidates
+        .iter()
+        .map(|candidate| candidate.target_source.trim().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    source.push('\n');
+    fs::write(staging.join("src/converted.sctt"), source).map_err(|error| error.to_string())?;
+    let project = Project::open(staging).map_err(|error| error.to_string())?;
+    let checked = project.check().map_err(|error| error.to_string())?;
+    if !checked.success() {
+        return Err(checked.report().render_human());
+    }
+    let converted = candidates
+        .iter()
+        .map(|candidate| {
+            json!({
+                "source_path": candidate.source_path,
+                "start_byte": candidate.source_start,
+                "end_byte": candidate.source_end,
+                "symbol": candidate.symbol,
+                "rule_id": candidate.rule_id,
+                "target_path": "src/converted.sctt",
+                "target_name": candidate.target_name,
+                "status": "type_checked_equivalence_unverified",
+            })
+        })
+        .collect::<Vec<_>>();
+    let report = json!({
+        "schema": 1,
+        "status": "converted_candidate",
+        "source_language": "go",
+        "source_module": module,
+        "snapshot_hash": snapshot_hash,
+        "mode": "deterministic",
+        "target_package": package_name,
+        "type_checked": true,
+        "equivalence": "unverified",
+        "source_modified": false,
+        "copied_license_files": copied_license_files,
+        "converted_symbols": converted,
+        "skipped_symbols": skipped_symbols,
+        "limitations": ["only exact GO-008 predicates converted", "Go source was not executed", "behavior equivalence was not tested"],
+    });
+    fs::write(
+        staging.join("migration-report.json"),
+        serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(report)
+}
+
+struct TemporaryDirectory {
+    path: PathBuf,
+}
+
+impl TemporaryDirectory {
+    fn create(parent: &Path, label: &str) -> io::Result<Self> {
+        for _ in 0..32 {
+            let id = NEXT_STAGING_ID.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(".{label}-{}-{id}.tmp", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "cannot allocate staging directory",
+        ))
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 fn read_plan_artifacts(directory: &Path) -> Result<(Value, Value, Value), String> {
@@ -684,5 +1280,50 @@ mod tests {
         assert_eq!(fs::read(&outside).unwrap(), b"{}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_file(outside);
+    }
+
+    #[test]
+    fn go008_conversion_writes_a_new_type_checked_library_and_unverified_report() {
+        let parent =
+            std::env::temp_dir().join(format!("scatto-convert-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&parent);
+        fs::create_dir(&parent).expect("create temp parent");
+        let stage = parent.join("stage");
+        fs::create_dir(&stage).expect("create staging project");
+        let source_root = parent.join("go-source");
+        fs::create_dir(&source_root).expect("create source root");
+        fs::write(source_root.join("LICENSE"), b"MIT\n").expect("write source license");
+        let source_manifest = json!({
+            "license_files":[{"path":"LICENSE", "sha256":format!("{:x}", Sha256::digest(b"MIT\n"))}]
+        });
+        let candidate = RewriteCandidate {
+            source_path: "adult.go".to_owned(),
+            source_start: 10,
+            source_end: 50,
+            symbol: "IsAdult".to_owned(),
+            rule_id: "GO-008".to_owned(),
+            target_name: "is_adult".to_owned(),
+            target_source: "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
+                .to_owned(),
+        };
+        let report = build_converted_library(
+            &stage,
+            &source_root,
+            &source_manifest,
+            "example.test/app",
+            &"a".repeat(64),
+            &[candidate],
+            &[json!({"source_path":"adult.go", "symbol":"Add", "status":"manual", "reason":"overflow-sensitive arithmetic"})],
+        )
+        .expect("generated Scatto project should type-check");
+        assert_eq!(report["type_checked"], true);
+        assert_eq!(report["equivalence"], "unverified");
+        assert_eq!(report["source_modified"], false);
+        assert_eq!(report["copied_license_files"][0], "LICENSE");
+        assert_eq!(report["skipped_symbols"][0]["symbol"], "Add");
+        assert_eq!(fs::read(stage.join("LICENSE")).unwrap(), b"MIT\n");
+        assert!(stage.join("src/converted.sctt").is_file());
+        assert!(stage.join("migration-report.json").is_file());
+        let _ = fs::remove_dir_all(parent);
     }
 }

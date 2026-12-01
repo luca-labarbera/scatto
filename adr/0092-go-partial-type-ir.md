@@ -40,8 +40,11 @@ of a parameter-to-integer-literal comparison. The preview maps `int64` to
 Scatto `Int`, `bool` to `Bool`, and exported names to snake case. It rejects
 name collisions, comments, generic functions, arithmetic, multiple statements,
 non-decimal/non-Int64 literals, and every other near miss. Comparisons do not
-overflow, but the snippet is still only a candidate: it is recorded in IR,
-never written into converted source, and never described as verified.
+overflow, but the snippet is still only a candidate. The deterministic
+`convert` slice may write this exact GO-008 candidate into a new Scatto
+staging project after rechecking the source snapshot and type-checking the
+output library. It never writes into the source project, and the conversion
+report leaves behavior equivalence explicitly unverified.
 
 Each package IR record includes its canonical import path and same-module
 `depends_on` edges. `conversion_order` is a deterministic topological ordering
@@ -58,8 +61,9 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
   expand the execution/network boundary and is deferred.
 - Treating syntax-only declarations as typed would misclassify shadowed
   predeclared types and invalid packages.
-- Automatically applying the candidate would confuse a rule preview with
-  equivalence verification and could overwrite user work.
+- Applying a candidate to the original repository would confuse a rule
+  preview with equivalence verification and could overwrite user work. The
+  implementation therefore writes only to a new library directory.
 
 ## Consequences
 
@@ -70,15 +74,16 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
 - GO-008 does not establish differential equivalence. GO-001 overflow,
   `(T,error)`, pointers, aggregates and all other recipes remain manual or
   blocked.
-- M5.3 remains in progress; the conversion command and verification pipeline
-  are not implemented.
+- M5.3 remains in progress; only the narrow GO-008 conversion is implemented.
+  The broader conversion pipeline and differential verification remain open.
 
 ## Verification
 
 Go tests cover the GO-008 golden snippet, overflow-sensitive arithmetic
 remaining manual, imports/build constraints and shadowed builtin types being
-blocked. Rust CLI tests validate protocol-2 summaries and the migration-IR
-schema. Native Scatto code is not generated or executed by this slice.
+blocked. Rust tests type-check the generated library, validate snapshot
+freshness, and ensure the conversion report cannot claim equivalence. The
+conversion command does not execute the Go source or generated program.
 `STATUS.md` records exact commands and outcomes.
 
 References: [Go importer](https://pkg.go.dev/go/importer#Default),
