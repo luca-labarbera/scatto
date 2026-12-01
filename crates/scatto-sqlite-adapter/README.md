@@ -9,12 +9,14 @@ transaction/savepoint control, extension-loading functions and unknown
 authorizer actions. `query` also requires a read-only prepared statement.
 rusqlite rejects multiple statements during preparation.
 
-The crate also provides a bounded safe-Rust `ConnectionRegistry` with opaque
-slot/generation identifiers, stale-handle rejection, single close, and retired
-slots at generation overflow. It is an internal foundation for a later adapter
-boundary; it does not make handles affine in Scatto and does not define a C ABI.
-The registry receives already-open `Database` values, so it does not perform
-manifest path authorization.
+The crate also provides a bounded safe-Rust `ConnectionRegistry` with
+process-unique registry IDs and opaque slot/generation identifiers. It rejects
+cross-registry, stale, and repeated handles; retires slots at generation
+overflow; and caps total slots (including retired slots) at 1024. Registry-ID
+allocation fails closed at integer exhaustion. This is an internal foundation
+for a later adapter boundary; it does not make handles affine in Scatto and
+does not define a C ABI. The registry receives already-open `Database` values,
+so it does not perform manifest path authorization.
 
 SQL text is trusted application input. Value parameters are always bound, and
 the authorizer blocks the listed SQLite actions, but this crate is not an SQL

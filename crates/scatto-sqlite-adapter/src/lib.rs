@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 use std::str;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -21,7 +21,7 @@ pub const MAX_COLUMNS: usize = 256;
 pub const MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
-/// Maximum number of live connections tracked by one adapter registry.
+/// Maximum number of tracked connection slots, including retired slots.
 pub const MAX_CONNECTIONS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +92,7 @@ impl std::error::Error for Error {}
 /// it is not the Scatto adapter ABI or a language-level affine value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ConnectionHandle {
+    registry: u64,
     slot: u32,
     generation: u32,
 }
@@ -108,13 +109,29 @@ struct ConnectionSlot {
 /// A future runtime bridge can own this table and translate Scatto's affine
 /// resource operations into registry calls. Paths and permissions remain the
 /// caller's responsibility before constructing a [`Database`].
-#[derive(Default)]
 pub struct ConnectionRegistry {
+    identity: u64,
     slots: Vec<ConnectionSlot>,
     live: usize,
 }
 
+static NEXT_REGISTRY_ID: AtomicU64 = AtomicU64::new(1);
+
 impl ConnectionRegistry {
+    /// Creates a registry with a process-unique identity.
+    pub fn new() -> Result<Self, Error> {
+        let identity = NEXT_REGISTRY_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| {
+                Error::new(ErrorKind::HandleLimit, "SQLite registry identity exhausted")
+            })?;
+        Ok(Self {
+            identity,
+            slots: Vec::new(),
+            live: 0,
+        })
+    }
+
     /// Registers an already-open database and returns its opaque handle.
     pub fn insert(&mut self, database: Database) -> Result<ConnectionHandle, Error> {
         if self.live >= MAX_CONNECTIONS {
@@ -135,11 +152,18 @@ impl ConnectionRegistry {
             slot.database = Some(database);
             self.live += 1;
             return Ok(ConnectionHandle {
+                registry: self.identity,
                 slot: slot_index,
                 generation: slot.generation,
             });
         }
 
+        if self.slots.len() >= MAX_CONNECTIONS {
+            return Err(Error::new(
+                ErrorKind::HandleLimit,
+                "SQLite connection slot limit reached",
+            ));
+        }
         let index = u32::try_from(self.slots.len())
             .map_err(|_| Error::new(ErrorKind::HandleLimit, "SQLite handle slot overflow"))?;
         self.slots.push(ConnectionSlot {
@@ -149,6 +173,7 @@ impl ConnectionRegistry {
         });
         self.live += 1;
         Ok(ConnectionHandle {
+            registry: self.identity,
             slot: index,
             generation: 1,
         })
@@ -210,6 +235,9 @@ impl ConnectionRegistry {
     }
 
     fn slot(&self, handle: ConnectionHandle) -> Result<&ConnectionSlot, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
         let slot = self
             .slots
             .get(usize::try_from(handle.slot).map_err(|_| invalid_handle())?)
@@ -221,6 +249,9 @@ impl ConnectionRegistry {
     }
 
     fn slot_mut(&mut self, handle: ConnectionHandle) -> Result<&mut ConnectionSlot, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
         let slot = self
             .slots
             .get_mut(usize::try_from(handle.slot).map_err(|_| invalid_handle())?)
@@ -700,7 +731,7 @@ mod tests {
 
     #[test]
     fn registry_rejects_stale_and_repeated_handles_after_slot_reuse() {
-        let mut registry = ConnectionRegistry::default();
+        let mut registry = ConnectionRegistry::new().expect("create registry");
         let first = registry
             .insert(
                 Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open first"),
@@ -738,8 +769,50 @@ mod tests {
     }
 
     #[test]
+    fn registry_identity_rejects_handle_from_another_registry() {
+        let mut first_registry = ConnectionRegistry::new().expect("create first registry");
+        let mut second_registry = ConnectionRegistry::new().expect("create second registry");
+        let first = first_registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open first"),
+            )
+            .expect("register first");
+        let second = second_registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open second"),
+            )
+            .expect("register second");
+        assert_eq!(first.slot, second.slot);
+        assert_eq!(first.generation, second.generation);
+        assert_ne!(first.registry, second.registry);
+        assert_eq!(
+            second_registry
+                .close(first)
+                .expect_err("foreign close")
+                .kind(),
+            ErrorKind::InvalidHandle
+        );
+        assert_eq!(
+            second_registry
+                .query(first, "SELECT 1", &[])
+                .expect_err("foreign query")
+                .kind(),
+            ErrorKind::InvalidHandle
+        );
+        assert_eq!(
+            first_registry
+                .query(first, "SELECT 1", &[])
+                .expect("owner query")
+                .rows[0][0],
+            Value::Int(1)
+        );
+        first_registry.close(first).expect("close first");
+        second_registry.close(second).expect("close second");
+    }
+
+    #[test]
     fn registry_enforces_connection_cap_and_retires_generation_overflow() {
-        let mut registry = ConnectionRegistry::default();
+        let mut registry = ConnectionRegistry::new().expect("create registry");
         let handle = registry
             .insert(Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open"))
             .expect("register");
@@ -760,16 +833,17 @@ mod tests {
             ErrorKind::InvalidHandle
         );
 
-        for _ in registry.live_connections()..MAX_CONNECTIONS {
-            registry
+        let mut full_registry = ConnectionRegistry::new().expect("create full registry");
+        for _ in 0..MAX_CONNECTIONS {
+            full_registry
                 .insert(
                     Database::open(":memory:", OpenMode::Create, Duration::ZERO)
                         .expect("open capped"),
                 )
                 .expect("fill connection registry");
         }
-        assert_eq!(registry.live_connections(), MAX_CONNECTIONS);
-        let error = registry
+        assert_eq!(full_registry.live_connections(), MAX_CONNECTIONS);
+        let error = full_registry
             .insert(
                 Database::open(":memory:", OpenMode::Create, Duration::ZERO)
                     .expect("open overflow"),
@@ -779,8 +853,25 @@ mod tests {
     }
 
     #[test]
+    fn registry_slot_cap_includes_retired_slots() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        registry.slots = (0..MAX_CONNECTIONS)
+            .map(|_| ConnectionSlot {
+                generation: u32::MAX,
+                database: None,
+                retired: true,
+            })
+            .collect();
+        let error = registry
+            .insert(Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open"))
+            .expect_err("retired slots cap");
+        assert_eq!(error.kind(), ErrorKind::HandleLimit);
+        assert_eq!(registry.slots.len(), MAX_CONNECTIONS);
+    }
+
+    #[test]
     fn registry_transaction_keeps_commit_and_rollback_ownership() {
-        let mut registry = ConnectionRegistry::default();
+        let mut registry = ConnectionRegistry::new().expect("create registry");
         let handle = registry
             .insert(Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open"))
             .expect("register");
