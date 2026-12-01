@@ -4225,6 +4225,11 @@ must be regenerated with `scatto rewrite convert`; source and scan snapshot
 remain unchanged. The finite fixture report still records
 `equivalence: unverified`.
 
+D148/ADR 0110 proposes GO-013 for zero-parameter functions returning one
+built-in `int64` decimal literal, optionally negated, with a value inside the
+signed 64-bit range. It is not implemented pending owner approval; named
+constants, constant expressions, conversions and all calls remain manual.
+
 Follow-up M5.3 slice implements the formatter requirement from `docs/08`: each
 candidate is independently passed through `scatto-fmt` before concatenation,
 and D146 target ranges are computed over those formatted bytes. Formatter
