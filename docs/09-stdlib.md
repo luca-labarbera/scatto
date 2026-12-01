@@ -152,7 +152,7 @@ introduced.
 ## Networking design
 
 Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.
-`std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool` is proposed
+`std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool` is available
 under ADR 0096/D134. It shares the checked native lookup with `map.get`, returns
-only membership and adds no runtime ABI symbol. D134 remains open pending owner
-review; other staged collection APIs remain unavailable.
+only membership and adds no runtime ABI symbol. Other staged collection APIs
+remain unavailable.

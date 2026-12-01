@@ -2,13 +2,13 @@
 
 ## BE-03 Map key membership proposal
 
-`std.map.contains_key<K: Hash,V>(Map<K,V>, K) -> Bool` is implemented locally
-under proposed ADR 0096/D134. Checker and MIR validate key type and Hash support;
-Cranelift reuses `scatto_rt_map_get` and tests the returned address, with no
-Option materialization, value allocation or ABI change. A native MIR case
-checks present/absent managed String keys under GC stress. A negative fixture
-asserts E2001 at the mismatched key span. D134 remains OPEN pending owner
-review; this does not close BE-03.
+`std.map.contains_key<K: Hash,V>(Map<K,V>, K) -> Bool` is implemented on main
+under accepted ADR 0096/D134. Checker and MIR validate key type and Hash
+support; Cranelift reuses `scatto_rt_map_get` and tests the returned address,
+with no Option materialization, value allocation or ABI change. Native MIR
+and CLI tests cover present/absent managed String keys under GC stress. A
+negative fixture asserts E2001 at the mismatched key span. The targeted CLI
+test passed on 2026-12-01. BE-03 remains open for other collection APIs.
 
 ## BE-03 Array iteration and emptiness
 
