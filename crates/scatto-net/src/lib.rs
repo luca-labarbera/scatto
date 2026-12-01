@@ -708,18 +708,9 @@ fn request_response(
             }
         }
         let jar_cookie = cookie_header_for_request(cookie_jar, &current_url)?;
-        let mut cookie_header = String::new();
-        for value in explicit_cookies
-            .iter()
-            .copied()
-            .chain(jar_cookie.as_deref())
+        if let Some(cookie_header) =
+            combine_cookie_headers(&explicit_cookies, jar_cookie.as_deref())?
         {
-            if !cookie_header.is_empty() {
-                cookie_header.push_str("; ");
-            }
-            cookie_header.push_str(value);
-        }
-        if !cookie_header.is_empty() {
             request = request.header("Cookie", cookie_header);
         }
         let mut response = request.call().map_err(|error| {
@@ -817,6 +808,29 @@ fn cookie_header_for_request(
         return Err(HttpError::Protocol);
     }
     Ok(Some(header))
+}
+
+fn combine_cookie_headers(
+    explicit_cookies: &[&str],
+    jar_cookie: Option<&str>,
+) -> Result<Option<String>, HttpError> {
+    let mut header = String::new();
+    for value in explicit_cookies.iter().copied().chain(jar_cookie) {
+        let separator_len = if header.is_empty() { 0 } else { 2 };
+        let combined_len = header
+            .len()
+            .checked_add(separator_len)
+            .and_then(|length| length.checked_add(value.len()))
+            .ok_or(HttpError::Protocol)?;
+        if combined_len > scatto_abi::HTTP_MAX_SESSION_COOKIE_HEADER_BYTES {
+            return Err(HttpError::Protocol);
+        }
+        if !header.is_empty() {
+            header.push_str("; ");
+        }
+        header.push_str(value);
+    }
+    Ok((!header.is_empty()).then_some(header))
 }
 
 fn store_response_cookies(

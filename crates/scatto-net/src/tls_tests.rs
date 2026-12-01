@@ -483,6 +483,56 @@ fn session_cookie_request_header_has_a_protocol_bound() {
 }
 
 #[test]
+fn explicit_and_jar_cookies_share_the_combined_protocol_bound() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"ok")]);
+    let client = Client::test_ca_with_config(
+        &server.ca_pem,
+        ClientConfig {
+            cookie_jar: true,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+    let request_url = Url::parse(&server.url).unwrap();
+    let jar = client.cookie_jar.as_ref().expect("cookie jar enabled");
+    store_cookie_values(
+        jar,
+        &request_url,
+        vec![RawCookie::parse(format!("jar={}", "x".repeat(4_087))).unwrap()],
+    )
+    .expect("cookie fits the jar limits");
+
+    let exact_boundary = client
+        .get(
+            &server.url,
+            RequestOptions {
+                headers: vec![("Cookie".to_owned(), "e=x".to_owned())],
+                ..options()
+            },
+        )
+        .expect("combined Cookie header at 4096 bytes is allowed");
+    assert_eq!(body_text(&exact_boundary), Ok("ok".to_owned()));
+    server.wait_for_requests(1);
+    let captured = server.captured();
+    let sent_cookie = captured[0].header("cookie").expect("Cookie header sent");
+    assert_eq!(sent_cookie.len(), 4_096);
+    assert!(sent_cookie.starts_with("e=x; jar="));
+
+    assert_eq!(
+        client.get(
+            &server.url,
+            RequestOptions {
+                headers: vec![("Cookie".to_owned(), "e=xx".to_owned())],
+                ..options()
+            },
+        ),
+        Err(HttpError::Protocol),
+        "overflow is rejected before dispatch"
+    );
+    assert_eq!(server.captured().len(), 1);
+}
+
+#[test]
 fn wrong_hostname_is_rejected_by_the_real_client() {
     let server = TlsServer::start(vec![Reply::Bytes(b"never")]);
     let error = server
