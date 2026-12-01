@@ -83,6 +83,13 @@ summary artifact; temporary per-sample raw data and build products are not
 checked in. In that run Scatto's median was 12.3% above Rust, and below Go and
 Python. This is only a five-sample observation, not a performance conclusion.
 
+The 10-sample full-profile run is recorded in
+[`results/full-2026-12-01.json`](results/full-2026-12-01.json). Scatto's median
+was 9.9% above Rust (4.8 ms slower) and below Go and Python. This confirms the
+same direction on this host and workload, but does not establish a general
+performance result; the Rust p95 also contains a high sample, and raw samples
+remain in the temporary run directory.
+
 ## Transactional profile
 
 The full B4 transactional profile is pending Scatto transaction support. Do
