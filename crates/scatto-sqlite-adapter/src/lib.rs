@@ -662,8 +662,8 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_query_int2(
         return SQLITE_STATUS_LIMIT;
     }
     // SAFETY: pointer is non-null and SQL size is bounded; the caller keeps the
-    // byte range live for this synchronous call. The SQL is only borrowed and
-    // never retained by the connection or statement cache.
+    // byte range immutable and live for this synchronous call. The adapter
+    // does not retain a pointer into the caller's buffer.
     let sql_bytes = unsafe { slice::from_raw_parts(sql, sql_len) };
     let sql = match str::from_utf8(sql_bytes) {
         Ok(sql) => sql,
