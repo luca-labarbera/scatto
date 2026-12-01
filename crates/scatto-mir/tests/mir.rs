@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, ValueId, lower, verify,
+    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, ValueId, lower,
+    lower_owned, verify,
 };
 use scatto_types::check;
 
@@ -15,6 +16,21 @@ fn lower_source(source: &str) -> Program {
     let mir = lower(&program).expect("MIR lowering");
     verify(&mir).expect("verified MIR");
     mir
+}
+
+#[test]
+fn owned_lowering_matches_borrowed_lowering() {
+    let analysis = analyze([ModuleSource::new(
+        "src/main.sctt",
+        "struct Pair {\n    left: Int,\n    right: Int,\n}\n\nasync fn compute() -> Int {\n    return 7\n}\n\nfn main() -> Unit {\n    let pair = Pair { left: 1, right: 2 }\n    let _sum = pair.left + pair.right\n}\n",
+    )]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let checked = checked.program.expect("checked program");
+    let borrowed = lower(&checked).expect("borrowed MIR lowering");
+    let owned = lower_owned(checked).expect("owned MIR lowering");
+    assert_eq!(borrowed, owned);
+    verify(&owned).expect("owned MIR verification");
 }
 
 fn function<'a>(program: &'a Program, name: &str) -> &'a Function {

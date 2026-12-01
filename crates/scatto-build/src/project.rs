@@ -16,7 +16,7 @@ use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
 use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSource, Type};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::SystemLinker;
-use scatto_mir::lower;
+use scatto_mir::lower_owned;
 use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedProgram, CheckedStmt, ElseBranch, TypedHole,
@@ -610,8 +610,11 @@ impl Project {
             });
         }
 
+        let requires_network = program_requires_network(&checked_program);
+        let requires_http_server = program_requires_http_server(&checked_program);
+        let requires_sqlite = program_requires_sqlite(&checked_program);
         let mir_started = Instant::now();
-        let mir = lower(&checked_program).map_err(BuildError::Lower)?;
+        let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         timings.mir = Some(mir_started.elapsed());
         let entry = mir
             .functions
@@ -639,18 +642,14 @@ impl Project {
         let _ = fs::remove_file(&object_path);
         write_object(&object_path, &object)?;
         timings.object_write = Some(object_write_started.elapsed());
-        let adapter_archive = select_adapter_archive(
-            program_requires_network(&checked_program),
-            options.adapter_archive.clone(),
-        )?;
+        let adapter_archive =
+            select_adapter_archive(requires_network, options.adapter_archive.clone())?;
         let http_server_archive = select_http_server_archive(
-            program_requires_http_server(&checked_program),
+            requires_http_server,
             options.http_server_adapter_archive.clone(),
         )?;
-        let sqlite_archive = select_sqlite_adapter_archive(
-            program_requires_sqlite(&checked_program),
-            options.sqlite_adapter_archive.clone(),
-        )?;
+        let sqlite_archive =
+            select_sqlite_adapter_archive(requires_sqlite, options.sqlite_adapter_archive.clone())?;
         let link_started = Instant::now();
         let link_result = SystemLinker::new(&options.linker).link_objects_with_sqlite_adapter(
             &[&object_path],

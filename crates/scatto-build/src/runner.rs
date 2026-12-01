@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
 use scatto_diagnostics::DiagnosticReport;
 use scatto_link::SystemLinker;
-use scatto_mir::lower;
+use scatto_mir::lower_owned;
 
 use crate::permission::{function_policy_diagnostics, restricted_execution_command};
 use crate::process::run_with_timeout;
@@ -133,7 +133,7 @@ impl Project {
             return Err(BuildError::Diagnostics(report));
         }
 
-        let mir = lower(&checked_program).map_err(BuildError::Lower)?;
+        let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         let directory = TestDirectory::new(self.root())?;
         let profile = match options.profile {
             BuildProfile::Debug => CodegenProfile::Debug,

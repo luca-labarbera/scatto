@@ -4,7 +4,7 @@ use std::fmt;
 
 use scatto_hir::{
     BinaryOp as HirBinaryOp, BuiltinFunction, CallTarget, Constructor, FunctionId as HirFunctionId,
-    RefinementOp, Span, Type, UnaryOp as HirUnaryOp,
+    HirTypeDecl, RefinementOp, Span, Type, UnaryOp as HirUnaryOp,
 };
 use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedFunction, CheckedMatchArm, CheckedPattern,
@@ -46,30 +46,52 @@ impl fmt::Display for LowerError {
 impl Error for LowerError {}
 
 pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
+    lower_parts(
+        &program.modules,
+        program.types.clone(),
+        program.type_declarations.clone(),
+    )
+}
+
+/// Lower a checked program while reusing its owned type table and declarations.
+///
+/// Production build paths should prefer this when the checked program is no
+/// longer needed after lowering. The borrowed [`lower`] API remains available
+/// for callers that retain or reuse the checked program.
+pub fn lower_owned(program: CheckedProgram) -> Result<Program, LowerError> {
+    let CheckedProgram {
+        modules,
+        types,
+        type_declarations,
+    } = program;
+    lower_parts(&modules, types, type_declarations)
+}
+
+fn lower_parts(
+    modules: &[scatto_types::CheckedModule],
+    mut types: scatto_hir::TypeTable,
+    type_declarations: Vec<HirTypeDecl>,
+) -> Result<Program, LowerError> {
     let mut function_ids = BTreeMap::new();
     let mut next_function = 0_u32;
-    for module in &program.modules {
+    for module in modules {
         for function in &module.functions {
             function_ids.insert(function.id, FunctionId::new(next_function));
             next_function += 1;
         }
     }
-    let declarations = program
-        .type_declarations
+    let declarations = type_declarations
         .iter()
-        .map(|declaration| (declaration.id, declaration.clone()))
+        .map(|declaration| (declaration.id, declaration))
         .collect::<BTreeMap<_, _>>();
-    let async_functions = program
-        .modules
+    let async_functions = modules
         .iter()
         .flat_map(|module| module.functions.iter())
         .filter(|function| function.signature.is_async)
         .map(|function| function.id)
         .collect::<std::collections::BTreeSet<_>>();
-    let mut types = program.types.clone();
-
     let mut functions = Vec::with_capacity(function_ids.len());
-    for module in &program.modules {
+    for module in modules {
         let module_path = module.path.to_string();
         for function in &module.functions {
             let lowerer = FunctionLowerer::new(
@@ -90,9 +112,10 @@ pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
         fields.extend(function.signature.parameters.iter().copied());
         frame_payloads.insert(function.id, types.tuple(fields));
     }
+    drop(declarations);
     let mut program = Program {
         types,
-        type_declarations: program.type_declarations.clone(),
+        type_declarations,
         functions,
     };
     let layouts =
@@ -120,7 +143,7 @@ struct FunctionLowerer<'a> {
     function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
     async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
     types: &'a mut scatto_hir::TypeTable,
-    declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
+    declarations: &'a BTreeMap<scatto_hir::NominalTypeId, &'a HirTypeDecl>,
     locals: Vec<Local>,
     params: Vec<LocalId>,
     blocks: Vec<BlockDraft>,
@@ -163,7 +186,7 @@ impl<'a> FunctionLowerer<'a> {
         function_ids: &'a BTreeMap<HirFunctionId, FunctionId>,
         async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
         types: &'a mut scatto_hir::TypeTable,
-        declarations: &'a BTreeMap<scatto_hir::NominalTypeId, scatto_hir::HirTypeDecl>,
+        declarations: &'a BTreeMap<scatto_hir::NominalTypeId, &'a HirTypeDecl>,
     ) -> Self {
         let locals = checked
             .locals
@@ -2561,7 +2584,7 @@ impl<'a> FunctionLowerer<'a> {
                 let source = self
                     .declarations
                     .get(&declaration)
-                    .cloned()
+                    .copied()
                     .ok_or_else(|| {
                         self.invalid("invalid enum variant during MIR lowering", None)
                     })?;
