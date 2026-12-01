@@ -1,0 +1,49 @@
+use rusqlite::{Connection, params};
+use std::env;
+
+const READS: i64 = 2_000;
+const WRITES: i64 = 128;
+
+fn amount(id: i64) -> i64 {
+    (id * 37 + 11) % 10_007
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = env::args().nth(1).ok_or("expected database path")?;
+    let db = Connection::open(path)?;
+    let sqlite_version: String = db.query_row("SELECT sqlite_version()", [], |r| r.get(0))?;
+    let mut read_checksum = 0i64;
+    for i in 0..READS {
+        let id = (i * 7_919) % 10_000 + 1;
+        let value: i64 = db.query_row(
+            "SELECT amount FROM bench_rows WHERE id = ?1 AND kind = ?2",
+            params![id, id % 17],
+            |r| r.get(0),
+        )?;
+        read_checksum += value;
+    }
+    for i in 0..WRITES {
+        let id = 10_001 + i;
+        db.execute(
+            "INSERT INTO bench_rows(id, kind, amount, note) VALUES (?1, ?2, ?3, ?4)",
+            params![id, id % 17, amount(id), format!("record-{id:05}")],
+        )?;
+    }
+    db.execute(
+        "UPDATE bench_rows SET amount = amount + ?1, note = note || ?2 WHERE id BETWEEN ?3 AND ?4",
+        params![7, "-u", 1, WRITES],
+    )?;
+    let (row_count, total): (i64, i64) =
+        db.query_row("SELECT count(*), sum(amount) FROM bench_rows", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let (probe_amount, probe_note): (i64, String) = db.query_row(
+        "SELECT amount, note FROM bench_rows WHERE id = ?1",
+        [1],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    println!(
+        "{{\"sqlite_version\":\"{sqlite_version}\",\"read_checksum\":{read_checksum},\"row_count\":{row_count},\"sum\":{total},\"probe_amount\":{probe_amount},\"probe_note\":\"{probe_note}\"}}"
+    );
+    Ok(())
+}

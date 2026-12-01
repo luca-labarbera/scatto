@@ -1,0 +1,49 @@
+import json
+import sqlite3
+import sys
+
+READS = 2_000
+WRITES = 128
+
+
+def amount(row_id):
+    return (row_id * 37 + 11) % 10_007
+
+
+def main(path):
+    db = sqlite3.connect(path, isolation_level=None, cached_statements=0)
+    version = db.execute("SELECT sqlite_version()").fetchone()[0]
+    read_checksum = 0
+    for i in range(READS):
+        row_id = (i * 7_919) % 10_000 + 1
+        read_checksum += db.execute(
+            "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?",
+            (row_id, row_id % 17),
+        ).fetchone()[0]
+    for i in range(WRITES):
+        row_id = 10_001 + i
+        db.execute(
+            "INSERT INTO bench_rows(id, kind, amount, note) VALUES (?, ?, ?, ?)",
+            (row_id, row_id % 17, amount(row_id), f"record-{row_id:05d}"),
+        )
+    db.execute(
+        "UPDATE bench_rows SET amount = amount + ?, note = note || ? WHERE id BETWEEN ? AND ?",
+        (7, "-u", 1, WRITES),
+    )
+    row_count, total = db.execute("SELECT count(*), sum(amount) FROM bench_rows").fetchone()
+    probe_amount, probe_note = db.execute(
+        "SELECT amount, note FROM bench_rows WHERE id = ?", (1,)
+    ).fetchone()
+    print(json.dumps({
+        "sqlite_version": version,
+        "read_checksum": read_checksum,
+        "row_count": row_count,
+        "sum": total,
+        "probe_amount": probe_amount,
+        "probe_note": probe_note,
+    }, separators=(",", ":")))
+    db.close()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
