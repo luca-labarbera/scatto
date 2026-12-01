@@ -3682,8 +3682,9 @@ ADR 0090/D126.
 Status: M4.4 is VERIFIED on macOS arm64 and Linux x86_64. Slice 1 is complete;
 commits `30645af` and the M4.4 hardening commit contain the source API, static
 server dispatch and bounded native hardening. ADR 0082/D119 is owner-accepted.
-M4.4 landed on runtime ABI `0.23.0`; the current workspace ABI is `0.24.0`
-after M4.3b. The optional server adapter remains ABI `1`.
+M4.4 landed on runtime ABI `0.23.0`; M4.3b used runtime ABI `0.24.0`, and the
+M4.3c SessionOptions builder slice advances the current runtime ABI to
+`0.25.0`. The optional server adapter remains ABI `1`.
 
 Implemented across `30645af` and the M4.4 hardening commit:
 
@@ -4018,14 +4019,19 @@ initial protocol boundary; ADR 0092/D128 proposes partial type analysis.
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
 `scatto-go-importer` through protocol 2 after checking helper identity and
 protocol. It writes `manifest.json`, `inventory.json` and `migration-ir.json`.
-The Go helper uses only standard-library parser/type packages; it does not
-load packages that contain imports, execute project code, run `go generate`,
-or access the network. The syntax inventory records source hashes, modules,
+The Go helper uses only standard-library parser/type packages; its importer
+admits standard-library export data under GOROOT and blocks third-party/local
+imports. Scatto forwards only an explicitly configured `GOCACHE` and sets
+`GOPROXY=off`/`GOSUMDB=off` for the helper. It does not execute project code,
+run `go generate`, or access the network. If standard-library export data is
+not cached, the package remains blocked while syntax inventory is retained.
+The syntax inventory records source hashes, modules,
 license file names, imports, declarations/ranges, tests, build constraints,
 generated markers, cgo/unsafe, native files and parse diagnostics. The
-partial IR resolves only packages with no imports, build variants, generated
-sources, cgo/unsafe or native inputs; all other cases carry explicit block
-reasons. Bounds are 50,000 Go files, 16 MiB per file and 512 MiB total.
+partial IR resolves packages whose imports are available from the selected
+GOROOT, with no build variants, generated sources, cgo/unsafe or native inputs;
+all other cases carry explicit block reasons. Bounds are 50,000 Go files, 16
+MiB per file and 512 MiB total.
 Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
@@ -4046,14 +4052,17 @@ exit 0
 cargo fmt --all -- --check
 exit 0
 
-cargo test -p scatto-cli --locked
-exit 0; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
-
 cargo build -p scatto-http-server-adapter --locked
 exit 0; produced target/debug/libscatto_http_server_adapter.a for native server conformance
 
 cargo test --workspace --locked
 exit 0; all workspace tests passed, including 113 CLI integration tests, 180 runtime tests (22 ignored), 4 native HTTP server tests and conformance fixtures
+
+cargo test -p scatto-cli --locked
+exit 0 after GOCACHE forwarding was added; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
+
+cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
+exit 0 after GOCACHE forwarding was added
 
 cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
@@ -4061,8 +4070,8 @@ exit 0
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o ../../target/debug/scatto-go-importer .)
 exit 0
 
-SCATTO_GO_IMPORTER=target/debug/scatto-go-importer target/debug/scatto rewrite scan <fixture> --from go --out <new-output>
-exit 0; protocol-2 fixture emitted matching hashes, resolved IsAdult(int64) bool, previewed GO-008, kept Add(int64) manual and did not create its go:generate sentinel.
+GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache SCATTO_GO_IMPORTER=/Volumes/SSD/Codex/scatto/scatto-spec/target/debug/scatto-go-importer /Volumes/SSD/Codex/scatto/m53-go-scan/target/debug/scatto rewrite scan <fixture> --from go --out <new-output>
+exit 0; standard-library `strings` import resolved offline, hashes matched, GO-008 previewed and the arithmetic near-miss stayed manual.
 ```
 
 The smoke is evidence for bounded type resolution and candidate generation,

@@ -17,15 +17,20 @@ reviewed dependency and build-variant policy.
 Protocol 2 keeps the protocol-1 manifest and syntax inventory and adds
 `migration-ir.json`, validated by
 `schemas/extensions/go-importer-migration-ir.schema.json`. The importer uses
-`go/types` only on a package with no imports, no parse errors, no build
-constraints, no platform-specific filename, no generated file, no cgo/unsafe
-usage and no native source/object files. `types.Config` receives no importer,
-so dependency resolution, module loading, network access and package execution
-are impossible. Every other package is marked blocked with stable reasons;
-symbols in it carry the same block status. Successful package checks record
-the Go toolchain version, resolved declared types, constant values, symbol
-identity and source byte spans. Test files remain inventoried but do not
-participate in package type-checking.
+`go/types` only on packages whose imports resolve to directories under the
+selected toolchain's `GOROOT/src`, with no parse errors, build constraints,
+platform-specific filenames, generated files, cgo/unsafe usage or native
+source/object files. A wrapper admits only such import paths and delegates
+them to `go/importer.Default`, which reads installed compiler export data. Go
+documents this importer for simple cases depending only on the standard
+library; module-aware loading remains deferred. `scatto` clears the helper
+environment, disables `GOPROXY`/`GOSUMDB`, and passes through only an explicitly
+set `GOCACHE`; missing export data leaves the package blocked. The importer
+does not invoke `go list`, load the target module graph, access the network or
+execute source. Third-party and local imports are blocked with stable reasons.
+Successful package checks record the helper's Go toolchain version, resolved
+declared types, constant values, symbol identity and source byte spans. Test
+files remain inventoried but do not participate in package type-checking.
 
 The only deterministic preview rule is GO-008 from
 `docs/18-rewrite-recipes.md`: an exported or private, non-method function with
@@ -69,6 +74,9 @@ remaining manual, imports/build constraints and shadowed builtin types being
 blocked. Rust CLI tests validate protocol-2 summaries and the migration-IR
 schema. Native Scatto code is not generated or executed by this slice.
 `STATUS.md` records exact commands and outcomes.
+
+References: [Go importer](https://pkg.go.dev/go/importer#Default),
+[Go type checker](https://pkg.go.dev/go/types#Config).
 
 ## Migration
 

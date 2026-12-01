@@ -231,7 +231,7 @@ func IsAdultHex(age int64) bool { return age >= 0x12 }
 func TestMigrationIRBlocksUnresolvedAndBuildConstrainedPackages(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/blocked\n\ngo 1.26\n")
-	writeFixture(t, root, "external.go", "package blocked\nimport \"fmt\"\nfunc Value() string { return fmt.Sprint(1) }\n")
+	writeFixture(t, root, "external.go", "package blocked\nimport \"example.test/unknown\"\nfunc Value() string { return unknown.Value() }\n")
 	writeFixture(t, root, "linux_linux.go", "//go:build linux\npackage blocked\nfunc Platform() int64 { return 1 }\n")
 	result, err := scan(root)
 	if err != nil {
@@ -243,6 +243,26 @@ func TestMigrationIRBlocksUnresolvedAndBuildConstrainedPackages(t *testing.T) {
 	pkg := result.ir.Packages[0]
 	if pkg.Status != "blocked" || len(pkg.Reasons) == 0 {
 		t.Fatalf("blocked package lacks reasons: %+v", pkg)
+	}
+}
+
+func TestMigrationIRResolvesStandardLibraryImportsWithoutRunningCode(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/stdlib\n\ngo 1.26\n")
+	writeFixture(t, root, "upper.go", "package stdlib\nimport \"strings\"\nfunc Upper(value string) string { return strings.ToUpper(value) }\nfunc IsAdult(age int64) bool { return age >= 18 }\n")
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 1 {
+		t.Fatalf("standard-library import was not resolved: %+v", result.ir)
+	}
+	signatures := make(map[string]string)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		signatures[symbol.Name] = symbol.GoType
+	}
+	if signatures["Upper"] != "func(value string) string" || signatures["IsAdult"] != "func(age int64) bool" {
+		t.Fatalf("resolved signatures = %+v", signatures)
 	}
 }
 

@@ -13,9 +13,15 @@ The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
 usage, native files and syntax errors. The partial migration IR type-checks
-only packages without imports, build constraints, platform-specific files,
-generated sources, cgo/unsafe or native inputs. Other packages and symbols
-are explicitly blocked or marked manual.
+packages whose imports are available from the selected Go toolchain's standard
+library export data and which have no build constraints, platform-specific
+files, generated sources, cgo/unsafe or native inputs. Third-party and local
+module imports remain explicitly blocked; no module loader or package build
+is run. Set `GOCACHE` to an existing local Go build cache for standard-library
+type facts; Scatto passes only that variable to the importer and disables Go
+proxy/checksum network access. Missing export data blocks the package. Scans
+without `GOCACHE` still produce the syntax inventory and report affected
+packages as blocked.
 
 One preview rule, GO-008, emits a candidate snippet for the exact pure
 `int64`/`bool` comparison pattern in `docs/18-rewrite-recipes.md`. The candidate
@@ -26,7 +32,7 @@ directories, does not follow symlinks, enforces file/byte limits, rejects
 overlapping source/output trees and refuses to replace an existing output
 directory. It uses no network and is not a compiler build dependency.
 
-Dependency resolution beyond the bounded no-import subset, the complete
+Dependency resolution beyond the bounded standard-library subset, the complete
 migration IR, dependency graph/plan, conversion command, source maps and
 differential verification remain open. Scanning never claims that a package
 is translatable just because its syntax parses.

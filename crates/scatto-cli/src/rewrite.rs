@@ -38,8 +38,15 @@ pub(super) fn scan(
         return Ok(EXIT_DIAGNOSTIC);
     }
 
-    let child = Command::new(&importer)
+    let mut command = Command::new(&importer);
+    command
         .env_clear()
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off");
+    if let Some(go_cache) = env::var_os("GOCACHE") {
+        command.env("GOCACHE", go_cache);
+    }
+    let child = command
         .arg("scan")
         .arg("--root")
         .arg(source)

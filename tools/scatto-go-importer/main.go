@@ -12,6 +12,7 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/format"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -400,8 +401,12 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 		if file.HasUnsafe || file.UsesCgo {
 			group.reasons["unsafe_or_cgo_source"] = true
 		}
-		if len(file.Imports) > 0 {
-			group.reasons["imports_are_not_resolved_by_importer_v1"] = true
+		for _, imported := range file.Imports {
+			if imported.Path == "unsafe" || imported.Path == "C" {
+				group.reasons["unsafe_or_cgo_source"] = true
+			} else if !isStandardLibraryImport(imported.Path) {
+				group.reasons["nonstandard_import_requires_module_resolution"] = true
+			}
 		}
 		if isPlatformSpecificGoFile(file.Path) {
 			group.reasons["platform_specific_source_requires_target_selection"] = true
@@ -501,6 +506,7 @@ func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesBy
 		}
 		config := types.Config{
 			GoVersion: packageGoVersion(group.directory, modules),
+			Importer:  standardLibraryImporter{delegate: importer.Default()},
 			Error: func(err error) {
 				if len(diagnostics) < 12 {
 					diagnostics = append(diagnostics, err.Error())
@@ -523,6 +529,47 @@ func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesBy
 	result.Diagnostics = sortedUnique(result.Diagnostics)
 	result.Symbols = blockedSymbols(group, filesByPath, result.Reasons)
 	return result
+}
+
+type standardLibraryImporter struct {
+	delegate types.Importer
+}
+
+func (i standardLibraryImporter) Import(path string) (*types.Package, error) {
+	if !isStandardLibraryImport(path) || path == "unsafe" {
+		return nil, fmt.Errorf("non-standard or unsafe import %q is blocked", path)
+	}
+	return i.delegate.Import(path)
+}
+
+func isStandardLibraryImport(path string) bool {
+	if path == "unsafe" {
+		return true
+	}
+	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "\\") {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	if strings.Contains(parts[0], ".") || parts[0] == "internal" || parts[0] == "vendor" || parts[0] == "cmd" {
+		return false
+	}
+	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
+	if err != nil {
+		return false
+	}
+	root := filepath.Join(goRoot, "src")
+	candidate := filepath.Join(root, filepath.FromSlash(path))
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil || !within(root, resolved) {
+		return false
+	}
+	info, err := os.Stat(resolved)
+	return err == nil && info.IsDir()
 }
 
 func blockedSymbols(group *sourcePackage, filesByPath map[string]goFile, reasons []string) []irSymbol {
