@@ -21,6 +21,8 @@ pub const MAX_COLUMNS: usize = 256;
 pub const MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum number of live connections tracked by one adapter registry.
+pub const MAX_CONNECTIONS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMode {
@@ -48,6 +50,8 @@ pub struct QueryResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     InvalidLimit,
+    InvalidHandle,
+    HandleLimit,
     Sqlite,
     TypeMismatch,
     InvalidUtf8,
@@ -80,6 +84,157 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Opaque identifier for one live connection in [`ConnectionRegistry`].
+///
+/// The generation prevents a closed identifier from naming a later
+/// connection that reuses the same slot. This is a safe Rust foundation only;
+/// it is not the Scatto adapter ABI or a language-level affine value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConnectionHandle {
+    slot: u32,
+    generation: u32,
+}
+
+#[derive(Default)]
+struct ConnectionSlot {
+    generation: u32,
+    database: Option<Database>,
+    retired: bool,
+}
+
+/// Bounded registry for opaque, generation-checked SQLite connection handles.
+///
+/// A future runtime bridge can own this table and translate Scatto's affine
+/// resource operations into registry calls. Paths and permissions remain the
+/// caller's responsibility before constructing a [`Database`].
+#[derive(Default)]
+pub struct ConnectionRegistry {
+    slots: Vec<ConnectionSlot>,
+    live: usize,
+}
+
+impl ConnectionRegistry {
+    /// Registers an already-open database and returns its opaque handle.
+    pub fn insert(&mut self, database: Database) -> Result<ConnectionHandle, Error> {
+        if self.live >= MAX_CONNECTIONS {
+            return Err(Error::new(
+                ErrorKind::HandleLimit,
+                "SQLite connection limit reached",
+            ));
+        }
+
+        if let Some((index, slot)) = self
+            .slots
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.database.is_none() && !slot.retired)
+        {
+            let slot_index = u32::try_from(index)
+                .map_err(|_| Error::new(ErrorKind::HandleLimit, "SQLite handle slot overflow"))?;
+            slot.database = Some(database);
+            self.live += 1;
+            return Ok(ConnectionHandle {
+                slot: slot_index,
+                generation: slot.generation,
+            });
+        }
+
+        let index = u32::try_from(self.slots.len())
+            .map_err(|_| Error::new(ErrorKind::HandleLimit, "SQLite handle slot overflow"))?;
+        self.slots.push(ConnectionSlot {
+            generation: 1,
+            database: Some(database),
+            retired: false,
+        });
+        self.live += 1;
+        Ok(ConnectionHandle {
+            slot: index,
+            generation: 1,
+        })
+    }
+
+    /// Closes a connection exactly once; stale and repeated handles are errors.
+    pub fn close(&mut self, handle: ConnectionHandle) -> Result<(), Error> {
+        let slot = self.slot_mut(handle)?;
+        slot.database.take().ok_or_else(invalid_handle)?;
+        if slot.generation == u32::MAX {
+            slot.retired = true;
+        } else {
+            slot.generation += 1;
+        }
+        self.live -= 1;
+        Ok(())
+    }
+
+    pub fn execute(
+        &self,
+        handle: ConnectionHandle,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<usize, Error> {
+        self.database(handle)?.execute(sql, parameters)
+    }
+
+    /// Runs a bounded, read-only prepared query through a live handle.
+    pub fn query(
+        &self,
+        handle: ConnectionHandle,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<QueryResult, Error> {
+        self.database(handle)?.query(sql, parameters)
+    }
+
+    /// Runs an adapter-owned transaction through a live handle.
+    pub fn transaction<T>(
+        &mut self,
+        handle: ConnectionHandle,
+        operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.slot_mut(handle)?
+            .database
+            .as_mut()
+            .ok_or_else(invalid_handle)?
+            .transaction(operation)
+    }
+
+    /// Returns the number of currently registered connections.
+    pub fn live_connections(&self) -> usize {
+        self.live
+    }
+
+    fn database(&self, handle: ConnectionHandle) -> Result<&Database, Error> {
+        let slot = self.slot(handle)?;
+        slot.database.as_ref().ok_or_else(invalid_handle)
+    }
+
+    fn slot(&self, handle: ConnectionHandle) -> Result<&ConnectionSlot, Error> {
+        let slot = self
+            .slots
+            .get(usize::try_from(handle.slot).map_err(|_| invalid_handle())?)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(invalid_handle());
+        }
+        Ok(slot)
+    }
+
+    fn slot_mut(&mut self, handle: ConnectionHandle) -> Result<&mut ConnectionSlot, Error> {
+        let slot = self
+            .slots
+            .get_mut(usize::try_from(handle.slot).map_err(|_| invalid_handle())?)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(invalid_handle());
+        }
+        Ok(slot)
+    }
+}
+
+fn invalid_handle() -> Error {
+    Error::new(ErrorKind::InvalidHandle, "invalid or stale SQLite handle")
+}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
@@ -541,6 +696,113 @@ mod tests {
                 Value::Blob(vec![1, 2]),
             ]
         );
+    }
+
+    #[test]
+    fn registry_rejects_stale_and_repeated_handles_after_slot_reuse() {
+        let mut registry = ConnectionRegistry::default();
+        let first = registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open first"),
+            )
+            .expect("register first connection");
+        registry.close(first).expect("close first connection");
+        assert_eq!(registry.live_connections(), 0);
+        assert_eq!(
+            registry.close(first).expect_err("double close").kind(),
+            ErrorKind::InvalidHandle
+        );
+
+        let second = registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open second"),
+            )
+            .expect("register second connection");
+        assert_eq!(first.slot, second.slot);
+        assert_ne!(first.generation, second.generation);
+        assert_eq!(
+            registry
+                .query(first, "SELECT 1", &[])
+                .expect_err("stale query")
+                .kind(),
+            ErrorKind::InvalidHandle
+        );
+        assert_eq!(
+            registry
+                .query(second, "SELECT 1", &[])
+                .expect("live query")
+                .rows[0][0],
+            Value::Int(1)
+        );
+        registry.close(second).expect("close second connection");
+    }
+
+    #[test]
+    fn registry_enforces_connection_cap_and_retires_generation_overflow() {
+        let mut registry = ConnectionRegistry::default();
+        let handle = registry
+            .insert(Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open"))
+            .expect("register");
+        registry.slots[handle.slot as usize].generation = u32::MAX;
+        let max_handle = ConnectionHandle {
+            generation: u32::MAX,
+            ..handle
+        };
+        registry.close(max_handle).expect("close max generation");
+        let next = registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open next"),
+            )
+            .expect("register next");
+        assert_ne!(next.slot, handle.slot);
+        assert_eq!(
+            registry.close(handle).expect_err("old generation").kind(),
+            ErrorKind::InvalidHandle
+        );
+
+        for _ in registry.live_connections()..MAX_CONNECTIONS {
+            registry
+                .insert(
+                    Database::open(":memory:", OpenMode::Create, Duration::ZERO)
+                        .expect("open capped"),
+                )
+                .expect("fill connection registry");
+        }
+        assert_eq!(registry.live_connections(), MAX_CONNECTIONS);
+        let error = registry
+            .insert(
+                Database::open(":memory:", OpenMode::Create, Duration::ZERO)
+                    .expect("open overflow"),
+            )
+            .expect_err("connection cap");
+        assert_eq!(error.kind(), ErrorKind::HandleLimit);
+    }
+
+    #[test]
+    fn registry_transaction_keeps_commit_and_rollback_ownership() {
+        let mut registry = ConnectionRegistry::default();
+        let handle = registry
+            .insert(Database::open(":memory:", OpenMode::Create, Duration::ZERO).expect("open"))
+            .expect("register");
+        registry
+            .execute(handle, "CREATE TABLE records (value INTEGER)", &[])
+            .expect("create table");
+        registry
+            .transaction(handle, |transaction| {
+                transaction.execute("INSERT INTO records VALUES (1)", &[])?;
+                Ok(())
+            })
+            .expect("commit through registry");
+        let error = registry.transaction::<()>(handle, |transaction| {
+            transaction.execute("INSERT INTO records VALUES (2)", &[])?;
+            Err(Error::new(ErrorKind::Sqlite, "rollback"))
+        });
+        assert_eq!(error.expect_err("rollback error").to_string(), "rollback");
+        let rows = registry
+            .query(handle, "SELECT value FROM records", &[])
+            .expect("query after rollback");
+        assert_eq!(rows.rows, [[Value::Int(1)]]);
+        registry.close(handle).expect("close");
     }
 
     #[test]

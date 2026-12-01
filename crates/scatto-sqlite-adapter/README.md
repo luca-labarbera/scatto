@@ -9,6 +9,13 @@ transaction/savepoint control, extension-loading functions and unknown
 authorizer actions. `query` also requires a read-only prepared statement.
 rusqlite rejects multiple statements during preparation.
 
+The crate also provides a bounded safe-Rust `ConnectionRegistry` with opaque
+slot/generation identifiers, stale-handle rejection, single close, and retired
+slots at generation overflow. It is an internal foundation for a later adapter
+boundary; it does not make handles affine in Scatto and does not define a C ABI.
+The registry receives already-open `Database` values, so it does not perform
+manifest path authorization.
+
 SQL text is trusted application input. Value parameters are always bound, and
 the authorizer blocks the listed SQLite actions, but this crate is not an SQL
 sandbox. It is not an OS sandbox and does not authorize filesystem paths. A
@@ -16,8 +23,8 @@ future Scatto runtime integration must enforce the manifest's canonical
 filesystem capabilities before opening a database.
 
 It is not yet a Scatto language package or linkable Scatto adapter archive. The
-repository has no SQLite adapter ABI, native connection handle table, Database
-runtime lowering or builder/linker selection path. Filesystem authorization
+repository has no SQLite adapter ABI, Scatto `Database` runtime lowering or
+builder/linker selection path. Filesystem authorization
 must be applied by that integration before opening user paths. The current
 crate must therefore not be treated as an OS sandbox.
 
