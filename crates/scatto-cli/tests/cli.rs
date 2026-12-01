@@ -4980,7 +4980,13 @@ fn go009_convert_cli_writes_and_type_checks_library() {
     let migration_path = migration.to_str().unwrap();
     let scan = project.command_with_env(
         &[
-            "rewrite", "scan", source, "--from", "go", "--out", migration_path,
+            "rewrite",
+            "scan",
+            source,
+            "--from",
+            "go",
+            "--out",
+            migration_path,
         ],
         &[("SCATTO_GO_IMPORTER", importer_path)],
     );
@@ -5025,13 +5031,19 @@ fn go009_convert_cli_writes_and_type_checks_library() {
     let report: Value = serde_json::from_slice(&convert.stdout).unwrap();
     assert_eq!(report["type_checked"], true);
     assert_eq!(report["converted_symbols"][0]["rule_id"], "GO-009");
-    assert_eq!(report["converted_symbols"][0]["target_path"], "src/converted.sctt");
+    assert_eq!(
+        report["converted_symbols"][0]["target_path"],
+        "src/converted.sctt"
+    );
     assert_eq!(
         fs::read_to_string(output.join("src/converted.sctt")).unwrap(),
         "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n"
     );
     assert_eq!(fs::read(output.join("LICENSE")).unwrap(), b"MIT\n");
-    assert_eq!(fs::read(source_root.join("app.go")).unwrap(), go_source.as_bytes());
+    assert_eq!(
+        fs::read(source_root.join("app.go")).unwrap(),
+        go_source.as_bytes()
+    );
 
     let check = project.command_at(&output, &["check"], runtime_archive());
     assert_eq!(
