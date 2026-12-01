@@ -306,6 +306,52 @@ func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
 	}
 }
 
+func TestMigrationIRProposesOnlyExactPureBoolPredicates(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/bool\n\ngo 1.26\n")
+	writeFixture(t, root, "predicates.go", `package bools
+func Enabled(flag bool) bool { return flag }
+func Disabled(flag bool) bool { return !flag }
+func Both(flag, allowed bool) bool { return flag && allowed }
+func Either(flag, allowed bool) bool { return flag || allowed }
+func Same(flag, other bool) bool { return flag == other }
+func Different(flag, other bool) bool { return flag != other }
+func Probe() bool { return true }
+func HasProbe(flag bool) bool { return flag && Probe() }
+func Literal(flag bool) bool { return flag || true }
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 6 {
+		t.Fatalf("unexpected bool predicate resolution: %+v", result.ir)
+	}
+	symbols := make(map[string]irSymbol)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		symbols[symbol.Name] = symbol
+	}
+	want := map[string]string{
+		"Enabled":   "pub fn enabled(flag: Bool) -> Bool {\n    return flag\n}",
+		"Disabled":  "pub fn disabled(flag: Bool) -> Bool {\n    return !flag\n}",
+		"Both":      "pub fn both(flag: Bool, allowed: Bool) -> Bool {\n    return flag && allowed\n}",
+		"Either":    "pub fn either(flag: Bool, allowed: Bool) -> Bool {\n    return flag || allowed\n}",
+		"Same":      "pub fn same(flag: Bool, other: Bool) -> Bool {\n    return flag == other\n}",
+		"Different": "pub fn different(flag: Bool, other: Bool) -> Bool {\n    return flag != other\n}",
+	}
+	for name, source := range want {
+		symbol := symbols[name]
+		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil || symbol.RewriteCandidate.RuleID != "GO-009" || symbol.RewriteCandidate.TargetSource != source {
+			t.Fatalf("unexpected GO-009 candidate for %s: %+v", name, symbol)
+		}
+	}
+	for _, name := range []string{"Probe", "HasProbe", "Literal"} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
+			t.Fatalf("non-matching bool function %s was proposed: %+v", name, symbols[name])
+		}
+	}
+}
+
 func TestMigrationIRRejectsShadowedBuiltinTypeNames(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/shadow\n\ngo 1.26\n")

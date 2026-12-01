@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion = "0.2.0"
+	importerVersion = "0.3.0"
 	protocolVersion = 2
 	maxSourceFiles  = 50_000
 	maxSourceBytes  = int64(512 << 20)
@@ -511,7 +511,7 @@ func (r *migrationTypeResolver) analyzePackage(group *sourcePackage) (packageIR,
 	reasons := sortedKeys(group.reasons)
 	result := packageIR{
 		ImportPath: packageImportPath(group.directory, r.modules),
-		Directory: group.directory, Name: group.name, Status: "blocked",
+		Directory:  group.directory, Name: group.name, Status: "blocked",
 		Reasons: reasons, Diagnostics: []string{}, DependsOn: []string{}, Symbols: []irSymbol{},
 	}
 	fset := token.NewFileSet()
@@ -767,6 +767,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
+				} else if candidate := boolPredicateCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
 				}
 			}
 			symbols = append(symbols, entry)
@@ -862,6 +866,84 @@ func isDecimalIntegerLiteral(value string) bool {
 	return !strings.HasPrefix(value, "0x") && !strings.HasPrefix(value, "0X") &&
 		!strings.HasPrefix(value, "0b") && !strings.HasPrefix(value, "0B") &&
 		!strings.HasPrefix(value, "0o") && !strings.HasPrefix(value, "0O")
+}
+
+func boolPredicateCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 1 {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Results().Len() != 1 ||
+		(signature.Params().Len() != 1 && signature.Params().Len() != 2) ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Bool]) {
+		return nil
+	}
+	parameters := make([]string, signature.Params().Len())
+	for index := range parameters {
+		parameter := signature.Params().At(index)
+		if !types.Identical(parameter.Type(), types.Typ[types.Bool]) ||
+			parameter.Name() == "" || parameter.Name() == "_" || !isASCIIGoIdentifier(parameter.Name()) {
+			return nil
+		}
+		parameters[index] = parameter.Name()
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 {
+		return nil
+	}
+	expression, ok := boolPredicateExpression(returned.Results[0], parameters, info)
+	if !ok {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	arguments := make([]string, len(parameters))
+	for index, parameter := range parameters {
+		arguments[index] = parameter + ": Bool"
+	}
+	target := fmt.Sprintf("%sfn %s(%s) -> Bool {\n    return %s\n}", visibility, targetName, strings.Join(arguments, ", "), expression)
+	return &rewriteCandidate{RuleID: "GO-009", TargetName: targetName, TargetSource: target}
+}
+
+func boolPredicateExpression(expression ast.Expr, parameters []string, info *types.Info) (string, bool) {
+	parameterSet := make(map[string]bool, len(parameters))
+	for _, parameter := range parameters {
+		parameterSet[parameter] = true
+	}
+	isParameter := func(expression ast.Expr) bool {
+		identifier, ok := expression.(*ast.Ident)
+		return ok && parameterSet[identifier.Name] && types.Identical(info.TypeOf(identifier), types.Typ[types.Bool])
+	}
+	switch node := expression.(type) {
+	case *ast.Ident:
+		if isParameter(node) {
+			return node.Name, true
+		}
+	case *ast.UnaryExpr:
+		if node.Op == token.NOT && isParameter(node.X) {
+			return "!" + node.X.(*ast.Ident).Name, true
+		}
+	case *ast.BinaryExpr:
+		if len(parameters) == 2 &&
+			(node.Op == token.LAND || node.Op == token.LOR || node.Op == token.EQL || node.Op == token.NEQ) &&
+			isParameter(node.X) && isParameter(node.Y) {
+			left := node.X.(*ast.Ident).Name
+			right := node.Y.(*ast.Ident).Name
+			return left + " " + node.Op.String() + " " + right, true
+		}
+	}
+	return "", false
 }
 
 func resolveCandidateCollisions(symbols []irSymbol) {

@@ -17,7 +17,7 @@ directory.
 
 `scatto rewrite convert MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --out NEW_DIR --mode deterministic [--json]` rechecks the Go source snapshot,
-converts only GO-008 candidates from the selected resolved package into a new
+converts GO-008 and GO-009 candidates from the selected resolved package into a new
 Scatto library, and type-checks that library before publishing it. The output
 directory must be new and outside both input trees. Manual/blocked symbols
 are listed in `migration-report.json`, which matches
@@ -40,9 +40,9 @@ and disables Go proxy/checksum network access. Missing export data blocks the
 package. Scans without `GOCACHE` still produce the syntax inventory and report
 affected packages as blocked.
 
-One preview rule, GO-008, emits a candidate snippet for the exact pure
-`int64`/`bool` comparison pattern in `docs/18-rewrite-recipes.md`. The candidate
-is recorded in the IR; `scan` does not write converted source. No Go code,
+GO-008 and GO-009 emit candidate snippets for the exact pure comparison and
+Bool predicate patterns in `docs/18-rewrite-recipes.md`. Candidates are
+recorded in the IR; `scan` does not write converted source. No Go code,
 tests, generators or build scripts are executed, and the candidate is not an
 equivalence claim. The IR also records local package dependency edges and a
 deterministic dependency-first order for resolved packages; blocked packages
@@ -59,8 +59,8 @@ order with its local dependencies first. It is still an inventory-level
 planning view: it does not select a target module layout or generate files.
 
 Dependency resolution beyond the bounded standard-library subset, the complete
-migration IR, dependency graph/plan, conversion command, source maps and
-differential verification remain open. Scanning never claims that a package
+migration IR, source maps and differential verification remain open. Scanning
+never claims that a package
 is translatable just because its syntax parses.
 
 Build the protocol-2 helper from its module directory with
@@ -76,11 +76,10 @@ The following pipeline slices remain design targets and are not implemented:
 ```sh
 scatto rewrite convert ./migration --module internal/users --mode assisted
 scatto rewrite verify ./migration --offline
-scatto rewrite report ./migration --json
 scatto rewrite resume ./migration
 ```
 
-Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` currently converts only the exact GO-008 rule into a fresh type-checked library; `assisted` remains a future optional adapter that produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundaries and never secretly embeds the original runtime. `scan` and `plan` are read only. `convert` rechecks the supplied Go root against the scanned snapshot, writes a new staging tree, type-checks it and reports skipped symbols. Source, migration and target paths must not overlap. `verify` may execute the original and new programs only after explicit approval and in isolated fixtures; `--offline` means no network. Output reports statuses per symbol, never fabricated progress.
+Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` converts only the exact GO-008 and GO-009 rules into a fresh type-checked library; `assisted` remains a future optional adapter that produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundaries and never secretly embeds the original runtime. `scan`, `plan` and `report` are read only. `convert` rechecks the supplied Go root against the scanned snapshot, writes a new staging tree, type-checks it and reports skipped symbols. Source, migration and target paths must not overlap. `verify` may execute the original and new programs only after explicit approval and in isolated fixtures; `--offline` means no network. Output reports statuses per symbol, never fabricated progress.
 
 ## Pipeline
 
