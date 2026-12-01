@@ -82,6 +82,7 @@ impl JsonFailure {
 
 struct Parser<'a> {
     input: &'a [u8],
+    validated_input: Option<&'a str>,
     position: usize,
     path: String,
     document: DocumentBuilder,
@@ -89,14 +90,40 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    #[cfg(test)]
     fn new(input: &'a [u8]) -> Self {
+        Self::with_input(input, None)
+    }
+
+    fn new_validated(input: &'a str) -> Self {
+        Self::with_input(input.as_bytes(), Some(input))
+    }
+
+    fn with_input(input: &'a [u8], validated_input: Option<&'a str>) -> Self {
         Self {
             input,
+            validated_input,
             position: 0,
             path: String::new(),
             document: DocumentBuilder::with_input_capacity(input.len()),
             duplicate_key_pool: Vec::new(),
         }
+    }
+
+    fn text_range(&self, start: usize, end: usize) -> Result<&'a str, JsonFailure> {
+        if let Some(input) = self.validated_input {
+            // String chunks end at ASCII quotes/escapes, and numeric tokens
+            // contain only ASCII bytes, so their offsets are UTF-8 boundaries.
+            // `str::get` checks that invariant safely.
+            return input
+                .get(start..end)
+                .ok_or_else(|| self.failure(ErrorKind::Syntax));
+        }
+        let bytes = self
+            .input
+            .get(start..end)
+            .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
+        str::from_utf8(bytes).map_err(|_| self.failure(ErrorKind::Syntax))
     }
 
     fn parse(mut self) -> Result<DocumentBuilder, JsonFailure> {
@@ -200,12 +227,7 @@ impl<'a> Parser<'a> {
                         self.append_chunk(&mut output, chunk_start, end)?;
                         return Ok(Cow::Owned(output));
                     }
-                    let chunk = self
-                        .input
-                        .get(chunk_start..end)
-                        .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
-                    let text =
-                        str::from_utf8(chunk).map_err(|_| self.failure(ErrorKind::Syntax))?;
+                    let text = self.text_range(chunk_start, end)?;
                     return Ok(Cow::Borrowed(text));
                 }
                 b'\\' => {
@@ -227,11 +249,7 @@ impl<'a> Parser<'a> {
         start: usize,
         end: usize,
     ) -> Result<(), JsonFailure> {
-        let chunk = self
-            .input
-            .get(start..end)
-            .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
-        let chunk = str::from_utf8(chunk).map_err(|_| self.failure(ErrorKind::Syntax))?;
+        let chunk = self.text_range(start, end)?;
         output.push_str(chunk);
         Ok(())
     }
@@ -326,11 +344,7 @@ impl<'a> Parser<'a> {
                 self.position += 1;
             }
         }
-        let token = self
-            .input
-            .get(start..self.position)
-            .ok_or_else(|| self.failure(ErrorKind::Syntax))?;
-        let token = str::from_utf8(token).map_err(|_| self.failure(ErrorKind::Syntax))?;
+        let token = self.text_range(start, self.position)?;
         Ok(Cow::Borrowed(token))
     }
 
@@ -935,7 +949,7 @@ pub unsafe extern "C" fn scatto_rt_json_parse(input: *const u8, output: *mut u8)
     }
     let text = str::from_utf8(input)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON input is not valid UTF-8\n"));
-    match Parser::new(text.as_bytes())
+    match Parser::new_validated(text)
         .parse()
         .and_then(DocumentBuilder::finish)
     {
@@ -1484,11 +1498,34 @@ mod tests {
             (br#""\uD800""#.as_slice(), ErrorKind::Syntax, ""),
             (br#""unterminated"#.as_slice(), ErrorKind::Syntax, ""),
             (&[b'"', 0xff, b'"'], ErrorKind::Syntax, ""),
+            (
+                &[
+                    b'{', b'"', b'b', b'a', b'd', b'"', b':', b'"', 0xff, b'"', b'}',
+                ],
+                ErrorKind::Syntax,
+                "/bad",
+            ),
         ] {
             let failure = Parser::new(input).parse().expect_err("invalid JSON");
             assert_eq!(failure.kind, kind, "input: {:?}", input);
             assert_eq!(failure.path, path, "input: {:?}", input);
         }
+    }
+
+    #[test]
+    fn validated_parser_matches_checked_parser_at_utf8_and_escape_boundaries() {
+        let input = r#"{"plain":"東京😀é","escaped":"left\u0061\uD83D\uDE00right","mixed":"café\u0020東京","number":-1.25e+2,"nested":["à",{"key":"值"}]}"#;
+        let checked = Parser::new(input.as_bytes())
+            .parse()
+            .expect("checked parse");
+        let validated_text = str::from_utf8(input.as_bytes()).expect("valid UTF-8 input");
+        let validated = Parser::new_validated(validated_text)
+            .parse()
+            .expect("validated parse");
+
+        assert_eq!(checked.nodes, validated.nodes);
+        assert_eq!(checked.data, validated.data);
+        assert_eq!(checked.refs, validated.refs);
     }
 
     #[test]
