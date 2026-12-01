@@ -1,9 +1,9 @@
 # SQLite cross-language benchmark (B4 draft)
 
 This is a local, opt-in benchmark fixture. It is not a performance claim.
-Scatto's SQLite implementation is still being integrated; the Scatto entry is
-`unsupported` until the real compiler/runtime supports this fixture. Do not
-replace it with a native stand-in.
+The Scatto source fixture uses the real `std.sqlite` API. The compiler branch
+that provides this API is still being integrated into main, so Scatto runs are
+opt-in and require a matching compiler/runtime/adapter build.
 
 ## Workload
 
@@ -26,12 +26,27 @@ post-update row. A failed oracle invalidates the sample.
 
 ## Reproduction
 
-Requires Python 3, Rust/Cargo, Go with CGO enabled, a C compiler, and SQLite
-development headers/library. Rust and Go bundle SQLite through pinned
-drivers, matching Scatto's current bundled SQLite dependency. Python uses its
-standard-library SQLite build. The runner records the actual engine version
-from each process; compare timings only inside a group with the same version.
-It creates a
+Requires Python 3, Rust/Cargo, Go with CGO enabled, a C compiler, SQLite
+development headers/library, and `pkg-config` on Linux. On macOS, the runner
+uses `brew --prefix sqlite`; on Linux, it resolves the library and header paths
+through `pkg-config`. Rust gets explicit `SQLITE3_LIB_DIR` and
+`SQLITE3_INCLUDE_DIR`; Go builds with mattn's `libsqlite3` tag; Python's
+`_sqlite3` extension must already link to that same dynamic library. The runner
+records each executable's resolved SQLite path and runtime version, and stops
+if the three native-driver paths or versions differ. To include Scatto, provide
+the compiler and archive paths from an SQLite-enabled build:
+
+```sh
+SCATTO_BIN=/path/to/scatto \
+SCATTO_RUNTIME_ARCHIVE=/path/to/libscatto_runtime.a \
+SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/libscatto_sqlite_adapter.a \
+python3 benches/sqlite/run.py --profile quick --languages python,rust,go,scatto
+```
+
+Scatto runs through restricted `scatto run` with explicit filesystem and
+arguments grants. This preserves the runtime permission boundary; its timing
+includes the compiler CLI's cached build/run overhead, so it remains separately
+reported until an equivalent guarded native-launch path exists. The runner creates a
 temporary directory and removes it on exit.
 
 ```sh
@@ -45,11 +60,16 @@ the longer profile.
 timed process, records monotonic wall time and child CPU time/peak RSS, and
 preserves raw JSONL samples and the environment manifest under
 `benches/sqlite/results/` (ignored locally). It reports SQLite and driver
-versions, compiler versions, host, sample counts, build flags, and the database
-hash. Setup and compilation are outside runtime timing. Process startup and
+versions, compiler versions, host, sample counts, build flags, resolved SQLite
+library paths, and the database hash. Setup and compilation for Rust/Go are
+outside runtime timing. Process startup and
 connection open/close are included; these are single-shot process results, not
 steady-state query throughput. Host page-cache state is uncontrolled and is
 reported as warm/OS-managed rather than called cold.
+
+CPU and peak RSS are collected with `wait4` for each launched process. Descendant
+process measurements are not summed; when `scatto run` starts compiler or linker
+children, wall time includes them while CPU/RSS may not include their full use.
 
 The default quick profile is a smoke profile (3 warmups, 5 measured samples)
 and supports no claim that one language is faster. Full runs need at least 20
@@ -68,6 +88,7 @@ separate profile when Scatto exposes that behavior.
 ## Limitations
 
 The fixture does not yet include concurrent readers/writers, WAL durability
-matrices, JSON codecs, contention/latency distributions, or a full Scatto run.
+matrices, JSON codecs, contention/latency distributions, or a checked-in Scatto
+measurement from the integrated main branch.
 It uses the host's default SQLite locking/synchronous settings and never
 disables safety or durability options to improve timings.

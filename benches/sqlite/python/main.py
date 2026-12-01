@@ -24,7 +24,7 @@ def main(path):
         row_id = 10_001 + i
         db.execute(
             "INSERT INTO bench_rows(id, kind, amount, note) VALUES (?, ?, ?, ?)",
-            (row_id, row_id % 17, amount(row_id), f"record-{row_id:05d}"),
+            (row_id, row_id % 17, amount(row_id), "inserted"),
         )
     db.execute(
         "UPDATE bench_rows SET amount = amount + ?, note = note || ? WHERE id BETWEEN ? AND ?",

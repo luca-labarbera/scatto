@@ -6,4 +6,4 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.43.0" }

@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let id = 10_001 + i;
         db.execute(
             "INSERT INTO bench_rows(id, kind, amount, note) VALUES (?1, ?2, ?3, ?4)",
-            params![id, id % 17, amount(id), format!("record-{id:05}")],
+            params![id, id % 17, amount(id), "inserted"],
         )?;
     }
     db.execute(

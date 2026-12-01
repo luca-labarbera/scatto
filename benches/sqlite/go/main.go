@@ -44,7 +44,7 @@ func run(path string) (report, error) {
 	}
 	for i := int64(0); i < writes; i++ {
 		id := int64(10001) + i
-		_, err = db.Exec("INSERT INTO bench_rows(id, kind, amount, note) VALUES (?, ?, ?, ?)", id, id%17, amount(id), fmt.Sprintf("record-%05d", id))
+		_, err = db.Exec("INSERT INTO bench_rows(id, kind, amount, note) VALUES (?, ?, ?, ?)", id, id%17, amount(id), "inserted")
 		if err != nil {
 			return out, err
 		}
