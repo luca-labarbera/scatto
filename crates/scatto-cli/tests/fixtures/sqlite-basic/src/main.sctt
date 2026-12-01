@@ -9,9 +9,10 @@ struct ValueRow {
 }
 
 fn decode_value_row(row: Array<SqlValue>) -> Result<ValueRow, DbError> {
-    if array.len(row) != 2 {
-        return Err(DbError.TypeMismatch)
-    }
+    let empty_schema: Array<SqlKind> = array.empty()
+    let value_schema = array.push(empty_schema, sql.int_kind())
+    let schema = array.push(value_schema, sql.text_kind())
+    let _validated = sql.validate_row(row, schema)?
     let value_cell = array.get(row, 0)
     let value_result = match value_cell {
         Some(cell) => sql.as_int(cell),
