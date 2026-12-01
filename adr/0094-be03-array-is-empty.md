@@ -1,6 +1,6 @@
 # ADR 0094 — BE-03 Array emptiness
 
-Status: implemented as a BE-03 library slice.
+Status: ACCEPTED at the owner's direction on 2026-12-01.
 
 ## Context
 
@@ -29,5 +29,4 @@ fixture asserts E2001 at a non-Array argument and E2006 at a call with no
 argument. The standard library catalog and signature list record the new
 builtin. The CLI immutable-container test invokes the predicate on empty and
 populated Int arrays under normal and GC-stress execution. The targeted offline
-locked test passed on 2026-12-01 main; D132 remains OPEN pending owner review.
-Further BE-03 APIs remain staged.
+locked test passed on 2026-12-01 main. Further BE-03 APIs remain staged.

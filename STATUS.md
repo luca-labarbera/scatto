@@ -45,8 +45,8 @@ main, `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline
 --locked -p scatto-cli --test cli
 immutable_containers_build_run_and_survive_gc_stress -- --exact` passed after
 adding explicit empty/populated predicate checks to both normal and GC-stress
-runs. D132 remains OPEN pending owner review; this evidence does not close the
-decision.
+runs. D132 was LOCKED at the owner's direction on 2026-12-01 after reviewing
+this evidence; this closes only the array emptiness predicate, not BE-03.
 
 Last updated: 2026-12-01.
 
