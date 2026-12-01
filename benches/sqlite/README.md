@@ -12,19 +12,22 @@ same deterministic 10,000-row seed database before the timer starts. Each
 program opens the copied file, performs 2,000 parameterized point reads, 128
 parameterized inserts, updates 128 rows, checks the resulting row count and
 aggregate sum, then closes the connection. SQLite's normal autocommit behavior
-is retained for every statement. This matches the currently planned Scatto
-surface (`open_readwrite`, `execute`, `query`, `close`); it does not measure
-explicit transaction APIs or reusable prepared statements, which Scatto does
-not expose yet. The driver prepares/binds each statement using its ordinary
-parameterized API. Python's statement cache is disabled to avoid an extra
-cache advantage.
+is retained for every statement. This uses the Scatto surface
+(`open_readwrite`, `execute`, `query`, `query_int`, `close`); it does not
+measure explicit transaction APIs or reusable prepared statements. Scatto uses
+`query_int` for point reads; Rust uses `query_row` with an INTEGER result, and
+Go/Python scan the INTEGER result through their ordinary parameterized APIs.
+The SQL and bound parameter values match. Python's statement cache is disabled
+to avoid an extra cache advantage.
 
-All implementations use the same schema, deterministic seed, SQL text,
-parameters, operation order, SQLite database file, and verification outputs.
+All implementations use the same schema, deterministic seed, equivalent SQL
+statements, bound values, operation order, SQLite database file, and
+verification outputs.
 SQLite identity and compile options are collected in untimed preflight runs;
 the 51 option-enumeration queries are excluded from every timed sample. Timed
 runs retain a single version/source-id query so the runner can verify engine
-identity for each sample.
+identity for each sample. Placeholder notation varies by driver; result type
+and query semantics are held constant.
 The verification oracle checks read checksum, final count, final sum, and a
 post-update row. A failed oracle invalidates the sample.
 
@@ -83,16 +86,24 @@ The initial quick run is recorded in
 summary artifact; temporary per-sample raw data and build products are not
 checked in. In that run Scatto's median was 12.3% above Rust, and below Go and
 Python. These initial quick and full records include compile-option queries in
-the timed samples; the revised query-int records below use the corrected
-preflight-only metadata check. The initial result is not a performance
-conclusion.
+the timed samples; the revised query-int record below uses preflight-only
+metadata checks. Neither initial result is a performance conclusion.
 
 The initial 10-sample full-profile run is recorded in
 [`results/full-2026-12-01.json`](results/full-2026-12-01.json). Scatto's median
-was 9.9% above Rust (4.8 ms slower) and below Go and Python. This confirms the
-same direction on this host and workload, but does not establish a general
-performance result; the Rust p95 also contains a high sample, and raw samples
-remain in the temporary run directory.
+was 9.9% above Rust (4.8 ms slower) and below Go and Python. These figures are
+superseded by the query-int run below. The raw samples remain in the temporary
+run directory.
+
+After adding `std.sqlite.query_int` for the 2,000 point reads and moving compile
+option enumeration to untimed preflight, the 10-sample full-profile record is
+[`results/full-query-int-2026-12-01.json`](results/full-query-int-2026-12-01.json).
+Scatto's median was 5.7% above Rust (2.56 ms slower), while remaining below Go
+and Python. It does not close the Rust gap; treat it as a result for this
+workload and host, not a general language-performance claim.
+A separate quick run is recorded in
+[`results/quick-query-int-2026-12-01.json`](results/quick-query-int-2026-12-01.json);
+it also has Scatto 5.1% above Rust and is exploratory only.
 
 ## Transactional profile
 

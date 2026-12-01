@@ -1,0 +1,93 @@
+{
+  "artifacts_sha256": {
+    "go_executable": "33a060afb0588b1c13f96e0adaa33df47e7ae5827db09791189088887eaf2332",
+    "python_executable": "87d4df53fd91304be5bac391fb204643c36b7df2023c04a0953bcbc7d4fdf634",
+    "rust_executable": "eecaa976f96c986bb1c143f29f6590d51e99ed1a2b262d1ce4ef0a0682de1d09",
+    "scatto_program": "d8c815c30459b7ecb6c71678c17ca373eb7fc76eff0261de1a892c495a481bf5",
+    "scatto_runtime_archive": "572c18ee89857ec31f4f82ae009b7ead3aac1d06572218c19d2ecc42354a8d11",
+    "scatto_sqlite_adapter_archive": "70f0b5b98d6878a6438e7b8e2fc4b0266be1bc0732d056e51f95574bd279adca"
+  },
+  "benchmark": "autocommit-v1-query-int",
+  "classification": "exploratory quick profile; not sufficient for a performance claim",
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "machine": "arm64",
+    "memory_bytes": 25769803776,
+    "power_source_observation": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=36765795)\t100%; charged; 0:00 remaining present: true",
+    "processor": "arm",
+    "system": "macOS-27.3-arm64-arm-64bit-Mach-O"
+  },
+  "recorded_at_utc": "2026-12-01T14:31:44.339075+00:00",
+  "relative_median_wall_time": {
+    "scatto_vs_go": 0.7497490431637189,
+    "scatto_vs_python": 0.45583490342732186,
+    "scatto_vs_rust": 1.051464585126851
+  },
+  "results": {
+    "go": {
+      "max_wall_seconds": 0.061518542,
+      "median_cpu_seconds": 0.054705,
+      "median_peak_rss_bytes": 12189696,
+      "median_wall_seconds": 0.06068175,
+      "min_wall_seconds": 0.06024425,
+      "p95_wall_seconds_nearest_rank": 0.061518542,
+      "samples": 5,
+      "status": "ok"
+    },
+    "python": {
+      "max_wall_seconds": 0.101762375,
+      "median_cpu_seconds": 0.09051,
+      "median_peak_rss_bytes": 25001984,
+      "median_wall_seconds": 0.09980825,
+      "min_wall_seconds": 0.098408583,
+      "p95_wall_seconds_nearest_rank": 0.101762375,
+      "samples": 5,
+      "status": "ok"
+    },
+    "rust": {
+      "max_wall_seconds": 0.044274875,
+      "median_cpu_seconds": 0.035516,
+      "median_peak_rss_bytes": 3833856,
+      "median_wall_seconds": 0.04326925,
+      "min_wall_seconds": 0.042345,
+      "p95_wall_seconds_nearest_rank": 0.044274875,
+      "samples": 5,
+      "status": "ok"
+    },
+    "scatto": {
+      "max_wall_seconds": 0.048653375,
+      "median_cpu_seconds": 0.037898,
+      "median_peak_rss_bytes": 5488640,
+      "median_wall_seconds": 0.045496084,
+      "min_wall_seconds": 0.045159875,
+      "p95_wall_seconds_nearest_rank": 0.048653375,
+      "samples": 5,
+      "status": "ok"
+    }
+  },
+  "sampling": {
+    "measured_samples_per_language": 5,
+    "warmups_per_language": 3
+  },
+  "scatto_commit": "c0d30d82d2c5fd077915ca9cf7dc5ec4d69e909a",
+  "workload": {
+    "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
+    "compile_options_count": 51,
+    "compile_options_enumeration_timed": false,
+    "compile_options_identical_across_all_languages": true,
+    "compile_options_sha256": "4f4c13a9e2b8916c75459c30d97122c74fa94f6422148139715a0c798f022fa6",
+    "database_bytes": 258048,
+    "native_point_read_api": "Rust query_row with INTEGER result; Go/Python scan INTEGER result",
+    "point_reads": 2000,
+    "policy_preflight": {
+      "no_env_grant_denied": true,
+      "outside_filesystem_root_denied": true,
+      "permitted_fixture_oracle_passed": true
+    },
+    "scatto_point_read_api": "std.sqlite.query_int(connection, sql, params) -> Result<Int, DbError>",
+    "seed_sha256": "212ed948422e383097f642b42819074f26344919ed5b1a78c7e3b42fba3661e0",
+    "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "sqlite_version": "3.54.1",
+    "timing_scope": "single executable startup, SQLite open, same operations, close; database copy and compiler/build excluded"
+  }
+}

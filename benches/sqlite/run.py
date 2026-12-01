@@ -481,6 +481,8 @@ def main() -> None:
                         status, reason = "failed", f"SQLite version {actual['sqlite_version']} != {sqlite['version']}"
                     elif actual["sqlite_source_id"] != (scatto_engine["sqlite_source_id"] if lang == "scatto" else next(iter(engine_probe.values()))["sqlite_source_id"]):
                         status, reason = "failed", "SQLite source id differs from preflight"
+                    elif actual.get("compile_options"):
+                        status, reason = "failed", "timed run unexpectedly included compile-option metadata"
                     row = {"language": lang, "sample_index": index - warmups, "warmup": index < warmups, "status": status, "reason": reason, **measured, "sqlite_version": actual.get("sqlite_version") if actual else None, "sqlite_source_id": actual.get("sqlite_source_id") if actual else None}
                     if index >= warmups:
                         sample_rows[lang].append(row)
