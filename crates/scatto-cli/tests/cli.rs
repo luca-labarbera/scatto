@@ -55,6 +55,70 @@ fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
 }
 
 #[test]
+fn sqlite_explicit_row_decoder_checks_projection_and_tags() {
+    let project = TempProject::new("sqlite-row-decoder");
+    let fixture_source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sqlite-basic/src/main.sctt");
+    project.source(&fs::read_to_string(fixture_source).expect("SQLite fixture source is readable"));
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"sqlite_row_decoder\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./data\"]\n",
+    );
+    fs::create_dir_all(project.root.join("data")).expect("SQLite data directory is created");
+
+    let adapter = sqlite_adapter_archive();
+    let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .args([
+            "run",
+            "--allow",
+            "filesystem_read",
+            "--allow",
+            "filesystem_write",
+        ])
+        .current_dir(&project.root)
+        .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+        .env("SCATTO_SQLITE_ADAPTER_ARCHIVE", adapter)
+        .output()
+        .expect("Scatto run process must start");
+    assert!(
+        output.status.success(),
+        "explicit SQL row decoder should handle valid rows and reject wrong width/tags:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n42\n0\n");
+    assert!(output.stderr.is_empty());
+}
+
+fn sqlite_adapter_archive() -> &'static Path {
+    static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
+    ARCHIVE.get_or_init(|| {
+        let manifest =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../scatto-sqlite-adapter/Cargo.toml");
+        let output = Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--offline",
+                "--manifest-path",
+                manifest.to_str().expect("adapter manifest path is UTF-8"),
+                "--target-dir",
+                target_root()
+                    .to_str()
+                    .expect("target directory path is UTF-8"),
+            ])
+            .output()
+            .expect("SQLite adapter build process must start");
+        assert!(
+            output.status.success(),
+            "SQLite adapter build failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let archive = target_root().join("debug/libscatto_sqlite_adapter.a");
+        assert!(archive.is_file(), "SQLite adapter archive must exist");
+        archive
+    })
+}
+
+#[test]
 fn sql_value_codecs_type_check_without_sqlite_import() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sql-codec-basic");
     let check = Command::new(env!("CARGO_BIN_EXE_scatto"))

@@ -625,10 +625,16 @@ task/request ownership under locks, then closes and joins the adapter worker
 outside the task-table and stream-table locks. Stream-cap overflow completes
 the lazy task with `HttpError.Protocol`.
 
-This slice remains N=1 and TLS-free in the base runtime. The workspace gates
-and a WIP extracted-package smoke pass on macOS arm64. Linux x86_64 and a
-clean-commit release-package replay/provenance remain required before M4.3c can
-be marked verified.
+This slice remains N=1 and TLS-free in the base runtime. Verification passed
+on macOS arm64 and Linux x86_64. The Linux `linux/amd64` OrbStack run used a
+clean source archive at `de5f5f0988191791e022865e2877cadd89ca2613`, an ancestor
+of `main` `908ed9c` with no later M4.3c code changes. Workspace tests passed
+(1080 passed, 0 failed, 34 ignored); native HTTP/TLS passed 18/18 and native
+HTTP server 4/4. Workspace Clippy passed with `-D warnings`. An ABI `0.29.0`
+Linux release package and target kit were extracted and smoke-tested
+successfully (`PACKAGE_SMOKE=PASS`). Their SHA-256 values are recorded in
+`STATUS.md`. This package smoke does not clear the separate M4.5 publication
+blockers for third-party notice completeness and signing entitlement.
 
 ## M4.4 HTTP server adapter ABI 1
 

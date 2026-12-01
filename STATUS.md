@@ -3693,7 +3693,7 @@ exit 0; all enabled tests passed, including native HTTP 7/7,
 native HTTP server 4/4 and runtime 183 passed, 22 ignored by design
 ```
 
-## M4.3c sessions and ResponseStream (rebased implementation; gates pending)
+## M4.3c sessions and ResponseStream — VERIFIED
 
 The implementation rebased from the SSD M4.3c worktree adds per-session
 clients/cookie jars/pooling and task-owned `HttpSession` cleanup (runtime ABI
@@ -3711,14 +3711,35 @@ Session operations use adapter ABI `4`; stream entry points advance the shared
 adapter ABI to `5`. The base runtime remains free of HTTP/TLS client
 dependencies and N>1 remains disabled.
 
-Post-rebase macOS arm64 evidence: `cargo fmt --all -- --check` and the CLI,
-network-client and HTTP-server-adapter builds pass. The targeted package tests
-for net, net-adapter, runtime, MIR, types and conformance pass; conformance
-includes native HTTP/TLS 18/18 and native HTTP server 4/4. The server tests
-were rerun after building and setting both optional adapter archive paths.
-Release tests validate the vendored PSL provenance/license and SPDX SBOM
-inclusion. The full workspace suite, Linux conformance and clean
-extracted-package smoke remain pending before this slice is marked verified.
+Verification is complete on macOS arm64 and Linux x86_64. The Linux run used
+an OrbStack `linux/amd64` container (x86_64 emulation on the M4 host), Rust
+1.97.1 and Go 1.26.11, with the source archive at `de5f5f0988191791e022865e2877cadd89ca2613`.
+That commit is an ancestor of current `main` (`908ed9c`); no M4.3c runtime,
+compiler, adapter or conformance files changed between them.
+
+Linux gates run against the clean source archive:
+
+- `cargo test --workspace --all-targets --locked --offline`: 75 test-suite
+  summaries, 1080 passed, 0 failed, 34 ignored; native HTTP/TLS 18/18 and
+  native HTTP server 4/4.
+- `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`:
+  exit 0. The optional network adapter test-support lint also passed.
+- macOS arm64: `cargo fmt --all -- --check` passed; targeted CLI, network,
+  runtime, MIR, types and conformance suites passed, including native HTTP/TLS
+  18/18 and server 4/4.
+- Linux release archive and target kit use runtime ABI `0.29.0`, target
+  `x86_64-unknown-linux-gnu`; extracted package smoke reported
+  `PACKAGE_SMOKE=PASS`. Archive SHA-256:
+  `9c501f0c3ad8be69423f5d27539a4f2a3429bd701e0fb51754afdb45f2c8e093`.
+  Target-kit SHA-256:
+  `69196272c913b346559e3b0b2895c06e7592fd18a455f2cf8ce6e0255c39575d`.
+
+The verified package artifacts and machine-readable reports are retained on
+the SSD under
+`/Volumes/SSD/Codex/scatto/release-artifacts/scatto-0.1.0-m43c-linux-x86_64-de5f5f0/`.
+This closes M4.3c only; the broader M4.3 raw-socket profile stays staged, and
+M4.5 public publication remains blocked by incomplete third-party notices and
+unavailable Sigstore entitlement.
 
 ## M4.3b Request options and custom headers
 
@@ -4337,7 +4358,10 @@ schema inference and reflection remain excluded. A generic driver interface
 and explicit row-schema validation remain open design work. The native codec
 dispatcher still requires the optional SQLite adapter archive despite no
 database/file effects or `std.sqlite` source import; splitting that dispatcher
-is a follow-up packaging improvement.
+is a follow-up packaging improvement. The SQLite fixture now has a manual
+two-column `ValueRow` decoder that checks width, decodes Int/Text by position,
+and rejects short and wrong-tag projections without reflection or generated
+mapping.
 
 Verification on macOS arm64:
 
@@ -4350,6 +4374,9 @@ exit 0; all six constructors/conversions type-check, a mismatched Bool tag propa
 
 CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli --test cli sqlite_source_fixture_checks_and_requires_optional_adapter -- --exact
 exit 0; std.sqlite source API type-checks and runs, `std.sql`/`std.sqlite` codec aliases interoperate, and SQLite Bool binding reads back as Int 1.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline --locked -p scatto-cli --test cli sqlite_explicit_row_decoder_checks_projection_and_tags -- --exact
+exit 0; the caller-authored decoder maps a valid two-column row to `ValueRow` and rejects a one-column projection and a Text cell where Int is required.
 
 Native CLI smoke (manual, macOS arm64; adapter built with rusqlite 0.43.0 into the SSD target directory):
 

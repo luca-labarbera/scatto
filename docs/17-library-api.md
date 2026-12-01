@@ -243,6 +243,14 @@ exactly two `Int` values directly, without a temporary `Array<SqlValue>`.
 This first slice does not expose statement handles, schema generation/binding,
 transactions or migrations and does not complete M6.2/X3.2.
 
+For `query`, callers define a typed row decoder explicitly in Scatto: check
+the projected width with `array.len`, use `array.get` at selected column
+positions, decode each cell with the corresponding `std.sql.as_*` function,
+and construct the result record. Projection order plus decoder positions is
+the schema contract; missing columns return `NotFound` and wrong width or
+storage tags return `TypeMismatch`. The compiler performs no reflection,
+column-name matching or generated row mapping.
+
 The operator must grant the manifest's `filesystem_read` and `filesystem_write`
 capabilities at runtime. Both read-only and read-write opens require both
 canonical directory roots: SQLite in WAL mode may create or update `-wal` and

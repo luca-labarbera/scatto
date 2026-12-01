@@ -3,18 +3,35 @@ import std.array
 import std.sql
 import std.sqlite
 
-fn show_cell(cell: SqlValue) -> Result<Unit, DbError> effects [Console] {
-    let value = sql.as_int(cell)?
-    io.print_int(value)
-    return Ok(())
+struct ValueRow {
+    value: Int,
+    label: String,
+}
+
+fn decode_value_row(row: Array<SqlValue>) -> Result<ValueRow, DbError> {
+    if array.len(row) != 2 {
+        return Err(DbError.TypeMismatch)
+    }
+    let value_cell = array.get(row, 0)
+    let value_result = match value_cell {
+        Some(cell) => sql.as_int(cell),
+        None => Err(DbError.NotFound),
+    }
+    let value = value_result?
+    let label_cell = array.get(row, 1)
+    let label_result = match label_cell {
+        Some(cell) => sql.as_text(cell),
+        None => Err(DbError.NotFound),
+    }
+    let label = label_result?
+    return Ok(ValueRow { value: value, label: label })
 }
 
 fn show_row(row: Array<SqlValue>) -> Result<Unit, DbError> effects [Console] {
-    let cell = array.get(row, 0)
-    return match cell {
-        Some(value) => show_cell(value),
-        None => Err(DbError.NotFound),
-    }
+    let decoded = decode_value_row(row)?
+    io.print_int(decoded.value)
+    io.print(decoded.label)
+    return Ok(())
 }
 
 fn show_rows(rows: Array<Array<SqlValue>>) -> Result<Unit, DbError> effects [Console] {
@@ -50,7 +67,33 @@ fn run_database() -> Result<Unit, DbError> effects [Database, FileRead, FileWrit
     if bool_as_integer != 1 {
         return Err(DbError.TypeMismatch)
     }
-    let rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
+    let short_rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
+    let short_row = array.get(short_rows, 0)
+    let short_decode = match short_row {
+        Some(row) => decode_value_row(row),
+        None => Err(DbError.NotFound),
+    }
+    let short_rejected = match short_decode {
+        Err(_) => true,
+        _ => false,
+    }
+    if !short_rejected {
+        return Err(DbError.TypeMismatch)
+    }
+    let wrong_type_rows = sqlite.query(database, "SELECT CAST(value AS TEXT), CAST(value AS TEXT) FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
+    let wrong_type_row = array.get(wrong_type_rows, 0)
+    let wrong_type_decode = match wrong_type_row {
+        Some(row) => decode_value_row(row),
+        None => Err(DbError.NotFound),
+    }
+    let wrong_type_rejected = match wrong_type_decode {
+        Err(_) => true,
+        _ => false,
+    }
+    if !wrong_type_rejected {
+        return Err(DbError.TypeMismatch)
+    }
+    let rows = sqlite.query(database, "SELECT value, CAST(value AS TEXT) FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
     return show_rows(rows)
 }
 

@@ -115,11 +115,19 @@ that result returns `DbError.TypeMismatch`; callers must explicitly use
 count and size limits, copied result bounds and storage-class validation remain
 in force.
 
+Rows remain `Array<Array<SqlValue>>`. A caller may write an explicit typed
+decoder for a query projection: check `array.len(row)` against the expected
+column count, retrieve each position with `array.get`, decode it with the
+matching `sql.as_*` function, then construct the caller's record. SQL
+projection order and decoder positions form the schema contract. Missing
+positions return `DbError.NotFound`; wrong arity or storage tags return
+`DbError.TypeMismatch`. No column names are returned, and no mapper is
+generated automatically.
+
 This slice does not define a driver trait, generic query API, prepared
-statement handle, row-struct mapping, schema inference, reflection,
-transactions or migrations. A later source-level contract must define how
-drivers and explicit row schemas are declared before those features enter
-M5.5.
+statement handle, schema inference, reflection, transactions or migrations.
+A later source-level contract must define how drivers and declarative row
+schemas are represented before those features enter M5.5.
 
 ## JSON design
 
