@@ -4629,7 +4629,7 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
     let manifest = serde_json::json!({
         "schema": 1,
         "source_language": "go",
-        "importer": {"name": "scatto-go-importer", "version": "0.3.0", "protocol": 2},
+        "importer": {"name": "scatto-go-importer", "version": "0.4.0", "protocol": 2},
         "snapshot_hash": hash,
         "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
         "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
@@ -4764,7 +4764,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     fs::create_dir_all(&root).unwrap();
     let hash = "a".repeat(64);
     fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
-        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.3.0", "protocol":2},
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "version":"0.4.0", "protocol":2},
         "snapshot_hash":hash, "modules":[{"path":"go.mod", "module_path":"example.test/leaf", "sha256":"b".repeat(64)}], "license_files":[]
     })).unwrap()).unwrap();
     fs::write(
@@ -4779,7 +4779,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
         "schema":1, "analysis":"partial_go_types_v1", "snapshot_hash":hash, "go_toolchain":"go1.26.1",
         "resolved_packages":1, "blocked_packages":0, "rewrite_candidates":1,
         "conversion_order":["example.test/leaf"],
-        "packages":[{"import_path":"example.test/leaf", "directory":"", "name":"leaf", "status":"resolved", "reasons":[], "diagnostics":[], "depends_on":[], "symbols":[{"name":"IsAdult", "source_path":"adult.go", "rewrite_candidate":{"rule_id":"GO-008", "target_name":"is_adult", "target_source":"pub fn is_adult(age: Int) -> Bool { return age >= 18 }"}}]}]
+        "packages":[{"import_path":"example.test/leaf", "directory":"", "name":"leaf", "status":"resolved", "reasons":[], "diagnostics":[], "depends_on":[], "symbols":[{"name":"Less", "source_path":"compare.go", "rewrite_candidate":{"rule_id":"GO-010", "target_name":"less", "target_source":"pub fn less(left: Int, right: Int) -> Bool { return left < right }"}}]}]
     })).unwrap()).unwrap();
 
     let output = scatto(&["rewrite", "plan", root.to_str().unwrap(), "--json"]);
@@ -4797,6 +4797,7 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     );
     assert_eq!(report["conversion_order"][0], "example.test/leaf");
     assert_eq!(report["rewrite_candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(report["rewrite_candidates"][0]["rule_id"], "GO-010");
     assert_eq!(fs::read_dir(&root).unwrap().count(), 3, "plan is read-only");
     fs::remove_dir_all(root).unwrap();
 }
@@ -4820,7 +4821,7 @@ fn write_migration_report_fixture(root: &Path, inventory_hash: &str) {
         "schema":1, "analysis":"partial_go_types_v1", "snapshot_hash":hash,
         "conversion_order":["example.test/app"],
         "packages":[{"import_path":"example.test/app", "directory":".", "name":"app", "status":"resolved", "reasons":[], "diagnostics":[], "depends_on":[], "symbols":[
-            {"name":"Ready", "source_path":"app.go", "status":"rewrite_candidate", "rewrite_candidate":{"rule_id":"GO-009", "target_name":"ready", "target_source":"pub fn ready(value: Bool) -> Bool { return value }"}},
+            {"name":"Less", "source_path":"app.go", "status":"rewrite_candidate", "rewrite_candidate":{"rule_id":"GO-010", "target_name":"less", "target_source":"pub fn less(left: Int, right: Int) -> Bool { return left < right }"}},
             {"name":"Later", "source_path":"app.go", "status":"manual", "reason":"unsupported call"}
         ]}]
     })).unwrap()).unwrap();
@@ -4852,7 +4853,7 @@ fn rewrite_report_cli_is_read_only_and_reports_symbol_reasons_and_candidates() {
     );
     assert_eq!(
         report["packages"][0]["symbols"][0]["rewrite_candidate"]["rule_id"],
-        "GO-009"
+        "GO-010"
     );
     assert_eq!(
         report["packages"][0]["symbols"][1]["reason"],
@@ -4898,7 +4899,10 @@ fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
         "equivalence": "unverified",
         "source_modified": false,
         "copied_license_files": ["LICENSE"],
-        "converted_symbols": [{"source_path":"adult.go", "start_byte":12, "end_byte":55, "symbol":"IsAdult", "rule_id":"GO-008", "target_path":"src/converted.sctt", "target_name":"is_adult", "status":"type_checked_equivalence_unverified"}],
+        "converted_symbols": [
+            {"source_path":"adult.go", "start_byte":12, "end_byte":55, "symbol":"IsAdult", "rule_id":"GO-008", "target_path":"src/converted.sctt", "target_name":"is_adult", "status":"type_checked_equivalence_unverified"},
+            {"source_path":"compare.go", "start_byte":12, "end_byte":60, "symbol":"Less", "rule_id":"GO-010", "target_path":"src/converted.sctt", "target_name":"less", "status":"type_checked_equivalence_unverified"}
+        ],
         "skipped_symbols": [{"source_path":"adult.go", "symbol":"Add", "status":"manual", "reason":"no deterministic rewrite rule matched"}],
         "limitations": ["behavior equivalence was not tested"]
     });
@@ -4938,8 +4942,8 @@ fn go008_preview_source_is_accepted_by_the_scatto_checker() {
 }
 
 #[test]
-fn go009_convert_cli_writes_and_type_checks_library() {
-    let project = TempProject::new("go009-convert");
+fn go010_convert_cli_writes_and_type_checks_integer_predicate_library() {
+    let project = TempProject::new("go010-convert");
     let source_root = project.root.join("go");
     fs::create_dir(&source_root).unwrap();
     fs::write(
@@ -4947,7 +4951,7 @@ fn go009_convert_cli_writes_and_type_checks_library() {
         "module example.test/app\n\ngo 1.26.1\n",
     )
     .unwrap();
-    let go_source = "package app\n\nfunc Ready(value bool) bool { return value }\n";
+    let go_source = "package app\n\nfunc Ready(value bool) bool { return value }\n\nfunc Less(left, right int64) bool { return left < right }\n";
     fs::write(source_root.join("app.go"), go_source).unwrap();
     fs::write(source_root.join("LICENSE"), "MIT\n").unwrap();
 
@@ -4957,7 +4961,7 @@ fn go009_convert_cli_writes_and_type_checks_library() {
     } else {
         "scatto-go-importer"
     });
-    let go_cache = target_root().join("tmp").join("go009-go-cache");
+    let go_cache = target_root().join("tmp").join("go010-go-cache");
     fs::create_dir_all(&go_cache).unwrap();
     let build_importer = Command::new("go")
         .arg("build")
@@ -5002,6 +5006,10 @@ fn go009_convert_cli_writes_and_type_checks_library() {
         migration_ir["packages"][0]["symbols"][0]["rewrite_candidate"]["rule_id"],
         "GO-009"
     );
+    assert_eq!(
+        migration_ir["packages"][0]["symbols"][1]["rewrite_candidate"]["rule_id"],
+        "GO-010"
+    );
 
     let output = project.root.join("converted");
     let output_path = output.to_str().unwrap();
@@ -5029,15 +5037,28 @@ fn go009_convert_cli_writes_and_type_checks_library() {
         String::from_utf8_lossy(&convert.stderr)
     );
     let report: Value = serde_json::from_slice(&convert.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-conversion-report.schema.json",
+        &report,
+        "Go conversion report",
+    );
     assert_eq!(report["type_checked"], true);
-    assert_eq!(report["converted_symbols"][0]["rule_id"], "GO-009");
+    assert_eq!(
+        report["converted_symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|symbol| symbol["rule_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["GO-009", "GO-010"]
+    );
     assert_eq!(
         report["converted_symbols"][0]["target_path"],
         "src/converted.sctt"
     );
     assert_eq!(
         fs::read_to_string(output.join("src/converted.sctt")).unwrap(),
-        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n"
+        "pub fn ready(value: Bool) -> Bool {\n    return value\n}\n\npub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}\n"
     );
     assert_eq!(fs::read(output.join("LICENSE")).unwrap(), b"MIT\n");
     assert_eq!(

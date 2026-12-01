@@ -33,10 +33,9 @@ network or execute source. Successful checks record Go types, constant values,
 symbol identities and source byte spans. Test files remain inventoried but do
 not participate in package type-checking.
 
-The deterministic rewrite rules are GO-008 and GO-009 from
+The deterministic rewrite rules are GO-008, GO-009 and GO-010 from
 `docs/18-rewrite-recipes.md`. GO-008 accepts an exported or private, non-method
-function with
-one `int64` parameter, one `bool` result and a body consisting of one return
+function with one `int64` parameter, one `bool` result and a body consisting of one return
 of a parameter-to-integer-literal comparison. The preview maps `int64` to
 Scatto `Int`, `bool` to `Bool`, and exported names to snake case. It rejects
 name collisions, comments, generic functions, arithmetic, multiple statements,
@@ -51,6 +50,12 @@ one-parameter Bool identity/negation or a two-parameter Bool expression using
 calls, literals, extra statements, comments, methods and target-name collisions
 are manual. Since no candidate expression contains a call or other effect,
 the specified left-to-right short-circuit boolean behavior is preserved.
+GO-010 accepts exactly two built-in `int64` parameters, one `bool` result and
+one returned comparison between the parameters using `<`, `<=`, `>`, `>=`,
+`==` or `!=`. No arithmetic occurs, so the comparison preserves signed
+ordering and equality without encountering Go's wrapping integer arithmetic.
+Calls, literals, aliases, comments, extra statements and other expressions
+remain manual.
 
 Each package IR record includes its canonical import path and same-module
 `depends_on` edges. `conversion_order` is a deterministic topological ordering
@@ -77,15 +82,15 @@ No Scatto syntax, runtime ABI or consumer build dependency changes.
   separately bounded resolver can reproduce their selected Go environment.
 - The IR is intentionally partial: it does not model ownership, effects,
   control-flow equivalence, dependency APIs or wire-format behavior.
-- GO-008/GO-009 do not establish differential equivalence. GO-001 overflow,
+- GO-008/GO-009/GO-010 do not establish differential equivalence. GO-001 overflow,
   `(T,error)`, pointers, aggregates and all other recipes remain manual or
   blocked.
-- M5.3 remains in progress; only the narrow GO-008/GO-009 conversion rules are implemented.
+- M5.3 remains in progress; only the narrow GO-008/GO-009/GO-010 conversion rules are implemented.
   The broader conversion pipeline and differential verification remain open.
 
 ## Verification
 
-Go tests cover the GO-008 and GO-009 golden snippets, overflow-sensitive
+Go tests cover the GO-008, GO-009 and GO-010 golden snippets, overflow-sensitive
 arithmetic remaining manual, imports/build constraints and shadowed builtin
 types being blocked. Rust tests type-check the generated library, validate snapshot
 freshness, and ensure the conversion report cannot claim equivalence. The

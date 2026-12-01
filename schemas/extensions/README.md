@@ -27,6 +27,6 @@ standalone documents are not emitted by that slice.
 `sandbox-plan.schema.json` remains draft-only until its ticket emits and tests
 it.
 `go-migration-report.schema.json` validates the read-only, snapshot-bound
-`scatto rewrite report` output. GO-008 and GO-009 are listed in migration plan
-and conversion reports as deterministic candidates; equivalence remains
-unverified.
+`scatto rewrite report` output. GO-008, GO-009 and GO-010 are listed in the
+migration plan and conversion reports as deterministic candidates.
+Equivalence remains unverified.

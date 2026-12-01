@@ -4086,8 +4086,11 @@ files, 16 MiB per file and 512 MiB total.
 Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
-GO-008 emits the exact pure `int64`/`bool` comparison candidate; GO-009 emits
-Bool identity/negation or a two-parameter `&&`, `||`, `==`, `!=` predicate.
+GO-008 emits the exact pure comparison of an `int64` parameter against a
+decimal integer literal. GO-009 emits Bool identity/negation or a two-parameter
+`&&`, `||`, `==`, `!=` predicate. GO-010 compares two built-in `int64`
+parameters with `<`, `<=`, `>`, `>=`, `==` or `!=`; it does no arithmetic and
+preserves operand order.
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
 Calls, literals, comments, methods and other unmatched symbols remain
@@ -4104,7 +4107,7 @@ Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
-exit 0; 15 tests passed, including GO-009 candidates and near-misses, dependency-first ordering and cycle exclusion
+exit 0; 16 tests passed, including GO-009/GO-010 candidates and near-misses, dependency-first ordering and cycle exclusion
 
 python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
@@ -4152,6 +4155,19 @@ exit 0; GO-009 was discovered by the real importer, converted into a new type-ch
 
 go test ./...
 exit 0; all 15 importer tests passed, including methods and named Bool types remaining manual.
+
+cargo fmt --all -- --check
+exit 0
+```
+
+GO-010 was checked separately:
+
+```text
+cargo test -p scatto-cli --test cli go010_convert_cli_writes_and_type_checks_integer_predicate_library -- --exact
+exit 0; GO-009 and GO-010 were produced by the real importer, converted into one type-checked library, and the source remained unchanged.
+
+go test ./...
+exit 0; all 16 importer tests passed, covering six comparison operators, reversed operands, near-misses and target-name collisions.
 
 cargo fmt --all -- --check
 exit 0

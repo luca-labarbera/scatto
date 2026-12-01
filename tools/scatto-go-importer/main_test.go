@@ -379,6 +379,80 @@ func Identity(flag Flag) Flag { return flag }
 	}
 }
 
+func TestMigrationIRProposesExactInt64Comparisons(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/int64-comparisons\n\ngo 1.26\n")
+	writeFixture(t, root, "comparisons.go", `package comparisons
+func Less(left, right int64) bool { return left < right }
+func LessEqual(left int64, right int64) bool { return left <= right }
+func Greater(left, right int64) bool { return left > right }
+func GreaterEqual(left, right int64) bool { return left >= right }
+func Equal(left, right int64) bool { return left == right }
+func NotEqual(left, right int64) bool { return left != right }
+func Reversed(left, right int64) bool { return right < left }
+func SameParameter(left, right int64) bool { return left < left }
+func Literal(left, right int64) bool { return left < 0 }
+func Call(left, right int64) bool { return left < identity(right) }
+func Arithmetic(left, right int64) bool { return left + 1 < right }
+func Extra(left, right int64) bool { _ = left; return left < right }
+func WithComment(left, right int64) bool { // preserve manually
+	return left < right
+}
+// Keep source documentation intact.
+func WithDocComment(left, right int64) bool { return left < right }
+type Count = int64
+func Alias(left, right Count) bool { return left < right }
+func Mixed(left int64, right int) bool { return left < int64(right) }
+func TooMany(left, middle, right int64) bool { return left < right }
+func identity(value int64) int64 { return value }
+type Gate struct{}
+func (Gate) Method(left, right int64) bool { return left < right }
+func Generic[T ~int64](left, right T) bool { return left < right }
+func Variadic(left int64, right ...int64) bool { return left < right[0] }
+func ComparePair(left, right int64) bool { return left < right }
+func Compare_Pair(left, right int64) bool { return left > right }
+`)
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 7 {
+		t.Fatalf("unexpected int64 predicate resolution: %+v", result.ir)
+	}
+	symbols := make(map[string]irSymbol)
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		symbols[symbol.Name] = symbol
+	}
+	want := map[string]string{
+		"Less":         "pub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}",
+		"LessEqual":    "pub fn less_equal(left: Int, right: Int) -> Bool {\n    return left <= right\n}",
+		"Greater":      "pub fn greater(left: Int, right: Int) -> Bool {\n    return left > right\n}",
+		"GreaterEqual": "pub fn greater_equal(left: Int, right: Int) -> Bool {\n    return left >= right\n}",
+		"Equal":        "pub fn equal(left: Int, right: Int) -> Bool {\n    return left == right\n}",
+		"NotEqual":     "pub fn not_equal(left: Int, right: Int) -> Bool {\n    return left != right\n}",
+		"Reversed":     "pub fn reversed(left: Int, right: Int) -> Bool {\n    return right < left\n}",
+	}
+	for name, source := range want {
+		symbol := symbols[name]
+		if symbol.Status != "rewrite_candidate" || symbol.RewriteCandidate == nil ||
+			symbol.RewriteCandidate.RuleID != "GO-010" || symbol.RewriteCandidate.TargetSource != source {
+			t.Fatalf("unexpected GO-010 candidate for %s: %+v", name, symbol)
+		}
+	}
+	for _, name := range []string{"SameParameter", "Literal", "Call", "Arithmetic", "Extra", "WithComment", "WithDocComment", "Alias", "Mixed", "TooMany", "Method", "Generic", "Variadic", "identity"} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
+			t.Fatalf("near-miss int64 predicate %s was proposed: %+v", name, symbols[name])
+		}
+	}
+	for _, name := range []string{"ComparePair", "Compare_Pair"} {
+		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil ||
+			symbols[name].Reason != "target name collides with another source symbol" {
+			t.Fatalf("GO-010 collision was not kept manual for %s: %+v", name, symbols[name])
+		}
+	}
+}
+
 func TestMigrationIRRejectsShadowedBuiltinTypeNames(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/shadow\n\ngo 1.26\n")

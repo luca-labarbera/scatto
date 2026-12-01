@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	importerVersion = "0.3.0"
+	importerVersion = "0.4.0"
 	protocolVersion = 2
 	maxSourceFiles  = 50_000
 	maxSourceBytes  = int64(512 << 20)
@@ -771,6 +771,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
+				} else if candidate := int64ComparisonCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
 				}
 			}
 			symbols = append(symbols, entry)
@@ -944,6 +948,81 @@ func boolPredicateExpression(expression ast.Expr, parameters []string, info *typ
 		}
 	}
 	return "", false
+}
+
+func int64ComparisonCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 1 ||
+		fn.Type.Params == nil {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 1 ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Bool]) || len(fn.Type.Results.List) != 1 {
+		return nil
+	}
+	resultType, ok := fn.Type.Results.List[0].Type.(*ast.Ident)
+	if !ok || resultType.Name != "bool" {
+		return nil
+	}
+	parameters := make([]*types.Var, 0, 2)
+	for _, field := range fn.Type.Params.List {
+		if len(field.Names) == 0 {
+			return nil
+		}
+		builtin, ok := field.Type.(*ast.Ident)
+		if !ok || builtin.Name != "int64" {
+			return nil
+		}
+		for _, name := range field.Names {
+			index := len(parameters)
+			if index >= 2 {
+				return nil
+			}
+			parameter := signature.Params().At(index)
+			if name.Name == "_" || parameter.Name() != name.Name || !isASCIIGoIdentifier(parameter.Name()) ||
+				!types.Identical(parameter.Type(), types.Typ[types.Int64]) {
+				return nil
+			}
+			parameters = append(parameters, parameter)
+		}
+	}
+	if len(parameters) != 2 {
+		return nil
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 {
+		return nil
+	}
+	comparison, ok := returned.Results[0].(*ast.BinaryExpr)
+	if !ok || !(comparison.Op == token.GTR || comparison.Op == token.GEQ || comparison.Op == token.LSS || comparison.Op == token.LEQ || comparison.Op == token.EQL || comparison.Op == token.NEQ) {
+		return nil
+	}
+	left, leftOK := comparison.X.(*ast.Ident)
+	right, rightOK := comparison.Y.(*ast.Ident)
+	if !leftOK || !rightOK {
+		return nil
+	}
+	leftObject, rightObject := info.Uses[left], info.Uses[right]
+	if !((leftObject == parameters[0] && rightObject == parameters[1]) ||
+		(leftObject == parameters[1] && rightObject == parameters[0])) {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	target := fmt.Sprintf("%sfn %s(%s: Int, %s: Int) -> Bool {\n    return %s %s %s\n}",
+		visibility, targetName, parameters[0].Name(), parameters[1].Name(), left.Name, comparison.Op, right.Name)
+	return &rewriteCandidate{RuleID: "GO-010", TargetName: targetName, TargetSource: target}
 }
 
 func resolveCandidateCollisions(symbols []irSymbol) {

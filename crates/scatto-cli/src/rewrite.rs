@@ -604,7 +604,7 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
                 .ok_or_else(|| format!("module {import_path} has a candidate with invalid {field}"))
         };
         let rule_id = string(candidate, "rule_id")?;
-        if !matches!(rule_id.as_str(), "GO-008" | "GO-009") {
+        if !matches!(rule_id.as_str(), "GO-008" | "GO-009" | "GO-010") {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
             ));
@@ -838,7 +838,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact deterministic GO-008 and GO-009 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-008, GO-009 and GO-010 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -1376,12 +1376,13 @@ mod tests {
     }
 
     #[test]
-    fn deterministic_converter_accepts_go008_and_go009_candidates() {
+    fn deterministic_converter_accepts_go008_go009_and_go010_candidates() {
         let package = json!({
             "import_path": "example.test/app",
             "symbols": [
                 {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
-                {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}}
+                {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
+                {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}}
             ]
         });
         let candidates = collect_deterministic_candidates(&package).expect("supported rules");
@@ -1390,7 +1391,7 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.rule_id.as_str())
                 .collect::<Vec<_>>(),
-            ["GO-008", "GO-009"]
+            ["GO-008", "GO-009", "GO-010"]
         );
     }
 
