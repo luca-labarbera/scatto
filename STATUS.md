@@ -4361,7 +4361,8 @@ database/file effects or `std.sqlite` source import; splitting that dispatcher
 is a follow-up packaging improvement. The SQLite fixture now has a manual
 two-column `ValueRow` decoder that checks width, decodes Int/Text by position,
 and rejects short and wrong-tag projections without reflection or generated
-mapping.
+mapping. ADR 0106/D144 records this explicit contract; declarative schemas and
+generic drivers remain open.
 
 Verification on macOS arm64:
 
@@ -4390,6 +4391,10 @@ exit 0
 ```
 
 The full workspace test suite has not been run for this slice.
+
+M5.5 next ticket (D145/ADR 0107): proposed `SqlKind` descriptors and reusable
+positional row validation. It remains documentation-only until the owner
+approves the exact source API and error contract.
 
 ## Audit follow-up
 
