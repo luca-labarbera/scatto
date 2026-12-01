@@ -643,8 +643,8 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_query_int(
 ///
 /// # Safety
 ///
-/// `sql` must point to a live byte range of `sql_len` bytes. `value_out` must
-/// be writable.
+/// `sql` must point to an immutable, valid byte range of `sql_len` bytes for
+/// the entire call. `value_out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn scatto_sqlite_adapter_query_int2(
     handle: scatto_abi::sqlite::SqliteHandle,
@@ -661,14 +661,16 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_query_int2(
     if sql_len == 0 || sql_len > SQLITE_MAX_SQL_BYTES {
         return SQLITE_STATUS_LIMIT;
     }
-    // SAFETY: pointer is non-null and SQL size is bounded; contents are copied.
-    let sql_bytes = unsafe { slice::from_raw_parts(sql, sql_len) }.to_vec();
-    let sql = match str::from_utf8(&sql_bytes) {
-        Ok(sql) => sql.to_owned(),
+    // SAFETY: pointer is non-null and SQL size is bounded; the caller keeps the
+    // byte range live for this synchronous call. The SQL is only borrowed and
+    // never retained by the connection or statement cache.
+    let sql_bytes = unsafe { slice::from_raw_parts(sql, sql_len) };
+    let sql = match str::from_utf8(sql_bytes) {
+        Ok(sql) => sql,
         Err(_) => return SQLITE_STATUS_INVALID_UTF8,
     };
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let value = with_ffi_database(handle, |database| database.query_int2(&sql, first, second))?;
+        let value = with_ffi_database(handle, |database| database.query_int2(sql, first, second))?;
         // SAFETY: output is non-null and writable by caller contract.
         unsafe { value_out.write(value) };
         Ok(())
