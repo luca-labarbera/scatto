@@ -160,8 +160,9 @@ Verification:
 ```
 
 `scripts/cargo` pins Rust 1.97.1 and keeps Cargo and Rustup home directories
-inside the workspace cache, so routine builds do not write large artifacts to
-the user's home directory.
+inside the main checkout's cache shared across its Git worktrees, so routine
+builds do not write large artifacts to the user's home directory. Cargo build
+output stays in each worktree's `target/` unless `CARGO_TARGET_DIR` is set.
 
 ### M0.2 Native backend spike
 

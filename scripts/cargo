@@ -2,7 +2,22 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-CACHE_ROOT=${SCATTO_CACHE_ROOT:-"$ROOT/.cache"}
+if [ -n "${SCATTO_CACHE_ROOT:-}" ]; then
+  CACHE_ROOT=$SCATTO_CACHE_ROOT
+else
+  # Git worktrees share Cargo downloads and Rust toolchains from the main
+  # checkout. Build artifacts remain isolated in each worktree's target/.
+  GIT_COMMON_DIR=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)
+  if [ -n "$GIT_COMMON_DIR" ]; then
+    case "$GIT_COMMON_DIR" in
+      /*) ;;
+      *) GIT_COMMON_DIR="$ROOT/$GIT_COMMON_DIR" ;;
+    esac
+    CACHE_ROOT=$(dirname -- "$GIT_COMMON_DIR")/.cache
+  else
+    CACHE_ROOT="$ROOT/.cache"
+  fi
+fi
 
 export CARGO_HOME="$CACHE_ROOT/cargo"
 export RUSTUP_HOME="$CACHE_ROOT/rustup"

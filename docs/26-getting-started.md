@@ -30,10 +30,10 @@ and consult `STATUS.md` before relying on the examples.
 - A native C compiler available as `CC` or `cc`.
 - One of the supported hosts: macOS ARM64 or glibc-based Linux x86_64.
 
-The repository wrapper keeps Cargo and Rustup state under `.cache/` unless
-`SCATTO_CACHE_ROOT` is set. The wrapper uses Rustup but downloads nothing by
-itself. To place build output on another SSD or volume, set `CARGO_TARGET_DIR`
-when invoking the wrapper.
+The repository wrapper keeps Cargo and Rustup state under the main checkout's
+`.cache/`, shared by its Git worktrees, unless `SCATTO_CACHE_ROOT` is set.
+Build output remains in each worktree's `target/` unless `CARGO_TARGET_DIR` is
+set explicitly. The wrapper uses Rustup but downloads nothing by itself.
 
 ## Build the CLI and runtime sidecar
 
