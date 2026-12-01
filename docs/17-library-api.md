@@ -209,6 +209,7 @@ std.sqlite.open_readonly(path: String) -> Result<Connection, DbError> effects [D
 std.sqlite.open_readwrite(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.query(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.query_int(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.query_int2(connection: Connection, sql: String, first: Int, second: Int) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 ```
@@ -225,6 +226,8 @@ row has SQLite INTEGER storage class, returns `DbError.NotFound` for no rows,
 and returns the first matching row when more than one exists. It binds the same
 bounded parameter array and rejects write statements; it does not materialize
 query result arrays or inspect later rows.
+`query_int2` applies the same scalar result and read-only rules while binding
+exactly two `Int` values directly, without a temporary `Array<SqlValue>`.
 This first slice does not expose statement handles, schema generation/binding,
 transactions or migrations and does not complete M6.2/X3.2.
 

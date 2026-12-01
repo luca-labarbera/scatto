@@ -6,7 +6,7 @@
 //! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 /// SQLite adapter ABI version expected by `scatto_runtime`.
-pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 2;
+pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 3;
 
 pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
 pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
@@ -15,6 +15,7 @@ pub const SQLITE_ADAPTER_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_execute";
 pub const SQLITE_ADAPTER_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_query";
 pub const SQLITE_ADAPTER_FREE_BUFFER_SYMBOL: &str = "scatto_sqlite_adapter_free_buffer";
 pub const SQLITE_ADAPTER_QUERY_INT_SYMBOL: &str = "scatto_sqlite_adapter_query_int";
+pub const SQLITE_ADAPTER_QUERY_INT2_SYMBOL: &str = "scatto_sqlite_adapter_query_int2";
 pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
 pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
 
@@ -36,6 +37,7 @@ pub const SQLITE_OP_VALUE_AS_BLOB: i32 = 15;
 pub const SQLITE_OP_VALUE_AS_BOOL: i32 = 16;
 pub const SQLITE_OP_VALUE_IS_NULL: i32 = 17;
 pub const SQLITE_OP_QUERY_INT: i32 = 18;
+pub const SQLITE_OP_QUERY_INT2: i32 = 19;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;

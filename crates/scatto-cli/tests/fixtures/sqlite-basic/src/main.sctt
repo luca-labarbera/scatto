@@ -35,6 +35,10 @@ fn run_database() -> Result<Unit, DbError> effects [Database, FileRead, FileWrit
     if scalar != 42 {
         return Err(DbError.TypeMismatch)
     }
+    let direct_scalar = sqlite.query_int2(database, "SELECT ?1 + ?2", 40, 2)?
+    if direct_scalar != 42 {
+        return Err(DbError.TypeMismatch)
+    }
     let rows = sqlite.query(database, "SELECT value FROM values_table ORDER BY rowid DESC LIMIT 1", array.empty())?
     return show_rows(rows)
 }

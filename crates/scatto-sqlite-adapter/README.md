@@ -2,7 +2,7 @@
 
 This crate implements the optional native SQLite adapter linked by checked
 Scatto programs that use `std.sqlite`. It uses pinned `rusqlite` 0.43.0 and
-bundled SQLite source. The adapter exposes SQLite ABI v2 for opening,
+bundled SQLite source. The adapter exposes SQLite ABI v3 for opening,
 closing, executing, and querying with copied typed parameter records.
 
 `query` returns an adapter-owned bounded result buffer released through the
@@ -12,6 +12,8 @@ INTEGER column through an `i64` output slot without encoding rows or managed
 multiple result columns and non-INTEGER storage classes. Both query paths bind
 all positional values, enforce parameter and transfer limits, and use the
 same SQLite authorizer.
+`query_int2` applies the same scalar contract with exactly two direct `i64`
+bindings, avoiding the parameter wire buffer used by `query_int`.
 
 The process-wide handle registry uses opaque generation-checked tokens and a
 per-connection mutex. The runtime validates manifest filesystem roots before

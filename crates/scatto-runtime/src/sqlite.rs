@@ -83,6 +83,14 @@ unsafe extern "C" {
         parameters_len: usize,
         value_out: *mut i64,
     ) -> u32;
+    fn scatto_sqlite_adapter_query_int2(
+        handle: AdapterHandle,
+        sql: *const u8,
+        sql_len: usize,
+        first: i64,
+        second: i64,
+        value_out: *mut i64,
+    ) -> u32;
     fn scatto_sqlite_adapter_free_buffer(buffer: *mut u8, length: usize);
 }
 
@@ -144,6 +152,7 @@ fn dispatch(
         abi::SQLITE_OP_OPEN_READ_WRITE => open(args, true),
         abi::SQLITE_OP_QUERY => query(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_QUERY_INT => query_int(args),
+        abi::SQLITE_OP_QUERY_INT2 => query_int2(args),
         abi::SQLITE_OP_EXECUTE => execute(args),
         abi::SQLITE_OP_CLOSE => close(args),
         abi::SQLITE_OP_VALUE_NULL => make_value(args, abi::SQLITE_VALUE_NULL, &[]),
@@ -410,6 +419,36 @@ fn query_int(args: &[u64]) -> SqliteResultWords {
                 sql.len(),
                 parameters.as_ptr(),
                 parameters.len(),
+                &mut value,
+            )
+        }
+    };
+    status_result(status, value as u64)
+}
+
+fn query_int2(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 4 || args[0] == 0 || args[1] == 0 {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let handle = AdapterHandle(args[0]);
+    let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
+    let Ok(sql) = str::from_utf8(sql) else {
+        return err(DB_ERROR_INVALID_UTF8);
+    };
+    if sql.is_empty() || sql.len() > abi::SQLITE_MAX_SQL_BYTES {
+        return err(DB_ERROR_LIMIT);
+    }
+    let mut value = 0_i64;
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: the managed SQL remains rooted by the caller and output is local.
+        unsafe {
+            scatto_sqlite_adapter_query_int2(
+                handle,
+                sql.as_ptr(),
+                sql.len(),
+                args[2] as i64,
+                args[3] as i64,
                 &mut value,
             )
         }

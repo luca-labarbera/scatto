@@ -3574,14 +3574,14 @@ impl FunctionEmitter<'_, '_> {
                 let operation = sqlite_operation(*builtin).ok_or_else(|| {
                     CodegenError::Internal("non-SQLite builtin reached SQLite codegen".to_owned())
                 })?;
-                if arguments.len() > 3 {
+                if arguments.len() > 4 {
                     return Err(CodegenError::Internal(
                         "SQLite builtin exceeds dispatcher arity".to_owned(),
                     ));
                 }
                 let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
-                    24,
+                    32,
                     3,
                 ));
                 let arg_address = self.builder.ins().stack_addr(types::I64, arg_slot, 0);
@@ -7113,6 +7113,7 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqliteOpenReadWrite => SQLITE_OP_OPEN_READ_WRITE,
         BuiltinFunction::SqliteQuery => SQLITE_OP_QUERY,
         BuiltinFunction::SqliteQueryInt => SQLITE_OP_QUERY_INT,
+        BuiltinFunction::SqliteQueryInt2 => SQLITE_OP_QUERY_INT2,
         BuiltinFunction::SqliteExecute => SQLITE_OP_EXECUTE,
         BuiltinFunction::SqliteClose => SQLITE_OP_CLOSE,
         BuiltinFunction::SqlValueNull => SQLITE_OP_VALUE_NULL,

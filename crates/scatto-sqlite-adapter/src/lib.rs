@@ -638,6 +638,47 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_query_int(
     }
 }
 
+/// Returns the first row's single INTEGER column, binding two INTEGER values
+/// directly without encoding a parameter array.
+///
+/// # Safety
+///
+/// `sql` must point to a live byte range of `sql_len` bytes. `value_out` must
+/// be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_query_int2(
+    handle: scatto_abi::sqlite::SqliteHandle,
+    sql: *const u8,
+    sql_len: usize,
+    first: i64,
+    second: i64,
+    value_out: *mut i64,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if sql.is_null() || value_out.is_null() {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    if sql_len == 0 || sql_len > SQLITE_MAX_SQL_BYTES {
+        return SQLITE_STATUS_LIMIT;
+    }
+    // SAFETY: pointer is non-null and SQL size is bounded; contents are copied.
+    let sql_bytes = unsafe { slice::from_raw_parts(sql, sql_len) }.to_vec();
+    let sql = match str::from_utf8(&sql_bytes) {
+        Ok(sql) => sql.to_owned(),
+        Err(_) => return SQLITE_STATUS_INVALID_UTF8,
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let value = with_ffi_database(handle, |database| database.query_int2(&sql, first, second))?;
+        // SAFETY: output is non-null and writable by caller contract.
+        unsafe { value_out.write(value) };
+        Ok(())
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
 /// Frees a buffer returned by the query ABI, requiring its exact length.
 ///
 /// # Safety
@@ -913,6 +954,13 @@ impl Database {
     pub fn query_int(&self, sql: &str, parameters: &[Value]) -> Result<i64, Error> {
         validate_request(sql, parameters)?;
         query_int_on(&self.connection, sql, parameters)
+    }
+
+    /// Returns one integer cell using two integer bindings without a temporary
+    /// `Value` array or encoded parameter buffer.
+    pub fn query_int2(&self, sql: &str, first: i64, second: i64) -> Result<i64, Error> {
+        validate_request(sql, &[])?;
+        query_int2_on(&self.connection, sql, first, second)
     }
 
     pub fn transaction<T>(
@@ -1192,6 +1240,59 @@ fn query_int_on(
     } else {
         let mut statement = connection.prepare(sql)?;
         query_int_with_statement(&mut statement, parameters, values)
+    }
+}
+
+fn query_int2_on(
+    connection: &SqliteConnection,
+    sql: &str,
+    first: i64,
+    second: i64,
+) -> Result<i64, Error> {
+    // Keep the exact-SQL cache policy used by query_int. rusqlite trims cache
+    // keys, so only already-trimmed SQL can use the cache without aliasing.
+    if sql == sql.trim() {
+        let mut statement = connection.prepare_cached(sql)?;
+        query_int2_with_statement(&mut statement, first, second)
+    } else {
+        let mut statement = connection.prepare(sql)?;
+        query_int2_with_statement(&mut statement, first, second)
+    }
+}
+
+fn query_int2_with_statement(
+    statement: &mut rusqlite::Statement<'_>,
+    first: i64,
+    second: i64,
+) -> Result<i64, Error> {
+    if !statement.readonly() {
+        return Err(Error::new(
+            ErrorKind::Sqlite,
+            "query_int2 accepts read-only SQL statements",
+        ));
+    }
+    if statement.column_count() != 1 {
+        return Err(Error::new(
+            ErrorKind::TypeMismatch,
+            "query_int2 requires exactly one output column",
+        ));
+    }
+    if statement.parameter_count() != 2 {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "query_int2 requires exactly two parameters",
+        ));
+    }
+    let mut rows = statement.query(rusqlite::params![first, second])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "query_int2 returned no rows"))?;
+    match row.get_ref(0)? {
+        ValueRef::Integer(value) => Ok(value),
+        _ => Err(Error::new(
+            ErrorKind::TypeMismatch,
+            "query_int2 result column must have SQLite INTEGER storage class",
+        )),
     }
 }
 
@@ -1632,6 +1733,42 @@ mod tests {
     }
 
     #[test]
+    fn c_abi_query_int2_binds_two_fixed_integer_arguments() {
+        use scatto_abi::sqlite::*;
+        let fixture = TestDatabase::new();
+        let path = fixture
+            .path
+            .to_str()
+            .expect("UTF-8 fixture path")
+            .as_bytes();
+        let mut handle = SqliteHandle::default();
+        // SAFETY: path is a live byte slice and handle is writable output.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    path.as_ptr(),
+                    path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut handle,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        let sql = b"SELECT ?1 + ?2";
+        let mut value = -1_i64;
+        // SAFETY: SQL slice and output satisfy query_int2's ABI contract.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_query_int2(handle, sql.as_ptr(), sql.len(), 40, 2, &mut value)
+            },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(value, 42);
+        assert_eq!(scatto_sqlite_adapter_close(handle), SQLITE_STATUS_OK);
+    }
+
+    #[test]
     fn c_abi_rejects_bad_open_arguments_without_mutating_output() {
         let mut handle = scatto_abi::sqlite::SqliteHandle(17);
         // SAFETY: path is null only with a nonzero length; validation returns
@@ -1964,6 +2101,70 @@ mod tests {
             )
             .expect("first integer row");
         assert_eq!(result, 42);
+    }
+
+    #[test]
+    fn query_int2_binds_two_integers_directly_and_preserves_scalar_contract() {
+        let fixture = TestDatabase::new();
+        let database = fixture.database();
+        for (first, second) in [(40, 2), (-17, 3), (i64::MAX, 0)] {
+            assert_eq!(
+                database
+                    .query_int2("SELECT ?1 + ?2", first, second)
+                    .expect("integer scalar result"),
+                first + second
+            );
+        }
+        assert_eq!(
+            database
+                .query_int2("  SELECT ?1 + ?2  ", 20, 22)
+                .expect("padded SQL result"),
+            42
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT ?1 + ?2", 19, 23)
+                .expect("exact SQL cache entry remains distinct"),
+            42
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT ?1 + ?2 UNION ALL SELECT 99", 20, 22)
+                .expect("first row only"),
+            42
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT ?1 WHERE 0", 1, 2)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidLimit
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT ?1 + ?2 WHERE 0", 1, 2)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            database.query_int2("SELECT 1, 2", 1, 2).unwrap_err().kind(),
+            ErrorKind::TypeMismatch
+        );
+        assert_eq!(
+            database
+                .query_int2("SELECT ?1 * 0.0 + ?2", 1, 2)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+        assert_eq!(
+            database
+                .query_int2("CREATE TABLE should_not_exist (value INTEGER)", 1, 2)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Sqlite
+        );
     }
 
     #[test]

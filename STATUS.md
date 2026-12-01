@@ -4705,3 +4705,23 @@ run linked the release runtime/adapter archives in a temporary project and
 printed `42` then `0`. Workspace test/Clippy/fmt evidence is recorded in the
 implementation commit. The performance effect is unmeasured pending the
 separate benchmark runner; no speed claim is made here.
+
+## M6.2 SQLite direct two-integer scalar query
+
+Ticket: D138 / ADR 0100. Adapter ABI 3 adds
+`std.sqlite.query_int2(connection, sql, first, second) -> Result<Int, DbError>`.
+It accepts exactly two integer bind parameters and returns the first row's one
+SQLite INTEGER column using a direct two-i64 adapter ABI call. It preserves
+the read-only policy, authorizer, first-row/NotFound behavior, exact-SQL cache
+policy, one-entry prepared-statement cache, panic/native boundaries and GC
+roots for the connection and SQL. It avoids the managed parameter array and
+parameter wire encode/decode used by `query_int`.
+
+Evidence: all 26 SQLite adapter tests pass, including direct ABI, scalar
+contract, parameter-count, column-count, storage-class, write rejection and
+cache-key separation cases. `cargo check` and Clippy with warnings denied pass
+for HIR, MIR, runtime and Cranelift; adapter tests and Clippy pass. The CLI
+SQLite fixture type-checks. A release native Scatto build linked release
+runtime and adapter archives and printed `42` then `0` with the fixture's
+manifest filesystem roots granted. Comparative performance remains pending;
+no speed claim is made before the cached-scalar profile.

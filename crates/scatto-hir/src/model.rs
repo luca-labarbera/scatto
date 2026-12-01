@@ -875,6 +875,7 @@ pub enum BuiltinFunction {
     SqliteOpenReadWrite,
     SqliteQuery,
     SqliteQueryInt,
+    SqliteQueryInt2,
     SqliteExecute,
     SqliteClose,
     SqlValueNull,
@@ -975,6 +976,7 @@ impl BuiltinFunction {
         Self::SqliteOpenReadWrite,
         Self::SqliteQuery,
         Self::SqliteQueryInt,
+        Self::SqliteQueryInt2,
         Self::SqliteExecute,
         Self::SqliteClose,
         Self::SqlValueNull,
@@ -1069,6 +1071,7 @@ impl BuiltinFunction {
             Self::SqliteOpenReadWrite => "open_readwrite",
             Self::SqliteQuery => "query",
             Self::SqliteQueryInt => "query_int",
+            Self::SqliteQueryInt2 => "query_int2",
             Self::SqliteExecute => "execute",
             Self::SqliteClose => "close",
             Self::SqlValueNull => "null_value",
@@ -1159,6 +1162,7 @@ impl BuiltinFunction {
             | Self::SqliteOpenReadWrite
             | Self::SqliteQuery
             | Self::SqliteQueryInt
+            | Self::SqliteQueryInt2
             | Self::SqliteExecute
             | Self::SqliteClose
             | Self::SqlValueNull
@@ -1258,6 +1262,7 @@ impl BuiltinFunction {
             Self::SqliteQuery | Self::SqliteQueryInt | Self::SqliteExecute => {
                 &[Type::SqliteConnection, Type::String, Type::SqlValueArray]
             }
+            Self::SqliteQueryInt2 => &[Type::SqliteConnection, Type::String, Type::Int, Type::Int],
             Self::SqliteClose => &[Type::SqliteConnection],
             Self::SqlValueNull => &[],
             Self::SqlValueInt => &[Type::Int],
@@ -1335,6 +1340,7 @@ impl BuiltinFunction {
             Self::SqliteOpenReadOnly | Self::SqliteOpenReadWrite => Type::SqliteConnectionDbResult,
             Self::SqliteQuery => Type::SqliteRowsDbResult,
             Self::SqliteQueryInt => Type::SqliteIntDbResult,
+            Self::SqliteQueryInt2 => Type::SqliteIntDbResult,
             Self::SqliteExecute => Type::SqliteIntDbResult,
             Self::SqliteClose => Type::SqliteUnitDbResult,
             Self::SqlValueNull
@@ -1422,9 +1428,10 @@ impl BuiltinFunction {
             Self::HttpServerStart | Self::HttpServerRun | Self::HttpServerStop => {
                 &[Effect::Network, Effect::Task]
             }
-            Self::SqliteOpenReadOnly | Self::SqliteQuery | Self::SqliteQueryInt => {
-                EFFECTS_SQLITE_READ
-            }
+            Self::SqliteOpenReadOnly
+            | Self::SqliteQuery
+            | Self::SqliteQueryInt
+            | Self::SqliteQueryInt2 => EFFECTS_SQLITE_READ,
             Self::SqliteOpenReadWrite | Self::SqliteExecute => EFFECTS_SQLITE_WRITE,
             Self::SqliteClose => EFFECTS_SQLITE_CLOSE,
             Self::SqlValueNull
@@ -1457,6 +1464,12 @@ impl BuiltinFunction {
             Self::HttpServerRun | Self::HttpServerStop => &[ParameterMode::Consume],
             Self::SqliteQuery | Self::SqliteQueryInt | Self::SqliteExecute => &[
                 ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::SqliteQueryInt2 => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
                 ParameterMode::Value,
                 ParameterMode::Value,
             ],
@@ -1545,6 +1558,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdSqlite, "open_readwrite") => Some(Self::SqliteOpenReadWrite),
             (BuiltinModule::StdSqlite, "query") => Some(Self::SqliteQuery),
             (BuiltinModule::StdSqlite, "query_int") => Some(Self::SqliteQueryInt),
+            (BuiltinModule::StdSqlite, "query_int2") => Some(Self::SqliteQueryInt2),
             (BuiltinModule::StdSqlite, "execute") => Some(Self::SqliteExecute),
             (BuiltinModule::StdSqlite, "close") => Some(Self::SqliteClose),
             (BuiltinModule::StdSqlite, "null_value") => Some(Self::SqlValueNull),
