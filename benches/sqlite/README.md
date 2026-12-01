@@ -82,9 +82,12 @@ The initial quick run is recorded in
 [`results/quick-2026-12-01.json`](results/quick-2026-12-01.json). It is a
 summary artifact; temporary per-sample raw data and build products are not
 checked in. In that run Scatto's median was 12.3% above Rust, and below Go and
-Python. This is only a five-sample observation, not a performance conclusion.
+Python. These initial quick and full records include compile-option queries in
+the timed samples; the revised query-int records below use the corrected
+preflight-only metadata check. The initial result is not a performance
+conclusion.
 
-The 10-sample full-profile run is recorded in
+The initial 10-sample full-profile run is recorded in
 [`results/full-2026-12-01.json`](results/full-2026-12-01.json). Scatto's median
 was 9.9% above Rust (4.8 ms slower) and below Go and Python. This confirms the
 same direction on this host and workload, but does not establish a general

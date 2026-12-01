@@ -73,8 +73,10 @@
     "cache_state": "OS-managed, repeated local database; warmups run before measurements; not cold-page-cache data",
     "compile_options_count": 51,
     "compile_options_identical_across_all_languages": true,
+    "compile_options_queries_in_timed_samples": 52,
     "compile_options_sha256": "4f4c13a9e2b8916c75459c30d97122c74fa94f6422148139715a0c798f022fa6",
     "database_bytes": 258048,
+    "historical_timing_note": "This initial run includes 52 sqlite_compileoption_get SELECTs per sample; later query-int runs move engine metadata enumeration to untimed preflight.",
     "policy_preflight": {
       "no_env_grant_denied": true,
       "outside_filesystem_root_denied": true,
