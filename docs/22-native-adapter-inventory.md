@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.24.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.25.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -81,6 +81,8 @@ options setter that the API contract does not define.
 | `scatto_rt_http_options` | H | A | create | pure | M4.3b: bounded immutable options blob; worker-safe allocation later |
 | `scatto_rt_http_header` | H | A | create | pure | M4.3b: bounded immutable header record; rejects invalid and hop-by-hop names |
 | `scatto_rt_http_with_header` | H | A | create/read | pure | M4.3b: appends one header to a bounded options blob; fail-closed on overflow |
+| `scatto_rt_http_session_options` | H | A | create | pure | M4.3c slice 1: bounded immutable session options payload; invalid pool settings fail closed as Protocol |
+| `scatto_rt_http_with_redirect_origin` | H | A | create/read | pure | M4.3c slice 1: canonical HTTPS origin append with duplicate, count and payload revalidation |
 | `scatto_rt_http_get_task` | T/H | A | create | Network, Task | M4.3a: copies inputs, creates a lazy task and submits through the supplied adapter callback |
 | `scatto_rt_http_body_task` | T/H | A | create/read | Network, Task | M4.3a: consumes one response and creates a lazy body task |
 | `scatto_rt_http_close` | F | N | none | Network | M4.3a: consumes a Response table handle; no managed heap access |

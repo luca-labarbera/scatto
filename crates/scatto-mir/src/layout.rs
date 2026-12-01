@@ -188,6 +188,10 @@ impl Layouts {
                         crate::Inst::HttpOptions { .. } | crate::Inst::HttpWithHeader { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }
+                        crate::Inst::HttpSessionOptions { .. }
+                        | crate::Inst::HttpWithRedirectOrigin { .. } => {
+                            roots.insert(crate::Type::SessionOptionsResult);
+                        }
                         crate::Inst::HttpHeader { .. } => {
                             roots.insert(crate::Type::Header);
                         }

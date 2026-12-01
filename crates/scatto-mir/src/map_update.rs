@@ -268,6 +268,8 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpOptions { result, .. }
         | Inst::HttpHeader { result, .. }
         | Inst::HttpWithHeader { result, .. }
+        | Inst::HttpSessionOptions { result, .. }
+        | Inst::HttpWithRedirectOrigin { result, .. }
         | Inst::HttpGet { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
@@ -346,6 +348,21 @@ fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HttpWithHeader {
             options, header, ..
         } => vec![*options, *header],
+        Inst::HttpSessionOptions {
+            max_idle_connections,
+            max_idle_connections_per_host,
+            max_idle_age_ms,
+            cookie_jar,
+            ..
+        } => vec![
+            *max_idle_connections,
+            *max_idle_connections_per_host,
+            *max_idle_age_ms,
+            *cookie_jar,
+        ],
+        Inst::HttpWithRedirectOrigin {
+            options, origin, ..
+        } => vec![*options, *origin],
         Inst::HttpGet { url, options, .. } => vec![*url, *options],
         Inst::HttpBody {
             response,

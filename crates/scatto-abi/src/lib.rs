@@ -1,6 +1,6 @@
 pub mod http_server;
 
-pub const ABI_VERSION: &str = "0.24.0";
+pub const ABI_VERSION: &str = "0.25.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -68,6 +68,8 @@ pub const RUNTIME_HTTP_DEFAULTS_SYMBOL: &str = "scatto_rt_http_defaults";
 pub const RUNTIME_HTTP_OPTIONS_SYMBOL: &str = "scatto_rt_http_options";
 pub const RUNTIME_HTTP_HEADER_SYMBOL: &str = "scatto_rt_http_header";
 pub const RUNTIME_HTTP_WITH_HEADER_SYMBOL: &str = "scatto_rt_http_with_header";
+pub const RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL: &str = "scatto_rt_http_session_options";
+pub const RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL: &str = "scatto_rt_http_with_redirect_origin";
 pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
 pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
 pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
@@ -147,6 +149,33 @@ pub const HTTP_OPTIONS_HEADER_COUNT_OFFSET: usize = 24;
 pub const HTTP_OPTIONS_FORMAT_VERSION: u32 = 2;
 pub const HTTP_OPTIONS_VALID: u32 = 0;
 pub const HTTP_OPTIONS_INVALID: u32 = 1;
+/// `SessionOptions` managed-bytes payload version 1.
+///
+/// The header is 32 bytes; each redirect origin is stored as a little-endian
+/// `u16` byte length followed by the canonical `https://host[:port]` bytes.
+pub const HTTP_SESSION_OPTIONS_SIZE: usize = 32;
+pub const HTTP_SESSION_OPTIONS_FORMAT_OFFSET: usize = 0;
+pub const HTTP_SESSION_OPTIONS_FLAGS_OFFSET: usize = 4;
+pub const HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_OFFSET: usize = 8;
+pub const HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_PER_HOST_OFFSET: usize = 12;
+pub const HTTP_SESSION_OPTIONS_MAX_IDLE_AGE_OFFSET: usize = 16;
+pub const HTTP_SESSION_OPTIONS_COOKIE_JAR_OFFSET: usize = 20;
+pub const HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET: usize = 24;
+pub const HTTP_SESSION_OPTIONS_RESERVED_OFFSET: usize = 28;
+pub const HTTP_SESSION_OPTIONS_FORMAT_VERSION: u32 = 1;
+pub const HTTP_SESSION_OPTIONS_VALID: u32 = 0;
+pub const HTTP_SESSION_OPTIONS_INVALID: u32 = 1;
+pub const HTTP_SESSION_DEFAULT_MAX_IDLE_CONNECTIONS: u32 = 10;
+pub const HTTP_SESSION_DEFAULT_MAX_IDLE_CONNECTIONS_PER_HOST: u32 = 3;
+pub const HTTP_SESSION_DEFAULT_MAX_IDLE_AGE_MS: u32 = 15_000;
+pub const HTTP_SESSION_MAX_IDLE_CONNECTIONS_CAP: u32 = 64;
+pub const HTTP_SESSION_MAX_IDLE_CONNECTIONS_PER_HOST_CAP: u32 = 16;
+pub const HTTP_SESSION_MIN_MAX_IDLE_AGE_MS: u32 = 1_000;
+pub const HTTP_SESSION_MAX_MAX_IDLE_AGE_MS: u32 = 300_000;
+pub const HTTP_SESSION_MAX_REDIRECT_ORIGINS: usize = 32;
+pub const HTTP_SESSION_MAX_ORIGIN_BYTES: usize = 2 * 1024;
+pub const HTTP_SESSION_MAX_PAYLOAD_BYTES: usize = HTTP_SESSION_OPTIONS_SIZE
+    + HTTP_SESSION_MAX_REDIRECT_ORIGINS * (2 + HTTP_SESSION_MAX_ORIGIN_BYTES);
 pub const HTTP_MAX_REQUEST_HEADERS: usize = 64;
 pub const HTTP_MAX_HEADER_NAME_BYTES: usize = 128;
 pub const HTTP_MAX_HEADER_VALUE_BYTES: usize = 4_096;
@@ -235,7 +264,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.24.0`.
+/// Complete native runtime entry-point inventory for ABI `0.25.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -267,7 +296,9 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_DEFAULTS_SYMBOL,
     RUNTIME_HTTP_HEADER_SYMBOL,
     RUNTIME_HTTP_OPTIONS_SYMBOL,
+    RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL,
     RUNTIME_HTTP_WITH_HEADER_SYMBOL,
+    RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL,
     RUNTIME_HTTP_GET_TASK_SYMBOL,
     RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL,
     RUNTIME_HTTP_SERVER_START_TASK_SYMBOL,

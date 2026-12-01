@@ -792,6 +792,8 @@ pub enum BuiltinFunction {
     HttpOptions,
     HttpHeader,
     HttpWithHeader,
+    HttpSessionOptions,
+    HttpWithRedirectOrigin,
     HttpBodyBytes,
     HttpBodyText,
     HttpClose,
@@ -866,6 +868,8 @@ impl BuiltinFunction {
         Self::HttpOptions,
         Self::HttpHeader,
         Self::HttpWithHeader,
+        Self::HttpSessionOptions,
+        Self::HttpWithRedirectOrigin,
         Self::HttpBodyBytes,
         Self::HttpBodyText,
         Self::HttpClose,
@@ -938,6 +942,8 @@ impl BuiltinFunction {
             Self::HttpOptions => "options",
             Self::HttpHeader => "header",
             Self::HttpWithHeader => "with_header",
+            Self::HttpSessionOptions => "session_options",
+            Self::HttpWithRedirectOrigin => "with_redirect_origin",
             Self::HttpBodyBytes => "body_bytes",
             Self::HttpBodyText => "body_text",
             Self::HttpClose => "close",
@@ -1005,6 +1011,8 @@ impl BuiltinFunction {
             | Self::HttpOptions
             | Self::HttpHeader
             | Self::HttpWithHeader
+            | Self::HttpSessionOptions
+            | Self::HttpWithRedirectOrigin
             | Self::HttpBodyBytes
             | Self::HttpBodyText
             | Self::HttpClose => BuiltinModule::StdHttp,
@@ -1075,6 +1083,8 @@ impl BuiltinFunction {
             Self::HttpOptions => &[Type::Int, Type::Int, Type::Int],
             Self::HttpHeader => &[Type::String, Type::String],
             Self::HttpWithHeader => &[Type::RequestOptions, Type::Header],
+            Self::HttpSessionOptions => &[Type::Int, Type::Int, Type::Int, Type::Bool],
+            Self::HttpWithRedirectOrigin => &[Type::SessionOptions, Type::String],
             Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
             Self::HttpClose => &[Type::Response],
             Self::HttpServerDefaults => &[Type::Int],
@@ -1147,6 +1157,7 @@ impl BuiltinFunction {
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
             Self::HttpDefaults | Self::HttpOptions | Self::HttpWithHeader => Type::RequestOptions,
             Self::HttpHeader => Type::Header,
+            Self::HttpSessionOptions | Self::HttpWithRedirectOrigin => Type::SessionOptionsResult,
             Self::HttpClose => Type::Unit,
             Self::HttpServerDefaults | Self::HttpServerOptions => Type::ServerOptionsResult,
             Self::HttpServerRoute => Type::ServerRouteResult,
@@ -1193,6 +1204,8 @@ impl BuiltinFunction {
             | Self::HttpOptions
             | Self::HttpHeader
             | Self::HttpWithHeader
+            | Self::HttpSessionOptions
+            | Self::HttpWithRedirectOrigin
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
@@ -1302,6 +1315,8 @@ impl BuiltinFunction {
             (BuiltinModule::StdHttp, "options") => Some(Self::HttpOptions),
             (BuiltinModule::StdHttp, "header") => Some(Self::HttpHeader),
             (BuiltinModule::StdHttp, "with_header") => Some(Self::HttpWithHeader),
+            (BuiltinModule::StdHttp, "session_options") => Some(Self::HttpSessionOptions),
+            (BuiltinModule::StdHttp, "with_redirect_origin") => Some(Self::HttpWithRedirectOrigin),
             (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
             (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
             (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),

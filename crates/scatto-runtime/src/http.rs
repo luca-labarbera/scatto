@@ -517,6 +517,298 @@ fn create_payload(request_id: u64) -> [u8; abi::HTTP_TASK_PAYLOAD_SIZE] {
     payload
 }
 
+struct ManagedRootGuard {
+    active: bool,
+    _entries: Vec<crate::RootEntry>,
+}
+
+impl ManagedRootGuard {
+    fn new(mut entries: Vec<crate::RootEntry>) -> Self {
+        if entries.is_empty() {
+            return Self {
+                active: false,
+                _entries: entries,
+            };
+        }
+        // SAFETY: the vector storage remains alive until the matching pop in
+        // `Drop`, and each entry points at a live managed-pointer slot.
+        unsafe { crate::scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        Self {
+            active: true,
+            _entries: entries,
+        }
+    }
+}
+
+impl Drop for ManagedRootGuard {
+    fn drop(&mut self) {
+        if self.active {
+            crate::scatto_rt_roots_pop();
+        }
+    }
+}
+
+fn managed_root(address: &mut usize) -> crate::RootEntry {
+    crate::RootEntry {
+        address: address as *mut usize as usize,
+        descriptor: &crate::POINTER_ROOT_DESCRIPTOR as *const _ as usize,
+    }
+}
+
+fn write_http_result(output: *mut u8, result: Result<i64, u32>) {
+    if output.is_null() {
+        crate::runtime_failure("scatto runtime: null http options result storage\n");
+    }
+    // SAFETY: generated callers reserve `HTTP_RESULT_SIZE` bytes.
+    unsafe { ptr::write_bytes(output, 0, abi::HTTP_RESULT_SIZE) };
+    match result {
+        Ok(value) => {
+            // SAFETY: `output` points at the documented result slot.
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(abi::HTTP_RESULT_TAG_OFFSET) as *mut u32,
+                    abi::HTTP_RESULT_OK.to_le(),
+                )
+            };
+            // SAFETY: the payload begins at offset 8 in the same slot.
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(abi::HTTP_RESULT_PAYLOAD_OFFSET) as *mut i64,
+                    value.to_le(),
+                )
+            };
+        }
+        Err(error) => {
+            // SAFETY: `output` points at the documented result slot.
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(abi::HTTP_RESULT_TAG_OFFSET) as *mut u32,
+                    abi::HTTP_RESULT_ERR.to_le(),
+                )
+            };
+            // SAFETY: the error tag occupies the payload's first four bytes.
+            unsafe {
+                ptr::write_unaligned(
+                    output.add(abi::HTTP_RESULT_PAYLOAD_OFFSET) as *mut u32,
+                    error.to_le(),
+                )
+            };
+        }
+    }
+}
+
+fn session_options_payload(
+    max_idle_connections: i64,
+    max_idle_connections_per_host: i64,
+    max_idle_age_ms: i64,
+    cookie_jar: i64,
+) -> Result<Vec<u8>, u32> {
+    let max_idle_connections =
+        u32::try_from(max_idle_connections).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+    let max_idle_connections_per_host =
+        u32::try_from(max_idle_connections_per_host).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+    let max_idle_age_ms = u32::try_from(max_idle_age_ms).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+    let cookie_jar = match cookie_jar {
+        0 => 0u32,
+        1 => 1u32,
+        _ => return Err(abi::HTTP_ERROR_PROTOCOL),
+    };
+    if max_idle_connections > abi::HTTP_SESSION_MAX_IDLE_CONNECTIONS_CAP
+        || max_idle_connections_per_host > abi::HTTP_SESSION_MAX_IDLE_CONNECTIONS_PER_HOST_CAP
+        || !(abi::HTTP_SESSION_MIN_MAX_IDLE_AGE_MS..=abi::HTTP_SESSION_MAX_MAX_IDLE_AGE_MS)
+            .contains(&max_idle_age_ms)
+    {
+        return Err(abi::HTTP_ERROR_PROTOCOL);
+    }
+    let mut payload = vec![0u8; abi::HTTP_SESSION_OPTIONS_SIZE];
+    payload[abi::HTTP_SESSION_OPTIONS_FORMAT_OFFSET..abi::HTTP_SESSION_OPTIONS_FORMAT_OFFSET + 4]
+        .copy_from_slice(&abi::HTTP_SESSION_OPTIONS_FORMAT_VERSION.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_FLAGS_OFFSET..abi::HTTP_SESSION_OPTIONS_FLAGS_OFFSET + 4]
+        .copy_from_slice(&abi::HTTP_SESSION_OPTIONS_VALID.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_OFFSET
+        ..abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_OFFSET + 4]
+        .copy_from_slice(&max_idle_connections.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_PER_HOST_OFFSET
+        ..abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_PER_HOST_OFFSET + 4]
+        .copy_from_slice(&max_idle_connections_per_host.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_MAX_IDLE_AGE_OFFSET
+        ..abi::HTTP_SESSION_OPTIONS_MAX_IDLE_AGE_OFFSET + 4]
+        .copy_from_slice(&max_idle_age_ms.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_COOKIE_JAR_OFFSET
+        ..abi::HTTP_SESSION_OPTIONS_COOKIE_JAR_OFFSET + 4]
+        .copy_from_slice(&cookie_jar.to_le_bytes());
+    payload[abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET
+        ..abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET + 4]
+        .copy_from_slice(&0u32.to_le_bytes());
+    Ok(payload)
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    bytes
+        .get(offset..offset + 4)
+        .and_then(|slice| slice.try_into().ok())
+        .map(u32::from_le_bytes)
+        .unwrap_or(0)
+}
+
+fn parse_session_options(bytes: &[u8]) -> Result<(Vec<u8>, u32), u32> {
+    if bytes.len() < abi::HTTP_SESSION_OPTIONS_SIZE
+        || bytes.len() > abi::HTTP_SESSION_MAX_PAYLOAD_BYTES
+    {
+        return Err(abi::HTTP_ERROR_PROTOCOL);
+    }
+    let format = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_FORMAT_OFFSET);
+    let flags = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_FLAGS_OFFSET);
+    let max_idle_connections =
+        read_u32(bytes, abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_OFFSET);
+    let max_idle_connections_per_host = read_u32(
+        bytes,
+        abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_PER_HOST_OFFSET,
+    );
+    let max_idle_age_ms = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_MAX_IDLE_AGE_OFFSET);
+    let cookie_jar = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_COOKIE_JAR_OFFSET);
+    let origin_count = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET) as usize;
+    let reserved = read_u32(bytes, abi::HTTP_SESSION_OPTIONS_RESERVED_OFFSET);
+    if format != abi::HTTP_SESSION_OPTIONS_FORMAT_VERSION
+        || flags != abi::HTTP_SESSION_OPTIONS_VALID
+        || reserved != 0
+        || max_idle_connections > abi::HTTP_SESSION_MAX_IDLE_CONNECTIONS_CAP
+        || max_idle_connections_per_host > abi::HTTP_SESSION_MAX_IDLE_CONNECTIONS_PER_HOST_CAP
+        || !(abi::HTTP_SESSION_MIN_MAX_IDLE_AGE_MS..=abi::HTTP_SESSION_MAX_MAX_IDLE_AGE_MS)
+            .contains(&max_idle_age_ms)
+        || cookie_jar > 1
+        || origin_count > abi::HTTP_SESSION_MAX_REDIRECT_ORIGINS
+    {
+        return Err(abi::HTTP_ERROR_PROTOCOL);
+    }
+    let mut cursor = abi::HTTP_SESSION_OPTIONS_SIZE;
+    let mut origins: Vec<Vec<u8>> = Vec::with_capacity(origin_count);
+    for _ in 0..origin_count {
+        let length = bytes
+            .get(cursor..cursor + 2)
+            .and_then(|slice| slice.try_into().ok())
+            .map(u16::from_le_bytes)
+            .map(usize::from)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        cursor += 2;
+        let origin = bytes
+            .get(cursor..cursor + length)
+            .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+        cursor += length;
+        let canonical = canonical_origin(origin).map_err(|_| abi::HTTP_ERROR_PROTOCOL)?;
+        if canonical.as_slice() != origin || origins.iter().any(|existing| existing == &canonical) {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        origins.push(canonical);
+    }
+    if cursor != bytes.len() {
+        return Err(abi::HTTP_ERROR_PROTOCOL);
+    }
+    let mut payload = bytes.to_vec();
+    payload[abi::HTTP_SESSION_OPTIONS_FLAGS_OFFSET..abi::HTTP_SESSION_OPTIONS_FLAGS_OFFSET + 4]
+        .copy_from_slice(&abi::HTTP_SESSION_OPTIONS_VALID.to_le_bytes());
+    Ok((payload, origin_count as u32))
+}
+
+fn canonical_origin(input: &[u8]) -> Result<Vec<u8>, ()> {
+    if input.is_empty() || input.len() > abi::HTTP_SESSION_MAX_ORIGIN_BYTES {
+        return Err(());
+    }
+    if input
+        .iter()
+        .any(|byte| !byte.is_ascii() || byte.is_ascii_control() || byte.is_ascii_whitespace())
+    {
+        return Err(());
+    }
+    if input.contains(&b'#') || input.contains(&b'?') {
+        return Err(());
+    }
+    let rest = input
+        .strip_prefix(b"https://")
+        .or_else(|| {
+            input
+                .get(..8)
+                .filter(|prefix| prefix.eq_ignore_ascii_case(b"https://"))
+                .map(|_| &input[8..])
+        })
+        .ok_or(())?;
+    let (authority, path) = match rest.iter().position(|byte| *byte == b'/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, &b""[..]),
+    };
+    if !path.is_empty() && path != b"/" {
+        return Err(());
+    }
+    if authority.is_empty() || authority.contains(&b'@') || authority.contains(&b'*') {
+        return Err(());
+    }
+    let (host, port) = if authority.first() == Some(&b'[') {
+        let end = authority.iter().position(|byte| *byte == b']').ok_or(())?;
+        let inner = &authority[1..end];
+        let parsed = std::str::from_utf8(inner)
+            .ok()
+            .and_then(|text| text.parse::<std::net::Ipv6Addr>().ok())
+            .ok_or(())?;
+        let host = format!("[{parsed}]").into_bytes();
+        let remainder = &authority[end + 1..];
+        let port = if remainder.is_empty() {
+            None
+        } else {
+            Some(remainder.strip_prefix(b":").ok_or(())?)
+        };
+        (host, port)
+    } else {
+        let colon = authority.iter().position(|byte| *byte == b':');
+        let (host, port) = match colon {
+            Some(index) if authority[index + 1..].contains(&b':') => return Err(()),
+            Some(index) => (&authority[..index], Some(&authority[index + 1..])),
+            None => (authority, None),
+        };
+        if !valid_dns_host(host) {
+            return Err(());
+        }
+        (host.to_ascii_lowercase(), port)
+    };
+    let mut canonical = Vec::with_capacity(16 + host.len());
+    canonical.extend_from_slice(b"https://");
+    canonical.extend_from_slice(&host);
+    if let Some(port) = port {
+        if port.is_empty() || !port.iter().all(u8::is_ascii_digit) {
+            return Err(());
+        }
+        let value: u32 = std::str::from_utf8(port)
+            .map_err(|_| ())?
+            .parse()
+            .map_err(|_| ())?;
+        if !(1..=65_535).contains(&value) {
+            return Err(());
+        }
+        if value != 443 {
+            canonical.push(b':');
+            canonical.extend_from_slice(value.to_string().as_bytes());
+        }
+    }
+    if canonical.len() > abi::HTTP_SESSION_MAX_ORIGIN_BYTES {
+        return Err(());
+    }
+    Ok(canonical)
+}
+
+fn valid_dns_host(host: &[u8]) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    host.split(|byte| *byte == b'.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label.first() != Some(&b'-')
+            && label.last() != Some(&b'-')
+            && label
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_rt_http_defaults() -> i64 {
     crate::worker::claim_managed_thread();
@@ -638,6 +930,99 @@ pub extern "C" fn scatto_rt_http_with_header(options: i64, header: i64) -> i64 {
     result[abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET..abi::HTTP_OPTIONS_HEADER_COUNT_OFFSET + 4]
         .copy_from_slice(&((header_count + 1) as u32).to_le_bytes());
     crate::alloc_text(crate::OBJECT_KIND_BYTES, &result) as i64
+}
+
+#[unsafe(no_mangle)]
+/// Builds one immutable `SessionOptions` value, writing `Result` into `output`.
+///
+/// # Safety
+///
+/// `output` must point to at least `HTTP_RESULT_SIZE` writable bytes.
+pub unsafe extern "C" fn scatto_rt_http_session_options(
+    max_idle_connections: i64,
+    max_idle_connections_per_host: i64,
+    max_idle_age_ms: i64,
+    cookie_jar: i64,
+    output: *mut u8,
+) -> i32 {
+    crate::worker::claim_managed_thread();
+    let result = session_options_payload(
+        max_idle_connections,
+        max_idle_connections_per_host,
+        max_idle_age_ms,
+        cookie_jar,
+    )
+    .map(|payload| crate::alloc_text(crate::OBJECT_KIND_BYTES, &payload) as i64);
+    write_http_result(output, result);
+    0
+}
+
+#[unsafe(no_mangle)]
+/// Returns a new `SessionOptions` with one canonical redirect origin appended.
+///
+/// # Safety
+///
+/// `output` must point to at least `HTTP_RESULT_SIZE` writable bytes. Managed
+/// handles are runtime-checked before access.
+pub unsafe extern "C" fn scatto_rt_http_with_redirect_origin(
+    options: i64,
+    origin: i64,
+    output: *mut u8,
+) -> i32 {
+    crate::worker::claim_managed_thread();
+    let mut options_root = usize::try_from(options).unwrap_or(0);
+    let mut origin_root = usize::try_from(origin).unwrap_or(0);
+    let mut roots = Vec::new();
+    if options > 0 {
+        roots.push(managed_root(&mut options_root));
+    }
+    if origin > 0 {
+        roots.push(managed_root(&mut origin_root));
+    }
+    let _roots = ManagedRootGuard::new(roots);
+    let result = (|| {
+        if options <= 0 {
+            return Err(abi::HTTP_ERROR_PROTOCOL);
+        }
+        let options_bytes = crate::validate_text_object(options as usize, crate::OBJECT_KIND_BYTES);
+        let (mut payload, origin_count) = parse_session_options(options_bytes)?;
+        let origin_bytes = managed_string(origin).ok_or(abi::HTTP_ERROR_INVALID_URL)?;
+        let canonical = canonical_origin(&origin_bytes).map_err(|_| abi::HTTP_ERROR_INVALID_URL)?;
+        let count = origin_count as usize;
+        let mut cursor = abi::HTTP_SESSION_OPTIONS_SIZE;
+        let mut duplicate = false;
+        for _ in 0..count {
+            let length = payload
+                .get(cursor..cursor + 2)
+                .and_then(|slice| slice.try_into().ok())
+                .map(u16::from_le_bytes)
+                .map(usize::from)
+                .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+            cursor += 2;
+            let existing = payload
+                .get(cursor..cursor + length)
+                .ok_or(abi::HTTP_ERROR_PROTOCOL)?;
+            cursor += length;
+            if existing == canonical.as_slice() {
+                duplicate = true;
+                break;
+            }
+        }
+        if !duplicate {
+            if count >= abi::HTTP_SESSION_MAX_REDIRECT_ORIGINS {
+                return Err(abi::HTTP_ERROR_PROTOCOL);
+            }
+            let length = u16::try_from(canonical.len()).map_err(|_| abi::HTTP_ERROR_INVALID_URL)?;
+            payload.extend_from_slice(&length.to_le_bytes());
+            payload.extend_from_slice(&canonical);
+            payload[abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET
+                ..abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET + 4]
+                .copy_from_slice(&((count + 1) as u32).to_le_bytes());
+        }
+        Ok(crate::alloc_text(crate::OBJECT_KIND_BYTES, &payload) as i64)
+    })();
+    write_http_result(output, result);
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -1139,6 +1524,223 @@ mod tests {
         assert_eq!(
             unsafe { ptr::read_unaligned(result.as_ptr().add(1) as *const u32) },
             abi::HTTP_ERROR_BODY_LIMIT
+        );
+    }
+
+    fn session_result(result: &mut [u64; 2]) -> (u32, u64) {
+        (
+            unsafe { ptr::read_unaligned(result.as_ptr() as *const u32) },
+            unsafe { ptr::read_unaligned(result.as_ptr().add(1)) },
+        )
+    }
+
+    fn session_options(handle: i64) -> &'static [u8] {
+        crate::validate_text_object(handle as usize, crate::OBJECT_KIND_BYTES)
+    }
+
+    #[test]
+    fn session_options_validate_pool_bounds_and_encode_pointer_free_payload() {
+        let _guard = test_lock();
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(
+                10,
+                3,
+                i64::from(abi::HTTP_SESSION_DEFAULT_MAX_IDLE_AGE_MS),
+                0,
+                result.as_mut_ptr().cast(),
+            )
+        };
+        let (tag, handle) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+        let bytes = session_options(handle as i64);
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_FORMAT_OFFSET),
+            abi::HTTP_SESSION_OPTIONS_FORMAT_VERSION
+        );
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_OFFSET),
+            10
+        );
+        assert_eq!(
+            read_u32(
+                bytes,
+                abi::HTTP_SESSION_OPTIONS_MAX_IDLE_CONNECTIONS_PER_HOST_OFFSET
+            ),
+            3
+        );
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_MAX_IDLE_AGE_OFFSET),
+            15_000
+        );
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_COOKIE_JAR_OFFSET),
+            0
+        );
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET),
+            0
+        );
+
+        unsafe {
+            scatto_rt_http_session_options(65, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 999, 0, result.as_mut_ptr().cast());
+        }
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 2, result.as_mut_ptr().cast());
+        }
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+    }
+
+    #[test]
+    fn redirect_origins_canonicalize_deduplicate_and_reject_invalid_inputs() {
+        let _guard = test_lock();
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        let (tag, handle) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+
+        let origin = managed(b"HTTPS://Example.COM:443/");
+        unsafe {
+            scatto_rt_http_with_redirect_origin(handle as i64, origin, result.as_mut_ptr().cast());
+        }
+        let (tag, first) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+        let bytes = session_options(first as i64);
+        assert_eq!(
+            read_u32(bytes, abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET),
+            1
+        );
+        assert!(bytes.ends_with(b"https://example.com"));
+
+        let equivalent = managed(b"https://example.com");
+        unsafe {
+            scatto_rt_http_with_redirect_origin(
+                first as i64,
+                equivalent,
+                result.as_mut_ptr().cast(),
+            );
+        }
+        let (tag, duplicate) = session_result(&mut result);
+        assert_eq!(tag, abi::HTTP_RESULT_OK);
+        assert_eq!(
+            read_u32(
+                session_options(duplicate as i64),
+                abi::HTTP_SESSION_OPTIONS_ORIGIN_COUNT_OFFSET
+            ),
+            1
+        );
+
+        for invalid in [
+            b"http://example.com".as_slice(),
+            b"https://user@example.com".as_slice(),
+            b"https://*.example.com".as_slice(),
+            b"https://example.com/path".as_slice(),
+            b"https://example.com?x=1".as_slice(),
+            b"https://example.com#fragment".as_slice(),
+            b"https://example.com:0".as_slice(),
+            b"https://example.com:99999".as_slice(),
+            b"https://bad_host.example".as_slice(),
+            b"https://-bad.example".as_slice(),
+            b"https://a..b".as_slice(),
+            b"https://[not-ipv6]".as_slice(),
+            b"https://[::1".as_slice(),
+        ] {
+            unsafe {
+                scatto_rt_http_with_redirect_origin(
+                    first as i64,
+                    managed(invalid),
+                    result.as_mut_ptr().cast(),
+                );
+            }
+            assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+            assert_eq!(
+                session_result(&mut result).1,
+                abi::HTTP_ERROR_INVALID_URL as u64
+            );
+        }
+    }
+
+    #[test]
+    fn redirect_origin_cap_and_forged_payload_fail_closed() {
+        let _guard = test_lock();
+        let mut result = [0u64; 2];
+        unsafe {
+            scatto_rt_http_session_options(10, 3, 15_000, 0, result.as_mut_ptr().cast());
+        }
+        let (_, mut handle) = session_result(&mut result);
+        for index in 0..abi::HTTP_SESSION_MAX_REDIRECT_ORIGINS {
+            let origin = managed(format!("https://host{index}.example").as_bytes());
+            unsafe {
+                scatto_rt_http_with_redirect_origin(
+                    handle as i64,
+                    origin,
+                    result.as_mut_ptr().cast(),
+                );
+            }
+            let (tag, next) = session_result(&mut result);
+            assert_eq!(tag, abi::HTTP_RESULT_OK);
+            handle = next;
+        }
+        let overflow = managed(b"https://overflow.example");
+        unsafe {
+            scatto_rt_http_with_redirect_origin(
+                handle as i64,
+                overflow,
+                result.as_mut_ptr().cast(),
+            );
+        }
+        assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+
+        let mut forged = session_options(handle as i64).to_vec();
+        let record = abi::HTTP_SESSION_OPTIONS_SIZE + 2;
+        forged[record..record + 14].copy_from_slice(b"https://HOST0x");
+        let forged_handle = crate::alloc_text(crate::OBJECT_KIND_BYTES, &forged) as i64;
+        let origin = managed(b"https://valid.example");
+        unsafe {
+            scatto_rt_http_with_redirect_origin(forged_handle, origin, result.as_mut_ptr().cast());
+        }
+        assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
+        );
+
+        let mut reserved = session_options(handle as i64).to_vec();
+        reserved[abi::HTTP_SESSION_OPTIONS_RESERVED_OFFSET] = 1;
+        let reserved_handle = crate::alloc_text(crate::OBJECT_KIND_BYTES, &reserved) as i64;
+        unsafe {
+            scatto_rt_http_with_redirect_origin(
+                reserved_handle,
+                origin,
+                result.as_mut_ptr().cast(),
+            );
+        }
+        assert_eq!(session_result(&mut result).0, abi::HTTP_RESULT_ERR);
+        assert_eq!(
+            session_result(&mut result).1,
+            abi::HTTP_ERROR_PROTOCOL as u64
         );
     }
 }

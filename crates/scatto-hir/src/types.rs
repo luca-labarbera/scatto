@@ -81,6 +81,8 @@ impl Type {
     pub const ServerRouteArray: Self = Self(67);
     pub const ServerHeaderArray: Self = Self(68);
     pub const RefinementError: Self = Self(69);
+    pub const SessionOptions: Self = Self(70);
+    pub const SessionOptionsResult: Self = Self(71);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -224,6 +226,7 @@ pub enum OpaqueKind {
     RequestOptions,
     Header,
     HttpError,
+    SessionOptions,
     RefinementError,
     ServerOptions,
     ServerRoute,
@@ -485,6 +488,14 @@ impl Default for TypeTable {
             (
                 Type::RefinementError,
                 TypeKind::Opaque(OpaqueKind::RefinementError),
+            ),
+            (
+                Type::SessionOptions,
+                TypeKind::Opaque(OpaqueKind::SessionOptions),
+            ),
+            (
+                Type::SessionOptionsResult,
+                TypeKind::Result(Type::SessionOptions, Type::HttpError),
             ),
         ] {
             table.insert_fixed(id, kind);
@@ -833,6 +844,7 @@ impl TypeTable {
             TypeKind::Opaque(OpaqueKind::RefinementError) => "RefinementError".to_owned(),
             TypeKind::Opaque(OpaqueKind::RequestOptions) => "RequestOptions".to_owned(),
             TypeKind::Opaque(OpaqueKind::Header) => "Header".to_owned(),
+            TypeKind::Opaque(OpaqueKind::SessionOptions) => "SessionOptions".to_owned(),
             TypeKind::Opaque(OpaqueKind::ServerOptions) => "ServerOptions".to_owned(),
             TypeKind::Opaque(OpaqueKind::ServerRoute) => "ServerRoute".to_owned(),
             TypeKind::Opaque(OpaqueKind::ServerHeader) => "ServerHeader".to_owned(),

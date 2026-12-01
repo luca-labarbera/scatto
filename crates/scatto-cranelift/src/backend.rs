@@ -205,6 +205,8 @@ struct RuntimeIds {
     http_options: FuncId,
     http_header: FuncId,
     http_with_header: FuncId,
+    http_session_options: FuncId,
+    http_with_redirect_origin: FuncId,
     http_get_task: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
@@ -271,6 +273,8 @@ struct RuntimeRefs {
     http_options: FuncRef,
     http_header: FuncRef,
     http_with_header: FuncRef,
+    http_session_options: FuncRef,
+    http_with_redirect_origin: FuncRef,
     http_get_task: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
@@ -583,6 +587,10 @@ fn define_async_poll(
             http_header: module.declare_func_in_func(runtime_ids.http_header, builder.func),
             http_with_header: module
                 .declare_func_in_func(runtime_ids.http_with_header, builder.func),
+            http_session_options: module
+                .declare_func_in_func(runtime_ids.http_session_options, builder.func),
+            http_with_redirect_origin: module
+                .declare_func_in_func(runtime_ids.http_with_redirect_origin, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -1732,6 +1740,9 @@ fn instruction_result_type(
         Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
         | Inst::HttpWithHeader { result, .. } => (*result, Type::RequestOptions),
+        Inst::HttpSessionOptions { result, .. } | Inst::HttpWithRedirectOrigin { result, .. } => {
+            (*result, Type::SessionOptionsResult)
+        }
         Inst::HttpHeader { result, .. } => (*result, Type::Header),
         Inst::HttpGet { result, .. } => {
             let ty = program
@@ -1795,6 +1806,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Opaque(
             OpaqueKind::RequestOptions
             | OpaqueKind::Header
+            | OpaqueKind::SessionOptions
             | OpaqueKind::ServerOptions
             | OpaqueKind::ServerRoute
             | OpaqueKind::ServerHeader
@@ -1891,6 +1903,7 @@ fn root_descriptor_node(
         | TypeKind::Opaque(
             OpaqueKind::RequestOptions
             | OpaqueKind::Header
+            | OpaqueKind::SessionOptions
             | OpaqueKind::ServerOptions
             | OpaqueKind::ServerRoute
             | OpaqueKind::ServerHeader
@@ -2094,6 +2107,7 @@ fn layout_descriptor_node(
         | TypeKind::Opaque(
             OpaqueKind::RequestOptions
             | OpaqueKind::Header
+            | OpaqueKind::SessionOptions
             | OpaqueKind::ServerOptions
             | OpaqueKind::ServerRoute
             | OpaqueKind::ServerHeader
@@ -2452,6 +2466,10 @@ fn define_mir_function(
             http_header: module.declare_func_in_func(runtime_ids.http_header, builder.func),
             http_with_header: module
                 .declare_func_in_func(runtime_ids.http_with_header, builder.func),
+            http_session_options: module
+                .declare_func_in_func(runtime_ids.http_session_options, builder.func),
+            http_with_redirect_origin: module
+                .declare_func_in_func(runtime_ids.http_with_redirect_origin, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -3367,6 +3385,57 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.http_with_header, &[options, header]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::RequestOptions)
+            }
+            Inst::HttpSessionOptions {
+                result,
+                max_idle_connections,
+                max_idle_connections_per_host,
+                max_idle_age_ms,
+                cookie_jar,
+            } => {
+                let slot = self.text_result_slot(Type::SessionOptionsResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let max_idle_connections = self.scalar(*max_idle_connections)?;
+                let max_idle_connections_per_host = self.scalar(*max_idle_connections_per_host)?;
+                let max_idle_age_ms = self.scalar(*max_idle_age_ms)?;
+                let cookie_jar = self.scalar(*cookie_jar)?;
+                let cookie_jar = self.builder.ins().uextend(types::I64, cookie_jar);
+                self.builder.ins().call(
+                    self.runtime_refs.http_session_options,
+                    &[
+                        max_idle_connections,
+                        max_idle_connections_per_host,
+                        max_idle_age_ms,
+                        cookie_jar,
+                        output,
+                    ],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::SessionOptionsResult,
+                )
+            }
+            Inst::HttpWithRedirectOrigin {
+                result,
+                options,
+                origin,
+            } => {
+                let slot = self.text_result_slot(Type::SessionOptionsResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let options = self.scalar(*options)?;
+                let origin = self.scalar(*origin)?;
+                self.builder.ins().call(
+                    self.runtime_refs.http_with_redirect_origin,
+                    &[options, origin, output],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::SessionOptionsResult,
+                )
             }
             Inst::HttpGet {
                 result,
@@ -6452,6 +6521,20 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64, types::I64],
             Some(types::I64),
+        )?,
+        http_session_options: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64, types::I64],
+            Some(types::I32),
+        )?,
+        http_with_redirect_origin: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            Some(types::I32),
         )?,
         http_get_task: import(
             module,

@@ -4,7 +4,7 @@ Last updated: 2026-12-01.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
-verified with `std.path` under the current ABI `0.24.0`. M0-M2.5, M3.5, M3.6,
+verified with `std.path` under the current ABI `0.25.0`. M0-M2.5, M3.5, M3.6,
 B0/B1 and X0.1/X0.2 are
 verified. M5.2 has typed-hole syntax, checking, diagnostics v2, bounded
 `inspect-hole` inspection under ADR 0057/0058, the read-only
@@ -3595,6 +3595,25 @@ Sigstore attestation is not enabled: the repository is private and the owner
 confirmed there is no GitHub Enterprise Cloud plan. Archives remain unsigned.
 Complete third-party notice/license verification and public publication
 remain open.
+
+## M4.3c Session option builders (slice 1)
+
+Runtime ABI `0.25.0` adds `std.http.session_options` and
+`std.http.with_redirect_origin` as pure compiler-recognised builders returning
+`Result<SessionOptions, HttpError>`. `SessionOptions` is a pointer-free managed
+bytes payload with a 32-byte versioned header; origins are canonical HTTPS
+authority records with the default port removed. Pool counts are bounded to
+64/16, idle age to 1000..=300000 ms, origins to 32 records of at most 2048 bytes
+each, and reserved bytes and forged origin records fail closed as
+`HttpError.Protocol`. Invalid pool settings return `Protocol`; malformed,
+non-HTTPS, userinfo, wildcard, path/query/fragment or malformed-port origins
+return `InvalidUrl`. `with_redirect_origin` roots the managed options and origin
+operands across allocation and treats duplicate canonical origins as
+idempotent. Adapter ABI remains `3`: this slice adds no adapter symbol and no
+session I/O. Evidence: runtime unit tests for bounds, canonicalization,
+idempotence, overflow, forged payload and reserved words; type and MIR tests for
+signatures, spans and verifier rejection; a native runtime-only conformance
+program printing `0/1/2` for valid, invalid-origin and invalid-pool paths.
 
 ## M4.3b Request options and custom headers
 

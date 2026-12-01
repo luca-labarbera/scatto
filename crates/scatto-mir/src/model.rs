@@ -378,6 +378,18 @@ pub enum Inst {
         options: ValueId,
         header: ValueId,
     },
+    HttpSessionOptions {
+        result: ValueId,
+        max_idle_connections: ValueId,
+        max_idle_connections_per_host: ValueId,
+        max_idle_age_ms: ValueId,
+        cookie_jar: ValueId,
+    },
+    HttpWithRedirectOrigin {
+        result: ValueId,
+        options: ValueId,
+        origin: ValueId,
+    },
     HttpGet {
         result: ValueId,
         url: ValueId,

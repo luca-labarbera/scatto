@@ -1464,6 +1464,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "TaskError" => Some(Type::TaskError),
         "RequestOptions" => Some(Type::RequestOptions),
         "Header" => Some(Type::Header),
+        "SessionOptions" => Some(Type::SessionOptions),
         "Response" => Some(Type::Response),
         "HttpError" => Some(Type::HttpError),
         "RefinementError" => Some(Type::RefinementError),

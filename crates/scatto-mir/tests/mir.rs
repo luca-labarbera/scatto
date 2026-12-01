@@ -196,6 +196,8 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::HttpOptions { result, .. }
                 | Inst::HttpHeader { result, .. }
                 | Inst::HttpWithHeader { result, .. }
+                | Inst::HttpSessionOptions { result, .. }
+                | Inst::HttpWithRedirectOrigin { result, .. }
                 | Inst::HttpGet { result, .. }
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }

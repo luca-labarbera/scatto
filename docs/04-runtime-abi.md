@@ -497,6 +497,41 @@ Adapter ABI `3` changes `scatto_net_adapter_submit` to carry borrowed header
 records. The adapter validates and copies them before returning. No managed
 pointer is retained beyond the call and the base runtime remains TLS-free.
 
+## M4.3c session options slice 1 (ADR 0090)
+
+Runtime ABI `0.25.0` adds the two pure `SessionOptions` builders:
+
+```text
+scatto_rt_http_session_options(max_idle_connections: i64,
+                               max_idle_connections_per_host: i64,
+                               max_idle_age_ms: i64,
+                               cookie_jar: i64, output: *mut u8) -> i32
+scatto_rt_http_with_redirect_origin(options: i64, origin: i64,
+                                    output: *mut u8) -> i32
+```
+
+Both write the compiler's 16-byte `Result<SessionOptions, HttpError>` layout
+(`tag` at offset 0, success handle or error tag at offset 8). `SessionOptions`
+version 1 is a pointer-free managed `Bytes` payload. Its 32-byte header stores
+format version `1`, flags, the two pool counts, idle age in milliseconds, the
+cookie-jar flag, the origin count and a zero reserved word. Each origin record
+is a little-endian `u16` byte length followed by the canonical
+`https://host[:port]` bytes.
+
+Pool counts are bounded to `0..=64` and `0..=16`; idle age is `1000..=300000`
+ms. Invalid pool values or an origin-count overflow return
+`HttpError.Protocol`. Origin input may be a bare HTTPS authority or the same
+authority with one trailing `/`; canonical output drops that `/`. Hosts are
+lowercased, DNS labels are bounded and validated, bracketed IPv6 is parsed with
+Rust's standard parser, and the default port `443` is removed. Non-HTTPS input,
+userinfo, wildcards, other paths, queries, fragments and malformed ports return
+`HttpError.InvalidUrl`. Duplicate canonical origins are idempotent; at most 32
+distinct origins of 2048 bytes each are accepted. The runtime revalidates every
+stored origin and the reserved word, so a forged managed payload fails closed.
+
+The optional network adapter remains ABI `3` in this slice: these builders only
+create immutable values and add no adapter symbol or session I/O.
+
 ## M4.4 HTTP server adapter ABI 1
 
 ADR 0082 reserves a separate opt-in TLS-free

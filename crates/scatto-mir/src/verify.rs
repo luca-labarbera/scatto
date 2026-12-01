@@ -1202,6 +1202,73 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::HttpSessionOptions {
+            result,
+            max_idle_connections,
+            max_idle_connections_per_host,
+            max_idle_age_ms,
+            cookie_jar,
+        } => {
+            for (value, label) in [
+                (max_idle_connections, "max idle connections"),
+                (
+                    max_idle_connections_per_host,
+                    "max idle connections per host",
+                ),
+                (max_idle_age_ms, "max idle age"),
+            ] {
+                if value_type(function, block, *value, values)? != Type::Int {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!("http.session_options {label} must be Int"),
+                    ));
+                }
+            }
+            if value_type(function, block, *cookie_jar, values)? != Type::Bool {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.session_options cookie jar flag must be Bool",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::SessionOptionsResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HttpWithRedirectOrigin {
+            result,
+            options,
+            origin,
+        } => {
+            if value_type(function, block, *options, values)? != Type::SessionOptions {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.with_redirect_origin options must be SessionOptions",
+                ));
+            }
+            if value_type(function, block, *origin, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.with_redirect_origin origin must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::SessionOptionsResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::HttpGet {
             result,
             url,

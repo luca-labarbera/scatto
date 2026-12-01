@@ -4100,6 +4100,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::Opaque(
                 OpaqueKind::RequestOptions
                 | OpaqueKind::Header
+                | OpaqueKind::SessionOptions
                 | OpaqueKind::RefinementError
                 | OpaqueKind::ServerOptions
                 | OpaqueKind::ServerRoute

@@ -1410,6 +1410,42 @@ impl<'a> FunctionLowerer<'a> {
                             header: *header,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::HttpSessionOptions) => {
+                        let [
+                            max_idle_connections,
+                            max_idle_connections_per_host,
+                            max_idle_age_ms,
+                            cookie_jar,
+                        ] = values.as_slice()
+                        else {
+                            return Err(self.invalid(
+                                "http.session_options requires four arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpSessionOptions {
+                            result,
+                            max_idle_connections: *max_idle_connections,
+                            max_idle_connections_per_host: *max_idle_connections_per_host,
+                            max_idle_age_ms: *max_idle_age_ms,
+                            cookie_jar: *cookie_jar,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HttpWithRedirectOrigin) => {
+                        let [options, origin] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.with_redirect_origin requires options and an origin",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpWithRedirectOrigin {
+                            result,
+                            options: *options,
+                            origin: *origin,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::HttpGet) => {
                         let [url, options] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2361,6 +2397,8 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpOptions { result, .. }
             | Inst::HttpHeader { result, .. }
             | Inst::HttpWithHeader { result, .. }
+            | Inst::HttpSessionOptions { result, .. }
+            | Inst::HttpWithRedirectOrigin { result, .. }
             | Inst::HttpGet { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }

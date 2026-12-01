@@ -199,6 +199,30 @@ fn compile_and_run(
     run_with_deadline(command, Duration::from_secs(10))
 }
 
+fn compile_and_run_without_adapter(source: &str, directory: &Path) -> std::process::Output {
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&program).expect("verified MIR");
+    let main = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let export = NativeExport::process_main(main.id);
+    let object = emit_program_object(&program, Some(&export)).expect("native HTTP object");
+    let object_path = directory.join("http.o");
+    fs::write(&object_path, object).expect("write HTTP object");
+    let runtime = common::build_runtime_archive(directory);
+    let executable = directory.join("http-program");
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    SystemLinker::new(&linker)
+        .link_objects(&[&object_path], &runtime, &executable)
+        .expect("link HTTP program");
+    run_with_deadline(Command::new(executable), Duration::from_secs(10))
+}
+
 fn run_with_deadline(mut command: Command, deadline: Duration) -> std::process::Output {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().expect("run HTTP program");
@@ -366,6 +390,63 @@ async fn main() -> Unit effects [Console, Network, Task] {{
         "{request:?}"
     );
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn native_session_options_builder_reports_canonical_and_error_paths() {
+    let directory = test_directory("session-options");
+    fs::create_dir_all(&directory).expect("create session options directory");
+    let source = "\
+import std.http
+import std.io
+
+fn classify(result: Result<Int, HttpError>) -> Int {
+    return match result {
+        Ok(code) => code,
+        Err(HttpError.InvalidUrl) => 1,
+        Err(HttpError.Protocol) => 2,
+        Err(_) => 3,
+    }
+}
+
+fn valid() -> Result<Int, HttpError> {
+    let options = (http.session_options(10, 3, 15000, false))?
+    let widened = (http.with_redirect_origin(options, \"HTTPS://Example.COM:443/\"))?
+    let _ = widened
+    return Ok(0)
+}
+
+fn invalid_origin() -> Result<Int, HttpError> {
+    let options = (http.session_options(10, 3, 15000, false))?
+    let _ = (http.with_redirect_origin(options, \"https://example.com/path\"))?
+    return Ok(9)
+}
+
+fn invalid_pool() -> Result<Int, HttpError> {
+    let _ = (http.session_options(65, 3, 15000, false))?
+    return Ok(9)
+}
+
+fn main() -> Unit effects [Console] {
+    let _ = io.print_int(classify(valid()))
+    let _ = io.print_int(classify(invalid_origin()))
+    let _ = io.print_int(classify(invalid_pool()))
+    return
+}
+";
+    let output = compile_and_run_without_adapter(source, &directory);
+    assert!(
+        output.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "0\n1\n2\n",
+        "stderr={:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(directory).expect("remove session options directory");
 }
 
 #[test]
