@@ -1,0 +1,26 @@
+import std.io as io
+
+fn warm_sample(index: Int) -> Int {
+    return (index * 37 + (index * index) % 977) % 1000
+}
+
+fn main() -> Unit effects [Console] {
+    let mut total = 0
+    let mut total_squares = 0
+    let mut high = 0
+    let mut index = 0
+    while index < 250000 {
+        let value = warm_sample(index)
+        total = total + value
+        total_squares = total_squares + value * value
+        if value >= 900 {
+            high = high + 1
+        }
+        index = index + 1
+    }
+    let mean = total / 250000
+    let variance = total_squares / 250000 - mean * mean
+    io.print_int(total)
+    io.print_int(variance)
+    io.print_int(high)
+}

@@ -1,0 +1,74 @@
+import std.io as io
+import std.array as array
+
+fn insertion_sort(values: Array<Int>) -> Array<Int> {
+    let mut sorted = values
+    let mut outer = 1
+    while outer < array.len(sorted) {
+        let key = match array.get(sorted, outer) {
+            Some(value) => value,
+            None => 0,
+        }
+        let mut inner = outer
+        let mut moving = true
+        while inner > 0 && moving {
+            let previous = match array.get(sorted, inner - 1) {
+                Some(value) => value,
+                None => 0,
+            }
+            if previous > key {
+                sorted = match array.set(sorted, inner, previous) {
+                    Ok(value) => value,
+                    Err(IndexError.OutOfBounds) => sorted,
+                }
+                inner = inner - 1
+            } else {
+                moving = false
+            }
+        }
+        sorted = match array.set(sorted, inner, key) {
+            Ok(value) => value,
+            Err(IndexError.OutOfBounds) => sorted,
+        }
+        outer = outer + 1
+    }
+    return sorted
+}
+
+fn build(size: Int) -> Array<Int> {
+    let mut values = array.empty<Int>()
+    let mut index = 0
+    let mut state = 12345
+    while index < size {
+        state = (state * 1103515245 + 12345) % 2147483647
+        let value = state % size
+        values = array.push(values, value)
+        index = index + 1
+    }
+    return values
+}
+
+fn main() -> Unit effects [Console] {
+    let values = insertion_sort(build(256))
+    let mut index = 0
+    let mut hash = 0
+    while index < array.len(values) {
+        let value = match array.get(values, index) {
+            Some(found) => found,
+            None => 0,
+        }
+        hash = (hash * 131 + value) % 1000000007
+        index = index + 1
+    }
+    let first = match array.get(values, 0) {
+        Some(value) => value,
+        None => 0,
+    }
+    let last = match array.get(values, array.len(values) - 1) {
+        Some(value) => value,
+        None => 0,
+    }
+    io.print_int(hash)
+    io.print_int(first)
+    io.print_int(last)
+}

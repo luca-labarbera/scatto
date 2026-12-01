@@ -1,0 +1,92 @@
+import std.io as io
+import std.fs as fs
+import std.text as text
+import std.json as json
+
+fn load_text() -> Result<String, Int> effects [FileRead] {
+    let read_result = fs.read("data/input.json", 16777216)
+    let bytes: Result<Bytes, Int> = match read_result {
+        Ok(value) => Ok(value),
+        Err(_) => Err(1),
+    }
+    let bytes_value = bytes?
+    return match text.from_utf8(bytes_value) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(2),
+    }
+}
+
+fn metadata_total(source: String) -> Result<Int, Int> {
+    let mut total = 0
+    let mut iteration = 0
+    while iteration < 256 {
+        let doc_result: Result<Value, Int> = match json.parse(source) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(3),
+        }
+        let document = doc_result?
+        let metadata_result: Result<Value, Int> = match json.field(document, "metadata") {
+            Ok(value) => Ok(value),
+            Err(_) => Err(4),
+        }
+        let metadata = metadata_result?
+        let rendered_result: Result<String, Int> = match json.stringify(metadata) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(5),
+        }
+        let rendered = rendered_result?
+        total = total + text.char_count(rendered)
+        iteration = iteration + 1
+    }
+    return Ok(total)
+}
+
+fn report(source: String) -> Result<Int, Int> effects [Console] {
+    let doc_result: Result<Value, Int> = match json.parse(source) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(6),
+    }
+    let document = doc_result?
+    let service_node_result: Result<Value, Int> = match json.field(document, "service") {
+        Ok(value) => Ok(value),
+        Err(_) => Err(7),
+    }
+    let service_node = service_node_result?
+    let service_result: Result<String, Int> = match json.as_string(service_node) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(8),
+    }
+    let service = service_result?
+    let port_node_result: Result<Value, Int> = match json.field(document, "port") {
+        Ok(value) => Ok(value),
+        Err(_) => Err(9),
+    }
+    let port_node = port_node_result?
+    let port_result: Result<Int, Int> = match json.as_int(port_node) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(10),
+    }
+    let port = port_result?
+    let total = metadata_total(source)?
+    io.print(service)
+    io.print_int(port)
+    io.print_int(total)
+    return Ok(0)
+}
+
+fn run() -> Result<Unit, Int> effects [Console, FileRead] {
+    let source = load_text()?
+    let code = report(source)?
+    if code != 0 {
+        return Err(code)
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, FileRead] {
+    let result = run()
+    let _ = match result {
+        Ok(_) => (),
+        Err(code) => io.print_int(-code),
+    }
+}

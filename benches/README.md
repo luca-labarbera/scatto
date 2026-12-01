@@ -2,6 +2,16 @@
 
 These measurements are implementation evidence, not release claims.
 
+## Realistic cross-language workloads
+
+The five Scatto/Rust/Go workloads under `opt/realistic` validate exact stdout
+before timing, then use warmups, rotating workload/language order, and medians
+across samples. The runner writes its raw JSON report to
+`raw/realistic-cross-language.json`; retain it with any comparison. Results
+are specific to each workload and recorded host, toolchain, and build state,
+not general language rankings. See [`opt/realistic/README.md`](opt/realistic/README.md)
+for reproduction details.
+
 ## M0.2 native spike
 
 Recorded 2026-11-27.

@@ -1,0 +1,67 @@
+import std.io as io
+import std.fs as fs
+import std.text as text
+
+fn load_text() -> Result<String, Int> effects [FileRead] {
+    let read_result = fs.read("data/input.txt", 16777216)
+    let bytes: Result<Bytes, Int> = match read_result {
+        Ok(value) => Ok(value),
+        Err(_) => Err(1),
+    }
+    let bytes_value = bytes?
+    return match text.from_utf8(bytes_value) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(2),
+    }
+}
+
+fn checksum_line(line: String, width: Int) -> Result<Int, Int> {
+    let mut cursor = 0
+    let mut checksum = 0
+    while cursor < width {
+        let one_result: Result<String, Int> = match text.slice_bytes(line, cursor, cursor + 1) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(3),
+        }
+        let value = one_result?
+        checksum = checksum + text.char_count(value) * (cursor + 1)
+        cursor = cursor + 1
+    }
+    return Ok(checksum)
+}
+
+fn input_line(source: String, start: Int, end: Int) -> Result<String, Int> {
+    return match text.slice_bytes(source, start, end) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(3),
+    }
+}
+
+fn scan(source: String) -> Result<Int, Int> {
+    let mut offset = 0
+    let mut total = 0
+    let width = 64
+    while offset < 2048 {
+        let chunk = input_line(source, offset, offset + width)?
+        let part = checksum_line(chunk, width)?
+        total = total + part
+        offset = offset + width
+    }
+    return Ok(total)
+}
+
+fn run() -> Result<Unit, Int> effects [Console, FileRead] {
+    let source = load_text()?
+    let total = scan(source)?
+    io.print_int(total)
+    io.print_int(text.char_count(source))
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, FileRead] {
+    let result = run()
+    let _ = match result {
+        Ok(_) => (),
+        Err(code) => io.print_int(-code),
+    }
+}
