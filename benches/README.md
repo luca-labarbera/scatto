@@ -2,6 +2,13 @@
 
 These measurements are implementation evidence, not release claims.
 
+## Local HTTPS comparison
+
+The opt-in Scatto/Rust/Go one-request TLS benchmark runs against a loopback-only
+server and verifies each client's output. It requires the current Scatto
+runtime ABI and a `test-support` network adapter. See
+[`opt/http/README.md`](opt/http/README.md) for reproduction and limits.
+
 ## Realistic cross-language workloads
 
 The five Scatto/Rust/Go workloads under `opt/realistic` validate exact stdout

@@ -1,0 +1,20 @@
+import std.http
+import std.io
+import std.text
+
+async fn fetch() -> Result<Unit, HttpError> effects [Console, Network, Task] {
+    let response = (await http.get("__URL__", http.defaults()))?
+    let text_value = (await http.body_text(response, __MAX_BODY_BYTES__))?
+    io.print_int(text.char_count(text_value))
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let task = fetch()
+    let outcome = await task
+    let _status = match outcome {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+    return
+}

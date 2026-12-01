@@ -1,0 +1,11 @@
+[package]
+name = "http_benchmark"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+
+[permissions]
+network = ["__NETWORK_ORIGIN__"]
+
+[test]
+timeout_ms = 15000

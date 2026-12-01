@@ -1,0 +1,20 @@
+[package]
+name = "scatto-http-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rcgen = "=0.14.10"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+scatto-net = { path = "../../../../crates/scatto-net", features = ["test-support"] }
+
+[[bin]]
+name = "http-server"
+path = "src/bin/server.rs"
+
+[[bin]]
+name = "http-client"
+path = "src/bin/client.rs"
