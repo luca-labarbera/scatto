@@ -194,16 +194,15 @@ it also has Scatto 5.1% above Rust and is exploratory only.
 
 ## Transactional profile
 
-The full B4 transactional profile is pending Scatto transaction support. Do
-not compare competitors' explicit transactions against Scatto autocommit and
-call the result equivalent. Add the profile only after Scatto exposes a safe,
-checked transaction API. Persistent prepared-statement caching will be a
-separate profile when Scatto exposes that behavior.
+The full B4 transactional profile is pending Scatto transaction support. The
+`cached-scalar-v1` profile measures a read-only repeated point query with a
+bounded one-statement cache. It does not measure transaction throughput.
 
 ## Limitations
 
 The fixture does not yet include concurrent readers/writers, WAL durability
-matrices, JSON codecs, contention/latency distributions, or a checked-in Scatto
-measurement from the integrated main branch.
-It uses the host's default SQLite locking/synchronous settings and never
-disables safety or durability options to improve timings.
+matrices, JSON codecs, or contention and latency distributions. The recorded
+Scatto result is from the Apple M4 Pro and does not establish performance on
+Linux or other targets. The benchmark uses the host's default SQLite
+locking/synchronous settings and never disables safety or durability options
+to improve timings.
