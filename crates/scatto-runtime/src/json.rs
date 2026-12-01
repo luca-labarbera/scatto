@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::ptr;
 use std::str;
 
@@ -85,6 +85,7 @@ struct Parser<'a> {
     position: usize,
     path: String,
     document: DocumentBuilder,
+    duplicate_key_pool: Vec<HashSet<Cow<'a, str>>>,
 }
 
 impl<'a> Parser<'a> {
@@ -94,6 +95,7 @@ impl<'a> Parser<'a> {
             position: 0,
             path: String::new(),
             document: DocumentBuilder::with_input_capacity(input.len()),
+            duplicate_key_pool: Vec::new(),
         }
     }
 
@@ -393,7 +395,6 @@ impl<'a> Parser<'a> {
         self.position += 1;
         self.skip_whitespace();
         let mut entries = Vec::new();
-        let mut keys = BTreeSet::new();
         if self.peek() == Some(b'}') {
             self.position += 1;
             let parent = self.document.nodes[node_index as usize].parent;
@@ -404,6 +405,11 @@ impl<'a> Parser<'a> {
             };
             return Ok(node_index);
         }
+        // Reuse a completed nested object's table when parsing siblings. The
+        // standard HashSet hasher randomizes key placement, so untrusted JSON
+        // cannot choose a deterministic collision pattern.
+        let mut keys = self.duplicate_key_pool.pop().unwrap_or_default();
+        keys.clear();
         loop {
             if self.peek() != Some(b'"') {
                 return Err(self.failure(ErrorKind::Syntax));
@@ -457,6 +463,7 @@ impl<'a> Parser<'a> {
                 .map_err(|_| self.failure(ErrorKind::Limit))?,
             ..FlatNode::default()
         };
+        self.duplicate_key_pool.push(keys);
         Ok(node_index)
     }
 }
@@ -1482,6 +1489,32 @@ mod tests {
             assert_eq!(failure.kind, kind, "input: {:?}", input);
             assert_eq!(failure.path, path, "input: {:?}", input);
         }
+    }
+
+    #[test]
+    fn parser_rejects_decoded_duplicate_keys_in_large_objects() {
+        let mut input = String::from("{");
+        for index in 0..1_024 {
+            if index > 0 {
+                input.push(',');
+            }
+            input.push('"');
+            input.push_str(&index.to_string());
+            input.push_str("\":0");
+        }
+        input.push('}');
+
+        Parser::new(input.as_bytes())
+            .parse()
+            .expect("large object with unique keys");
+
+        input.pop();
+        input.push_str(r#", "duplicate": 1, "\u0064uplicate": 2}"#);
+        let failure = Parser::new(input.as_bytes())
+            .parse()
+            .expect_err("escaped key decodes to an existing key");
+        assert_eq!(failure.kind, ErrorKind::DuplicateKey);
+        assert_eq!(failure.path, "/duplicate");
     }
 
     #[test]
