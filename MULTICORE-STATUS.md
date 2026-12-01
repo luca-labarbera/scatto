@@ -840,7 +840,17 @@ exactly one managed worker. This does not close the source-level T-P05 case.
   exits the worker before collection completion. The frozen snapshot retains
   the root after registry removal; the runtime test passed with the full
   single-threaded runtime suite (184 passed, 22 ignored).
+- `native_worker_roots_stay_frozen_until_gc_releases_the_boundary` keeps a
+  worker inside `NativeBoundary` with a published root while GC freezes the
+  snapshot, then attempts to return from native code during the active stop.
+  The root remains present and the boundary cannot return until `finish_gc`
+  releases the rendezvous. Targeted command passed:
+  `cargo test -p scatto-runtime native_worker_roots_stay_frozen_until_gc_releases_the_boundary -- --nocapture`.
 - Runtime library: 131 passed, 0 failed, 19 ignored.
+- Current runtime library suite after the native-root lifecycle case:
+  `cargo test -p scatto-runtime --lib -- --test-threads=1` — 185 passed,
+  0 failed, 22 ignored.
+- `cargo fmt --all -- --check` passed.
 - Full workspace `--all-targets`, formatter check and Clippy with
   `-D warnings` passed on the branch.
 

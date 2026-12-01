@@ -1233,6 +1233,69 @@ mod tests {
         assert!(!stop_requested());
     }
 
+    #[test]
+    fn native_worker_roots_stay_frozen_until_gc_releases_the_boundary() {
+        let _guard = test_lock();
+        claim_managed_thread();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let (about_to_return_tx, about_to_return_rx) = std::sync::mpsc::channel();
+        let (returned_tx, returned_rx) = std::sync::mpsc::channel();
+        let handle = thread::spawn(move || {
+            let worker_guard = begin_test_worker_thread().expect("second worker");
+            let mut entry = RootEntry {
+                address: 0x5ca7,
+                descriptor: 0x29,
+            };
+            push_root_frame(&mut entry as *mut RootEntry as usize, 1);
+            let native = NativeBoundary::enter();
+            ready_tx
+                .send(worker_guard.id())
+                .expect("report native worker");
+            resume_rx.recv().expect("wait for collection snapshot");
+            about_to_return_tx
+                .send(())
+                .expect("report native return attempt");
+            drop(native);
+            returned_tx.send(()).expect("report native return");
+        });
+
+        let worker_id = ready_rx.recv().expect("native worker identity");
+        let snapshot = begin_gc(Duration::from_millis(500))
+            .expect("native-quiescent worker must complete the rendezvous");
+        assert_eq!(
+            registered_worker_state(worker_id),
+            Some(WorkerState::NativeQuiescent)
+        );
+        assert!(
+            snapshot
+                .roots
+                .iter()
+                .any(|root| { root.address == 0x5ca7 && root.descriptor == 0x29 })
+        );
+
+        resume_tx.send(()).expect("allow native return attempt");
+        about_to_return_rx
+            .recv()
+            .expect("worker reaches native return while GC is active");
+        assert!(returned_rx.try_recv().is_err());
+        assert!(
+            snapshot
+                .roots
+                .iter()
+                .any(|root| { root.address == 0x5ca7 && root.descriptor == 0x29 })
+        );
+
+        finish_gc(snapshot);
+        returned_rx
+            .recv_timeout(Duration::from_millis(500))
+            .expect("native boundary returns after GC releases the stop");
+        handle.join().expect("native worker exits cleanly");
+        assert_eq!(registered_worker_count(), 1);
+        assert!(!stop_requested());
+    }
+
     /// Fixed-seed generator for the P2c three-worker interleavings. The
     /// sequence is deterministic; thread scheduling is still controlled by the
     /// OS, so the jitter only widens the set of observed park orders.
