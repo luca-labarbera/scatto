@@ -5171,3 +5171,27 @@ exit 0
 
 `benches/opt/array_push` contains the isolated on/off 4,096-append workload,
 paired runner and raw measurements.
+
+## JSON duplicate-key lookup table reuse (ADR 0115/D153)
+
+Status: IMPLEMENTED in `4366a31`.
+
+The parser now uses a standard randomized `HashSet` for decoded object keys
+and reuses cleared tables for later objects during one parser invocation.
+Duplicate rejection, error paths, limits, public API and runtime ABI remain
+unchanged. The large-object regression checks 1,024 unique keys and a duplicate
+created through JSON escape decoding. No current A/B measurement is available;
+no performance claim is made.
+
+Verification on macOS arm64:
+
+```text
+cargo test -p scatto-runtime json::tests --locked --offline
+exit 0; 8 passed, 1 ignored (manual benchmark).
+
+cargo fmt --all -- --check
+exit 0
+
+cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
+exit 0
+```
