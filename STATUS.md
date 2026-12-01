@@ -4217,6 +4217,41 @@ schema-v1 JSON or concise human output. The CLI test confirms a valid plan,
 blocked-package/candidate reporting, no output files written, and rejection
 of a mismatched snapshot.
 
+## M5.4 Go differential fixture verification
+
+Status: IN PROGRESS; the first deterministic verifier slice is implemented on
+branch `m5.4/rewrite-verify`, implementation commit `fe3044e`. ADR 0093 and
+D131 remain PROPOSED/OPEN for owner review.
+
+`scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
+--converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
+Go snapshot and individual source-file hash, validates the conversion report,
+and rejects a converted target file that differs from the fresh candidates.
+It copies only exact GO-008/009/010 pure functions into generated Go and Scatto
+harnesses under a temporary directory on the same volume. It never runs the
+source project's entrypoint, test suite, imports, generators or build scripts.
+The report separates compile/type-check/run status from per-input results and
+marks the original suite `not_run`; `fixture_passed` covers only the finite
+recorded inputs and is not a proof of universal equivalence.
+
+Verification on macOS arm64:
+
+```text
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --locked -p scatto-cli rewrite_verify
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --locked -p scatto-cli --all-targets -- -D warnings
+exit 0
+
+cargo fmt --all -- --check
+exit 0
+
+python3 -m json.tool schemas/extensions/go-verification-report.schema.json
+exit 0
+```
+
+The full workspace test suite has not been run for this slice.
+
 ## Audit follow-up
 
 The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
