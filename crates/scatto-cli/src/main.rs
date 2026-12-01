@@ -3,6 +3,9 @@ use std::process::ExitCode;
 
 use scatto_cli::{EXIT_INTERNAL, run};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();

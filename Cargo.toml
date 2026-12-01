@@ -50,6 +50,7 @@ flate2 = { version = "=1.1.11", default-features = false, features = ["rust_back
 libc = "=0.2.191"
 lsp-server = "=0.10.0"
 lsp-types = "=0.97.0"
+mimalloc = { version = "=0.1.52", default-features = false }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-io", "macros"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

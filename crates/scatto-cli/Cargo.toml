@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 blake3.workspace = true
 clap.workspace = true
+mimalloc.workspace = true
 scatto-abi.workspace = true
 scatto-build.workspace = true
 scatto-cache.workspace = true

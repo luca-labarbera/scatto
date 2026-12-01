@@ -1,0 +1,50 @@
+{
+  "pairs": [
+    {
+      "baseline_median_peak_rss_bytes": 3997696,
+      "baseline_median_wall_ms": 6.338583,
+      "candidate_median_peak_rss_bytes": 4702208,
+      "candidate_median_wall_ms": 6.447541999999999,
+      "delta_percent": 1.7189804093438485,
+      "direction": "lower_is_better",
+      "id": "w0-check | 540cd17a95065b210e87c05382326c392e180afbd543958eae800ead45a384c3 | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "rss_delta_percent": 17.62295081967213,
+      "status": "ok"
+    },
+    {
+      "baseline_median_peak_rss_bytes": 25411584,
+      "baseline_median_wall_ms": 24.268709,
+      "candidate_median_peak_rss_bytes": 18808832,
+      "candidate_median_wall_ms": 23.840375,
+      "delta_percent": -1.7649640942993694,
+      "direction": "lower_is_better",
+      "id": "w1-10k-check | 30f163181ac6a4ad5051539797425da9e1fe7df6722b97e13d41529cb6c25630 | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "rss_delta_percent": -25.983236621534495,
+      "status": "ok"
+    },
+    {
+      "baseline_median_peak_rss_bytes": 208338944,
+      "baseline_median_wall_ms": 176.9965,
+      "candidate_median_peak_rss_bytes": 146374656,
+      "candidate_median_wall_ms": 161.865084,
+      "delta_percent": -8.54899164672748,
+      "direction": "lower_is_better",
+      "id": "w1-100k-check | 74d2e2404e312ace1473b31f4a909d0ee535eeea164bdc80ee45a7e5858af3b6 | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "rss_delta_percent": -29.74205725070777,
+      "status": "ok"
+    },
+    {
+      "baseline_median_peak_rss_bytes": 7487488,
+      "baseline_median_wall_ms": 25.1095,
+      "candidate_median_peak_rss_bytes": 6914048,
+      "candidate_median_wall_ms": 24.192667,
+      "delta_percent": -3.6513391345904957,
+      "direction": "lower_is_better",
+      "id": "w2-noop | dc51aced2b646d34084bb3a9360c7f13b852bf41358c8162ba87f0c88d0caee0 | scatto | aarch64-apple-darwin | process wall time plus /usr/bin/time CPU/RSS; compiler phases from production build",
+      "rss_delta_percent": -7.658643326039387,
+      "status": "ok"
+    }
+  ],
+  "schema_version": 1,
+  "status": "ok"
+}
