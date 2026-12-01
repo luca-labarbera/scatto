@@ -98,6 +98,11 @@ and disables Go proxy/checksum network access. Missing export data blocks the
 package. Scans without `GOCACHE` still produce the syntax inventory and report
 affected packages as blocked.
 
+D149/ADR 0111 proposes an offline resolver for cross-module packages only
+when they are explicitly selected by a bounded local `go.work` file. It is not
+implemented pending owner approval; external modules, workspace replacements
+and package build hooks remain blocked.
+
 GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
 expression, constant Bool/Int64 and integer identity patterns in
 `docs/18-rewrite-recipes.md`. GO-009 preserves
