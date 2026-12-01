@@ -201,10 +201,16 @@ impl ConnectionRegistry {
 
     /// Closes a connection exactly once; stale and repeated handles are errors.
     pub fn close(&mut self, handle: ConnectionHandle) -> Result<(), Error> {
-        let database = self.database_shared(handle)?;
+        let database = self.detach(handle)?;
         let mut connection = database
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(connection.take());
+        Ok(())
+    }
+
+    fn detach(&mut self, handle: ConnectionHandle) -> Result<Arc<Mutex<Option<Database>>>, Error> {
+        let database = self.database_shared(handle)?;
         let slot = self.slot_mut(handle)?;
         if !slot
             .database
@@ -220,8 +226,7 @@ impl ConnectionRegistry {
             slot.generation += 1;
         }
         self.live -= 1;
-        drop(connection.take());
-        Ok(())
+        Ok(database)
     }
 
     pub fn execute(
@@ -439,7 +444,13 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_open(
 #[unsafe(no_mangle)]
 pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::SqliteHandle) -> u32 {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        with_ffi_registry(|registry| registry.close(ConnectionHandle::from_abi(handle)))
+        let database =
+            with_ffi_registry(|registry| registry.detach(ConnectionHandle::from_abi(handle)))?;
+        let mut connection = database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(connection.take());
+        Ok(())
     }));
     match result {
         Ok(result) => ffi_status(result),
@@ -683,15 +694,19 @@ fn encode_value(value: &Value, output: &mut Vec<u8>) -> Result<(), Error> {
             "SQLite value exceeds ABI record limit",
         )
     })?;
-    output.extend_from_slice(&tag.to_le_bytes());
-    output.extend_from_slice(&length.to_le_bytes());
-    output.extend_from_slice(&payload);
-    if output.len() > scatto_abi::sqlite::SQLITE_MAX_TRANSFER_BYTES {
+    let record_len = SQLITE_VALUE_RECORD_HEADER_SIZE
+        .checked_add(payload.len())
+        .and_then(|length| output.len().checked_add(length))
+        .ok_or_else(|| Error::new(ErrorKind::ResultLimit, "SQLite result size overflow"))?;
+    if record_len > SQLITE_MAX_TRANSFER_BYTES {
         return Err(Error::new(
             ErrorKind::ResultLimit,
             "SQLite query result exceeds ABI transfer limit",
         ));
     }
+    output.extend_from_slice(&tag.to_le_bytes());
+    output.extend_from_slice(&length.to_le_bytes());
+    output.extend_from_slice(&payload);
     Ok(())
 }
 
@@ -723,6 +738,17 @@ fn encode_query_result(result: &QueryResult) -> Result<Vec<u8>, Error> {
         }
         let length = u32::try_from(column.len())
             .map_err(|_| Error::new(ErrorKind::ResultLimit, "SQLite column name too large"))?;
+        let next_len = output
+            .len()
+            .checked_add(4)
+            .and_then(|len| len.checked_add(column.len()))
+            .ok_or_else(|| Error::new(ErrorKind::ResultLimit, "SQLite result size overflow"))?;
+        if next_len > SQLITE_MAX_TRANSFER_BYTES {
+            return Err(Error::new(
+                ErrorKind::ResultLimit,
+                "SQLite query result exceeds ABI transfer limit",
+            ));
+        }
         output.extend_from_slice(&length.to_le_bytes());
         output.extend_from_slice(column.as_bytes());
     }
@@ -1499,6 +1525,66 @@ mod tests {
         // SAFETY: output was returned by query and exact length is preserved.
         unsafe { scatto_sqlite_adapter_free_buffer(output, output_len) };
         assert_eq!(scatto_sqlite_adapter_close(handle), SQLITE_STATUS_OK);
+    }
+
+    #[test]
+    fn c_abi_close_waits_per_connection_without_holding_global_registry() {
+        use scatto_abi::sqlite::*;
+        let first = TestDatabase::new();
+        let first_path = first.path.to_str().expect("UTF-8 path").as_bytes();
+        let mut first_handle = SqliteHandle::default();
+        // SAFETY: path is a live byte slice and output is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    first_path.as_ptr(),
+                    first_path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut first_handle,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        let shared = ffi_connection(first_handle).expect("connection lookup");
+        let guard = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let closer = std::thread::spawn(move || scatto_sqlite_adapter_close(first_handle));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let result = ffi_connection(first_handle);
+            if result.is_err() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "close did not invalidate handle"
+            );
+            std::thread::yield_now();
+        }
+
+        let second = TestDatabase::new();
+        let second_path = second.path.to_str().expect("UTF-8 path").as_bytes();
+        let mut second_handle = SqliteHandle::default();
+        // SAFETY: independent open succeeds only if the global registry lock is
+        // not held while close waits on the first connection mutex.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    second_path.as_ptr(),
+                    second_path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut second_handle,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        drop(guard);
+        assert_eq!(closer.join().expect("close thread"), SQLITE_STATUS_OK);
+        assert_eq!(scatto_sqlite_adapter_close(second_handle), SQLITE_STATUS_OK);
     }
 
     #[test]
