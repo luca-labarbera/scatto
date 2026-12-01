@@ -3615,6 +3615,36 @@ idempotence, overflow, forged payload and reserved words; type and MIR tests for
 signatures, spans and verifier rejection; a native runtime-only conformance
 program printing `0/1/2` for valid, invalid-origin and invalid-pool paths.
 
+Verification on macOS arm64 with Homebrew Rust/Cargo `1.97.1` (the repository
+wrapper's isolated `1.97.1` toolchain was absent), using
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-m43c-options-integration`:
+
+```text
+cargo fmt --all -- --check
+exit 0
+
+cargo test -p scatto-types --test m4_3c --locked --offline
+3 passed, 0 failed
+
+cargo test -p scatto-mir --test m4_3c --locked --offline
+2 passed, 0 failed
+
+cargo test -p scatto-runtime --lib http::tests --locked --offline
+8 passed, 0 failed
+
+cargo test -p scatto-conformance --test native_http \
+  native_session_options_builder_reports_canonical_and_error_paths \
+  --locked --offline
+1 passed, 0 failed
+
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0
+
+cargo test --workspace --all-targets --locked --offline
+exit 0; all enabled tests passed, including native HTTP 7/7,
+native HTTP server 4/4 and runtime 183 passed, 22 ignored by design
+```
+
 ## M4.3b Request options and custom headers
 
 Status: VERIFIED on macOS arm64 and Linux x86_64 for the approved ADR 0083/D120
@@ -3650,8 +3680,9 @@ remove capabilities; users may explicitly configure HTTPS redirect origins,
 cookie/session behavior, bounded cancellable pull streaming, and bounded
 connection pooling with explicit shutdown. Exact source signatures, resource
 bounds and the redirect credential policy are now locked under ADR 0090/D126.
-The contract targets runtime ABI `0.25.0` and client-adapter ABI `4`; neither
-target has landed yet.
+Slice 1 lands the pure `SessionOptions` builders at runtime ABI `0.25.0`.
+Client-adapter ABI `4`, session I/O, cookies and source-level streaming remain
+staged.
 
 The test-only adapter spike landed locally in `5dc6275` and `1897801`; the
 bounded persistent-Agent slice is `fa1fb22`, and pull-stream feasibility test
