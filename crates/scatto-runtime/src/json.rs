@@ -77,21 +77,11 @@ impl JsonFailure {
     }
 }
 
-#[derive(Debug)]
-enum ParsedValue<'a> {
-    Null,
-    Bool(bool),
-    Number(Cow<'a, str>),
-    String(Cow<'a, str>),
-    Array(Vec<ParsedValue<'a>>),
-    Object(Vec<(Cow<'a, str>, ParsedValue<'a>)>),
-}
-
 struct Parser<'a> {
     input: &'a [u8],
     position: usize,
     path: String,
-    nodes: usize,
+    document: DocumentBuilder,
 }
 
 impl<'a> Parser<'a> {
@@ -100,18 +90,21 @@ impl<'a> Parser<'a> {
             input,
             position: 0,
             path: String::new(),
-            nodes: 0,
+            document: DocumentBuilder::with_input_capacity(input.len()),
         }
     }
 
-    fn parse(mut self) -> Result<ParsedValue<'a>, JsonFailure> {
+    fn parse(mut self) -> Result<DocumentBuilder, JsonFailure> {
         self.skip_whitespace();
-        let value = self.parse_value(0)?;
+        let root = self.parse_value(JSON_NO_PARENT, 0)?;
+        if root != 0 {
+            runtime_failure("scatto runtime: invalid JSON root node\n");
+        }
         self.skip_whitespace();
         if self.position != self.input.len() {
             return Err(self.failure(ErrorKind::Syntax));
         }
-        Ok(value)
+        Ok(self.document)
     }
 
     fn failure(&self, kind: ErrorKind) -> JsonFailure {
@@ -134,33 +127,45 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_value(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
-        self.nodes = self
-            .nodes
-            .checked_add(1)
-            .ok_or_else(|| self.failure(ErrorKind::Limit))?;
-        if self.nodes > JSON_MAX_NODES {
+    fn parse_value(&mut self, parent: u32, depth: usize) -> Result<u32, JsonFailure> {
+        if self.document.nodes.len() >= JSON_MAX_NODES {
             return Err(self.failure(ErrorKind::Limit));
         }
+        let index = self.document.push_node(parent);
+        let mut node = FlatNode {
+            parent,
+            ..FlatNode::default()
+        };
         match self.peek() {
             Some(b'n') => {
                 self.literal(b"null")?;
-                Ok(ParsedValue::Null)
+                node.tag = JSON_NODE_NULL;
             }
             Some(b't') => {
                 self.literal(b"true")?;
-                Ok(ParsedValue::Bool(true))
+                node.tag = JSON_NODE_BOOL;
+                node.data_start = 1;
             }
             Some(b'f') => {
                 self.literal(b"false")?;
-                Ok(ParsedValue::Bool(false))
+                node.tag = JSON_NODE_BOOL;
             }
-            Some(b'"') => self.parse_string().map(ParsedValue::String),
-            Some(b'[') => self.parse_array(depth),
-            Some(b'{') => self.parse_object(depth),
-            Some(b'-' | b'0'..=b'9') => self.parse_number().map(ParsedValue::Number),
-            _ => Err(self.failure(ErrorKind::Syntax)),
+            Some(b'"') => {
+                let value = self.parse_string()?;
+                node.tag = JSON_NODE_STRING;
+                append_data(&mut self.document.data, &mut node, value.as_bytes())?;
+            }
+            Some(b'[') => return self.parse_array(index, depth),
+            Some(b'{') => return self.parse_object(index, depth),
+            Some(b'-' | b'0'..=b'9') => {
+                let value = self.parse_number()?;
+                node.tag = JSON_NODE_NUMBER;
+                append_data(&mut self.document.data, &mut node, value.as_bytes())?;
+            }
+            _ => return Err(self.failure(ErrorKind::Syntax)),
         }
+        self.document.nodes[index as usize] = node;
+        Ok(index)
     }
 
     fn literal(&mut self, literal: &[u8]) -> Result<(), JsonFailure> {
@@ -324,7 +329,7 @@ impl<'a> Parser<'a> {
         Ok(Cow::Borrowed(token))
     }
 
-    fn parse_array(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
+    fn parse_array(&mut self, node_index: u32, depth: usize) -> Result<u32, JsonFailure> {
         if depth >= JSON_MAX_DEPTH {
             return Err(self.failure(ErrorKind::Limit));
         }
@@ -333,13 +338,19 @@ impl<'a> Parser<'a> {
         let mut elements = Vec::new();
         if self.peek() == Some(b']') {
             self.position += 1;
-            return Ok(ParsedValue::Array(elements));
+            let parent = self.document.nodes[node_index as usize].parent;
+            self.document.nodes[node_index as usize] = FlatNode {
+                tag: JSON_NODE_ARRAY,
+                parent,
+                ..FlatNode::default()
+            };
+            return Ok(node_index);
         }
-        let mut index = 0usize;
+        let mut element_index = 0usize;
         loop {
             let saved = self.path.len();
-            push_index(&mut self.path, index);
-            let value = self.parse_value(depth + 1)?;
+            push_index(&mut self.path, element_index);
+            let value = self.parse_value(node_index, depth + 1)?;
             self.path.truncate(saved);
             elements.push(value);
             self.skip_whitespace();
@@ -347,20 +358,32 @@ impl<'a> Parser<'a> {
                 Some(b',') => {
                     self.position += 1;
                     self.skip_whitespace();
-                    index = index
+                    element_index = element_index
                         .checked_add(1)
                         .ok_or_else(|| self.failure(ErrorKind::Limit))?;
                 }
                 Some(b']') => {
                     self.position += 1;
-                    return Ok(ParsedValue::Array(elements));
+                    break;
                 }
                 _ => return Err(self.failure(ErrorKind::Syntax)),
             }
         }
+        let ref_start =
+            u32::try_from(self.document.refs.len()).map_err(|_| self.failure(ErrorKind::Limit))?;
+        self.document.refs.extend_from_slice(&elements);
+        let parent = self.document.nodes[node_index as usize].parent;
+        self.document.nodes[node_index as usize] = FlatNode {
+            tag: JSON_NODE_ARRAY,
+            parent,
+            ref_start,
+            ref_count: u32::try_from(elements.len()).map_err(|_| self.failure(ErrorKind::Limit))?,
+            ..FlatNode::default()
+        };
+        Ok(node_index)
     }
 
-    fn parse_object(&mut self, depth: usize) -> Result<ParsedValue<'a>, JsonFailure> {
+    fn parse_object(&mut self, node_index: u32, depth: usize) -> Result<u32, JsonFailure> {
         if depth >= JSON_MAX_DEPTH {
             return Err(self.failure(ErrorKind::Limit));
         }
@@ -370,14 +393,20 @@ impl<'a> Parser<'a> {
         let mut keys = BTreeSet::new();
         if self.peek() == Some(b'}') {
             self.position += 1;
-            return Ok(ParsedValue::Object(entries));
+            let parent = self.document.nodes[node_index as usize].parent;
+            self.document.nodes[node_index as usize] = FlatNode {
+                tag: JSON_NODE_OBJECT,
+                parent,
+                ..FlatNode::default()
+            };
+            return Ok(node_index);
         }
         loop {
             if self.peek() != Some(b'"') {
                 return Err(self.failure(ErrorKind::Syntax));
             }
             let key = self.parse_string()?;
-            let key_start = self.path.len();
+            let path_start = self.path.len();
             push_key(&mut self.path, key.as_bytes());
             if !keys.insert(key.clone()) {
                 return Err(self.failure(ErrorKind::DuplicateKey));
@@ -385,13 +414,17 @@ impl<'a> Parser<'a> {
             self.skip_whitespace();
             if self.bump() != Some(b':') {
                 let failure = self.failure(ErrorKind::Syntax);
-                self.path.truncate(key_start);
+                self.path.truncate(path_start);
                 return Err(failure);
             }
             self.skip_whitespace();
-            let value = self.parse_value(depth + 1)?;
-            self.path.truncate(key_start);
-            entries.push((key, value));
+            let key_start = u32::try_from(self.document.data.len())
+                .map_err(|_| self.failure(ErrorKind::Limit))?;
+            self.document.data.extend_from_slice(key.as_bytes());
+            let key_len = u32::try_from(key.len()).map_err(|_| self.failure(ErrorKind::Limit))?;
+            let value = self.parse_value(node_index, depth + 1)?;
+            self.path.truncate(path_start);
+            entries.push((key_start, key_len, value));
             self.skip_whitespace();
             match self.peek() {
                 Some(b',') => {
@@ -400,11 +433,28 @@ impl<'a> Parser<'a> {
                 }
                 Some(b'}') => {
                     self.position += 1;
-                    return Ok(ParsedValue::Object(entries));
+                    break;
                 }
                 _ => return Err(self.failure(ErrorKind::Syntax)),
             }
         }
+        let ref_start =
+            u32::try_from(self.document.refs.len()).map_err(|_| self.failure(ErrorKind::Limit))?;
+        for (key_start, key_len, value) in entries.iter().copied() {
+            self.document.refs.push(key_start);
+            self.document.refs.push(key_len);
+            self.document.refs.push(value);
+        }
+        let parent = self.document.nodes[node_index as usize].parent;
+        self.document.nodes[node_index as usize] = FlatNode {
+            tag: JSON_NODE_OBJECT,
+            parent,
+            ref_start,
+            ref_count: u32::try_from(entries.len().saturating_mul(3))
+                .map_err(|_| self.failure(ErrorKind::Limit))?,
+            ..FlatNode::default()
+        };
+        Ok(node_index)
     }
 }
 
@@ -418,88 +468,74 @@ struct FlatNode {
     ref_count: u32,
 }
 
+#[derive(Debug)]
 struct DocumentBuilder {
     nodes: Vec<FlatNode>,
     data: Vec<u8>,
     refs: Vec<u32>,
-    next: usize,
 }
 
 impl DocumentBuilder {
-    fn fill(
-        &mut self,
-        index: usize,
-        value: &ParsedValue<'_>,
-        parent: u32,
-    ) -> Result<(), JsonFailure> {
-        let mut node = FlatNode {
+    fn with_input_capacity(input_bytes: usize) -> Self {
+        let node_capacity = (input_bytes / 8).clamp(8, JSON_MAX_NODES);
+        let ref_capacity = (input_bytes / 4).clamp(4, JSON_MAX_NODES.saturating_mul(4));
+        Self {
+            nodes: Vec::with_capacity(node_capacity),
+            data: Vec::with_capacity(input_bytes.min(GC_MAX_ALLOCATION)),
+            refs: Vec::with_capacity(ref_capacity),
+        }
+    }
+
+    fn push_node(&mut self, parent: u32) -> u32 {
+        let index = self.nodes.len() as u32;
+        self.nodes.push(FlatNode {
             parent,
             ..FlatNode::default()
-        };
-        match value {
-            ParsedValue::Null => node.tag = JSON_NODE_NULL,
-            ParsedValue::Bool(value) => {
-                node.tag = JSON_NODE_BOOL;
-                node.data_start = u32::from(*value);
+        });
+        index
+    }
+
+    fn finish(mut self) -> Result<usize, JsonFailure> {
+        let (payload_size, data_storage_len) =
+            document_sizes(self.nodes.len(), self.data.len(), self.refs.len())?;
+        self.data.resize(data_storage_len, 0);
+        let payload = alloc_raw(
+            &JSON_DESCRIPTOR as *const ObjectDescriptor as usize,
+            payload_size,
+        );
+        // SAFETY: `alloc_raw` returned `payload_size` writable bytes. The size
+        // check covers the header, every node, padded data and all references;
+        // each loop index is bounded by the vector length included in that
+        // calculation. The Rust-owned source buffers cannot overlap payload.
+        unsafe {
+            ptr::write_unaligned(payload as *mut u32, self.nodes.len() as u32);
+            ptr::write_unaligned((payload + 4) as *mut u32, data_storage_len as u32);
+            ptr::write_unaligned((payload + 8) as *mut u32, self.refs.len() as u32);
+            ptr::write_unaligned((payload + 12) as *mut u32, 0);
+            let nodes_start = payload + JSON_HEADER_SIZE;
+            for (index, node) in self.nodes.iter().enumerate() {
+                let start = nodes_start + index * JSON_NODE_SIZE;
+                ptr::write_unaligned(start as *mut u32, node.tag);
+                ptr::write_unaligned((start + 4) as *mut u32, node.parent);
+                ptr::write_unaligned((start + 8) as *mut u32, node.data_start);
+                ptr::write_unaligned((start + 12) as *mut u32, node.data_len);
+                ptr::write_unaligned((start + 16) as *mut u32, node.ref_start);
+                ptr::write_unaligned((start + 20) as *mut u32, node.ref_count);
             }
-            ParsedValue::Number(value) => {
-                node.tag = JSON_NODE_NUMBER;
-                append_data(&mut self.data, &mut node, value.as_bytes())?;
+            let data_start = nodes_start + self.nodes.len() * JSON_NODE_SIZE;
+            if !self.data.is_empty() {
+                ptr::copy_nonoverlapping(
+                    self.data.as_ptr(),
+                    data_start as *mut u8,
+                    self.data.len(),
+                );
             }
-            ParsedValue::String(value) => {
-                node.tag = JSON_NODE_STRING;
-                append_data(&mut self.data, &mut node, value.as_bytes())?;
-            }
-            ParsedValue::Array(elements) => {
-                node.tag = JSON_NODE_ARRAY;
-                node.ref_start = u32::try_from(self.refs.len())
-                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                self.refs.resize(self.refs.len() + elements.len(), 0);
-                for (offset, element) in elements.iter().enumerate() {
-                    let child = self.next;
-                    self.next += 1;
-                    self.fill(
-                        child,
-                        element,
-                        u32::try_from(index).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?,
-                    )?;
-                    self.refs[node.ref_start as usize + offset] =
-                        u32::try_from(child).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                }
-                node.ref_count = u32::try_from(elements.len())
-                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-            }
-            ParsedValue::Object(entries) => {
-                node.tag = JSON_NODE_OBJECT;
-                node.ref_start = u32::try_from(self.refs.len())
-                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                self.refs.resize(self.refs.len() + entries.len() * 3, 0);
-                for (offset, (key, value)) in entries.iter().enumerate() {
-                    let key_start = u32::try_from(self.data.len())
-                        .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                    self.data.extend_from_slice(key.as_bytes());
-                    let key_len = u32::try_from(key.len())
-                        .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                    let child = self.next;
-                    self.next += 1;
-                    let child =
-                        u32::try_from(child).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
-                    self.fill(
-                        child as usize,
-                        value,
-                        u32::try_from(index).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?,
-                    )?;
-                    let entry_start = node.ref_start as usize + offset * 3;
-                    self.refs[entry_start] = key_start;
-                    self.refs[entry_start + 1] = key_len;
-                    self.refs[entry_start + 2] = child;
-                }
-                node.ref_count = u32::try_from(entries.len().saturating_mul(3))
-                    .map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
+            let refs_start = data_start + data_storage_len;
+            for (index, value) in self.refs.iter().enumerate() {
+                ptr::write_unaligned((refs_start + index * 4) as *mut u32, *value);
             }
         }
-        self.nodes[index] = node;
-        Ok(())
+        Ok(payload)
     }
 }
 
@@ -510,44 +546,6 @@ fn append_data(data: &mut Vec<u8>, node: &mut FlatNode, bytes: &[u8]) -> Result<
         u32::try_from(bytes.len()).map_err(|_| JsonFailure::new(ErrorKind::Limit, ""))?;
     data.extend_from_slice(bytes);
     Ok(())
-}
-
-fn count_nodes(value: &ParsedValue<'_>) -> usize {
-    match value {
-        ParsedValue::Null
-        | ParsedValue::Bool(_)
-        | ParsedValue::Number(_)
-        | ParsedValue::String(_) => 1,
-        ParsedValue::Array(elements) => 1 + elements.iter().map(count_nodes).sum::<usize>(),
-        ParsedValue::Object(entries) => {
-            1 + entries
-                .iter()
-                .map(|(_, value)| count_nodes(value))
-                .sum::<usize>()
-        }
-    }
-}
-
-fn measure(value: &ParsedValue<'_>, data: &mut usize, refs: &mut usize) {
-    match value {
-        ParsedValue::Null | ParsedValue::Bool(_) => {}
-        ParsedValue::Number(value) | ParsedValue::String(value) => {
-            *data = data.saturating_add(value.len());
-        }
-        ParsedValue::Array(elements) => {
-            *refs = refs.saturating_add(elements.len());
-            for element in elements {
-                measure(element, data, refs);
-            }
-        }
-        ParsedValue::Object(entries) => {
-            for (key, value) in entries {
-                *data = data.saturating_add(key.len());
-                *refs = refs.saturating_add(3);
-                measure(value, data, refs);
-            }
-        }
-    }
 }
 
 fn document_sizes(
@@ -575,63 +573,6 @@ fn document_sizes(
         return Err(JsonFailure::new(ErrorKind::Limit, ""));
     }
     Ok((payload_size, data_storage_len))
-}
-
-fn build_document(value: &ParsedValue<'_>) -> Result<usize, JsonFailure> {
-    let node_count = count_nodes(value);
-    let mut data_len = 0usize;
-    let mut ref_count = 0usize;
-    measure(value, &mut data_len, &mut ref_count);
-    let (payload_size, data_storage_len) = document_sizes(node_count, data_len, ref_count)?;
-    let mut builder = DocumentBuilder {
-        nodes: vec![FlatNode::default(); node_count],
-        data: Vec::with_capacity(data_storage_len),
-        refs: Vec::with_capacity(ref_count),
-        next: 1,
-    };
-    builder.fill(0, value, JSON_NO_PARENT)?;
-    builder.data.resize(data_storage_len, 0);
-    if builder.next != node_count {
-        runtime_failure("scatto runtime: invalid JSON node count\n");
-    }
-
-    // Parsed scalars may borrow from the caller-managed input. Copy all of
-    // them into Rust-owned buffers before `alloc_raw`, which may collect. The
-    // caller's root frame keeps the input alive for this native call, and the
-    // collector is non-moving.
-    let payload = alloc_raw(
-        &JSON_DESCRIPTOR as *const ObjectDescriptor as usize,
-        payload_size,
-    );
-    unsafe {
-        ptr::write_unaligned(payload as *mut u32, node_count as u32);
-        ptr::write_unaligned((payload + 4) as *mut u32, data_storage_len as u32);
-        ptr::write_unaligned((payload + 8) as *mut u32, ref_count as u32);
-        ptr::write_unaligned((payload + 12) as *mut u32, 0);
-        let nodes_start = payload + JSON_HEADER_SIZE;
-        for (index, node) in builder.nodes.iter().enumerate() {
-            let start = nodes_start + index * JSON_NODE_SIZE;
-            ptr::write_unaligned(start as *mut u32, node.tag);
-            ptr::write_unaligned((start + 4) as *mut u32, node.parent);
-            ptr::write_unaligned((start + 8) as *mut u32, node.data_start);
-            ptr::write_unaligned((start + 12) as *mut u32, node.data_len);
-            ptr::write_unaligned((start + 16) as *mut u32, node.ref_start);
-            ptr::write_unaligned((start + 20) as *mut u32, node.ref_count);
-        }
-        let data_start = nodes_start + node_count * JSON_NODE_SIZE;
-        if !builder.data.is_empty() {
-            ptr::copy_nonoverlapping(
-                builder.data.as_ptr(),
-                data_start as *mut u8,
-                builder.data.len(),
-            );
-        }
-        let refs_start = data_start + data_storage_len;
-        for (index, value) in builder.refs.iter().enumerate() {
-            ptr::write_unaligned((refs_start + index * 4) as *mut u32, *value);
-        }
-    }
-    Ok(payload)
 }
 
 #[derive(Clone, Copy)]
@@ -977,11 +918,11 @@ pub unsafe extern "C" fn scatto_rt_json_parse(input: *const u8, output: *mut u8)
     }
     let text = str::from_utf8(input)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON input is not valid UTF-8\n"));
-    match Parser::new(text.as_bytes()).parse() {
-        Ok(value) => match build_document(&value) {
-            Ok(document) => write_json_value_result(output, document, 0),
-            Err(failure) => write_error_result(output, failure),
-        },
+    match Parser::new(text.as_bytes())
+        .parse()
+        .and_then(DocumentBuilder::finish)
+    {
+        Ok(document) => write_json_value_result(output, document, 0),
         Err(failure) => write_error_result(output, failure),
     }
 }
@@ -1329,64 +1270,19 @@ mod tests {
         }
 
         fn benchmark_document() -> (Vec<u8>, JsonDocument) {
-            let value = ParsedValue::Object(vec![
-                ("method".into(), ParsedValue::String("POST".into())),
-                (
-                    "path".into(),
-                    ParsedValue::String("/api/v1/items?cursor=eyJpZCI6MTIz".into()),
-                ),
-                ("status".into(), ParsedValue::Number("201".into())),
-                ("duration_ms".into(), ParsedValue::Number("18.375".into())),
-                (
-                    "headers".into(),
-                    ParsedValue::Object(vec![
-                        (
-                            "content-type".into(),
-                            ParsedValue::String("application/json; charset=utf-8".into()),
-                        ),
-                        (
-                            "user-agent".into(),
-                            ParsedValue::String("Scatto/0.1 (macOS; arm64)".into()),
-                        ),
-                    ]),
-                ),
-                (
-                    "tags".into(),
-                    ParsedValue::Array(vec![
-                        ParsedValue::String("compiler".into()),
-                        ParsedValue::String("runtime".into()),
-                        ParsedValue::String("性能".into()),
-                    ]),
-                ),
-                (
-                    "summary".into(),
-                    ParsedValue::String(
-                        "Città di Reykjavík — 東京 😀; e\u{301}; said \"ok\"\\ready".into(),
-                    ),
-                ),
-                (
-                    "detail".into(),
-                    ParsedValue::String("first line\nsecond line\t\u{0001}".into()),
-                ),
-            ]);
-            let node_count = count_nodes(&value);
-            let mut data_len = 0;
-            let mut ref_count = 0;
-            measure(&value, &mut data_len, &mut ref_count);
+            let input = r#"{"method":"POST","path":"/api/v1/items?cursor=eyJpZCI6MTIz","status":201,"duration_ms":18.375,"headers":{"content-type":"application/json; charset=utf-8","user-agent":"Scatto/0.1 (macOS; arm64)"},"tags":["compiler","runtime","性能"],"summary":"Città di Reykjavík — 東京 😀; e\u0301; said \"ok\"\\ready","detail":"first line\nsecond line\t\u0001"}"#.as_bytes();
+            let mut builder = Parser::new(input).parse().unwrap();
+            let node_count = builder.nodes.len();
+            let ref_count = builder.refs.len();
             let (payload_size, data_storage_len) =
-                document_sizes(node_count, data_len, ref_count).unwrap();
-            let mut builder = DocumentBuilder {
-                nodes: vec![FlatNode::default(); node_count],
-                data: Vec::with_capacity(data_storage_len),
-                refs: Vec::with_capacity(ref_count),
-                next: 1,
-            };
-            builder.fill(0, &value, JSON_NO_PARENT).unwrap();
+                document_sizes(node_count, builder.data.len(), ref_count).unwrap();
             builder.data.resize(data_storage_len, 0);
-            assert_eq!(builder.next, node_count);
 
             let mut payload = vec![0; payload_size];
             let base = payload.as_mut_ptr() as usize;
+            // SAFETY: the payload length came from document_sizes; all node,
+            // data and reference ranges fit in it, and source vectors are owned
+            // separately from the destination buffer.
             unsafe {
                 ptr::write_unaligned(base as *mut u32, node_count as u32);
                 ptr::write_unaligned((base + 4) as *mut u32, data_storage_len as u32);
@@ -1403,11 +1299,13 @@ mod tests {
                     ptr::write_unaligned((start + 20) as *mut u32, node.ref_count);
                 }
                 let data_start = nodes_start + node_count * JSON_NODE_SIZE;
-                ptr::copy_nonoverlapping(
-                    builder.data.as_ptr(),
-                    data_start as *mut u8,
-                    builder.data.len(),
-                );
+                if !builder.data.is_empty() {
+                    ptr::copy_nonoverlapping(
+                        builder.data.as_ptr(),
+                        data_start as *mut u8,
+                        builder.data.len(),
+                    );
+                }
                 let refs_start = data_start + data_storage_len;
                 for (offset, item) in builder.refs.iter().enumerate() {
                     ptr::write_unaligned((refs_start + offset * 4) as *mut u32, *item);
@@ -1579,8 +1477,14 @@ mod tests {
     #[test]
     fn parser_and_document_limits_fail_closed_before_scaling() {
         let mut nodes = Parser::new(b"0");
-        nodes.nodes = JSON_MAX_NODES;
-        assert_eq!(nodes.parse_value(0).unwrap_err().kind, ErrorKind::Limit);
+        nodes
+            .document
+            .nodes
+            .resize(JSON_MAX_NODES, FlatNode::default());
+        assert_eq!(
+            nodes.parse_value(JSON_NO_PARENT, 0).unwrap_err().kind,
+            ErrorKind::Limit
+        );
 
         let mut deep = vec![b'['; JSON_MAX_DEPTH + 1];
         deep.push(b'0');
@@ -1603,6 +1507,43 @@ mod tests {
             ErrorKind::Limit
         );
         assert!(document_sizes(1, 1, 0).is_ok());
+    }
+
+    #[test]
+    fn parser_borrows_plain_scalars_and_owns_escaped_strings() {
+        let mut plain = Parser::new(br#""value""#);
+        assert!(matches!(
+            plain.parse_string().expect("plain string"),
+            Cow::Borrowed("value")
+        ));
+        let mut number = Parser::new(b"123");
+        assert!(matches!(
+            number.parse_number().expect("number"),
+            Cow::Borrowed("123")
+        ));
+        let mut escaped = Parser::new(br#""a\nb""#);
+        assert!(matches!(
+            escaped.parse_string().expect("escaped string"),
+            Cow::Owned(value) if value == "a\nb"
+        ));
+    }
+
+    #[test]
+    fn object_entries_stay_contiguous_with_nested_containers() {
+        let document = Parser::new(br#"{"a":[1,2],"b":{"c":3}}"#)
+            .parse()
+            .expect("valid JSON");
+        let root = document.nodes[0];
+        assert_eq!(root.tag, JSON_NODE_OBJECT);
+        assert_eq!(root.ref_count, 6);
+        let entries = &document.refs
+            [root.ref_start as usize..root.ref_start as usize + root.ref_count as usize];
+        assert_eq!(&entries[..3], &[0, 1, 1]);
+        assert_eq!(&entries[3..], &[3, 1, 4]);
+        assert_eq!(document.nodes[1].tag, JSON_NODE_ARRAY);
+        assert_eq!(document.nodes[4].tag, JSON_NODE_OBJECT);
+        assert_eq!(&document.data[0..1], b"a");
+        assert_eq!(&document.data[3..4], b"b");
     }
 
     #[test]
