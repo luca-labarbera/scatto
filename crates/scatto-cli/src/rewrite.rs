@@ -170,6 +170,120 @@ pub(super) fn plan(
     Ok(0)
 }
 
+pub(super) fn report(
+    migration_directory: Option<&str>,
+    json_output: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(directory) = migration_directory else {
+        writeln!(
+            stderr,
+            "scatto rewrite report: migration directory is required"
+        )?;
+        return Ok(EXIT_USAGE);
+    };
+    let directory = match canonical_existing_directory(directory, "migration") {
+        Ok(path) => path,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite report: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let artifacts = match read_plan_artifacts(&directory) {
+        Ok(artifacts) => artifacts,
+        Err(message) => {
+            writeln!(stderr, "scatto rewrite report: {message}")?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let plan = match build_plan_report(&artifacts.0, &artifacts.1, &artifacts.2) {
+        Ok(report) => report,
+        Err(message) => {
+            writeln!(
+                stderr,
+                "scatto rewrite report: migration artifacts are inconsistent: {message}"
+            )?;
+            return Ok(EXIT_DIAGNOSTIC);
+        }
+    };
+    let packages = artifacts.2["packages"]
+        .as_array()
+        .expect("validated by plan");
+    let package_reports = packages.iter().map(|package| {
+        let symbols = package["symbols"].as_array().into_iter().flatten().map(|symbol| {
+            let candidate = symbol.get("rewrite_candidate");
+            let mut symbol_report = json!({
+                "name": symbol.get("name"),
+                "source_path": symbol.get("source_path"),
+                "status": symbol.get("status").cloned().unwrap_or_else(|| if candidate.is_some() { json!("rewrite_candidate") } else { json!("manual") }),
+                "reason": symbol.get("reason"),
+            })
+            ;
+            if let Some(candidate) = candidate {
+                symbol_report["rewrite_candidate"] = candidate.clone();
+            }
+            symbol_report
+        }).collect::<Vec<_>>();
+        json!({
+            "import_path": package["import_path"], "status": package["status"],
+            "reasons": package["reasons"], "depends_on": package["depends_on"],
+            "symbols": symbols,
+        })
+    }).collect::<Vec<_>>();
+    let report = json!({
+        "schema": 1, "status": "reported", "source_language": "go",
+        "snapshot_hash": plan["snapshot_hash"],
+        "resolved_packages": plan["resolved_packages"],
+        "blocked_packages": plan["blocked_packages"],
+        "conversion_order": plan["conversion_order"],
+        "packages": package_reports,
+        "rewrite_candidates": plan["rewrite_candidates"],
+        "limitations": ["partial Go type analysis", "Go source was not executed", "behavior equivalence is unverified"],
+    });
+    if json_output {
+        writeln!(stdout, "{report}")?;
+    } else {
+        writeln!(
+            stdout,
+            "Go migration report: {} resolved, {} blocked (snapshot {}).",
+            report["resolved_packages"].as_u64().unwrap_or(0),
+            report["blocked_packages"].as_u64().unwrap_or(0),
+            report["snapshot_hash"].as_str().unwrap_or_default()
+        )?;
+        for package in report["packages"].as_array().into_iter().flatten() {
+            writeln!(
+                stdout,
+                "  {} [{}]",
+                package["import_path"].as_str().unwrap_or_default(),
+                package["status"].as_str().unwrap_or_default()
+            )?;
+            for symbol in package["symbols"].as_array().into_iter().flatten() {
+                let reason = symbol["reason"]
+                    .as_str()
+                    .or_else(|| {
+                        symbol["reason"]
+                            .as_array()
+                            .map(|_| "see structured reasons")
+                    })
+                    .unwrap_or("");
+                writeln!(
+                    stdout,
+                    "    {} [{}]{}",
+                    symbol["name"].as_str().unwrap_or_default(),
+                    symbol["status"].as_str().unwrap_or("manual"),
+                    if reason.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {reason}")
+                    }
+                )?;
+            }
+        }
+    }
+    Ok(0)
+}
+
 pub(super) struct ConvertOptions<'a> {
     pub migration_directory: Option<&'a str>,
     pub module: Option<&'a str>,
@@ -316,12 +430,12 @@ pub(super) fn convert(
             return Ok(EXIT_DIAGNOSTIC);
         }
     };
-    let candidates = match collect_go008_candidates(selected) {
+    let candidates = match collect_deterministic_candidates(selected) {
         Ok(candidates) if !candidates.is_empty() => candidates,
         Ok(_) => {
             writeln!(
                 stderr,
-                "scatto rewrite convert: freshly scanned module has no GO-008 deterministic candidates"
+                "scatto rewrite convert: freshly scanned module has no supported deterministic candidates"
             )?;
             return Ok(EXIT_DIAGNOSTIC);
         }
@@ -387,7 +501,7 @@ pub(super) fn convert(
     } else {
         writeln!(
             stdout,
-            "Wrote {} type-checked GO-008 candidate(s) to {}; {} other symbol(s) remain manual or blocked. Equivalence is unverified.",
+            "Wrote {} type-checked deterministic candidate(s) to {}; {} other symbol(s) remain manual or blocked. Equivalence is unverified.",
             candidates.len(),
             target.display(),
             skipped_symbols.len()
@@ -468,7 +582,7 @@ fn find_package<'a>(ir: &'a Value, import_path: &str) -> Result<&'a Value, Strin
     Ok(package)
 }
 
-fn collect_go008_candidates(package: &Value) -> Result<Vec<RewriteCandidate>, String> {
+fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandidate>, String> {
     let import_path = package
         .get("import_path")
         .and_then(Value::as_str)
@@ -490,7 +604,7 @@ fn collect_go008_candidates(package: &Value) -> Result<Vec<RewriteCandidate>, St
                 .ok_or_else(|| format!("module {import_path} has a candidate with invalid {field}"))
         };
         let rule_id = string(candidate, "rule_id")?;
-        if rule_id != "GO-008" {
+        if !matches!(rule_id.as_str(), "GO-008" | "GO-009") {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
             ));
@@ -724,7 +838,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact GO-008 predicates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-008 and GO-009 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -1259,6 +1373,25 @@ mod tests {
         let mut missing_edge_target = ir.clone();
         missing_edge_target["packages"][0]["depends_on"] = json!(["example.test/app/missing"]);
         assert!(build_plan_report(&manifest, &inventory, &missing_edge_target).is_err());
+    }
+
+    #[test]
+    fn deterministic_converter_accepts_go008_and_go009_candidates() {
+        let package = json!({
+            "import_path": "example.test/app",
+            "symbols": [
+                {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
+                {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}}
+            ]
+        });
+        let candidates = collect_deterministic_candidates(&package).expect("supported rules");
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.rule_id.as_str())
+                .collect::<Vec<_>>(),
+            ["GO-008", "GO-009"]
+        );
     }
 
     #[test]

@@ -285,6 +285,24 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["rewrite", "report"],
+        keywords: &[
+            "rewrite",
+            "report",
+            "migration",
+            "symbols",
+            "candidates",
+            "stato",
+            "migrazione",
+        ],
+        aliases: &[
+            "report migration readiness by package and symbol",
+            "inspect migration candidates and blockers",
+            "report sullo stato della migrazione",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["rewrite", "convert"],
         keywords: &[
             "rewrite",

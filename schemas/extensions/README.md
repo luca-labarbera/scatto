@@ -26,3 +26,7 @@ results and diagnostic-registry records). Recipes, private symbols and
 standalone documents are not emitted by that slice.
 `sandbox-plan.schema.json` remains draft-only until its ticket emits and tests
 it.
+`go-migration-report.schema.json` validates the read-only, snapshot-bound
+`scatto rewrite report` output. GO-008 and GO-009 are listed in migration plan
+and conversion reports as deterministic candidates; equivalence remains
+unverified.

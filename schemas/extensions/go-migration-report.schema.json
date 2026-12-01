@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-migration-report.schema.json",
+  "title": "Scatto Go migration readiness report",
+  "type": "object",
+  "required": ["schema", "status", "source_language", "snapshot_hash", "resolved_packages", "blocked_packages", "conversion_order", "packages", "rewrite_candidates", "limitations"],
+  "properties": {
+    "schema": { "const": 1 },
+    "status": { "const": "reported" },
+    "source_language": { "const": "go" },
+    "snapshot_hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+    "resolved_packages": { "type": "integer", "minimum": 0 },
+    "blocked_packages": { "type": "integer", "minimum": 0 },
+    "conversion_order": { "type": "array", "items": { "type": "string" } },
+    "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } },
+    "rewrite_candidates": { "type": "array", "items": { "$ref": "#/$defs/candidate" } },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "package": {
+      "type": "object",
+      "required": ["import_path", "status", "reasons", "depends_on", "symbols"],
+      "properties": {
+        "import_path": { "type": "string" },
+        "status": { "enum": ["resolved", "blocked"] },
+        "reasons": { "type": "array" },
+        "depends_on": { "type": "array", "items": { "type": "string" } },
+        "symbols": { "type": "array", "items": { "$ref": "#/$defs/symbol" } }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "required": ["name", "source_path", "status"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "source_path": { "type": ["string", "null"] },
+        "status": { "type": "string" },
+        "reason": {},
+        "rewrite_candidate": { "$ref": "#/$defs/candidateDetail" }
+      }
+    },
+    "candidateDetail": {
+      "type": "object",
+      "required": ["rule_id", "target_name", "target_source"],
+      "properties": {
+        "rule_id": { "enum": ["GO-008", "GO-009"] },
+        "target_name": { "type": "string" },
+        "target_source": { "type": "string" }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "required": ["package", "source_path", "symbol", "rule_id", "target_name", "target_source"],
+      "properties": {
+        "package": { "type": "string" },
+        "source_path": { "type": "string" },
+        "symbol": { "type": "string" },
+        "rule_id": { "enum": ["GO-008", "GO-009"] },
+        "target_name": { "type": "string" },
+        "target_source": { "type": "string" }
+      }
+    }
+  }
+}

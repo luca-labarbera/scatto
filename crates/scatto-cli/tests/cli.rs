@@ -4801,6 +4801,89 @@ fn rewrite_plan_cli_reads_the_three_artifacts_and_emits_the_versioned_plan() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn write_migration_report_fixture(root: &Path, inventory_hash: &str) {
+    let hash = "a".repeat(64);
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
+        "schema":1, "source_language":"go", "importer":{"name":"scatto-go-importer", "protocol":2},
+        "snapshot_hash":hash
+    })).unwrap()).unwrap();
+    fs::write(
+        root.join("inventory.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema":1, "analysis":"go_syntax_only", "snapshot_hash":inventory_hash
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("migration-ir.json"), serde_json::to_vec(&serde_json::json!({
+        "schema":1, "analysis":"partial_go_types_v1", "snapshot_hash":hash,
+        "conversion_order":["example.test/app"],
+        "packages":[{"import_path":"example.test/app", "directory":".", "name":"app", "status":"resolved", "reasons":[], "diagnostics":[], "depends_on":[], "symbols":[
+            {"name":"Ready", "source_path":"app.go", "status":"rewrite_candidate", "rewrite_candidate":{"rule_id":"GO-009", "target_name":"ready", "target_source":"pub fn ready(value: Bool) -> Bool { return value }"}},
+            {"name":"Later", "source_path":"app.go", "status":"manual", "reason":"unsupported call"}
+        ]}]
+    })).unwrap()).unwrap();
+}
+
+#[test]
+fn rewrite_report_cli_is_read_only_and_reports_symbol_reasons_and_candidates() {
+    let root = target_root().join("tmp").join(format!(
+        "go-report-cli-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    write_migration_report_fixture(&root, &"a".repeat(64));
+    let output = scatto(&["rewrite", "report", root.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-migration-report.schema.json",
+        &report,
+        "Go migration report",
+    );
+    assert_eq!(
+        report["packages"][0]["symbols"][0]["rewrite_candidate"]["rule_id"],
+        "GO-009"
+    );
+    assert_eq!(
+        report["packages"][0]["symbols"][1]["reason"],
+        "unsupported call"
+    );
+    assert_eq!(
+        fs::read_dir(&root).unwrap().count(),
+        3,
+        "report must not write migration artifacts"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rewrite_report_cli_rejects_stale_snapshot_artifacts() {
+    let root = target_root().join("tmp").join(format!(
+        "go-report-stale-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    write_migration_report_fixture(&root, &"b".repeat(64));
+    let output = scatto(&["rewrite", "report", root.to_str().unwrap(), "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("different source snapshots"));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn go_conversion_report_schema_keeps_conversion_equivalence_unverified() {
     let report = serde_json::json!({

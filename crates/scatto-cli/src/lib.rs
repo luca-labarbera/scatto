@@ -108,6 +108,7 @@ const COMMAND_DOC: &str = "doc";
 const COMMAND_REWRITE: &str = "rewrite";
 const COMMAND_SCAN: &str = "scan";
 const COMMAND_PLAN: &str = "plan";
+const COMMAND_REPORT: &str = "report";
 const COMMAND_CONVERT: &str = "convert";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
 
@@ -756,6 +757,14 @@ pub fn command() -> Command {
                         ),
                 )
                 .subcommand(
+                    Command::new(COMMAND_REPORT)
+                        .about("Report package and symbol migration readiness without writing files")
+                        .arg(Arg::new(ARG_SOURCE).required(true).value_name("MIGRATION_DIR")
+                            .help("Directory containing manifest.json, inventory.json and migration-ir.json"))
+                        .arg(Arg::new(ARG_JSON).long("json").action(ArgAction::SetTrue)
+                            .help("Write the versioned schema-v1 migration report")),
+                )
+                .subcommand(
                     Command::new(COMMAND_CONVERT)
                         .about("Write deterministic preview candidates to a new Scatto library after checking the source snapshot")
                         .arg(
@@ -1011,6 +1020,12 @@ where
                 stderr,
             ),
             Some((COMMAND_PLAN, matches)) => rewrite::plan(
+                matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
+                matches.get_flag(ARG_JSON),
+                stdout,
+                stderr,
+            ),
+            Some((COMMAND_REPORT, matches)) => rewrite::report(
                 matches.get_one::<String>(ARG_SOURCE).map(String::as_str),
                 matches.get_flag(ARG_JSON),
                 stdout,
