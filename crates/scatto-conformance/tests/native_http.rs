@@ -778,7 +778,9 @@ async fn spin(url: String) -> Result<Unit, HttpError> effects [Network, Task] {{
 }}
 
 async fn main() -> Unit effects [Console, Network, Task] {{
-    let outcome = await task.timeout(spin("{}"), 50)
+    // Let the local TLS stream start even under x86_64 emulation, then cancel
+    // the still-running loop at its next cooperative checkpoint.
+    let outcome = await task.timeout(spin("{}"), 1000)
     let _status = match outcome {{
         Err(TaskError.Timeout) => io.print_int(0),
         _ => io.print_int(1),
