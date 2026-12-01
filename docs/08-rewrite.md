@@ -6,24 +6,32 @@
 
 ## Current implementation
 
-The first M5.3 slice implements `scatto rewrite scan SOURCE --from go --out
-NEW_DIR` through the separately installed `scatto-go-importer`. It reads Go
-modules with Go's standard parser and writes versioned `manifest.json` and
-`inventory.json` files. It records source hashes, module manifests, license
-file names, packages, imports, declarations and byte ranges, tests, build
+The first M5.3 slices implement `scatto rewrite scan SOURCE --from go --out
+NEW_DIR` through the separately installed `scatto-go-importer`. It writes
+versioned `manifest.json`, `inventory.json` and `migration-ir.json` artifacts.
+The syntax inventory records source hashes, module manifests, license file
+names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
-usage, native files and syntax errors. It skips common vendored/build output
+usage, native files and syntax errors. The partial migration IR type-checks
+only packages without imports, build constraints, platform-specific files,
+generated sources, cgo/unsafe or native inputs. Other packages and symbols
+are explicitly blocked or marked manual.
+
+One preview rule, GO-008, emits a candidate snippet for the exact pure
+`int64`/`bool` comparison pattern in `docs/18-rewrite-recipes.md`. The candidate
+is recorded in the IR; `scan` does not write converted source. No Go code,
+tests, generators or build scripts are executed, and the candidate is not an
+equivalence claim. The importer skips common vendored/build output
 directories, does not follow symlinks, enforces file/byte limits, rejects
 overlapping source/output trees and refuses to replace an existing output
-directory. The importer is standard-library-only and performs no network or
-source execution.
+directory. It uses no network and is not a compiler build dependency.
 
-This inventory is syntax-only. It does not resolve Go types or dependencies,
-evaluate build constraints, create migration IR/graph/plan artifacts, convert
-source, or verify behavior. Those gates remain open; the command never claims
-that scanning means translation is possible.
+Dependency resolution beyond the bounded no-import subset, the complete
+migration IR, dependency graph/plan, conversion command, source maps and
+differential verification remain open. Scanning never claims that a package
+is translatable just because its syntax parses.
 
-Build the helper from its module directory with
+Build the protocol-2 helper from its module directory with
 `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o
 ../../target/debug/scatto-go-importer .`. Install it beside `scatto`, put it
 on `PATH`, or set `SCATTO_GO_IMPORTER` to its executable path. Scatto checks

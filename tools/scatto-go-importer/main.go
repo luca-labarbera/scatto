@@ -10,20 +10,24 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 const (
-	importerVersion = "0.1.0"
+	importerVersion = "0.2.0"
+	protocolVersion = 2
 	maxSourceFiles  = 50_000
 	maxSourceBytes  = int64(512 << 20)
 	maxFileBytes    = int64(16 << 20)
@@ -63,6 +67,48 @@ type inventory struct {
 	Files        []goFile      `json:"files"`
 	SpecialFiles []specialFile `json:"special_files"`
 	Diagnostics  []diagnostic  `json:"diagnostics"`
+}
+
+type migrationIR struct {
+	Schema            int         `json:"schema"`
+	SnapshotHash      string      `json:"snapshot_hash"`
+	Analysis          string      `json:"analysis"`
+	GoToolchain       string      `json:"go_toolchain"`
+	ResolvedPackages  int         `json:"resolved_packages"`
+	BlockedPackages   int         `json:"blocked_packages"`
+	RewriteCandidates int         `json:"rewrite_candidates"`
+	Packages          []packageIR `json:"packages"`
+}
+
+type packageIR struct {
+	Directory   string     `json:"directory"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Reasons     []string   `json:"reasons"`
+	Diagnostics []string   `json:"diagnostics"`
+	Symbols     []irSymbol `json:"symbols"`
+}
+
+type irSymbol struct {
+	ID               string            `json:"id"`
+	SourcePath       string            `json:"source_path"`
+	Kind             string            `json:"kind"`
+	Name             string            `json:"name"`
+	Receiver         string            `json:"receiver,omitempty"`
+	Exported         bool              `json:"exported"`
+	StartByte        int               `json:"start_byte"`
+	EndByte          int               `json:"end_byte"`
+	Status           string            `json:"status"`
+	Reason           string            `json:"reason,omitempty"`
+	GoType           string            `json:"go_type,omitempty"`
+	ConstantValue    string            `json:"constant_value,omitempty"`
+	RewriteCandidate *rewriteCandidate `json:"rewrite_candidate,omitempty"`
+}
+
+type rewriteCandidate struct {
+	RuleID       string `json:"rule_id"`
+	TargetName   string `json:"target_name"`
+	TargetSource string `json:"target_source"`
 }
 
 type goFile struct {
@@ -110,7 +156,7 @@ type diagnostic struct {
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--version" && os.Args[2] == "--json" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"schema": 1, "name": "scatto-go-importer", "version": importerVersion, "protocol": 1,
+			"schema": 1, "name": "scatto-go-importer", "version": importerVersion, "protocol": protocolVersion,
 		})
 		return
 	}
@@ -174,19 +220,26 @@ func run(args []string) error {
 	if err := writeJSON(filepath.Join(tmp, "inventory.json"), result.inventory); err != nil {
 		return err
 	}
+	if err := writeJSON(filepath.Join(tmp, "migration-ir.json"), result.ir); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, out); err != nil {
 		return fmt.Errorf("publish inventory: %w", err)
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"schema": 1, "status": "scanned", "snapshot_hash": result.manifest.SnapshotHash,
+		"schema": 2, "status": "scanned", "snapshot_hash": result.manifest.SnapshotHash,
 		"files": len(result.inventory.Files), "symbols": result.symbols,
-		"blocked_files": result.blocked,
+		"blocked_files":      result.blocked,
+		"resolved_packages":  result.ir.ResolvedPackages,
+		"blocked_packages":   result.ir.BlockedPackages,
+		"rewrite_candidates": result.ir.RewriteCandidates,
 	})
 }
 
 type scanResult struct {
 	manifest  manifest
 	inventory inventory
+	ir        migrationIR
 	symbols   int
 	blocked   int
 }
@@ -292,11 +345,545 @@ func scan(root string) (scanResult, error) {
 	digest := sha256.Sum256([]byte(strings.Join(digestLines, "\n")))
 	snapshot := hex.EncodeToString(digest[:])
 	result.manifest = manifest{
-		Schema: 1, SourceLanguage: "go", Importer: importerInfo{Name: "scatto-go-importer", Version: importerVersion, Protocol: 1},
+		Schema: 1, SourceLanguage: "go", Importer: importerInfo{Name: "scatto-go-importer", Version: importerVersion, Protocol: protocolVersion},
 		SnapshotHash: snapshot, Modules: moduleFiles, LicenseFiles: licenseFiles,
 	}
 	result.inventory.SnapshotHash = snapshot
+	result.ir = buildMigrationIR(rootDir, root, result.inventory, moduleFiles, snapshot)
 	return result, nil
+}
+
+type sourcePackage struct {
+	directory string
+	name      string
+	paths     []string
+	reasons   map[string]bool
+}
+
+func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []moduleInfo, snapshot string) migrationIR {
+	ir := migrationIR{
+		Schema: 1, SnapshotHash: snapshot, Analysis: "partial_go_types_v1",
+		GoToolchain: runtime.Version(), Packages: []packageIR{},
+	}
+	groups := make(map[string]*sourcePackage)
+	packageNames := make(map[string]map[string]bool)
+	filesByPath := make(map[string]goFile, len(inv.Files))
+	for _, file := range inv.Files {
+		filesByPath[file.Path] = file
+		if file.Test || file.Package == "" {
+			continue
+		}
+		directory := filepath.ToSlash(filepath.Dir(filepath.FromSlash(file.Path)))
+		if directory == "." {
+			directory = ""
+		}
+		key := directory + "\x00" + file.Package
+		group := groups[key]
+		if group == nil {
+			group = &sourcePackage{directory: directory, name: file.Package, reasons: make(map[string]bool)}
+			groups[key] = group
+		}
+		group.paths = append(group.paths, file.Path)
+		if packageNames[directory] == nil {
+			packageNames[directory] = make(map[string]bool)
+		}
+		packageNames[directory][file.Package] = true
+		if file.ParseError != "" {
+			group.reasons["syntax_error"] = true
+		}
+		if len(file.BuildConstraints) > 0 {
+			group.reasons["build_constraints_require_target_selection"] = true
+		}
+		if file.Generated {
+			group.reasons["generated_source_requires_review"] = true
+		}
+		if file.HasUnsafe || file.UsesCgo {
+			group.reasons["unsafe_or_cgo_source"] = true
+		}
+		if len(file.Imports) > 0 {
+			group.reasons["imports_are_not_resolved_by_importer_v1"] = true
+		}
+		if isPlatformSpecificGoFile(file.Path) {
+			group.reasons["platform_specific_source_requires_target_selection"] = true
+		}
+	}
+	for _, special := range inv.SpecialFiles {
+		switch special.Kind {
+		case "go_assembly", "c_source", "c_header", "native_object":
+			directory := filepath.ToSlash(filepath.Dir(filepath.FromSlash(special.Path)))
+			if directory == "." {
+				directory = ""
+			}
+			for key, group := range groups {
+				if group.directory == directory {
+					group.reasons["native_files_require_manual_review"] = true
+					groups[key] = group
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		left, right := groups[keys[i]], groups[keys[j]]
+		if left.directory == right.directory {
+			return left.name < right.name
+		}
+		return left.directory < right.directory
+	})
+	for _, key := range keys {
+		group := groups[key]
+		sort.Strings(group.paths)
+		if len(packageNames[group.directory]) > 1 {
+			group.reasons["multiple_package_names_in_directory"] = true
+		}
+		result := analyzePackage(rootDir, root, group, filesByPath, modules)
+		ir.Packages = append(ir.Packages, result)
+		if result.Status == "resolved" {
+			ir.ResolvedPackages++
+		} else {
+			ir.BlockedPackages++
+		}
+		for _, symbol := range result.Symbols {
+			if symbol.RewriteCandidate != nil {
+				ir.RewriteCandidates++
+			}
+		}
+	}
+	return ir
+}
+
+func analyzePackage(rootDir *os.Root, root string, group *sourcePackage, filesByPath map[string]goFile, modules []moduleInfo) packageIR {
+	paths := append([]string(nil), group.paths...)
+	reasons := sortedKeys(group.reasons)
+	result := packageIR{
+		Directory: group.directory, Name: group.name, Status: "blocked",
+		Reasons: reasons, Diagnostics: []string{}, Symbols: []irSymbol{},
+	}
+	fset := token.NewFileSet()
+	asts := make([]*ast.File, 0, len(paths))
+	for _, path := range paths {
+		if filesByPath[path].ParseError != "" {
+			continue
+		}
+		source, err := readSourceFile(rootDir, root, path)
+		if err != nil {
+			result.Reasons = appendUnique(result.Reasons, "source_changed_or_unreadable_during_type_check")
+			result.Diagnostics = append(result.Diagnostics, path+": source changed or became unreadable during type analysis")
+			continue
+		}
+		sum := sha256.Sum256(source)
+		if hex.EncodeToString(sum[:]) != filesByPath[path].SHA256 {
+			result.Reasons = appendUnique(result.Reasons, "source_changed_during_type_check")
+			continue
+		}
+		parsed, err := parser.ParseFile(fset, path, source, parser.ParseComments|parser.AllErrors)
+		if err != nil {
+			result.Reasons = appendUnique(result.Reasons, "syntax_error")
+			result.Diagnostics = append(result.Diagnostics, err.Error())
+			continue
+		}
+		asts = append(asts, parsed)
+	}
+	if len(asts) == 0 {
+		result.Symbols = blockedSymbols(group, filesByPath, result.Reasons)
+		return result
+	}
+	if len(result.Reasons) == 0 {
+		var diagnostics []string
+		info := &types.Info{
+			Types:      make(map[ast.Expr]types.TypeAndValue),
+			Defs:       make(map[*ast.Ident]types.Object),
+			Uses:       make(map[*ast.Ident]types.Object),
+			Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		}
+		config := types.Config{
+			GoVersion: packageGoVersion(group.directory, modules),
+			Error: func(err error) {
+				if len(diagnostics) < 12 {
+					diagnostics = append(diagnostics, err.Error())
+				}
+			},
+		}
+		importPath := packageImportPath(group.directory, modules)
+		checked, err := config.Check(importPath, fset, asts, info)
+		if err != nil {
+			result.Reasons = appendUnique(result.Reasons, "go_type_check_failed")
+			result.Diagnostics = append(result.Diagnostics, diagnostics...)
+		} else {
+			result.Status = "resolved"
+			result.Symbols = resolvedSymbols(group, filesByPath, asts, fset, info, checked)
+			resolveCandidateCollisions(result.Symbols)
+			return result
+		}
+	}
+	result.Reasons = sortedUnique(result.Reasons)
+	result.Diagnostics = sortedUnique(result.Diagnostics)
+	result.Symbols = blockedSymbols(group, filesByPath, result.Reasons)
+	return result
+}
+
+func blockedSymbols(group *sourcePackage, filesByPath map[string]goFile, reasons []string) []irSymbol {
+	reason := strings.Join(sortedUnique(reasons), ", ")
+	var symbols []irSymbol
+	for _, path := range group.paths {
+		file := filesByPath[path]
+		for _, declaration := range file.Declarations {
+			symbols = append(symbols, irSymbol{
+				ID: symbolID(path, declaration), SourcePath: path, Kind: declaration.Kind,
+				Name: declaration.Name, Receiver: declaration.Receiver, Exported: declaration.Exported,
+				StartByte: declaration.StartByte, EndByte: declaration.EndByte,
+				Status: "blocked", Reason: reason,
+			})
+		}
+	}
+	return symbols
+}
+
+func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files []*ast.File, fset *token.FileSet, info *types.Info, checked *types.Package) []irSymbol {
+	var symbols []irSymbol
+	qualifier := func(pkg *types.Package) string {
+		if pkg == nil || pkg == checked {
+			return ""
+		}
+		return pkg.Name()
+	}
+	for _, file := range files {
+		path := filepath.ToSlash(fset.File(file.Pos()).Name())
+		if _, ok := filesByPath[path]; !ok {
+			continue
+		}
+		append := func(name *ast.Ident, kind, receiver string, end token.Pos, node ast.Node) {
+			if name == nil {
+				return
+			}
+			object := info.Defs[name]
+			if object == nil {
+				symbols = append(symbols, irSymbol{
+					ID:         symbolID(path, declaration{Name: name.Name, Kind: kind, Receiver: receiver, StartByte: fset.File(name.Pos()).Offset(name.Pos()), EndByte: fset.File(name.Pos()).Offset(end)}),
+					SourcePath: path, Kind: kind, Name: name.Name, Receiver: receiver,
+					Exported: ast.IsExported(name.Name), StartByte: fset.File(name.Pos()).Offset(name.Pos()),
+					EndByte: fset.File(name.Pos()).Offset(end), Status: "blocked", Reason: "go_types_did_not_resolve_symbol",
+				})
+				return
+			}
+			entry := irSymbol{
+				ID:         symbolID(path, declaration{Name: name.Name, Kind: kind, Receiver: receiver, StartByte: fset.File(name.Pos()).Offset(name.Pos()), EndByte: fset.File(name.Pos()).Offset(end)}),
+				SourcePath: path, Kind: kind, Name: name.Name, Receiver: receiver,
+				Exported: ast.IsExported(name.Name), StartByte: fset.File(name.Pos()).Offset(name.Pos()),
+				EndByte: fset.File(name.Pos()).Offset(end), Status: "manual",
+				Reason: "no deterministic rewrite rule matched",
+				GoType: types.TypeString(object.Type(), qualifier),
+			}
+			if constantValue, ok := object.(*types.Const); ok {
+				entry.ConstantValue = constantValue.Val().ExactString()
+			}
+			if fn, ok := node.(*ast.FuncDecl); ok {
+				if candidate := adultPredicateCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
+				}
+			}
+			symbols = append(symbols, entry)
+		}
+		for _, declarationNode := range file.Decls {
+			switch node := declarationNode.(type) {
+			case *ast.FuncDecl:
+				receiver := receiverSource(node.Recv, fset)
+				append(node.Name, "function", receiver, node.End(), node)
+			case *ast.GenDecl:
+				kind := strings.ToLower(node.Tok.String())
+				for _, spec := range node.Specs {
+					switch item := spec.(type) {
+					case *ast.TypeSpec:
+						append(item.Name, "type", "", item.End(), nil)
+					case *ast.ValueSpec:
+						for _, name := range item.Names {
+							append(name, kind, "", item.End(), nil)
+						}
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(symbols, func(i, j int) bool {
+		if symbols[i].SourcePath == symbols[j].SourcePath {
+			return symbols[i].StartByte < symbols[j].StartByte
+		}
+		return symbols[i].SourcePath < symbols[j].SourcePath
+	})
+	return symbols
+}
+
+func adultPredicateCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 1 {
+		return nil
+	}
+	for _, group := range file.Comments {
+		if group.Pos() >= fn.Pos() && group.End() <= fn.End() {
+			return nil
+		}
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Params().Len() != 1 || signature.Results().Len() != 1 || signature.Variadic() ||
+		!types.Identical(signature.Params().At(0).Type(), types.Typ[types.Int64]) ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Bool]) {
+		return nil
+	}
+	parameter := signature.Params().At(0).Name()
+	if parameter == "" || parameter == "_" || !isASCIIGoIdentifier(parameter) {
+		return nil
+	}
+	returned, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(returned.Results) != 1 {
+		return nil
+	}
+	comparison, ok := returned.Results[0].(*ast.BinaryExpr)
+	if !ok || !(comparison.Op == token.GTR || comparison.Op == token.GEQ || comparison.Op == token.LSS || comparison.Op == token.LEQ || comparison.Op == token.EQL || comparison.Op == token.NEQ) {
+		return nil
+	}
+	identifier, ok := comparison.X.(*ast.Ident)
+	if !ok || identifier.Name != parameter || !types.Identical(info.TypeOf(identifier), types.Typ[types.Int64]) {
+		return nil
+	}
+	literal, ok := comparison.Y.(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT || !isDecimalIntegerLiteral(literal.Value) {
+		return nil
+	}
+	constantValue := constant.MakeFromLiteral(literal.Value, token.INT, 0)
+	if constantValue.Kind() != constant.Int {
+		return nil
+	}
+	value, exact := constant.Int64Val(constantValue)
+	if !exact {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	target := fmt.Sprintf("%sfn %s(%s: Int) -> Bool {\n    return %s %s %d\n}", visibility, targetName, parameter, parameter, comparison.Op, value)
+	return &rewriteCandidate{RuleID: "GO-008", TargetName: targetName, TargetSource: target}
+}
+
+func isDecimalIntegerLiteral(value string) bool {
+	if value == "" || len(value) > 1 && value[0] == '0' {
+		return false
+	}
+	return !strings.HasPrefix(value, "0x") && !strings.HasPrefix(value, "0X") &&
+		!strings.HasPrefix(value, "0b") && !strings.HasPrefix(value, "0B") &&
+		!strings.HasPrefix(value, "0o") && !strings.HasPrefix(value, "0O")
+}
+
+func resolveCandidateCollisions(symbols []irSymbol) {
+	targetIndexes := make(map[string][]int)
+	for index := range symbols {
+		targetName := ""
+		if symbols[index].RewriteCandidate != nil {
+			targetName = symbols[index].RewriteCandidate.TargetName
+		} else if mapped, ok := goNameToSnakeCase(symbols[index].Name); ok {
+			targetName = mapped
+		}
+		if targetName != "" {
+			targetIndexes[targetName] = append(targetIndexes[targetName], index)
+		}
+	}
+	for _, indexes := range targetIndexes {
+		if len(indexes) < 2 {
+			continue
+		}
+		for _, index := range indexes {
+			if symbols[index].RewriteCandidate != nil {
+				symbols[index].RewriteCandidate = nil
+				symbols[index].Status = "manual"
+				symbols[index].Reason = "target name collides with another source symbol"
+			}
+		}
+	}
+}
+
+func symbolID(path string, value declaration) string {
+	identity := value.Name
+	if value.Receiver != "" {
+		identity = value.Receiver + "." + identity
+	}
+	return fmt.Sprintf("%s#%s:%s@%d", path, value.Kind, identity, value.StartByte)
+}
+
+func receiverSource(receiver *ast.FieldList, fset *token.FileSet) string {
+	if receiver == nil || len(receiver.List) == 0 {
+		return ""
+	}
+	var formatted strings.Builder
+	if format.Node(&formatted, fset, receiver.List[0].Type) != nil {
+		return ""
+	}
+	return formatted.String()
+}
+
+func packageImportPath(directory string, modules []moduleInfo) string {
+	module := moduleForDirectory(directory, modules)
+	if module == nil {
+		return directory
+	}
+	moduleRoot := filepath.ToSlash(filepath.Dir(filepath.FromSlash(module.Path)))
+	relative := directory
+	if moduleRoot != "." && moduleRoot != "" {
+		relative = strings.TrimPrefix(directory, moduleRoot)
+		relative = strings.TrimPrefix(relative, "/")
+	}
+	if relative == "" || relative == "." {
+		return module.ModulePath
+	}
+	return strings.TrimRight(module.ModulePath, "/") + "/" + relative
+}
+
+func packageGoVersion(directory string, modules []moduleInfo) string {
+	module := moduleForDirectory(directory, modules)
+	if module == nil || module.GoVersion == "" {
+		return ""
+	}
+	parts := strings.Split(module.GoVersion, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	return "go" + parts[0] + "." + parts[1]
+}
+
+func moduleForDirectory(directory string, modules []moduleInfo) *moduleInfo {
+	var selected *moduleInfo
+	selectedDepth := -1
+	for index := range modules {
+		moduleRoot := filepath.ToSlash(filepath.Dir(filepath.FromSlash(modules[index].Path)))
+		if moduleRoot == "." {
+			moduleRoot = ""
+		}
+		if moduleRoot != "" && directory != moduleRoot && !strings.HasPrefix(directory, moduleRoot+"/") {
+			continue
+		}
+		depth := strings.Count(moduleRoot, "/") + 1
+		if moduleRoot == "" {
+			depth = 0
+		}
+		if depth > selectedDepth {
+			selected = &modules[index]
+			selectedDepth = depth
+		}
+	}
+	return selected
+}
+
+func isPlatformSpecificGoFile(path string) bool {
+	name := strings.TrimSuffix(filepath.Base(path), ".go")
+	parts := strings.Split(name, "_")
+	if len(parts) < 2 {
+		return false
+	}
+	last := parts[len(parts)-1]
+	if knownGOOS(last) || knownGOARCH(last) {
+		return true
+	}
+	return len(parts) >= 3 && knownGOOS(parts[len(parts)-2]) && knownGOARCH(last)
+}
+
+func knownGOOS(value string) bool {
+	switch value {
+	case "aix", "android", "darwin", "dragonfly", "freebsd", "illumos", "ios", "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows":
+		return true
+	default:
+		return false
+	}
+}
+
+func knownGOARCH(value string) bool {
+	switch value {
+	case "386", "amd64", "amd64p32", "arm", "arm64", "loong64", "mips", "mipsle", "mips64", "mips64le", "ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm":
+		return true
+	default:
+		return false
+	}
+}
+
+func sortedKeys(values map[string]bool) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func sortedUnique(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	sort.Strings(values)
+	result := values[:1]
+	for _, value := range values[1:] {
+		if value != result[len(result)-1] {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, current := range values {
+		if current == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+func isASCIIGoIdentifier(value string) bool {
+	if value == "" {
+		return false
+	}
+	for index, char := range value {
+		if !(char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || index > 0 && char >= '0' && char <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func goNameToSnakeCase(value string) (string, bool) {
+	if !isASCIIGoIdentifier(value) {
+		return "", false
+	}
+	runes := []rune(value)
+	var output strings.Builder
+	for index, current := range runes {
+		if current >= 'A' && current <= 'Z' {
+			previousLower := index > 0 && (runes[index-1] >= 'a' && runes[index-1] <= 'z' || runes[index-1] >= '0' && runes[index-1] <= '9')
+			nextLower := index+1 < len(runes) && runes[index+1] >= 'a' && runes[index+1] <= 'z'
+			previousUpper := index > 0 && runes[index-1] >= 'A' && runes[index-1] <= 'Z'
+			if index > 0 && (previousLower || previousUpper && nextLower) {
+				output.WriteByte('_')
+			}
+			output.WriteRune(current + ('a' - 'A'))
+		} else {
+			output.WriteRune(current)
+		}
+	}
+	return output.String(), true
+}
+
+func scattoKeyword(value string) bool {
+	switch value {
+	case "async", "await", "effects", "for", "spawn", "extern", "unsafe", "trait", "impl", "class", "null", "throw", "try", "macro", "yield", "switch", "do", "defer", "fn", "pub", "let", "if", "else", "while", "match", "return", "using", "type", "where", "in":
+		return true
+	default:
+		return false
+	}
 }
 
 func readSourceFile(rootDir *os.Root, root, relativePath string) ([]byte, error) {

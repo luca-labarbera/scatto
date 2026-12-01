@@ -712,7 +712,7 @@ pub fn command() -> Command {
                 .arg_required_else_help(true)
                 .subcommand(
                     Command::new(COMMAND_SCAN)
-                        .about("Create a read-only syntax inventory (currently Go)")
+                        .about("Create a bounded Go inventory and typed rewrite preview without source execution")
                         .arg(
                             Arg::new(ARG_SOURCE)
                                 .required(true)

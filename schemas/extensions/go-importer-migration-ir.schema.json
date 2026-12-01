@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/go-importer-migration-ir.schema.json",
+  "title": "Scatto Partial Go Migration IR",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "snapshot_hash", "analysis", "go_toolchain", "resolved_packages", "blocked_packages", "rewrite_candidates", "packages"],
+  "properties": {
+    "schema": { "const": 1 },
+    "snapshot_hash": { "$ref": "#/$defs/sha256" },
+    "analysis": { "const": "partial_go_types_v1" },
+    "go_toolchain": { "type": "string", "minLength": 1 },
+    "resolved_packages": { "type": "integer", "minimum": 0 },
+    "blocked_packages": { "type": "integer", "minimum": 0 },
+    "rewrite_candidates": { "type": "integer", "minimum": 0 },
+    "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "relativePath": { "type": "string", "minLength": 1, "not": { "pattern": "(^/|(^|/)\\.\\.(/|$))" } },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["directory", "name", "status", "reasons", "diagnostics", "symbols"],
+      "properties": {
+        "directory": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["resolved", "blocked"] },
+        "reasons": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "symbols": { "type": "array", "items": { "$ref": "#/$defs/symbol" } }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source_path", "kind", "name", "exported", "start_byte", "end_byte", "status"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "source_path": { "$ref": "#/$defs/relativePath" },
+        "kind": { "enum": ["function", "type", "const", "var"] },
+        "name": { "type": "string", "minLength": 1 },
+        "receiver": { "type": "string" },
+        "exported": { "type": "boolean" },
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 },
+        "status": { "enum": ["rewrite_candidate", "manual", "blocked"] },
+        "reason": { "type": "string" },
+        "go_type": { "type": "string" },
+        "constant_value": { "type": "string" },
+        "rewrite_candidate": { "$ref": "#/$defs/rewriteCandidate" }
+      }
+    },
+    "rewriteCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "target_name", "target_source"],
+      "properties": {
+        "rule_id": { "const": "GO-008" },
+        "target_name": { "type": "string", "minLength": 1 },
+        "target_source": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

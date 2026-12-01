@@ -10,7 +10,7 @@ use crate::{EXIT_DIAGNOSTIC, EXIT_INTERNAL, EXIT_USAGE};
 
 const IMPORTER_ENV: &str = "SCATTO_GO_IMPORTER";
 const IMPORTER_NAME: &str = "scatto-go-importer";
-const IMPORTER_PROTOCOL: u64 = 1;
+const IMPORTER_PROTOCOL: u64 = 2;
 
 pub(super) fn scan(
     source: Option<&str>,
@@ -77,7 +77,8 @@ pub(super) fn scan(
     )?;
     writeln!(
         stdout,
-        "Source code was not executed. Type resolution, conversion, and equivalence verification are not included in this slice."
+        "Partial types: {} packages resolved, {} blocked; {} deterministic rewrite candidate(s) recorded in migration-ir.json. No source was modified and behavior equivalence is unverified.",
+        summary.resolved_packages, summary.blocked_packages, summary.rewrite_candidates,
     )?;
     Ok(0)
 }
@@ -87,6 +88,9 @@ struct ScanSummary {
     files: u64,
     symbols: u64,
     blocked_files: u64,
+    resolved_packages: u64,
+    blocked_packages: u64,
+    rewrite_candidates: u64,
     snapshot_hash: String,
 }
 
@@ -173,10 +177,10 @@ fn parse_summary(output: &Output) -> Result<ScanSummary, String> {
 }
 
 fn parse_summary_value(value: &Value) -> Result<ScanSummary, String> {
-    if value.get("schema").and_then(Value::as_u64) != Some(1)
+    if value.get("schema").and_then(Value::as_u64) != Some(2)
         || value.get("status").and_then(Value::as_str) != Some("scanned")
     {
-        return Err("schema or status does not match protocol v1".to_owned());
+        return Err("schema or status does not match protocol v2".to_owned());
     }
     let snapshot_hash = value
         .get("snapshot_hash")
@@ -194,6 +198,9 @@ fn parse_summary_value(value: &Value) -> Result<ScanSummary, String> {
         files: number("files")?,
         symbols: number("symbols")?,
         blocked_files: number("blocked_files")?,
+        resolved_packages: number("resolved_packages")?,
+        blocked_packages: number("blocked_packages")?,
+        rewrite_candidates: number("rewrite_candidates")?,
         snapshot_hash,
     })
 }
@@ -219,17 +226,21 @@ mod tests {
     #[test]
     fn scan_summary_requires_protocol_and_snapshot_identity() {
         let value = serde_json::json!({
-            "schema": 1,
+            "schema": 2,
             "status": "scanned",
             "snapshot_hash": "a".repeat(64),
             "files": 2,
             "symbols": 3,
-            "blocked_files": 1
+            "blocked_files": 1,
+            "resolved_packages": 1,
+            "blocked_packages": 0,
+            "rewrite_candidates": 1
         });
         let summary = parse_summary_value(&value).expect("valid summary");
         assert_eq!(summary.files, 2);
         assert_eq!(summary.symbols, 3);
         assert_eq!(summary.blocked_files, 1);
+        assert_eq!(summary.rewrite_candidates, 1);
 
         let invalid = serde_json::json!({
             "schema": 1,

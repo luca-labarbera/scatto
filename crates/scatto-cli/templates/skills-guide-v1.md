@@ -59,5 +59,6 @@ scatto rewrite scan ./legacy --from go --out ./migration
 ```
 
 This requires the separately installed `scatto-go-importer`. It writes a
-syntax inventory to the explicit output directory; it does not execute or
-modify the source project.
+bounded syntax inventory, partial typed IR and conservative rewrite previews
+to the explicit output directory; it does not execute or modify the source
+project.

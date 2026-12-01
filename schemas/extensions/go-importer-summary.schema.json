@@ -1,16 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://scatto.dev/schemas/extensions/go-importer-summary.schema.json",
-  "title": "Scatto Go Importer Summary",
+  "title": "Scatto Go Importer Scan Summary",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "status", "snapshot_hash", "files", "symbols", "blocked_files"],
+  "required": ["schema", "status", "snapshot_hash", "files", "symbols", "blocked_files", "resolved_packages", "blocked_packages", "rewrite_candidates"],
   "properties": {
-    "schema": { "const": 1 },
+    "schema": { "const": 2 },
     "status": { "const": "scanned" },
     "snapshot_hash": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
     "files": { "type": "integer", "minimum": 0 },
     "symbols": { "type": "integer", "minimum": 0 },
-    "blocked_files": { "type": "integer", "minimum": 0 }
+    "blocked_files": { "type": "integer", "minimum": 0 },
+    "resolved_packages": { "type": "integer", "minimum": 0 },
+    "blocked_packages": { "type": "integer", "minimum": 0 },
+    "rewrite_candidates": { "type": "integer", "minimum": 0 }
   }
 }

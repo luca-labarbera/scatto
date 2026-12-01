@@ -117,7 +117,7 @@ func TestRunWritesOnlyNewNonOverlappingOutput(t *testing.T) {
 	if err := run([]string{"scan", "--root", root, "--out", out}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"manifest.json", "inventory.json"} {
+	for _, name := range []string{"manifest.json", "inventory.json", "migration-ir.json"} {
 		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
 			t.Fatalf("missing %s: %v", name, err)
 		}
@@ -178,6 +178,108 @@ func TestScanDoesNotFollowSourceSymlinks(t *testing.T) {
 	}
 	if len(result.inventory.Files) != 0 {
 		t.Fatalf("scanner followed a source symlink: %+v", result.inventory.Files)
+	}
+}
+
+func TestMigrationIRResolvesAndProposesOnlyThePurePredicateRule(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/pure\n\ngo 1.26\n")
+	writeFixture(t, root, "adult.go", `package pure
+func IsAdult(age int64) bool { return age >= 18 }
+func Add(left, right int64) int64 { return left + right }
+func IsAdultHex(age int64) bool { return age >= 0x12 }
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 1 {
+		t.Fatalf("unexpected IR summary: %+v", result.ir)
+	}
+	pkg := result.ir.Packages[0]
+	if pkg.Status != "resolved" || len(pkg.Symbols) != 3 {
+		t.Fatalf("unexpected package IR: %+v", pkg)
+	}
+	var adult, add, hexAdult *irSymbol
+	for index := range pkg.Symbols {
+		switch pkg.Symbols[index].Name {
+		case "IsAdult":
+			adult = &pkg.Symbols[index]
+		case "Add":
+			add = &pkg.Symbols[index]
+		case "IsAdultHex":
+			hexAdult = &pkg.Symbols[index]
+		}
+	}
+	if adult == nil || adult.Status != "rewrite_candidate" || adult.GoType != "func(age int64) bool" {
+		t.Fatalf("Go type or candidate missing: %+v", adult)
+	}
+	if adult.RewriteCandidate == nil || adult.RewriteCandidate.RuleID != "GO-008" || adult.RewriteCandidate.TargetName != "is_adult" {
+		t.Fatalf("unexpected deterministic candidate: %+v", adult.RewriteCandidate)
+	}
+	if want := "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"; adult.RewriteCandidate.TargetSource != want {
+		t.Fatalf("candidate source = %q, want %q", adult.RewriteCandidate.TargetSource, want)
+	}
+	if add == nil || add.Status != "manual" || add.RewriteCandidate != nil {
+		t.Fatalf("overflow-sensitive arithmetic must remain manual: %+v", add)
+	}
+	if hexAdult == nil || hexAdult.Status != "manual" || hexAdult.RewriteCandidate != nil {
+		t.Fatalf("non-decimal literal must remain manual: %+v", hexAdult)
+	}
+}
+
+func TestMigrationIRBlocksUnresolvedAndBuildConstrainedPackages(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/blocked\n\ngo 1.26\n")
+	writeFixture(t, root, "external.go", "package blocked\nimport \"fmt\"\nfunc Value() string { return fmt.Sprint(1) }\n")
+	writeFixture(t, root, "linux_linux.go", "//go:build linux\npackage blocked\nfunc Platform() int64 { return 1 }\n")
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.BlockedPackages != 1 || result.ir.ResolvedPackages != 0 || result.ir.RewriteCandidates != 0 {
+		t.Fatalf("unsupported package was not blocked: %+v", result.ir)
+	}
+	pkg := result.ir.Packages[0]
+	if pkg.Status != "blocked" || len(pkg.Reasons) == 0 {
+		t.Fatalf("blocked package lacks reasons: %+v", pkg)
+	}
+}
+
+func TestMigrationIRRejectsShadowedBuiltinTypeNames(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/shadow\n\ngo 1.26\n")
+	writeFixture(t, root, "shadow.go", `package shadow
+type int64 = string
+func IsAdult(age int64) bool { return age >= 18 }
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.BlockedPackages != 1 || result.ir.RewriteCandidates != 0 {
+		t.Fatalf("shadowed builtin type was accepted: %+v", result.ir)
+	}
+}
+
+func TestMigrationIRBlocksTargetNameCollisions(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/collisions\n\ngo 1.26\n")
+	writeFixture(t, root, "adult.go", `package collisions
+func IsAdult(age int64) bool { return age >= 18 }
+func Is_Adult(age int64) bool { return age >= 18 }
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.RewriteCandidates != 0 {
+		t.Fatalf("colliding target names must block both previews: %+v", result.ir)
+	}
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		if symbol.RewriteCandidate != nil || symbol.Status != "manual" || symbol.Reason != "target name collides with another source symbol" {
+			t.Fatalf("collision was not recorded on symbol %q: %+v", symbol.Name, symbol)
+		}
 	}
 }
 

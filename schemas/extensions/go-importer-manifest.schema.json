@@ -15,7 +15,7 @@
       "properties": {
         "name": { "const": "scatto-go-importer" },
         "version": { "type": "string", "minLength": 1 },
-        "protocol": { "const": 1 }
+        "protocol": { "const": 2 }
       }
     },
     "snapshot_hash": { "$ref": "#/$defs/sha256" },

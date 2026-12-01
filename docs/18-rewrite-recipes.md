@@ -11,6 +11,7 @@ Each rule is valid only when source type facts and behavioral preconditions hold
 | GO-005 | slice/map | Array/Map | Go alias mutation, nil vs empty, map iteration, key semantics differ; prove unobserved or adapt |
 | GO-006 | `defer f.Close()` | `using` | LIFO, close error handling, function-scope vs block-scope must match; no recover semantics |
 | GO-007 | goroutine/channel/select | scoped Task/worker | not direct mapping, shared memory/select semantics and detached work require review |
+| GO-008 | pure `func IsAdult(age int64) bool { return age >= 18 }` | pure comparison function | exact resolved `int64`/`bool` signature, one parameter-to-decimal-integer comparison, no imports/build variants, no comments/extra statements/target-name collision; preview only until differential verification |
 | TS-001 | strict `T | undefined` or `T | null` | Option<T> | distinguish both when source observes them; absent object key vs explicit null preserved |
 | TS-002 | discriminated union | nominal enum | preserve wire tag and payload mapping, structural assignability differs |
 | TS-003 | `number` | Float | JS number IEEE; choose Int only with proven integer/range constraints and overflow semantics |

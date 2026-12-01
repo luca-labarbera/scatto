@@ -4009,52 +4009,64 @@ native conformance suite
 exit 0 in 56.00s
 ```
 
-## M5.3 Go importer: syntax inventory slice
+## M5.3 Go importer: inventory and partial typed IR
 
-Status: IN PROGRESS; this slice is syntax-only and does not complete M5.3.
-ADR 0091 is proposed under open decision D126.
+Status: IN PROGRESS; the inventory and one preview rule are implemented, but
+M5.3 conversion and equivalence gates remain open. ADR 0091/D127 records the
+initial protocol boundary; ADR 0092/D128 proposes partial type analysis.
 
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
-`scatto-go-importer` through protocol 1 after checking the helper identity and
-protocol. The Go helper uses only the standard library and `go/parser`; it
-creates hashed inventory data without loading target packages, executing
-project code, running `go generate`, or accessing the network. The manifest
-and inventory record Go modules, license file names, source hashes, imports,
-declarations and byte ranges, tests, build constraints, generated markers,
-cgo/unsafe, native files and syntax diagnostics. Bounds are 50,000 Go files,
-16 MiB per file and 512 MiB total. Symlinks and common generated/build
-directories are not traversed. The output must be a new non-overlapping
-directory and is published from a staging directory.
+`scatto-go-importer` through protocol 2 after checking helper identity and
+protocol. It writes `manifest.json`, `inventory.json` and `migration-ir.json`.
+The Go helper uses only standard-library parser/type packages; it does not
+load packages that contain imports, execute project code, run `go generate`,
+or access the network. The syntax inventory records source hashes, modules,
+license file names, imports, declarations/ranges, tests, build constraints,
+generated markers, cgo/unsafe, native files and parse diagnostics. The
+partial IR resolves only packages with no imports, build variants, generated
+sources, cgo/unsafe or native inputs; all other cases carry explicit block
+reasons. Bounds are 50,000 Go files, 16 MiB per file and 512 MiB total.
+Symlinks and common generated/build directories are not traversed. Output
+must be a new, non-overlapping directory and is published from staging.
 
-Semantic type resolution, dependency graph resolution, migration IR, plan,
-conversion rules and differential verification remain open. The importer
-binary is optional and is never a build dependency of Scatto.
+GO-008 emits one preview candidate for `func IsAdult(age int64) bool { return
+age >= 18 }`. Overflow-sensitive arithmetic and every non-matching shape stay
+manual. The candidate is only recorded in the IR; no source is converted and
+no behavior equivalence is asserted. Full dependency resolution, richer IR
+fields for ownership/CFG/calls/effects, graph/plan, conversion output and
+differential verification remain open. The helper is optional and never a
+build dependency of Scatto.
 
 Verification on macOS arm64:
 
 ```text
-(cd tools/scatto-go-importer && GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
+(cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
 exit 0
 
 cargo fmt --all -- --check
 exit 0
 
 cargo test -p scatto-cli --locked
-exit 0; 22 CLI library tests, 112 CLI integration tests and 1 LSP stdio test passed
+exit 0; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
 
-cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
+cargo build -p scatto-http-server-adapter --locked
+exit 0; produced target/debug/libscatto_http_server_adapter.a for native server conformance
+
+cargo test --workspace --locked
+exit 0; all workspace tests passed, including 113 CLI integration tests, 180 runtime tests (22 ignored), 4 native HTTP server tests and conformance fixtures
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
 exit 0
 
-GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o ../../target/debug/scatto-go-importer .
+(cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go build -o ../../target/debug/scatto-go-importer .)
 exit 0
 
 SCATTO_GO_IMPORTER=target/debug/scatto-go-importer target/debug/scatto rewrite scan <fixture> --from go --out <new-output>
-exit 0; one-file fixture emitted a matching manifest/inventory snapshot hash and the expected function declaration
+exit 0; protocol-2 fixture emitted matching hashes, resolved IsAdult(int64) bool, previewed GO-008, kept Add(int64) manual and did not create its go:generate sentinel.
 ```
 
-The fixture contained a module manifest and a single Go function. The scan
-reported that no source code was executed. It is an integration smoke, not a
-semantic-translation or equivalence result.
+The smoke is evidence for bounded type resolution and candidate generation,
+not source conversion or differential equivalence.
 
 ## Audit follow-up
 

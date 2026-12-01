@@ -4624,12 +4624,12 @@ fn validate_doc_check_schema(value: &Value) {
 }
 
 #[test]
-fn go_importer_artifact_schemas_accept_the_v1_inventory_contract() {
+fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
     let hash = "a".repeat(64);
     let manifest = serde_json::json!({
         "schema": 1,
         "source_language": "go",
-        "importer": {"name": "scatto-go-importer", "version": "0.1.0", "protocol": 1},
+        "importer": {"name": "scatto-go-importer", "version": "0.2.0", "protocol": 2},
         "snapshot_hash": hash,
         "modules": [{"path": "go.mod", "module_path": "example.test/app", "go_version": "1.26", "sha256": "b".repeat(64)}],
         "license_files": [{"path": "LICENSE", "sha256": "c".repeat(64)}]
@@ -4668,13 +4668,54 @@ fn go_importer_artifact_schemas_accept_the_v1_inventory_contract() {
         "Go importer inventory",
     );
 
-    let summary = serde_json::json!({
+    let migration_ir = serde_json::json!({
         "schema": 1,
+        "snapshot_hash": hash,
+        "analysis": "partial_go_types_v1",
+        "go_toolchain": "go1.26.1",
+        "resolved_packages": 1,
+        "blocked_packages": 0,
+        "rewrite_candidates": 1,
+        "packages": [{
+            "directory": "",
+            "name": "legacy",
+            "status": "resolved",
+            "reasons": [],
+            "diagnostics": [],
+            "symbols": [{
+                "id": "adult.go#function:IsAdult@13",
+                "source_path": "adult.go",
+                "kind": "function",
+                "name": "IsAdult",
+                "exported": true,
+                "start_byte": 13,
+                "end_byte": 65,
+                "status": "rewrite_candidate",
+                "go_type": "func(age int64) bool",
+                "rewrite_candidate": {
+                    "rule_id": "GO-008",
+                    "target_name": "is_adult",
+                    "target_source": "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
+                }
+            }]
+        }]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-importer-migration-ir.schema.json",
+        &migration_ir,
+        "Go migration IR",
+    );
+
+    let summary = serde_json::json!({
+        "schema": 2,
         "status": "scanned",
         "snapshot_hash": hash,
         "files": 1,
         "symbols": 1,
-        "blocked_files": 0
+        "blocked_files": 0,
+        "resolved_packages": 1,
+        "blocked_packages": 0,
+        "rewrite_candidates": 1
     });
     validate_schema(
         "../../schemas/extensions/go-importer-summary.schema.json",
@@ -4705,6 +4746,24 @@ fn rewrite_scan_schema_reports_output_and_helper_effects() {
     assert!(args.iter().any(|arg| arg["name"] == "source"));
     assert!(args.iter().any(|arg| arg["long"] == "--from"));
     assert!(args.iter().any(|arg| arg["long"] == "--out"));
+}
+
+#[test]
+fn go008_preview_source_is_accepted_by_the_scatto_checker() {
+    let project = TempProject::new("go008-preview");
+    project.source(
+        "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}\n\nfn main() -> Unit {}\n",
+    );
+
+    let check = project.command(&["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(check.stdout.is_empty());
+    assert!(check.stderr.is_empty());
 }
 
 #[test]

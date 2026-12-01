@@ -1,7 +1,7 @@
 # ADR 0091: Go importer syntax inventory protocol
 
-Status: PROPOSED; implementation is limited to the inventory slice pending
-owner review.
+Status: PROPOSED; this records the protocol-1 inventory baseline pending
+owner review. ADR 0092 proposes the protocol-2 partial type/IR extension.
 
 Date: 2026-12-01
 
@@ -16,20 +16,20 @@ network boundary before Scatto needs semantic dependency resolution.
 
 ## Decision
 
-The initial importer is a separately built `scatto-go-importer` executable
-using only Go's standard library. `scatto rewrite scan SOURCE --from go --out
-NEW_DIR` resolves that helper from `SCATTO_GO_IMPORTER`, beside `scatto`, or
-on `PATH`; it validates a JSON version handshake (protocol 1) before invoking
-it. No shell is used, and the source path is passed as one argument.
+The importer is a separately built `scatto-go-importer` executable using only
+Go's standard library. `scatto rewrite scan SOURCE --from go --out NEW_DIR`
+resolves that helper from `SCATTO_GO_IMPORTER`, beside `scatto`, or on `PATH`;
+it validates a JSON version handshake before invoking it. No shell is used,
+and the source path is passed as one argument.
 
-The `scan` operation uses `go/parser`/`go/ast` and writes two versioned JSON
-artifacts: a manifest with importer/module/license-file identities and a
-snapshot hash, plus a syntax inventory with files, imports, top-level
-declarations, source byte ranges, test/build/generated markers, go:generate
-directives, cgo/unsafe indicators, native files and parse diagnostics. It
-does not type-check, load dependencies, execute source, evaluate build tags,
-or generate a migration plan. Those limitations are emitted as feature limits
-and remain separate M5.3 acceptance work.
+Protocol 1 uses `go/parser`/`go/ast` and writes a manifest with
+importer/module/license-file identities and a snapshot hash, plus a syntax
+inventory with files, imports, top-level declarations, source byte ranges,
+test/build/generated markers, go:generate directives, cgo/unsafe indicators,
+native files and parse diagnostics. It does not type-check, load dependencies,
+execute source, evaluate build tags or generate a migration plan. ADR 0092
+proposes an additive protocol-2 partial type/IR artifact and one preview-only
+rewrite rule while preserving these no-execution and fail-closed boundaries.
 
 Input limits are 50,000 Go files, 16 MiB per inventoried file and 512 MiB
 total. Symlinks and common VCS, vendor and build-output directories are not
@@ -48,12 +48,13 @@ already exist; completed JSON is staged before the directory is published.
 
 - Go migration scanning requires a separately installed helper; normal Scatto
   compilation does not.
-- The inventory can identify syntax and risk markers, but cannot claim that a
-  symbol is semantically understood or safely convertible.
+- The protocol-1 inventory can identify syntax and risk markers, but cannot
+  claim that a symbol is semantically understood or safely convertible.
 - The protocol and artifact schemas can evolve independently of the Scatto
   runtime ABI; version changes require explicit compatibility handling.
-- M5.3 remains in progress until typed semantic import, migration IR, a pure
-  deterministic subset and golden/equivalence evidence are implemented.
+- M5.3 remains in progress until broad typed semantic import, complete
+  migration IR, deterministic conversion and equivalence evidence are
+  implemented.
 
 ## Verification
 
@@ -65,7 +66,7 @@ the stated execution boundary. Exact commands and results belong in
 
 ## Migration
 
-No Scatto syntax, runtime ABI or source-file format changes. The first
+No Scatto syntax, runtime ABI or source-file format changes. The initial
 protocol version is `1`; the schemas are
 `schemas/extensions/go-importer-manifest.schema.json`,
 `schemas/extensions/go-importer-inventory.schema.json` and
