@@ -40,7 +40,13 @@ tests cover empty and populated managed Arrays. The type checker tests assert
 the exact diagnostic spans for wrong and missing arguments. On macOS arm64,
 `cargo fmt --all -- --check` and offline locked workspace Clippy
 (`--all-targets -- -D warnings`) passed. The offline locked workspace tests
-(`--all-targets`) passed 978 tests with 30 ignored.
+(`--all-targets`) passed 978 tests with 30 ignored. On the integrated 2026-12-01
+main, `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target cargo test --offline
+--locked -p scatto-cli --test cli
+immutable_containers_build_run_and_survive_gc_stress -- --exact` passed after
+adding explicit empty/populated predicate checks to both normal and GC-stress
+runs. D132 remains OPEN pending owner review; this evidence does not close the
+decision.
 
 Last updated: 2026-12-01.
 

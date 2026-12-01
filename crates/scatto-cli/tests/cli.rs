@@ -1321,6 +1321,17 @@ fn main() -> Unit effects [Console] {
     let one = array.push(empty, 41)
     let two = array.push(one, 42)
 
+    if array.is_empty(empty) {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    if array.is_empty(two) {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+
     let second = match array.get(two, 1) {
         Some(value) => value,
         None => 0,
@@ -1402,7 +1413,7 @@ fn main() -> Unit effects [Console] {
     );
     assert!(build.stderr.is_empty());
 
-    let expected = "0\n2\n42\n42\n7\n1\n1\nhéllo\n1\n0\nhéllo-🙂\n1\n2\n";
+    let expected = "1\n0\n0\n2\n42\n42\n7\n1\n1\nhéllo\n1\n0\nhéllo-🙂\n1\n2\n";
     for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
         let run = project.command_with_env(&["run"], environment);
         assert_eq!(
