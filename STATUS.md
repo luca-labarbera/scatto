@@ -3555,7 +3555,9 @@ Both artifacts are included in both archives and the output directory;
 listing their raw strings without a license conclusion. The notice generator
 preserves the owner-authored preamble, bundles root license and
 NOTICE/COPYRIGHT files into short content-addressed paths that fit both tar
-root lengths, and enumerates unresolved packages. Current inventory: 246
+root lengths (`L/<32-hex>` for license texts, `N/<32-hex>` for notice/copyright
+texts; full digest and original basename remain in the document), and
+enumerates unresolved packages. Current inventory: 246
 third-party packages, 3 resolved and 243 unresolved; 155 license texts, 3
 notice/copyright files and 532,049 bundled bytes. `complete=false`; publication
 remains blocked. This slice has not yet run in hosted release CI. Local
@@ -3643,9 +3645,13 @@ connections for two sequential calls before pooling was introduced. A retained
 10 idle connections, 3 per host, 15-second idle age; caps 64 total, 16 per
 host, age 1..=300 seconds); zero connection counts disable idle reuse.
 `Client::shutdown` closes idle and in-flight connections and makes later
-requests fail closed. The module-level `get()` remains one-shot. There is no
-per-origin redirect allowlist yet; cross-origin HTTPS redirects are currently
-followed. `RedirectAuthHeaders::Never` pins credential stripping in both
+requests fail closed. The module-level `get()` remains one-shot. Commit
+`afc6423` adds a Rust-side `RedirectPolicy`: exact HTTPS origins (32 entries,
+2 KiB each), same-origin default, origin check before the next socket opens,
+and a per-request redirect cap of 20. Cross-origin hops forward no caller
+headers; duplicate Location values and nonstandard 3xx statuses fail closed or
+remain final responses. This policy is not yet carried in the Scatto
+`SessionOptions` payload. `RedirectAuthHeaders::Never` remains set in both
 production and test builders.
 
 `Body::into_reader` tests prove pull reads, incremental byte limits and prompt
@@ -3656,12 +3662,20 @@ TCP/UDP socket APIs also remain undefined pending an owner contract; the
 existing “Socket affine” extension describes adapter-owned native connections.
 
 Verification on macOS arm64: `./scripts/cargo fmt -p scatto-net -- --check`,
-`./scripts/cargo test -p scatto-net --locked --offline` (14 unit + 4 validation
+`./scripts/cargo test -p scatto-net --locked --offline` (23 unit + 2 stream + 4 validation
 tests), `./scripts/cargo test -p scatto-net --features test-support --locked
 --offline`, `./scripts/cargo clippy -p scatto-net --all-targets --all-features
 --locked --offline -- -D warnings` and adapter `cargo check` passed. The two
-streaming tests passed 50 repeated runs on the isolated macOS target. No Scatto
-source API, runtime ABI or compiler change was made by these slices.
+streaming tests passed on an isolated SSD target with:
+
+```text
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-m43-stream ./scripts/cargo test -p scatto-net --test stream_body --locked --offline
+2 passed; the subagent repeated this target 50 times with identical results
+```
+
+No Scatto source API, runtime ABI or compiler change was made by these
+transport slices; the source-level M4.3c contract is recorded separately in
+ADR 0090/D126.
 
 ## M4.4 Local HTTP server: bounded serving and packaging
 
