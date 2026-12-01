@@ -1221,24 +1221,189 @@ mod tests {
         use std::hint::black_box;
         use std::time::Instant;
 
-        fn reference_escape(input: &[u8]) -> Vec<u8> {
-            let mut output = Vec::new();
+        fn reference_escape(
+            output: &mut Vec<u8>,
+            input: &[u8],
+            document: &JsonDocument,
+            index: u32,
+        ) -> Result<(), JsonFailure> {
             for &byte in input {
                 match byte {
-                    b'"' => output.extend_from_slice(b"\\\""),
-                    b'\\' => output.extend_from_slice(b"\\\\"),
-                    b'\n' => output.extend_from_slice(b"\\n"),
-                    b'\r' => output.extend_from_slice(b"\\r"),
-                    b'\t' => output.extend_from_slice(b"\\t"),
-                    0x08 => output.extend_from_slice(b"\\b"),
-                    0x0c => output.extend_from_slice(b"\\f"),
+                    b'"' => push_bytes(output, b"\\\"", document, index)?,
+                    b'\\' => push_bytes(output, b"\\\\", document, index)?,
+                    b'\n' => push_bytes(output, b"\\n", document, index)?,
+                    b'\r' => push_bytes(output, b"\\r", document, index)?,
+                    b'\t' => push_bytes(output, b"\\t", document, index)?,
+                    0x08 => push_bytes(output, b"\\b", document, index)?,
+                    0x0c => push_bytes(output, b"\\f", document, index)?,
                     0x00..=0x1f => {
-                        output.extend_from_slice(format!("\\u{:04x}", byte).as_bytes());
+                        let escape = format!("\\u{:04x}", byte);
+                        push_bytes(output, escape.as_bytes(), document, index)?;
                     }
-                    _ => output.push(byte),
+                    _ => push_bytes(output, &[byte], document, index)?,
                 }
             }
-            output
+            Ok(())
+        }
+
+        fn reference_write_node(
+            document: &JsonDocument,
+            index: u32,
+            output: &mut Vec<u8>,
+            depth: usize,
+        ) -> Result<(), JsonFailure> {
+            if depth > JSON_MAX_DEPTH {
+                return Err(JsonFailure::new(ErrorKind::Limit, document.path(index)?));
+            }
+            let node = document.node(index);
+            match node.tag {
+                JSON_NODE_NULL => push_bytes(output, b"null", document, index)?,
+                JSON_NODE_BOOL => {
+                    let value: &[u8] = if node.data_start == 0 {
+                        b"false"
+                    } else {
+                        b"true"
+                    };
+                    push_bytes(output, value, document, index)?;
+                }
+                JSON_NODE_NUMBER => push_bytes(output, document.data(node), document, index)?,
+                JSON_NODE_STRING => {
+                    push_bytes(output, b"\"", document, index)?;
+                    reference_escape(output, document.data(node), document, index)?;
+                    push_bytes(output, b"\"", document, index)?;
+                }
+                JSON_NODE_ARRAY => {
+                    push_bytes(output, b"[", document, index)?;
+                    for child_index in 0..node.ref_count as usize {
+                        if child_index != 0 {
+                            push_bytes(output, b",", document, index)?;
+                        }
+                        let child = document.array_child(node, child_index).unwrap_or_else(|| {
+                            runtime_failure("scatto runtime: JSON array child missing\n")
+                        });
+                        reference_write_node(document, child, output, depth + 1)?;
+                    }
+                    push_bytes(output, b"]", document, index)?;
+                }
+                JSON_NODE_OBJECT => {
+                    push_bytes(output, b"{", document, index)?;
+                    for entry in 0..document.object_len(node) {
+                        if entry != 0 {
+                            push_bytes(output, b",", document, index)?;
+                        }
+                        let (key, child) =
+                            document.object_entry(node, entry).unwrap_or_else(|| {
+                                runtime_failure("scatto runtime: JSON object entry missing\n")
+                            });
+                        push_bytes(output, b"\"", document, index)?;
+                        reference_escape(output, key, document, index)?;
+                        push_bytes(output, b"\":", document, index)?;
+                        reference_write_node(document, child, output, depth + 1)?;
+                    }
+                    push_bytes(output, b"}", document, index)?;
+                }
+                _ => runtime_failure("scatto runtime: unknown JSON node tag\n"),
+            }
+            Ok(())
+        }
+
+        fn benchmark_document() -> (Vec<u8>, JsonDocument) {
+            let value = ParsedValue::Object(vec![
+                ("method".into(), ParsedValue::String("POST".into())),
+                (
+                    "path".into(),
+                    ParsedValue::String("/api/v1/items?cursor=eyJpZCI6MTIz".into()),
+                ),
+                ("status".into(), ParsedValue::Number("201".into())),
+                ("duration_ms".into(), ParsedValue::Number("18.375".into())),
+                (
+                    "headers".into(),
+                    ParsedValue::Object(vec![
+                        (
+                            "content-type".into(),
+                            ParsedValue::String("application/json; charset=utf-8".into()),
+                        ),
+                        (
+                            "user-agent".into(),
+                            ParsedValue::String("Scatto/0.1 (macOS; arm64)".into()),
+                        ),
+                    ]),
+                ),
+                (
+                    "tags".into(),
+                    ParsedValue::Array(vec![
+                        ParsedValue::String("compiler".into()),
+                        ParsedValue::String("runtime".into()),
+                        ParsedValue::String("性能".into()),
+                    ]),
+                ),
+                (
+                    "summary".into(),
+                    ParsedValue::String(
+                        "Città di Reykjavík — 東京 😀; e\u{301}; said \"ok\"\\ready".into(),
+                    ),
+                ),
+                (
+                    "detail".into(),
+                    ParsedValue::String("first line\nsecond line\t\u{0001}".into()),
+                ),
+            ]);
+            let node_count = count_nodes(&value);
+            let mut data_len = 0;
+            let mut ref_count = 0;
+            measure(&value, &mut data_len, &mut ref_count);
+            let (payload_size, data_storage_len) =
+                document_sizes(node_count, data_len, ref_count).unwrap();
+            let mut builder = DocumentBuilder {
+                nodes: vec![FlatNode::default(); node_count],
+                data: Vec::with_capacity(data_storage_len),
+                refs: Vec::with_capacity(ref_count),
+                next: 1,
+            };
+            builder.fill(0, &value, JSON_NO_PARENT).unwrap();
+            builder.data.resize(data_storage_len, 0);
+            assert_eq!(builder.next, node_count);
+
+            let mut payload = vec![0; payload_size];
+            let base = payload.as_mut_ptr() as usize;
+            unsafe {
+                ptr::write_unaligned(base as *mut u32, node_count as u32);
+                ptr::write_unaligned((base + 4) as *mut u32, data_storage_len as u32);
+                ptr::write_unaligned((base + 8) as *mut u32, ref_count as u32);
+                ptr::write_unaligned((base + 12) as *mut u32, 0);
+                let nodes_start = base + JSON_HEADER_SIZE;
+                for (offset, node) in builder.nodes.iter().enumerate() {
+                    let start = nodes_start + offset * JSON_NODE_SIZE;
+                    ptr::write_unaligned(start as *mut u32, node.tag);
+                    ptr::write_unaligned((start + 4) as *mut u32, node.parent);
+                    ptr::write_unaligned((start + 8) as *mut u32, node.data_start);
+                    ptr::write_unaligned((start + 12) as *mut u32, node.data_len);
+                    ptr::write_unaligned((start + 16) as *mut u32, node.ref_start);
+                    ptr::write_unaligned((start + 20) as *mut u32, node.ref_count);
+                }
+                let data_start = nodes_start + node_count * JSON_NODE_SIZE;
+                ptr::copy_nonoverlapping(
+                    builder.data.as_ptr(),
+                    data_start as *mut u8,
+                    builder.data.len(),
+                );
+                let refs_start = data_start + data_storage_len;
+                for (offset, item) in builder.refs.iter().enumerate() {
+                    ptr::write_unaligned((refs_start + offset * 4) as *mut u32, *item);
+                }
+            }
+            let nodes_start = base + JSON_HEADER_SIZE;
+            let data_start = nodes_start + node_count * JSON_NODE_SIZE;
+            let refs_start = data_start + data_storage_len;
+            let document = JsonDocument {
+                payload: base,
+                node_count: node_count as u32,
+                data_len: data_storage_len as u32,
+                ref_count: ref_count as u32,
+                data_start,
+                refs_start,
+            };
+            (payload, document)
         }
 
         let document = JsonDocument {
@@ -1270,7 +1435,8 @@ mod tests {
         let iterations = 20_000;
         let rounds = 9;
         for (name, input) in cases {
-            let expected = reference_escape(input);
+            let mut expected = Vec::new();
+            reference_escape(&mut expected, input, &document, 0).unwrap();
             let mut current = Vec::new();
             write_escaped(&mut current, input, &document, 0).unwrap();
             assert_eq!(current, expected, "{name}");
@@ -1281,7 +1447,9 @@ mod tests {
                 let run_reference = || {
                     let start = Instant::now();
                     for _ in 0..iterations {
-                        black_box(reference_escape(black_box(input)));
+                        let mut output = Vec::new();
+                        reference_escape(&mut output, black_box(input), &document, 0).unwrap();
+                        black_box(output);
                     }
                     start.elapsed()
                 };
@@ -1311,6 +1479,54 @@ mod tests {
                 reference.as_secs_f64() / optimized.as_secs_f64()
             );
         }
+
+        let (backing, document) = benchmark_document();
+        black_box(backing.as_ptr());
+        let mut reference_output = Vec::new();
+        reference_write_node(&document, 0, &mut reference_output, 0).unwrap();
+        let mut optimized_output = Vec::new();
+        write_node(&document, 0, &mut optimized_output, 0).unwrap();
+        assert_eq!(optimized_output, reference_output);
+
+        let iterations = 5_000;
+        let mut reference_samples = Vec::with_capacity(rounds);
+        let mut optimized_samples = Vec::with_capacity(rounds);
+        for round in 0..rounds {
+            let run_reference = || {
+                let start = Instant::now();
+                for _ in 0..iterations {
+                    let mut output = Vec::new();
+                    reference_write_node(&document, 0, &mut output, 0).unwrap();
+                    black_box(output);
+                }
+                start.elapsed()
+            };
+            let run_optimized = || {
+                let start = Instant::now();
+                for _ in 0..iterations {
+                    let mut output = Vec::new();
+                    write_node(&document, 0, &mut output, 0).unwrap();
+                    black_box(output);
+                }
+                start.elapsed()
+            };
+            if round % 2 == 0 {
+                reference_samples.push(run_reference());
+                optimized_samples.push(run_optimized());
+            } else {
+                optimized_samples.push(run_optimized());
+                reference_samples.push(run_reference());
+            }
+        }
+        reference_samples.sort_unstable();
+        optimized_samples.sort_unstable();
+        let reference = reference_samples[rounds / 2];
+        let optimized = optimized_samples[rounds / 2];
+        eprintln!(
+            "complete realistic stringify: ref={reference:?} optimized={optimized:?} speedup={:.3}x output_bytes={}",
+            reference.as_secs_f64() / optimized.as_secs_f64(),
+            optimized_output.len()
+        );
     }
 
     fn next_random(state: &mut u64) -> u64 {

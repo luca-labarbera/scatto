@@ -12,11 +12,20 @@ layout changes.
 ## A/B measurement
 
 The ignored release test `json::tests::benchmark_json_string_escaping_ab`
-compares the prior per-byte implementation against `write_escaped`. It checks
-byte-for-byte output equality and reports the median of nine alternating
-reference/optimized pairs, each running 20,000 iterations. Cases cover a short
-header-like value, an ASCII report field, multilingual text with combining and
-supplementary characters, and a control-heavy escaped field.
+compares against the previous loop verbatim: each byte goes through
+`push_bytes`, including its `GC_MAX_ALLOCATION` check and error-path lookup;
+control bytes also use the old `format!("\\u{:04x}", byte)` path. The test
+checks byte-for-byte output equality and reports the median of nine alternating
+reference/optimized pairs. Field cases run 20,000 iterations per pair and cover
+a short header-like value, an ASCII report field, multilingual text with
+combining and supplementary characters, and a control-heavy escaped field.
+
+It also runs the full `write_node` traversal over one 352-byte nested JSON
+document (method/path/status/duration, nested headers, tags, multilingual text,
+quotes, backslashes, and controls). The document is built once, then the old
+writer and current writer are compared byte-for-byte and benchmarked for 5,000
+iterations per pair. This includes JSON structure traversal and all string/key
+escaping, but excludes parsing, managed allocation, and the public FFI wrapper.
 
 Host: Apple M4 Pro, arm64. Command:
 
@@ -26,17 +35,18 @@ CARGO_TARGET_DIR=/Volumes/SSD/Codex/build-cache/scatto-json-opt \
   json::tests::benchmark_json_string_escaping_ab -- --ignored --exact --nocapture
 ```
 
-| Input | Reference median | Optimized median | Speedup |
+| Input and iterations per sample | Reference median | Optimized median | Speedup |
 |---|---:|---:|---:|
-| Short header-like value | 2.109 ms | 0.750 ms | 2.811x |
-| ASCII report field | 5.968 ms | 1.518 ms | 3.931x |
-| Multilingual text field | 3.126 ms | 0.865 ms | 3.614x |
-| Control-heavy escaped field | 6.210 ms | 3.001 ms | 2.069x |
+| Short header-like value, 20,000 iterations | 2.038 ms | 0.638 ms | 3.192x |
+| ASCII report field, 20,000 iterations | 6.031 ms | 1.367 ms | 4.411x |
+| Multilingual field, 20,000 iterations | 3.277 ms | 0.814 ms | 4.025x |
+| Control-heavy field, 20,000 iterations | 6.378 ms | 3.199 ms | 1.994x |
+| Nested 352-byte JSON document, 5,000 stringifications | 3.532 ms | 2.289 ms | 1.543x |
 
-These are field-escaping measurements, not full parse/stringify request
-throughput. They isolate the changed loop and should not be read as a whole
-runtime speedup. Run the existing application-level JSON workload before
-making broader performance claims.
+The document measurement is the complete serializer traversal, not full
+parse/stringify request throughput. It isolates serialization and should not
+be read as a whole runtime speedup. Run an application-level JSON workload
+before making broader performance claims.
 
 ## Correctness
 
