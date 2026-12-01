@@ -1,6 +1,6 @@
 # ADR 0098: GO-011 Go Bool constants
 
-Status: PROPOSED
+Status: ACCEPTED at the owner's direction on 2026-12-01.
 
 ## Context
 
@@ -43,8 +43,11 @@ and offline gates.
 
 Test `true` and `false` candidates, no-argument source/target harness calls,
 expected custom values, comments, statements, calls, methods, shadowing and
-target collisions. The change adds rule GO-011 to versioned candidate schemas;
-it changes neither language syntax nor runtime ABI.
+target collisions. Importer tests exercise both literals and the near misses;
+the M5.4 end-to-end CLI test converts and verifies a zero-argument GO-011
+candidate with its empty-input fixture and passes on the integrated main head.
+The change adds rule GO-011 to versioned candidate schemas; it changes neither
+language syntax nor runtime ABI.
 
 ## Impacted specifications
 

@@ -1,6 +1,6 @@
 # ADR 0104: GO-012 pure Int64 identity
 
-Status: PROPOSED
+Status: ACCEPTED at the owner's direction on 2026-12-01.
 
 ## Context
 
@@ -47,10 +47,12 @@ offline mode, and runs only the extracted pure function in temporary harnesses.
 
 ## Tests and migration
 
-Add positive identity fixtures, near-misses for calls/aliases/comments/extra
-statements/methods/generics and an end-to-end Go scan/convert/type-check/verify
-case. Version the candidate enums and verifier report types to include GO-012
-and signed Int64 results. No Scatto syntax or runtime ABI changes.
+Importer tests cover exact positive identities and near-misses for
+calls/aliases/comments/extra statements/methods/generics. The M5.4 end-to-end
+CLI test scans, converts and type-checks GO-012, compares signed boundary
+fixtures and a custom Int expectation; it passes on the integrated main head.
+The implementation adds GO-012 to candidate schemas and signed Int64 results
+to verifier reports. No Scatto syntax or runtime ABI changes.
 
 ## Impacted specifications
 
