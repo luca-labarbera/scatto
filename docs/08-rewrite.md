@@ -14,24 +14,29 @@ names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe
 usage, native files and syntax errors. The partial migration IR type-checks
 packages whose imports are standard-library packages available in the selected
-Go toolchain or local to the same module, and which have no build constraints, platform-specific
-files, generated sources, cgo/unsafe or native inputs. Same-module imports are
-resolved recursively from the scanned source and import cycles are blocked.
+Go toolchain or local to the same module, and which have no build constraints,
+platform-specific files, generated sources, cgo/unsafe or native inputs.
+Same-module imports are resolved recursively from the scanned source and
+import cycles are blocked.
 Cross-module and third-party imports remain blocked; no module loader or
-package build is run. Set `GOCACHE` to an existing local Go build cache for standard-library
-type facts; Scatto passes only that variable to the importer and disables Go
-proxy/checksum network access. Missing export data blocks the package. Scans
-without `GOCACHE` still produce the syntax inventory and report affected
-packages as blocked.
+package build is run. Set `GOCACHE` to an existing local Go build cache for
+standard-library type facts; Scatto passes only that variable to the importer
+and disables Go proxy/checksum network access. Missing export data blocks the
+package. Scans without `GOCACHE` still produce the syntax inventory and report
+affected packages as blocked.
 
 One preview rule, GO-008, emits a candidate snippet for the exact pure
 `int64`/`bool` comparison pattern in `docs/18-rewrite-recipes.md`. The candidate
 is recorded in the IR; `scan` does not write converted source. No Go code,
 tests, generators or build scripts are executed, and the candidate is not an
-equivalence claim. The importer skips common vendored/build output
-directories, does not follow symlinks, enforces file/byte limits, rejects
-overlapping source/output trees and refuses to replace an existing output
-directory. It uses no network and is not a compiler build dependency.
+equivalence claim. The IR also records local package dependency edges and a
+deterministic dependency-first order for resolved packages; blocked packages
+and cycles are excluded from that order. This is planning metadata; it neither
+converts source nor establishes convertibility. The importer skips common
+vendored/build output directories, does not follow symlinks, enforces file/byte
+limits, rejects overlapping source/output trees and refuses to replace an
+existing output directory. It uses no network and is not a compiler build
+dependency.
 
 Dependency resolution beyond the bounded standard-library subset, the complete
 migration IR, dependency graph/plan, conversion command, source maps and

@@ -78,15 +78,18 @@ type migrationIR struct {
 	ResolvedPackages  int         `json:"resolved_packages"`
 	BlockedPackages   int         `json:"blocked_packages"`
 	RewriteCandidates int         `json:"rewrite_candidates"`
+	ConversionOrder   []string    `json:"conversion_order"`
 	Packages          []packageIR `json:"packages"`
 }
 
 type packageIR struct {
+	ImportPath  string     `json:"import_path"`
 	Directory   string     `json:"directory"`
 	Name        string     `json:"name"`
 	Status      string     `json:"status"`
 	Reasons     []string   `json:"reasons"`
 	Diagnostics []string   `json:"diagnostics"`
+	DependsOn   []string   `json:"depends_on"`
 	Symbols     []irSymbol `json:"symbols"`
 }
 
@@ -382,7 +385,7 @@ type migrationTypeResolver struct {
 func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []moduleInfo, snapshot string) migrationIR {
 	ir := migrationIR{
 		Schema: 1, SnapshotHash: snapshot, Analysis: "partial_go_types_v1",
-		GoToolchain: runtime.Version(), Packages: []packageIR{},
+		GoToolchain: runtime.Version(), ConversionOrder: []string{}, Packages: []packageIR{},
 	}
 	groups := make(map[string]*sourcePackage)
 	packageNames := make(map[string]map[string]bool)
@@ -484,6 +487,7 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 			}
 		}
 	}
+	ir.ConversionOrder = dependencyFirstOrder(ir.Packages)
 	return ir
 }
 
@@ -506,8 +510,9 @@ func (r *migrationTypeResolver) analyzePackage(group *sourcePackage) (packageIR,
 	paths := append([]string(nil), group.paths...)
 	reasons := sortedKeys(group.reasons)
 	result := packageIR{
+		ImportPath: packageImportPath(group.directory, r.modules),
 		Directory: group.directory, Name: group.name, Status: "blocked",
-		Reasons: reasons, Diagnostics: []string{}, Symbols: []irSymbol{},
+		Reasons: reasons, Diagnostics: []string{}, DependsOn: []string{}, Symbols: []irSymbol{},
 	}
 	fset := token.NewFileSet()
 	asts := make([]*ast.File, 0, len(paths))
@@ -532,8 +537,14 @@ func (r *migrationTypeResolver) analyzePackage(group *sourcePackage) (packageIR,
 			result.Diagnostics = append(result.Diagnostics, err.Error())
 			continue
 		}
+		for _, imported := range r.filesByPath[path].Imports {
+			if isSameModuleImport(group.directory, imported.Path, r.modules) {
+				result.DependsOn = appendUnique(result.DependsOn, imported.Path)
+			}
+		}
 		asts = append(asts, parsed)
 	}
+	sort.Strings(result.DependsOn)
 	if len(asts) == 0 {
 		result.Reasons = sortedUnique(result.Reasons)
 		result.Diagnostics = sortedUnique(result.Diagnostics)
@@ -606,6 +617,48 @@ func (i workspaceImporter) Import(path string) (*types.Package, error) {
 
 func importPathWithinModule(modulePath, importPath string) bool {
 	return modulePath != "" && (importPath == modulePath || strings.HasPrefix(importPath, strings.TrimRight(modulePath, "/")+"/"))
+}
+
+func dependencyFirstOrder(packages []packageIR) []string {
+	resolved := make(map[string]packageIR)
+	for _, pkg := range packages {
+		if pkg.Status == "resolved" {
+			resolved[pkg.ImportPath] = pkg
+		}
+	}
+	remaining := make(map[string]int, len(resolved))
+	dependents := make(map[string][]string)
+	for importPath, pkg := range resolved {
+		for _, dependency := range pkg.DependsOn {
+			if _, ok := resolved[dependency]; !ok {
+				continue
+			}
+			remaining[importPath]++
+			dependents[dependency] = append(dependents[dependency], importPath)
+		}
+	}
+	var ready []string
+	for importPath := range resolved {
+		if remaining[importPath] == 0 {
+			ready = append(ready, importPath)
+		}
+	}
+	sort.Strings(ready)
+	order := make([]string, 0, len(resolved))
+	for len(ready) > 0 {
+		current := ready[0]
+		ready = ready[1:]
+		order = append(order, current)
+		sort.Strings(dependents[current])
+		for _, dependent := range dependents[current] {
+			remaining[dependent]--
+			if remaining[dependent] == 0 {
+				ready = append(ready, dependent)
+				sort.Strings(ready)
+			}
+		}
+	}
+	return order
 }
 
 func isSameModuleImport(directory, importPath string, modules []moduleInfo) bool {

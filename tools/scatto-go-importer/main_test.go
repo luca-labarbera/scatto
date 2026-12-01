@@ -281,6 +281,12 @@ func TestMigrationIRResolvesLocalPackagesWithinOneModule(t *testing.T) {
 	if len(result.ir.Packages) != 2 || result.ir.Packages[0].Directory != "" || result.ir.Packages[1].Directory != "predicate" {
 		t.Fatalf("local package order is not deterministic: %+v", result.ir.Packages)
 	}
+	if got, want := result.ir.Packages[0].DependsOn, []string{"example.test/local/predicate"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("root package dependencies = %v, want %v", got, want)
+	}
+	if got, want := result.ir.ConversionOrder, []string{"example.test/local/predicate", "example.test/local"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("dependency-first plan = %v, want %v", got, want)
+	}
 }
 
 func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
@@ -294,6 +300,9 @@ func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
 	}
 	if result.ir.BlockedPackages != 2 || result.ir.ResolvedPackages != 0 {
 		t.Fatalf("local import cycle was not blocked: %+v", result.ir)
+	}
+	if len(result.ir.ConversionOrder) != 0 {
+		t.Fatalf("blocked cycle appeared in conversion order: %v", result.ir.ConversionOrder)
 	}
 }
 

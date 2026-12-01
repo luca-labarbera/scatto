@@ -43,8 +43,13 @@ non-decimal/non-Int64 literals, and every other near miss. Comparisons do not
 overflow, but the snippet is still only a candidate: it is recorded in IR,
 never written into converted source, and never described as verified.
 
-Protocol-2 responses report resolved/blocked package counts and candidate
-counts. The importer handshake remains an explicit version/protocol check.
+Each package IR record includes its canonical import path and same-module
+`depends_on` edges. `conversion_order` is a deterministic topological ordering
+of resolved packages, with dependencies before their importers and lexical
+order breaking ties. Blocked packages and cycles are omitted. The order is a
+planning hint only; it does not apply rewrites. Protocol-2 responses report
+resolved/blocked package counts and candidate counts. The importer handshake
+remains an explicit version/protocol check.
 No Scatto syntax, runtime ABI or consumer build dependency changes.
 
 ## Alternatives

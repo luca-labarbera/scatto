@@ -4,7 +4,7 @@
   "title": "Scatto Partial Go Migration IR",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "snapshot_hash", "analysis", "go_toolchain", "resolved_packages", "blocked_packages", "rewrite_candidates", "packages"],
+  "required": ["schema", "snapshot_hash", "analysis", "go_toolchain", "resolved_packages", "blocked_packages", "rewrite_candidates", "conversion_order", "packages"],
   "properties": {
     "schema": { "const": 1 },
     "snapshot_hash": { "$ref": "#/$defs/sha256" },
@@ -13,6 +13,7 @@
     "resolved_packages": { "type": "integer", "minimum": 0 },
     "blocked_packages": { "type": "integer", "minimum": 0 },
     "rewrite_candidates": { "type": "integer", "minimum": 0 },
+    "conversion_order": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
     "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } }
   },
   "$defs": {
@@ -21,13 +22,15 @@
     "package": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["directory", "name", "status", "reasons", "diagnostics", "symbols"],
+      "required": ["import_path", "directory", "name", "status", "reasons", "diagnostics", "depends_on", "symbols"],
       "properties": {
+        "import_path": { "type": "string", "minLength": 1 },
         "directory": { "type": "string" },
         "name": { "type": "string", "minLength": 1 },
         "status": { "enum": ["resolved", "blocked"] },
         "reasons": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
         "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
         "symbols": { "type": "array", "items": { "$ref": "#/$defs/symbol" } }
       }
     },

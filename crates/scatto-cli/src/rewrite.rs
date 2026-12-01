@@ -84,7 +84,7 @@ pub(super) fn scan(
     )?;
     writeln!(
         stdout,
-        "Partial types: {} packages resolved, {} blocked; {} deterministic rewrite candidate(s) recorded in migration-ir.json. No source was modified and behavior equivalence is unverified.",
+        "Partial types: {} packages resolved, {} blocked; {} deterministic rewrite candidate(s) recorded in migration-ir.json. The file also lists resolved packages in dependency-first conversion order. No source was modified and behavior equivalence is unverified.",
         summary.resolved_packages, summary.blocked_packages, summary.rewrite_candidates,
     )?;
     Ok(0)

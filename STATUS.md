@@ -4040,14 +4040,21 @@ GO-008 emits one preview candidate for `func IsAdult(age int64) bool { return
 age >= 18 }`. Overflow-sensitive arithmetic and every non-matching shape stay
 manual. The candidate is only recorded in the IR; no source is converted and
 no behavior equivalence is asserted. Full dependency resolution, richer IR
-fields for ownership/CFG/calls/effects, graph/plan, conversion output and
-differential verification remain open. The helper is optional and never a
-build dependency of Scatto.
+fields for ownership/CFG/calls/effects, conversion output and differential
+verification remain open. The IR also records local `depends_on` edges and a
+deterministic `conversion_order` that topologically orders resolved packages,
+dependencies first, with lexical tie-breaking. Blocked packages and cycles
+are omitted from the order. The CLI reports this as planning metadata; it does
+not convert or write Scatto source. The helper is optional and never a build
+dependency of Scatto.
 
 Verification on macOS arm64:
 
 ```text
 (cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...)
+exit 0; 13 tests passed, including dependency-first ordering and cycle exclusion
+
+python3 -m json.tool schemas/extensions/go-importer-migration-ir.schema.json
 exit 0
 
 cargo fmt --all -- --check
@@ -4059,8 +4066,11 @@ exit 0; produced target/debug/libscatto_http_server_adapter.a for native server 
 cargo test --workspace --locked
 exit 0; all workspace tests passed, including 113 CLI integration tests, 180 runtime tests (22 ignored), 4 native HTTP server tests and conformance fixtures
 
-cargo test -p scatto-cli --locked
-exit 0 after GOCACHE forwarding was added; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-dependency-plan/target cargo test -p scatto-cli --locked
+exit 0 after dependency-order fields were added; 22 CLI library tests, 113 CLI integration tests and 1 LSP stdio test passed
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-dependency-plan/target cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
+exit 0
 
 cargo clippy -p scatto-cli --all-targets --locked -- -D warnings
 exit 0 after GOCACHE forwarding was added
@@ -4079,8 +4089,10 @@ exit 0; two packages in one module resolved recursively and the leaf predicate s
 
 ```
 
-The smoke is evidence for bounded type resolution and candidate generation,
-not source conversion or differential equivalence.
+The protocol-2 same-module smoke additionally confirmed two resolved packages,
+the recorded local import edge, and the dependency-first order in CLI output.
+This remains planning evidence, not source conversion or differential
+equivalence.
 
 ## Audit follow-up
 

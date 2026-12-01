@@ -4676,12 +4676,15 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
         "resolved_packages": 1,
         "blocked_packages": 0,
         "rewrite_candidates": 1,
+        "conversion_order": ["example.test/app"],
         "packages": [{
+            "import_path": "example.test/app",
             "directory": "",
             "name": "legacy",
             "status": "resolved",
             "reasons": [],
             "diagnostics": [],
+            "depends_on": [],
             "symbols": [{
                 "id": "adult.go#function:IsAdult@13",
                 "source_path": "adult.go",
@@ -4693,7 +4696,7 @@ fn go_importer_artifact_schemas_accept_the_v2_migration_contract() {
                 "status": "rewrite_candidate",
                 "go_type": "func(age int64) bool",
                 "rewrite_candidate": {
-                    "rule_id": "GO-008",
+                "rule_id": "GO-008",
                     "target_name": "is_adult",
                     "target_source": "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
                 }
