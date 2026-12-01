@@ -859,49 +859,84 @@ pub(super) fn verify(
             return Ok(EXIT_INTERNAL);
         }
     };
-    let (source_output, target_output) = match run_verify_fixtures(
+    let execution = run_verify_fixtures(
         &go_directory,
         &target_directory,
         &temporary.path,
         &go_cache,
         &runtime_archive,
         &scatto_executable,
-    ) {
-        Ok(outputs) => outputs,
-        Err(message) => {
-            writeln!(stderr, "scatto rewrite verify: {message}")?;
-            return Ok(EXIT_DIAGNOSTIC);
+    );
+    let (report, stage_failure) = match execution {
+        Ok((source_output, target_output)) => {
+            match build_verification_report(
+                module,
+                &expected_snapshot,
+                &prepared,
+                &source_output,
+                &target_output,
+            ) {
+                Ok(report) => (report, None),
+                Err(message) => {
+                    let failure = Box::new(VerifyFailure {
+                        status: "invalid_fixture_output",
+                        stage: "fixture_output",
+                        message,
+                        stages: VerifyStages::passed(),
+                    });
+                    let report = build_verification_failure_report(
+                        module,
+                        &expected_snapshot,
+                        &prepared,
+                        fixture_count,
+                        &failure,
+                    );
+                    (report, Some(failure))
+                }
+            }
         }
-    };
-    let report = match build_verification_report(
-        module,
-        &expected_snapshot,
-        &prepared,
-        &source_output,
-        &target_output,
-    ) {
-        Ok(report) => report,
-        Err(message) => {
-            writeln!(stderr, "scatto rewrite verify: {message}")?;
-            return Ok(EXIT_DIAGNOSTIC);
-        }
+        Err(failure) => (
+            build_verification_failure_report(
+                module,
+                &expected_snapshot,
+                &prepared,
+                fixture_count,
+                &failure,
+            ),
+            Some(failure),
+        ),
     };
     let passed = report["status"] == "fixture_passed";
     if json_output {
         writeln!(stdout, "{report}")?;
+        if let Some(failure) = &stage_failure {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: {}: {}",
+                failure.stage, failure.message
+            )?;
+        }
     } else {
-        writeln!(
-            stdout,
-            "Go migration verification: {} fixture(s), {} candidate(s), status {}.",
-            fixture_count,
-            prepared.len(),
-            report["status"].as_str().unwrap_or("unknown")
-        )?;
-        writeln!(
-            stdout,
-            "Finite fixtures are evidence for the tested inputs, not a proof of universal equivalence."
-        )?;
-        if !passed {
+        if let Some(failure) = &stage_failure {
+            writeln!(
+                stderr,
+                "scatto rewrite verify: {}: {}",
+                failure.stage, failure.message
+            )?;
+        } else {
+            writeln!(
+                stdout,
+                "Go migration verification: {} fixture(s), {} candidate(s), status {}.",
+                fixture_count,
+                prepared.len(),
+                report["status"].as_str().unwrap_or("unknown")
+            )?;
+            writeln!(
+                stdout,
+                "Finite fixtures are evidence for the tested inputs, not a proof of universal equivalence."
+            )?;
+        }
+        if !passed && stage_failure.is_none() {
             for symbol in report["symbols"].as_array().into_iter().flatten() {
                 for case in symbol["cases"].as_array().into_iter().flatten() {
                     if case["matched"] == false {
@@ -1409,6 +1444,66 @@ fn fresh_verify_alias(
     Err("cannot choose a temporary fixture import alias".to_owned())
 }
 
+#[derive(Clone, Copy)]
+struct VerifyStages {
+    source_compilation: &'static str,
+    target_type_check: &'static str,
+    target_compilation: &'static str,
+    source_execution: &'static str,
+    target_execution: &'static str,
+}
+
+impl VerifyStages {
+    fn not_run() -> Self {
+        Self {
+            source_compilation: "not_run",
+            target_type_check: "not_run",
+            target_compilation: "not_run",
+            source_execution: "not_run",
+            target_execution: "not_run",
+        }
+    }
+
+    fn passed() -> Self {
+        Self {
+            source_compilation: "passed",
+            target_type_check: "passed",
+            target_compilation: "passed",
+            source_execution: "passed",
+            target_execution: "passed",
+        }
+    }
+}
+
+struct VerifyFailure {
+    status: &'static str,
+    stage: &'static str,
+    message: String,
+    stages: VerifyStages,
+}
+
+fn verify_stage_failure(
+    status: &'static str,
+    stage: &'static str,
+    message: String,
+    mut stages: VerifyStages,
+) -> Box<VerifyFailure> {
+    match stage {
+        "source_compilation" => stages.source_compilation = "failed",
+        "target_type_check" => stages.target_type_check = "failed",
+        "target_compilation" => stages.target_compilation = "failed",
+        "source_execution" => stages.source_execution = "failed",
+        "target_execution" => stages.target_execution = "failed",
+        _ => {}
+    }
+    Box::new(VerifyFailure {
+        status,
+        stage,
+        message,
+        stages,
+    })
+}
+
 fn run_verify_fixtures(
     go_directory: &Path,
     target_directory: &Path,
@@ -1416,7 +1511,8 @@ fn run_verify_fixtures(
     go_cache: &Path,
     runtime_archive: &Path,
     scatto_executable: &Path,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), Box<VerifyFailure>> {
+    let mut stages = VerifyStages::not_run();
     let go_binary = go_directory.join(if cfg!(windows) {
         "go-fixture.exe"
     } else {
@@ -1430,22 +1526,66 @@ fn run_verify_fixtures(
         .arg(&go_binary)
         .arg("main.go")
         .current_dir(go_directory);
-    let output = isolated_verify_command(go_build, temporary_root, go_cache, runtime_archive)?;
+    let output = isolated_verify_command(go_build, temporary_root, go_cache, runtime_archive)
+        .map_err(|message| {
+            verify_stage_failure(
+                "source_compile_failed",
+                "source_compilation",
+                message,
+                stages,
+            )
+        })?;
     if !output.status.success() {
-        return Err(verify_process_failure("Go fixture compilation", &output));
+        return Err(verify_stage_failure(
+            "source_compile_failed",
+            "source_compilation",
+            verify_process_failure("Go fixture compilation", &output),
+            stages,
+        ));
     }
+    stages.source_compilation = "passed";
 
-    for (stage, args) in [
-        ("Scatto fixture type-check", vec!["check"]),
-        ("Scatto fixture compilation", vec!["build"]),
-    ] {
-        let mut command = Command::new(scatto_executable);
-        command.args(args).current_dir(target_directory);
-        let output = isolated_verify_command(command, temporary_root, go_cache, runtime_archive)?;
-        if !output.status.success() {
-            return Err(verify_process_failure(stage, &output));
-        }
+    let mut scatto_check = Command::new(scatto_executable);
+    scatto_check.arg("check").current_dir(target_directory);
+    let output = isolated_verify_command(scatto_check, temporary_root, go_cache, runtime_archive)
+        .map_err(|message| {
+        verify_stage_failure(
+            "target_type_check_failed",
+            "target_type_check",
+            message,
+            stages,
+        )
+    })?;
+    if !output.status.success() {
+        return Err(verify_stage_failure(
+            "target_type_check_failed",
+            "target_type_check",
+            verify_process_failure("Scatto fixture type-check", &output),
+            stages,
+        ));
     }
+    stages.target_type_check = "passed";
+
+    let mut scatto_build = Command::new(scatto_executable);
+    scatto_build.arg("build").current_dir(target_directory);
+    let output = isolated_verify_command(scatto_build, temporary_root, go_cache, runtime_archive)
+        .map_err(|message| {
+        verify_stage_failure(
+            "target_compile_failed",
+            "target_compilation",
+            message,
+            stages,
+        )
+    })?;
+    if !output.status.success() {
+        return Err(verify_stage_failure(
+            "target_compile_failed",
+            "target_compilation",
+            verify_process_failure("Scatto fixture compilation", &output),
+            stages,
+        ));
+    }
+    stages.target_compilation = "passed";
 
     let target_binary = target_directory.join(if cfg!(windows) {
         "dist/program.exe"
@@ -1454,27 +1594,59 @@ fn run_verify_fixtures(
     });
     let mut go_run = Command::new(&go_binary);
     go_run.current_dir(go_directory);
-    let source_output = isolated_verify_command(go_run, temporary_root, go_cache, runtime_archive)?;
+    let source_output = isolated_verify_command(go_run, temporary_root, go_cache, runtime_archive)
+        .map_err(|message| {
+            verify_stage_failure(
+                "source_execution_failed",
+                "source_execution",
+                message,
+                stages,
+            )
+        })?;
     if !source_output.status.success() {
-        return Err(verify_process_failure(
-            "Go fixture execution",
-            &source_output,
+        return Err(verify_stage_failure(
+            "source_execution_failed",
+            "source_execution",
+            verify_process_failure("Go fixture execution", &source_output),
+            stages,
         ));
     }
+    stages.source_execution = "passed";
     let mut target_run = Command::new(&target_binary);
     target_run.current_dir(target_directory);
     let target_output =
-        isolated_verify_command(target_run, temporary_root, go_cache, runtime_archive)?;
+        isolated_verify_command(target_run, temporary_root, go_cache, runtime_archive).map_err(
+            |message| {
+                verify_stage_failure(
+                    "target_execution_failed",
+                    "target_execution",
+                    message,
+                    stages,
+                )
+            },
+        )?;
     if !target_output.status.success() {
-        return Err(verify_process_failure(
-            "Scatto fixture execution",
-            &target_output,
+        return Err(verify_stage_failure(
+            "target_execution_failed",
+            "target_execution",
+            verify_process_failure("Scatto fixture execution", &target_output),
+            stages,
         ));
     }
-    Ok((
-        verify_stdout(&source_output)?,
-        verify_stdout(&target_output)?,
-    ))
+    stages.target_execution = "passed";
+    let source_output = verify_stdout(&source_output).map_err(|message| VerifyFailure {
+        status: "invalid_fixture_output",
+        stage: "source_execution",
+        message,
+        stages,
+    })?;
+    let target_output = verify_stdout(&target_output).map_err(|message| VerifyFailure {
+        status: "invalid_fixture_output",
+        stage: "target_execution",
+        message,
+        stages,
+    })?;
+    Ok((source_output, target_output))
 }
 
 fn isolated_verify_command(
@@ -1596,6 +1768,8 @@ fn build_verification_report(
         "source_execution": "passed",
         "target_execution": "passed",
         "fixture_count": total,
+        "candidate_count": candidates.len(),
+        "planned_fixture_count": total,
         "symbols": symbols,
         "limitations": [
             "finite generated fixtures are evidence only for their recorded inputs",
@@ -1603,6 +1777,40 @@ fn build_verification_report(
             "generated processes use filtered environments but are not an OS sandbox"
         ]
     }))
+}
+
+fn build_verification_failure_report(
+    module: &str,
+    snapshot_hash: &str,
+    candidates: &[PreparedVerifyCandidate],
+    planned_fixture_count: usize,
+    failure: &VerifyFailure,
+) -> Value {
+    json!({
+        "schema": 1,
+        "status": failure.status,
+        "source_language": "go",
+        "module": module,
+        "snapshot_hash": snapshot_hash,
+        "execution_approved": true,
+        "offline": true,
+        "source_project_tests": "not_run",
+        "source_compilation": failure.stages.source_compilation,
+        "target_type_check": failure.stages.target_type_check,
+        "target_compilation": failure.stages.target_compilation,
+        "source_execution": failure.stages.source_execution,
+        "target_execution": failure.stages.target_execution,
+        "fixture_count": 0,
+        "candidate_count": candidates.len(),
+        "planned_fixture_count": planned_fixture_count,
+        "symbols": [],
+        "error": {"stage": failure.stage, "message": failure.message},
+        "limitations": [
+            "finite generated fixtures are evidence only for their recorded inputs",
+            "the original Go project entrypoint, tests, imports and build scripts were not executed",
+            "generated processes use filtered environments but are not an OS sandbox"
+        ]
+    })
 }
 
 fn parse_boolean_result(line: &str, fixture_id: &str) -> Result<bool, String> {

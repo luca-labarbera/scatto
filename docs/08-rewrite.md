@@ -40,9 +40,9 @@ converted library remain unchanged. The output matches
 `schemas/extensions/go-verification-report.schema.json`; `fixture_passed` means
 only that the recorded finite inputs matched, not that universal equivalence
 was proved. A filtered environment is used, but the runner is not an OS
-sandbox. Compilation failures name the failed Go/Scatto stage and stop before
-fixture comparison; successful JSON reports list compilation and execution
-stages separately from per-fixture matches.
+sandbox. Compilation or execution failures produce a stage-specific JSON report
+and stop before fixture comparison; successful reports list compilation and
+execution stages separately from per-fixture matches.
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe

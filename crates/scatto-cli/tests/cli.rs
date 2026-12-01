@@ -5248,6 +5248,29 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     );
     assert_eq!(fs::read_dir(&migration).unwrap().count(), 3);
 
+    let no_go_path = project.root.join("empty-path");
+    fs::create_dir(&no_go_path).unwrap();
+    let no_go_path = no_go_path.to_str().unwrap();
+    let no_go = project.command_with_env(
+        &verify_args,
+        &[("SCATTO_GO_IMPORTER", importer_path), ("PATH", no_go_path)],
+    );
+    assert_eq!(no_go.status.code(), Some(1));
+    let failure_report: Value = serde_json::from_slice(&no_go.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &failure_report,
+        "Go fixture compilation failure report",
+    );
+    assert_eq!(failure_report["status"], "source_compile_failed");
+    assert_eq!(failure_report["source_compilation"], "failed");
+    assert_eq!(failure_report["target_type_check"], "not_run");
+    assert_eq!(failure_report["fixture_count"], 0);
+    assert_eq!(failure_report["candidate_count"], 3);
+    assert_eq!(failure_report["planned_fixture_count"], 35);
+    assert_eq!(failure_report["error"]["stage"], "source_compilation");
+    assert!(failure_report["symbols"].as_array().unwrap().is_empty());
+
     let mut tampered_target = converted_source_before.clone();
     tampered_target.push(b'\n');
     fs::write(converted.join("src/converted.sctt"), tampered_target).unwrap();

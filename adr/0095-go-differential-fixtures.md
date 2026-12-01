@@ -25,8 +25,8 @@ Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
 Bool truth table, and a 5-by-5 signed `int64` ordering matrix for GO-010. The
 versioned report stores each input and both results. `fixture_passed` means
 only that these recorded finite cases matched; it is not a proof over all
-inputs. Compilation and execution failures are reported by stage. Project
-tests are marked `not_run`.
+inputs. Compilation and execution failures return a structured report with the
+failed stage and bounded diagnostic. Project tests are marked `not_run`.
 
 The runner uses filtered environment variables and a temporary working
 directory. It does not claim an OS sandbox. The harness contains no user

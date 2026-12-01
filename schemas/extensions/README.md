@@ -33,4 +33,5 @@ Equivalence remains unverified.
 `go-verification-report.schema.json` records only the bounded fixture results
 for explicitly approved GO-008/009/010 candidate execution; finite fixture
 coverage is not a proof of universal equivalence. Compilation and execution
-stages are reported separately from each fixture's result.
+stages are reported separately from each fixture's result, and compile/run
+failures retain the failed stage and bounded diagnostic under `--json`.
