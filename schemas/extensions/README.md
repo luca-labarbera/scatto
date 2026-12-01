@@ -35,3 +35,7 @@ for explicitly approved GO-008/009/010 candidate execution; finite fixture
 coverage is not a proof of universal equivalence. Compilation and execution
 stages are reported separately from each fixture's result, and compile/run
 failures retain the failed stage and bounded diagnostic under `--json`.
+`go-verification-fixtures.schema.json` describes optional typed cases added
+to the automatic fixture matrix; fixture data cannot provide expressions or
+executable source. The output report marks automatic and custom case counts
+separately.

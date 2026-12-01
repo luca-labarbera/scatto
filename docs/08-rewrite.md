@@ -31,7 +31,8 @@ reasons, dependency order and deterministic rewrite candidates. JSON output
 matches `schemas/extensions/go-migration-report.schema.json`.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
---converted NEW_DIR --approve-execution --offline [--json]` rechecks the Go
+--converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
+[--json]` rechecks the Go
 snapshot and the exact converted candidate file, then compares GO-008/009/010
 functions on bounded generated fixtures. It extracts only the single-return
 pure functions accepted by those rules; it never runs the source project entry
@@ -43,6 +44,34 @@ was proved. A filtered environment is used, but the runner is not an OS
 sandbox. Compilation or execution failures produce a stage-specific JSON report
 and stop before fixture comparison; successful reports list compilation and
 execution stages separately from per-fixture matches.
+
+Optional `--fixtures CASES.json` adds typed input cases to the automatic edge
+and truth-table matrix. The file follows
+`schemas/extensions/go-verification-fixtures.schema.json`; each case names one
+fresh-scan candidate and supplies only JSON booleans or signed 64-bit integers
+matching its parameters. IDs are restricted to ASCII letters, digits, `_` and
+`-`. The file contains no expressions or source code. Per-symbol and total
+case counts are bounded, and the report marks every case as `automatic` or
+`custom`.
+
+Run the verifier with the optional input file like this:
+
+```sh
+scatto rewrite verify ./migration --module example.test/app --source ./legacy-go \
+  --converted ./converted --fixtures ./verification-cases.json \
+  --approve-execution --offline --json
+```
+
+```json
+{
+  "schema": 1,
+  "fixtures": [
+    {"symbol": "IsAdult", "cases": [{"id": "age_17", "inputs": [17]}]},
+    {"symbol": "ready", "cases": [{"id": "disabled", "inputs": [false]}]},
+    {"symbol": "Less", "cases": [{"id": "signed_extrema", "inputs": [-9223372036854775808, 9223372036854775807]}]}
+  ]
+}
+```
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe

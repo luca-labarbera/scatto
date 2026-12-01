@@ -73,6 +73,7 @@ const ARG_MODE: &str = "mode";
 const ARG_MODULE: &str = "module";
 const ARG_CONVERTED: &str = "converted";
 const ARG_APPROVE_EXECUTION: &str = "approve-execution";
+const ARG_FIXTURES: &str = "fixtures";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -813,6 +814,8 @@ pub fn command() -> Command {
                         .arg(Arg::new(ARG_MODULE).long(ARG_MODULE).required(true).value_name("IMPORT_PATH"))
                         .arg(Arg::new("source-root").long("source").required(true).value_name("GO_ROOT"))
                         .arg(Arg::new(ARG_CONVERTED).long(ARG_CONVERTED).required(true).value_name("NEW_LIBRARY"))
+                        .arg(Arg::new(ARG_FIXTURES).long(ARG_FIXTURES).value_name("JSON_FILE")
+                            .help("Add typed, bounded cases from a schema-v1 fixture file"))
                         .arg(Arg::new(ARG_APPROVE_EXECUTION).long(ARG_APPROVE_EXECUTION).action(ArgAction::SetTrue)
                             .help("Explicitly approve running isolated generated candidate fixtures"))
                         .arg(Arg::new(ARG_OFFLINE).long(ARG_OFFLINE).action(ArgAction::SetTrue)
@@ -1068,6 +1071,7 @@ where
                     converted_directory: matches
                         .get_one::<String>(ARG_CONVERTED)
                         .map(String::as_str),
+                    fixtures_file: matches.get_one::<String>(ARG_FIXTURES).map(String::as_str),
                     approve_execution: matches.get_flag(ARG_APPROVE_EXECUTION),
                     offline: matches.get_flag(ARG_OFFLINE),
                     json_output: matches.get_flag(ARG_JSON),
@@ -2276,6 +2280,7 @@ mod tests {
         assert_eq!(code, 0);
         let help = String::from_utf8(stdout).unwrap();
         assert!(help.contains("bounded fixtures"));
+        assert!(help.contains("--fixtures <JSON_FILE>"));
         assert!(help.contains("--approve-execution"));
         assert!(help.contains("--offline"));
         assert!(stderr.is_empty());

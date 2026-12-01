@@ -8,8 +8,9 @@
     "schema", "status", "source_language", "module", "snapshot_hash",
     "execution_approved", "offline", "source_project_tests",
     "source_compilation", "target_type_check", "target_compilation",
-    "source_execution", "target_execution", "fixture_count", "candidate_count",
-    "planned_fixture_count", "symbols", "limitations"
+    "source_execution", "target_execution", "fixture_count", "automatic_fixture_count",
+    "custom_fixture_count", "candidate_count", "planned_fixture_count", "symbols",
+    "limitations"
   ],
   "properties": {
     "schema": { "const": 1 },
@@ -30,6 +31,8 @@
     "source_execution": { "enum": ["passed", "failed", "not_run"] },
     "target_execution": { "enum": ["passed", "failed", "not_run"] },
     "fixture_count": { "type": "integer", "minimum": 0, "maximum": 2048 },
+    "automatic_fixture_count": { "type": "integer", "minimum": 0, "maximum": 2048 },
+    "custom_fixture_count": { "type": "integer", "minimum": 0, "maximum": 512 },
     "candidate_count": { "type": "integer", "minimum": 1, "maximum": 64 },
     "planned_fixture_count": { "type": "integer", "minimum": 1, "maximum": 2048 },
     "symbols": { "type": "array", "items": { "$ref": "#/$defs/symbol" } },
@@ -53,9 +56,10 @@
     "case": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "inputs", "source_result", "target_result", "matched"],
+      "required": ["id", "kind", "inputs", "source_result", "target_result", "matched"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["automatic", "custom"] },
         "inputs": { "type": "array", "items": { "type": "string" } },
         "source_result": { "type": "boolean" },
         "target_result": { "type": "boolean" },

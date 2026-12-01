@@ -19,6 +19,10 @@ const IMPORTER_PROTOCOL: u64 = 2;
 const MAX_PLAN_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_VERIFY_CANDIDATES: usize = 64;
 const MAX_VERIFY_SOURCE_BYTES: u64 = 1024 * 1024;
+const MAX_CUSTOM_FIXTURE_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_CUSTOM_FIXTURE_CASES: usize = 512;
+const MAX_CUSTOM_FIXTURES_PER_SYMBOL: usize = 256;
+const MAX_CUSTOM_FIXTURE_ID_BYTES: usize = 48;
 const MAX_VERIFY_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_VERIFY_ERROR_BYTES: usize = 8 * 1024;
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
@@ -521,6 +525,7 @@ pub(super) struct VerifyOptions<'a> {
     pub module: Option<&'a str>,
     pub source_root: Option<&'a str>,
     pub converted_directory: Option<&'a str>,
+    pub fixtures_file: Option<&'a str>,
     pub approve_execution: bool,
     pub offline: bool,
     pub json_output: bool,
@@ -536,6 +541,7 @@ pub(super) fn verify(
         module,
         source_root,
         converted_directory,
+        fixtures_file,
         approve_execution,
         offline,
         json_output,
@@ -760,14 +766,26 @@ pub(super) fn verify(
         )?;
         return Ok(EXIT_DIAGNOSTIC);
     }
-    let prepared = match prepare_verify_candidates(&source, selected, &fresh_inventory, candidates)
-    {
-        Ok(candidates) => candidates,
-        Err(message) => {
-            writeln!(stderr, "scatto rewrite verify: {message}")?;
-            return Ok(EXIT_DIAGNOSTIC);
+    let mut prepared =
+        match prepare_verify_candidates(&source, selected, &fresh_inventory, candidates) {
+            Ok(candidates) => candidates,
+            Err(message) => {
+                writeln!(stderr, "scatto rewrite verify: {message}")?;
+                return Ok(EXIT_DIAGNOSTIC);
+            }
+        };
+    if let Some(fixtures_file) = fixtures_file {
+        match append_custom_fixtures(fixtures_file, &mut prepared) {
+            Ok(_) => {}
+            Err(message) => {
+                writeln!(
+                    stderr,
+                    "scatto rewrite verify: invalid custom fixtures: {message}"
+                )?;
+                return Ok(EXIT_USAGE);
+            }
         }
-    };
+    }
     let fixture_count = prepared
         .iter()
         .map(|candidate| candidate.fixtures.len())
@@ -978,6 +996,7 @@ struct VerifyParameter {
 struct VerifyFixture {
     id: String,
     inputs: Vec<String>,
+    kind: &'static str,
 }
 
 #[derive(Debug)]
@@ -1361,8 +1380,136 @@ fn build_verify_fixtures(
                 candidate.target_name
             ),
             inputs,
+            kind: "automatic",
         })
         .collect())
+}
+
+fn append_custom_fixtures(
+    path: &str,
+    candidates: &mut [PreparedVerifyCandidate],
+) -> Result<usize, String> {
+    let bytes = read_regular_file(
+        Path::new(path),
+        MAX_CUSTOM_FIXTURE_FILE_BYTES,
+        "custom fixture file",
+    )?;
+    let document: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("custom fixture file is invalid JSON: {error}"))?;
+    if !has_exact_json_keys(&document, &["schema", "fixtures"])
+        || document.get("schema").and_then(Value::as_u64) != Some(1)
+    {
+        return Err("expected schema-v1 object with exactly `schema` and `fixtures`".to_owned());
+    }
+    let groups = document
+        .get("fixtures")
+        .and_then(Value::as_array)
+        .filter(|groups| !groups.is_empty() && groups.len() <= MAX_VERIFY_CANDIDATES)
+        .ok_or_else(|| {
+            format!("fixtures must contain 1..={MAX_VERIFY_CANDIDATES} symbol entries")
+        })?;
+
+    let mut seen_symbols = std::collections::BTreeSet::new();
+    let mut total_custom = 0usize;
+    for group in groups {
+        if !has_exact_json_keys(group, &["symbol", "cases"]) {
+            return Err("each fixture entry must contain exactly `symbol` and `cases`".to_owned());
+        }
+        let symbol = group
+            .get("symbol")
+            .and_then(Value::as_str)
+            .filter(|symbol| !symbol.is_empty())
+            .ok_or_else(|| "fixture symbol must be a nonempty source function name".to_owned())?;
+        if !seen_symbols.insert(symbol.to_owned()) {
+            return Err(format!("custom fixtures repeat symbol {symbol}"));
+        }
+        let candidate = candidates
+            .iter_mut()
+            .find(|candidate| candidate.candidate.symbol == symbol)
+            .ok_or_else(|| format!("custom fixtures name unsupported candidate {symbol}"))?;
+        let parameters = parse_target_parameters(&candidate.candidate)?;
+        let cases = group
+            .get("cases")
+            .and_then(Value::as_array)
+            .filter(|cases| {
+                !cases.is_empty() && cases.len() <= MAX_CUSTOM_FIXTURES_PER_SYMBOL
+            })
+            .ok_or_else(|| {
+                format!(
+                    "custom fixture cases for {symbol} must contain 1..={MAX_CUSTOM_FIXTURES_PER_SYMBOL} entries"
+                )
+            })?;
+        let mut seen_ids = std::collections::BTreeSet::new();
+        for case in cases {
+            if !has_exact_json_keys(case, &["id", "inputs"]) {
+                return Err(format!(
+                    "each custom case for {symbol} needs exactly `id` and `inputs`"
+                ));
+            }
+            let id = case
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= MAX_CUSTOM_FIXTURE_ID_BYTES
+                        && id.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+                        })
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "custom case id for {symbol} must be 1..={MAX_CUSTOM_FIXTURE_ID_BYTES} ASCII letters, digits, `-` or `_`"
+                    )
+                })?;
+            if !seen_ids.insert(id.to_owned()) {
+                return Err(format!("custom fixtures repeat case id {id} for {symbol}"));
+            }
+            let values = case
+                .get("inputs")
+                .and_then(Value::as_array)
+                .filter(|values| values.len() == parameters.len())
+                .ok_or_else(|| {
+                    format!(
+                        "custom case {id} for {symbol} must provide exactly {} inputs",
+                        parameters.len()
+                    )
+                })?;
+            let mut inputs = Vec::with_capacity(parameters.len());
+            for (index, (value, parameter)) in values.iter().zip(&parameters).enumerate() {
+                let rendered = match parameter.ty.as_str() {
+                    "Bool" => value
+                        .as_bool()
+                        .map(|value| value.to_string())
+                        .ok_or_else(|| format!("custom case {id} input {index} for {symbol} must be a JSON boolean"))?,
+                    "Int" => value
+                        .as_i64()
+                        .map(|value| value.to_string())
+                        .ok_or_else(|| format!("custom case {id} input {index} for {symbol} must be a signed 64-bit JSON integer"))?,
+                    _ => return Err(format!("custom case {id} for {symbol} uses unsupported parameter type {}", parameter.ty)),
+                };
+                inputs.push(rendered);
+            }
+            total_custom += 1;
+            if total_custom > MAX_CUSTOM_FIXTURE_CASES {
+                return Err(format!(
+                    "custom fixtures exceed the {MAX_CUSTOM_FIXTURE_CASES}-case total limit"
+                ));
+            }
+            candidate.fixtures.push(VerifyFixture {
+                id: format!("custom-{}-{id}", candidate.candidate.target_name),
+                inputs,
+                kind: "custom",
+            });
+        }
+    }
+    Ok(total_custom)
+}
+
+fn has_exact_json_keys(value: &Value, expected: &[&str]) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
 }
 
 fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<String, String> {
@@ -1715,6 +1862,12 @@ fn build_verification_report(
         .iter()
         .map(|candidate| candidate.fixtures.len())
         .sum::<usize>();
+    let custom_fixture_count = candidates
+        .iter()
+        .flat_map(|candidate| &candidate.fixtures)
+        .filter(|fixture| fixture.kind == "custom")
+        .count();
+    let automatic_fixture_count = total - custom_fixture_count;
     let source_lines = source_output.lines().collect::<Vec<_>>();
     let target_lines = target_output.lines().collect::<Vec<_>>();
     if source_lines.len() != total || target_lines.len() != total {
@@ -1736,6 +1889,7 @@ fn build_verification_report(
             failed |= !matched;
             cases.push(json!({
                 "id": fixture.id,
+                "kind": fixture.kind,
                 "inputs": fixture.inputs,
                 "source_result": source_result,
                 "target_result": target_result,
@@ -1768,6 +1922,8 @@ fn build_verification_report(
         "source_execution": "passed",
         "target_execution": "passed",
         "fixture_count": total,
+        "automatic_fixture_count": automatic_fixture_count,
+        "custom_fixture_count": custom_fixture_count,
         "candidate_count": candidates.len(),
         "planned_fixture_count": total,
         "symbols": symbols,
@@ -1786,6 +1942,12 @@ fn build_verification_failure_report(
     planned_fixture_count: usize,
     failure: &VerifyFailure,
 ) -> Value {
+    let custom_fixture_count = candidates
+        .iter()
+        .flat_map(|candidate| &candidate.fixtures)
+        .filter(|fixture| fixture.kind == "custom")
+        .count();
+    let automatic_fixture_count = planned_fixture_count - custom_fixture_count;
     json!({
         "schema": 1,
         "status": failure.status,
@@ -1801,6 +1963,8 @@ fn build_verification_failure_report(
         "source_execution": failure.stages.source_execution,
         "target_execution": failure.stages.target_execution,
         "fixture_count": 0,
+        "automatic_fixture_count": automatic_fixture_count,
+        "custom_fixture_count": custom_fixture_count,
         "candidate_count": candidates.len(),
         "planned_fixture_count": planned_fixture_count,
         "symbols": [],
@@ -2753,6 +2917,7 @@ mod tests {
             fixtures: vec![VerifyFixture {
                 id: "go-010-less-0000".to_owned(),
                 inputs: vec!["0".to_owned(), "1".to_owned()],
+                kind: "automatic",
             }],
         }];
         let report = build_verification_report(

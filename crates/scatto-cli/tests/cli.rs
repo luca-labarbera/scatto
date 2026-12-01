@@ -5238,6 +5238,97 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
                 .iter()
                 .all(|case| case["matched"] == true)
     }));
+
+    let custom_fixtures = serde_json::json!({
+        "schema": 1,
+        "fixtures": [
+            {"symbol":"IsAdult", "cases":[{"id":"below_boundary", "inputs":[17]}]},
+            {"symbol":"ready", "cases":[{"id":"false_value", "inputs":[false]}]},
+            {"symbol":"Less", "cases":[{"id":"signed_extrema", "inputs":[i64::MIN, i64::MAX]}]}
+        ]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-verification-fixtures.schema.json",
+        &custom_fixtures,
+        "Go custom verification fixtures",
+    );
+    let fixtures_path = project.root.join("custom-fixtures.json");
+    fs::write(
+        &fixtures_path,
+        serde_json::to_vec(&custom_fixtures).unwrap(),
+    )
+    .unwrap();
+    let fixtures_path = fixtures_path.to_str().unwrap();
+    let mut custom_args = verify_args.to_vec();
+    custom_args.extend(["--fixtures", fixtures_path]);
+    let custom_verify = project.command_with_env(&custom_args, &verify_env);
+    assert_eq!(
+        custom_verify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&custom_verify.stderr)
+    );
+    let custom_report: Value = serde_json::from_slice(&custom_verify.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &custom_report,
+        "Go custom fixture verification report",
+    );
+    assert_eq!(custom_report["status"], "fixture_passed");
+    assert_eq!(custom_report["fixture_count"], 38);
+    assert_eq!(custom_report["automatic_fixture_count"], 35);
+    assert_eq!(custom_report["custom_fixture_count"], 3);
+    let custom_cases = custom_report["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|symbol| symbol["cases"].as_array().unwrap())
+        .filter(|case| case["kind"] == "custom")
+        .collect::<Vec<_>>();
+    assert_eq!(custom_cases.len(), 3);
+    assert!(custom_cases.iter().all(|case| case["matched"] == true));
+    assert!(custom_cases.iter().any(|case| {
+        case["id"] == "custom-is_adult-below_boundary"
+            && case["inputs"] == serde_json::json!(["17"])
+    }));
+    assert!(custom_cases.iter().any(|case| {
+        case["id"] == "custom-ready-false_value" && case["inputs"] == serde_json::json!(["false"])
+    }));
+    assert!(custom_cases.iter().any(|case| {
+        case["id"] == "custom-less-signed_extrema"
+            && case["inputs"] == serde_json::json!([i64::MIN.to_string(), i64::MAX.to_string()])
+    }));
+
+    let unsafe_custom_fixtures = serde_json::json!({
+        "schema": 1,
+        "fixtures": [{"symbol":"ready", "cases":[{"id":"bad\\nlabel", "inputs":[false]}]}]
+    });
+    fs::write(
+        fixtures_path,
+        serde_json::to_vec(&unsafe_custom_fixtures).unwrap(),
+    )
+    .unwrap();
+    let invalid_custom = project.command_with_env(&custom_args, &verify_env);
+    assert_eq!(invalid_custom.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid_custom.stderr).contains("custom case id"));
+
+    let mistyped_custom_fixtures = serde_json::json!({
+        "schema": 1,
+        "fixtures": [{"symbol":"IsAdult", "cases":[{"id":"wrong_type", "inputs":[true]}]}]
+    });
+    fs::write(
+        fixtures_path,
+        serde_json::to_vec(&mistyped_custom_fixtures).unwrap(),
+    )
+    .unwrap();
+    let mistyped_custom = project.command_with_env(&custom_args, &verify_env);
+    assert_eq!(mistyped_custom.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&mistyped_custom.stderr).contains("signed 64-bit JSON integer")
+    );
+
+    fs::write(fixtures_path, serde_json::to_vec(&custom_fixtures).unwrap()).unwrap();
+
     assert_eq!(
         fs::read(source_root.join("verify.go")).unwrap(),
         go_source.as_bytes()
@@ -5252,7 +5343,7 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     fs::create_dir(&no_go_path).unwrap();
     let no_go_path = no_go_path.to_str().unwrap();
     let no_go = project.command_with_env(
-        &verify_args,
+        &custom_args,
         &[("SCATTO_GO_IMPORTER", importer_path), ("PATH", no_go_path)],
     );
     assert_eq!(no_go.status.code(), Some(1));
@@ -5267,7 +5358,9 @@ fn rewrite_verify_compares_only_generated_pure_candidates_on_bounded_fixtures() 
     assert_eq!(failure_report["target_type_check"], "not_run");
     assert_eq!(failure_report["fixture_count"], 0);
     assert_eq!(failure_report["candidate_count"], 3);
-    assert_eq!(failure_report["planned_fixture_count"], 35);
+    assert_eq!(failure_report["automatic_fixture_count"], 35);
+    assert_eq!(failure_report["custom_fixture_count"], 3);
+    assert_eq!(failure_report["planned_fixture_count"], 38);
     assert_eq!(failure_report["error"]["stage"], "source_compilation");
     assert!(failure_report["symbols"].as_array().unwrap().is_empty());
 

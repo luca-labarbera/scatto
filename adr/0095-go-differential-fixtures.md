@@ -13,7 +13,8 @@ and build scripts.
 ## Decision
 
 Add `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
---converted NEW_DIR --approve-execution --offline [--json]` for GO-008/009/010
+--converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
+[--json]` for GO-008/009/010
 only. The explicit `--approve-execution` flag is required. The verifier
 re-scans the Go root, requires the migration and conversion reports to match
 that snapshot, and checks that the converted source is exactly the generated
@@ -27,6 +28,13 @@ versioned report stores each input and both results. `fixture_passed` means
 only that these recorded finite cases matched; it is not a proof over all
 inputs. Compilation and execution failures return a structured report with the
 failed stage and bounded diagnostic. Project tests are marked `not_run`.
+Optional custom fixtures contain only candidate names, bounded case IDs and
+typed JSON Bool/Int64 inputs. Their schema is separate from the report schema;
+the verifier validates exact arity/type and case limits before rendering any
+source. They add rows to the automatic matrix and do not replace it. The report
+counts automatic and custom cases separately and tags each row with its origin.
+Input is limited to 1 MiB, 512 custom cases overall, 256 per candidate, and
+48 ASCII alphanumeric/underscore/hyphen bytes per case ID.
 
 The runner uses filtered environment variables and a temporary working
 directory. It does not claim an OS sandbox. The harness contains no user
@@ -58,12 +66,13 @@ removed on exit.
 ## Tests and migration
 
 Test consent and offline gates, stale snapshots, tampered conversion output,
-GO-008/009/010 fixture matrices, mismatch evidence, and unchanged source and
-converted directories. The command adds a schema-v1 verification report; it
-does not change source syntax, runtime ABI or existing migration artifacts.
+GO-008/009/010 fixture matrices, typed custom input validation, mismatch
+evidence, and unchanged source and converted directories. The command adds
+schema-v1 verification report and fixture-input schemas; it does not change
+source syntax, runtime ABI or existing migration artifacts.
 
 ## Impacted specifications
 
 `docs/00-decisions.md`, `docs/08-rewrite.md`, `docs/12-roadmap.md`,
 `docs/18-rewrite-recipes.md`, `schemas/extensions/go-verification-report.schema.json`,
-and `STATUS.md`.
+`schemas/extensions/go-verification-fixtures.schema.json`, and `STATUS.md`.

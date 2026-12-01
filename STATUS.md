@@ -4230,9 +4230,8 @@ of a mismatched snapshot.
 ## M5.4 Go differential fixture verification
 
 Status: IN PROGRESS; the first deterministic verifier slice is implemented on
-branch `m5.4/rewrite-verify`, implementation commit `9315d8c`. ADR 0095/D133
-was owner-approved on 2026-12-01. Follow-up commit `b80cc75` adds structured
-JSON evidence when a harness stage fails.
+branch `m5.4/rewrite-verify`. ADR 0095/D133 was owner-approved on 2026-12-01.
+Follow-ups add structured stage-failure JSON and bounded custom input cases.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
@@ -4243,22 +4242,29 @@ harnesses under a temporary directory on the same volume. It never runs the
 source project's entrypoint, test suite, imports, generators or build scripts.
 The report separates compile/type-check/run status from per-input results and
 marks the original suite `not_run`; `fixture_passed` covers only the finite
-recorded inputs and is not a proof of universal equivalence. With `--json`,
-failed compile/type-check/run stages now return a structured failure report.
+recorded inputs and is not a proof of universal equivalence. Optional
+`--fixtures CASES.json` adds validated Bool/Int64 inputs to the automatic
+matrix; the end-to-end report shows 35 automatic plus 3 custom cases. Unsafe
+IDs and inputs with the wrong parameter type are rejected before harness
+generation. With `--json`, failed compile/type-check/run stages return a
+structured failure report.
 
 Verification on macOS arm64:
 
 ```text
-CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --locked -p scatto-cli rewrite_verify
-exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, checks structured Go compile-failure evidence, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
+CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo test --offline --locked -p scatto-cli rewrite_verify
+exit 0; 3 CLI library tests and 1 end-to-end integration test passed; the integration compares all three rule families, adds three custom typed cases, rejects unsafe IDs and parameter type mismatches, checks structured Go compile-failure evidence including custom case counts, confirms source/migration/converted output are unchanged, and rejects tampered output and stale source snapshots.
 
-CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --locked -p scatto-cli --all-targets -- -D warnings
+CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/m53-go-bool-predicate/target cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
 exit 0
 
 cargo fmt --all -- --check
 exit 0
 
 python3 -m json.tool schemas/extensions/go-verification-report.schema.json
+exit 0
+
+python3 -m json.tool schemas/extensions/go-verification-fixtures.schema.json
 exit 0
 ```
 
