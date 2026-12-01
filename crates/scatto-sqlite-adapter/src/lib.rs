@@ -23,6 +23,8 @@ pub const MAX_COLUMNS: usize = 256;
 pub const MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+// One entry covers the repeated-SQL scalar hot path and bounds retained SQL.
+const QUERY_INT_STATEMENT_CACHE_CAPACITY: usize = 1;
 /// Maximum number of tracked connection slots, including retired slots.
 pub const MAX_CONNECTIONS: usize = 1024;
 
@@ -867,6 +869,7 @@ impl Database {
             }
         };
         let mut connection = SqliteConnection::open_with_flags(path, flags)?;
+        connection.set_prepared_statement_cache_capacity(QUERY_INT_STATEMENT_CACHE_CAPACITY);
         connection.busy_timeout(busy_timeout)?;
         connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         connection.set_db_config(
@@ -1181,7 +1184,22 @@ fn query_int_on(
     parameters: &[Value],
 ) -> Result<i64, Error> {
     let values = bind_values(parameters);
-    let mut statement = connection.prepare(sql)?;
+    // rusqlite keys cached statements by `sql.trim()`. Only cache already-
+    // trimmed input so distinct SQL strings never alias in the cache.
+    if sql == sql.trim() {
+        let mut statement = connection.prepare_cached(sql)?;
+        query_int_with_statement(&mut statement, parameters, values)
+    } else {
+        let mut statement = connection.prepare(sql)?;
+        query_int_with_statement(&mut statement, parameters, values)
+    }
+}
+
+fn query_int_with_statement(
+    statement: &mut rusqlite::Statement<'_>,
+    parameters: &[Value],
+    values: Vec<SqliteValue>,
+) -> Result<i64, Error> {
     if !statement.readonly() {
         return Err(Error::new(
             ErrorKind::Sqlite,
@@ -1946,6 +1964,55 @@ mod tests {
             )
             .expect("first integer row");
         assert_eq!(result, 42);
+    }
+
+    #[test]
+    fn query_int_reuse_resets_bindings_and_preserves_exact_sql_handling() {
+        let fixture = TestDatabase::new();
+        let database = fixture.database();
+
+        for value in [7, -4, 19, 0] {
+            assert_eq!(
+                database
+                    .query_int("SELECT ?1", &[Value::Int(value)])
+                    .unwrap(),
+                value
+            );
+        }
+        // The cached key in rusqlite trims SQL, so padded SQL takes the
+        // uncached path and cannot alias the exact `SELECT ?1` key.
+        assert_eq!(
+            database
+                .query_int("  SELECT ?1  ", &[Value::Int(31)])
+                .unwrap(),
+            31
+        );
+        assert_eq!(
+            database.query_int("SELECT ?1", &[Value::Int(52)]).unwrap(),
+            52
+        );
+
+        // A rejected write is never executed, even when it is repeated and
+        // its prepared statement is returned to rusqlite's bounded cache.
+        for _ in 0..2 {
+            assert_eq!(
+                database
+                    .query_int("CREATE TABLE should_not_exist (value INTEGER)", &[])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Sqlite
+            );
+        }
+        assert!(
+            database
+                .query(
+                    "SELECT name FROM sqlite_master WHERE name = 'should_not_exist'",
+                    &[]
+                )
+                .unwrap()
+                .rows
+                .is_empty()
+        );
     }
 
     #[test]
