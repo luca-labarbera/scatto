@@ -77,6 +77,13 @@ fn unique_array_updates_enabled() -> bool {
     }
 }
 
+fn range_proofs_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_RANGE") {
+        Ok(value) => !matches!(value.as_str(), "0" | "off" | "false"),
+        Err(_) => true,
+    }
+}
+
 /// Stable cache identity for the effective Release optimization switches.
 /// These internal experiments alter generated artifacts without changing the
 /// compiler binary, so the executable cache includes their resolved values.
@@ -84,10 +91,11 @@ pub fn optimization_identity(profile: CodegenProfile) -> String {
     match profile {
         CodegenProfile::Debug => "debug".to_owned(),
         CodegenProfile::Release => format!(
-            "release;array_unique={};map_unique={};scalar_inline={}",
+            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={}",
             unique_array_updates_enabled(),
             unique_map_updates_enabled(),
             scalar_inlining_enabled(),
+            range_proofs_enabled(),
         ),
     }
 }
@@ -399,7 +407,7 @@ pub fn emit_program_object_with_profile(
         scatto_mir::verify(optimized).map_err(CodegenError::InvalidMir)?;
     }
     let program = optimized.as_ref().unwrap_or(program);
-    let range_proofs = if profile == CodegenProfile::Release {
+    let range_proofs = if profile == CodegenProfile::Release && range_proofs_enabled() {
         let candidate = scatto_mir::prove_program(program);
         if scatto_mir::verify_proofs(program, &candidate).is_ok() {
             candidate

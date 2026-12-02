@@ -267,7 +267,7 @@ fn cache_keys_separate_profile_and_runtime_identity() {
 
 #[cfg(unix)]
 #[test]
-fn release_cache_separates_effective_inline_switches() {
+fn release_cache_separates_effective_optimization_switches() {
     const CHILD: &str = "SCATTO_INLINE_CACHE_TEST_CHILD";
 
     if std::env::var_os(CHILD).is_some() {
@@ -290,11 +290,17 @@ fn release_cache_separates_effective_inline_switches() {
     write_exit_zero_linker(&project.root.join("fake-linker"));
 
     let test_binary = std::env::current_exe().unwrap();
-    for (inline, expected_hit) in [("1", false), ("0", false), ("1", true)] {
+    for (inline, range, expected_hit) in [
+        ("1", "1", false),
+        ("0", "1", false),
+        ("1", "0", false),
+        ("1", "off", true),
+        ("1", "1", true),
+    ] {
         let output = std::process::Command::new(&test_binary)
             .args([
                 "--exact",
-                "release_cache_separates_effective_inline_switches",
+                "release_cache_separates_effective_optimization_switches",
                 "--nocapture",
             ])
             .env(CHILD, "1")
@@ -304,12 +310,13 @@ fn release_cache_separates_effective_inline_switches() {
                 if expected_hit { "1" } else { "0" },
             )
             .env("SCATTO_OPT_INLINE", inline)
+            .env("SCATTO_OPT_RANGE", range)
             .env("SCATTO_OPT_MAP_UNIQUE", "0")
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "child build with SCATTO_OPT_INLINE={inline} failed\nstdout:\n{}\nstderr:\n{}",
+            "child build with inline={inline} and range={range} failed\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );

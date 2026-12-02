@@ -92,6 +92,11 @@ copied from the old branch.
 
 ## Consequences
 
+For local A/B measurements with the same Release compiler, set
+`SCATTO_OPT_RANGE=0` for checked arithmetic or `SCATTO_OPT_RANGE=1` for
+the default proof pass. The executable cache includes the effective setting,
+so builds under the two settings use distinct keys.
+
 The O5 proof boundary would expand from same-block facts to a narrow set of
 synchronous CFG edges and guarded loops. More Release operations could omit
 overflow checks; unproved operations would remain checked. This decision

@@ -5316,6 +5316,12 @@ server tests.
 
 Workspace Clippy is tracked separately from the targeted D154 Clippy result.
 
+Local Release builds can set `SCATTO_OPT_RANGE=0` to measure the checked
+baseline. The targeted `scatto-build` integration test
+`release_cache_separates_effective_optimization_switches` passed on macOS
+arm64, including distinct cache keys for the enabled and disabled settings and
+cache reuse between equivalent disabled settings. Workspace formatting passed.
+
 ## Reuse validated UTF-8 slices in JSON parsing (ADR 0117/D155)
 
 Status: IMPLEMENTED in `af7f3f0`.
