@@ -92,3 +92,8 @@ tokio = { version = "=1.54.1", features = ["rt", "io-std", "macros", "time"] }
 [workspace.dependencies.jsonschema]
 version = "=0.63.2"
 default-features = false
+
+# On pinned macOS arm64, Release compatibility tests fail at opt-level 2/3 and pass at 1.
+# Keep this crate at 1 as a workaround until the failure is resolved and revalidated.
+[profile.release.package.scatto-contracts]
+opt-level = 1

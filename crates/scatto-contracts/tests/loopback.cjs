@@ -6,7 +6,8 @@ const { once } = require("node:events");
 const { createClient, parse_ProjectId } = require("./sdk.js");
 
 const token = { bearerToken: "local-test" };
-const project = { id: "9223372036854775807", title: "Progetto", archived: false, description: null };
+const project = { id: "9223372036854775807", title: "Progetto", archived: false,
+  description: null, newField: true };
 let requests = 0;
 let fixtureError;
 const json = (res, status, body) => {
@@ -52,7 +53,7 @@ async function serve(req, res) {
     if (req.method === "GET") {
       if (url.searchParams.get("limit") === "1") return json(res, 500, { tag: "Internal" });
       assert.equal(url.search, "");
-      return json(res, 200, [{ ...project, newField: true }]);
+      return json(res, 200, [project]);
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -124,7 +125,9 @@ async function main() {
     assert.equal((await get(1n)).status, 404);
     assert.equal((await get(2n)).status, 400);
     assert.deepEqual(await get(3n), { kind: "UnexpectedStatus", status: 418 });
-    for (const n of [4n, 5n, 6n, 9n, 12n, 13n]) assert.equal((await get(n)).kind, "Decode");
+    const futureVariant = await get(9n);
+    assert.equal(futureVariant.kind, "Decode");
+    for (const n of [4n, 5n, 6n, 12n, 13n]) assert.equal((await get(n)).kind, "Decode");
     assert.equal((await get(10n)).kind, "Limit");
 
     const echo = { big: -9223372036854775808n, bytes: new Uint8Array([0, 1, 254, 255]),

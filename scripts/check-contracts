@@ -1,0 +1,101 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+CALLER_DIR=$(pwd)
+CONTRACTS_TESTS="$ROOT/crates/scatto-contracts/tests"
+SCHEMA_SHA256=da01ba28852cac0de53893797cb8d1942bc3b05084f526dcc216717dec314ed0
+
+if [ -n "${SCATTO_OAS_SCHEMA:-}" ]; then
+  case "$SCATTO_OAS_SCHEMA" in
+    /*) ;;
+    *) SCATTO_OAS_SCHEMA="$CALLER_DIR/$SCATTO_OAS_SCHEMA" ;;
+  esac
+fi
+if [ -z "${SCATTO_OAS_SCHEMA:-}" ] || [ ! -f "$SCATTO_OAS_SCHEMA" ]; then
+  printf '%s\n' 'Set SCATTO_OAS_SCHEMA to the pinned OpenAPI 3.1 schema file.' >&2
+  exit 2
+fi
+
+ACTUAL_SCHEMA_SHA256=$(shasum -a 256 "$SCATTO_OAS_SCHEMA" | awk '{print $1}')
+if [ "$ACTUAL_SCHEMA_SHA256" != "$SCHEMA_SHA256" ]; then
+  printf 'OpenAPI schema SHA-256 mismatch: expected %s, got %s\n' \
+    "$SCHEMA_SHA256" "$ACTUAL_SCHEMA_SHA256" >&2
+  exit 2
+fi
+
+SCATTO_TSC=${SCATTO_TSC:-$CONTRACTS_TESTS/toolchain/node_modules/.bin/tsc}
+case "$SCATTO_TSC" in
+  /*) ;;
+  *) SCATTO_TSC="$CALLER_DIR/$SCATTO_TSC" ;;
+esac
+if [ ! -x "$SCATTO_TSC" ]; then
+  printf '%s\n' 'Set SCATTO_TSC to the installed TypeScript 5.9.3 compiler.' >&2
+  printf 'Install from the locked toolchain with npm ci --offline --prefix %s\n' \
+    "$CONTRACTS_TESTS/toolchain" >&2
+  exit 2
+fi
+
+if [ -n "${SCATTO_BIN:-}" ]; then
+  case "$SCATTO_BIN" in
+    /*) ;;
+    *) SCATTO_BIN="$CALLER_DIR/$SCATTO_BIN" ;;
+  esac
+  if [ ! -x "$SCATTO_BIN" ]; then
+    printf 'SCATTO_BIN must name an executable file: %s\n' "$SCATTO_BIN" >&2
+    exit 2
+  fi
+fi
+
+TSC_VERSION=$("$SCATTO_TSC" --version)
+if [ "$TSC_VERSION" != 'Version 5.9.3' ]; then
+  printf 'Expected TypeScript 5.9.3, got %s\n' "$TSC_VERSION" >&2
+  exit 2
+fi
+
+export SCATTO_TSC
+cd "$ROOT"
+"$ROOT/scripts/cargo" test --locked --offline -p scatto-contracts \
+  --test contracts -- --include-ignored --skip portable_contract_benchmark
+"$ROOT/scripts/cargo" test --locked --offline -p scatto-cli --test cli \
+  contract_commands_validate_hash_and_publish_sdk_idempotently -- --exact
+"$ROOT/scripts/cargo" fmt --all -- --check
+"$ROOT/scripts/cargo" clippy --locked --offline -p scatto-contracts -p scatto-cli \
+  --all-targets -- -D warnings
+
+if [ -n "${SCATTO_BIN:-}" ]; then
+  TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/scatto-contracts-XXXXXX")
+  trap 'rm -rf "$TEMP_DIR"' EXIT HUP INT TERM
+  CONTRACT="$ROOT/docs/backend-production-track/contracts/example.service.json"
+
+  "$SCATTO_BIN" contract validate "$CONTRACT" >/dev/null
+  "$SCATTO_BIN" contract hash "$CONTRACT" >"$TEMP_DIR/hash.txt"
+  "$SCATTO_BIN" contract diff "$CONTRACT" "$CONTRACT" --strict \
+    >"$TEMP_DIR/diff.json"
+  node -e '
+    const fs = require("node:fs");
+    const contract = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    contract.operations.pop();
+    console.log(JSON.stringify(contract));
+  ' "$CONTRACT" >"$TEMP_DIR/breaking-contract.json"
+  DIFF_STATUS=0
+  "$SCATTO_BIN" contract diff "$CONTRACT" "$TEMP_DIR/breaking-contract.json" --strict \
+    >"$TEMP_DIR/breaking-diff.json" || DIFF_STATUS=$?
+  if [ "$DIFF_STATUS" -ne 1 ]; then
+    printf 'Packaged strict diff should exit 1 for a breaking contract, got %s\n' \
+      "$DIFF_STATUS" >&2
+    exit 1
+  fi
+  node -e '
+    const fs = require("node:fs");
+    const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    if (report.schema_version !== 1 || !report.changes.some(change => change.category === "breaking")) {
+      throw new Error("Packaged strict diff did not report a breaking change");
+    }
+  ' "$TEMP_DIR/breaking-diff.json"
+  "$SCATTO_BIN" contract openapi "$CONTRACT" --out "$TEMP_DIR/openapi.json"
+  "$SCATTO_BIN" contract sdk "$CONTRACT" --out "$TEMP_DIR/sdk"
+  "$SCATTO_BIN" contract check-sdk "$CONTRACT" --dir "$TEMP_DIR/sdk" >/dev/null
+fi
+
+printf '%s\n' 'Contract checks passed.'

@@ -9,8 +9,8 @@ use scatto_contracts::output::{
     SdkOutputState, inspect_typescript, publish_openapi, publish_typescript,
 };
 use scatto_contracts::{
-    BundleState, MAX_DOCUMENT_BYTES, SCHEMA, ValidationReport, canonical_json, contract_hash,
-    emit_openapi, emit_typescript, emit_typescript_bundle, parse_and_validate,
+    BundleState, Compatibility, MAX_DOCUMENT_BYTES, SCHEMA, ValidationReport, canonical_json,
+    contract_hash, diff, emit_openapi, emit_typescript, emit_typescript_bundle, parse_and_validate,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -275,7 +275,7 @@ fn detects_ambiguous_routes_and_groups_cross_method_templates() {
     assert!(parse_and_validate(&serde_json::to_vec(&data).unwrap()).is_ok());
 }
 
-fn sdk_contract() -> scatto_contracts::Contract {
+fn sdk_contract_data() -> Value {
     let mut data = example();
     data["operations"][2]["responses"]
         .as_array_mut()
@@ -301,7 +301,11 @@ fn sdk_contract() -> scatto_contracts::Contract {
             {"name": "value", "type": {"kind": "f64"}}
         ]
     }));
-    parse_and_validate(&serde_json::to_vec(&data).unwrap()).unwrap()
+    data
+}
+
+fn sdk_contract() -> scatto_contracts::Contract {
+    parse_and_validate(&serde_json::to_vec(&sdk_contract_data()).unwrap()).unwrap()
 }
 
 #[test]
@@ -452,10 +456,72 @@ impl Drop for Scratch {
 #[ignore = "requires Node and SCATTO_TSC pointing to a TypeScript 5.9.3 tsc"]
 fn generates_a_strict_typescript_sdk_and_exercises_real_http() {
     let tsc = std::env::var_os("SCATTO_TSC").expect("set SCATTO_TSC");
+    let old_data = sdk_contract_data();
+    let old_contract = parse_and_validate(&serde_json::to_vec(&old_data).unwrap()).unwrap();
+    let mut additive = old_data.clone();
+    let project = additive["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["name"] == "Project")
+        .unwrap();
+    project["fields"].as_array_mut().unwrap().push(json!({
+        "name": "newField", "type": {"kind": "bool"}
+    }));
+    let list_projects = additive["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|op| op["id"] == "listProjects")
+        .unwrap();
+    list_projects["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": "cursor", "location": "query", "required": false,
+            "type": {"kind": "string"}
+        }));
+    let additive_contract = parse_and_validate(&serde_json::to_vec(&additive).unwrap()).unwrap();
+    let additive_report = diff(&old_contract, &additive_contract);
+    assert!(additive_report.passes_strict());
+    assert!(additive_report.changes.iter().any(|change| {
+        change.operation_id == "listProjects"
+            && change.category == Compatibility::BackwardCompatible
+            && change.reason == "optional parameter added"
+    }));
+    assert!(additive_report.changes.iter().any(|change| {
+        change.operation_id == "getProject"
+            && change.category == Compatibility::BackwardCompatible
+            && change.reason == "new response values are accepted by the old decoder"
+    }));
+
+    let mut breaking = additive;
+    let problem = breaking["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["name"] == "Problem")
+        .unwrap();
+    problem["variants"].as_array_mut().unwrap().push(json!({
+        "tag": "FutureVariant"
+    }));
+    let breaking_contract = parse_and_validate(&serde_json::to_vec(&breaking).unwrap()).unwrap();
+    let breaking_report = diff(&old_contract, &breaking_contract);
+    assert!(!breaking_report.passes_strict());
+    assert!(
+        breaking_report.changes.iter().any(|change| {
+            change.operation_id == "getProject"
+                && change.pointer.ends_with("/responses/1/body")
+                && change.category == Compatibility::Breaking
+        }),
+        "unexpected compatibility report: {:?}",
+        breaking_report.changes
+    );
+
     let root =
         Scratch(std::env::temp_dir().join(format!("scatto-be01-sdk-{}", std::process::id())));
     fs::create_dir(&root.0).unwrap();
-    fs::write(root.0.join("sdk.ts"), emit_typescript(&sdk_contract())).unwrap();
+    fs::write(root.0.join("sdk.ts"), emit_typescript(&old_contract)).unwrap();
     let minimal = parse_and_validate(
         br#"{
         "schema_version":1,"service":"Simple","version":"1.0.0","types":[],

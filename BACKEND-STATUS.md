@@ -45,3 +45,47 @@ The backend portable-contract commits were replayed on current `main` (`350503f`
 ## Downstream tickets
 
 BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.
+
+## Acceptance evidence on macOS arm64
+
+`scripts/check-contracts` runs the pinned OpenAPI 3.1 schema test (SHA-256
+`da01ba28852cac0de53893797cb8d1942bc3b05084f526dcc216717dec314ed0`), strict
+TypeScript 5.9.3 SDK compilation and loopback tests, the portable-contract CLI
+regression, formatter and Clippy. `SCATTO_BIN` optionally runs the same
+contract operations against an extracted CLI release. The script runs offline
+and accepts an externally supplied schema, TypeScript compiler and package
+binary.
+
+At `d482ec7` the contract suite passed 11 tests, including the previous
+generated client accepting an added response field and rejecting an added
+error variant in the loopback service. The targeted CLI test passed. The
+workspace run passed 1,125 tests with 34 ignored, and workspace formatting
+and Clippy passed.
+
+The extracted `0.1.0-aarch64-apple-darwin` package with ABI `0.31.0` passed
+normal toolchain smoke and exposed all six contract commands. Its contract
+smoke passed validation, hashing, identical strict diff, artifact generation
+and freshness checking. The additional breaking-change smoke exposed
+`SIGBUS` in the Release CLI. The Debug CLI reports the breaking change and
+exits 1 for the same valid inputs. The Release compatibility test also
+fails in the contract library alone for an additive fixture.
+
+On the pinned macOS arm64 toolchain, the Release compatibility test passes
+all five cases when only `scatto-contracts` is compiled with
+`profile.release.package.scatto-contracts.opt-level=1`; levels 2 and 3 fail
+the additive case. The workspace pins this package-only Release setting as a
+workaround; the underlying cause remains undiagnosed. With the repository's
+default Release profile, the compatibility test passed 5/5 and the CLI strict
+breaking diff emitted schema version 1 with a breaking change at
+`/operations/1` and exited 1.
+
+Commit `4c47944bb5b11952ed16c7eb2f29dd506f8b2499` was packaged on macOS arm64
+with ABI `0.31.0`; its toolchain archive SHA-256 is
+`7c4c69856ecb3bad6df718d3b859029f7e49b9fa7d4b657dbfd704b0552442af`. The
+official extracted package smoke passed. `scripts/check-contracts` passed
+against the extracted CLI: 11 contract tests, including the pinned OpenAPI
+schema, strict TypeScript compilation and HTTP loopback; the targeted CLI
+test; formatting and Clippy; and packaged breaking strict diff validation.
+
+BE-01 and BE-02 remain active. The Release diff failure and ratification
+of the proposed ADRs are open.
