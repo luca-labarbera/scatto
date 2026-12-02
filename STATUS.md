@@ -5433,23 +5433,30 @@ exit 0.
 
 ./scripts/cargo clippy -p scatto-abi -p scatto-runtime -p scatto-cranelift -p scatto-cli -p scatto-conformance --all-targets --locked --offline -- -D warnings
 exit 0.
+
+./scripts/cargo build --locked --offline --release -p scatto-cli -p scatto-runtime
+exit 0.
+
+python3 benches/opt/trusted_access/run.py --rounds 21 --executions 3 --warmups 3
+exit 0; four workloads, three variants, outputs and raw samples verified.
 ```
 
-The paired Release
-benchmark ran on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
+The paired Release benchmark ran on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
 per sample, 3 warmups and process startup included:
 
 | Workload / variant | Median | Paired speedup vs checked | 95% bootstrap interval | Instructions retired |
 |---|---:|---:|---:|---:|
-| `sort_workload`, Array trusted | 6.807 ms | 1.083x | [1.062, 1.091] | 79.1M vs 91.0M |
-| `map_many_reads`, Map trusted | 3.724 ms | 1.101x | [1.073, 1.156] | 33.6M vs 44.0M |
-| `map_reads`, Map trusted | 5.070 ms | 0.983x | [0.951, 1.001] | 66.8M vs 61.8M |
-| `map_events`, Array-only | 3.866 ms | 1.016x | [0.995, 1.046] | 38.7M vs 38.6M |
+| `sort_workload`, Array-only | 5.665 ms | 1.081x | [1.075, 1.093] | 78.9M vs 91.1M |
+| `map_many_reads`, Map trusted | 2.935 ms | 1.147x | [1.118, 1.160] | 33.6M vs 42.8M |
+| `map_reads`, Map trusted | 4.120 ms | 0.977x | [0.971, 0.997] | 66.5M vs 61.8M |
+| `map_events`, Array-only | 3.018 ms | 0.991x | [0.971, 1.010] | 38.6M vs 38.8M |
+| `map_events`, Map trusted | 3.104 ms | 0.992x | [0.966, 0.996] | 39.7M vs 38.8M |
 
-Array access improves the array-heavy sort workload. Map access has a strong
-gain on rotating among sixteen maps but no clear gain on one repeatedly-read
-map, so the Map switch stays off by default. Peak RSS was unchanged or lower in
-the optimized variants. No general language-speed claim is made. Raw samples
-are saved in `benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
+Array access improves the array-heavy sort workload. Map access gains 14.7%
+when rotating among sixteen maps, but regresses about 2.3% on one repeatedly
+read map and slightly regresses on the insert-heavy `map_events` case. Keep the
+Map switch off by default. Peak RSS was unchanged or lower in the optimized
+variants. No general language-speed claim is made. Raw samples are saved in
+`benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
 Executable hashes are provenance only; macOS linker UUIDs make whole-binary
 hash equality unsuitable for deciding whether a trusted helper was selected.
