@@ -4257,6 +4257,12 @@ passed, 0 failed and 34 ignored across 78 test binaries; full-workspace Clippy
 with `-D warnings`, formatter and Go importer tests/vet pass. Network, external
 modules, replacements/exclusions and build hooks remain blocked.
 
+After the full-workspace run, test-only commit `c584517` extended the workspace
+integration test through `rewrite verify` for a GO-012 candidate in `app` with
+a local `shared` import. The exact test
+`go_workspace_scan_resolves_selected_local_modules_offline` passes on both
+macOS arm64 and Linux x86_64; the latter ran against `main@c584517`.
+
 Verified with Go 1.26.1 and SSD-backed Go caches:
 
 ```text
@@ -4313,6 +4319,10 @@ SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/workspace/scatto/target/release/libscatto_ht
 
 cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 pass
+
+After test-only commit c584517:
+cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
+1 passed on Linux x86_64 and macOS arm64
 ```
 
 Follow-up M5.3 slice implements the formatter requirement from `docs/08`: each

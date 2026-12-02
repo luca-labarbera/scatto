@@ -106,7 +106,9 @@ only when both local modules are explicitly selected by a bounded root
 blocked. Importer tests plus the CLI scan/plan/report/convert/verify integration
 test pass on macOS; full workspace tests pass with the HTTP server adapter archive
 selected explicitly. The full workspace test and Clippy gates also pass on
-Linux x86_64 when its HTTP server adapter archive is supplied.
+Linux x86_64 at `b32c75c` when its HTTP server adapter archive is supplied. The
+updated GO-012 workspace `verify` integration test passes on both hosts at
+`c584517`.
 
 GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
 expression, constant Bool/Int64 and integer identity patterns in

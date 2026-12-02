@@ -120,11 +120,16 @@ pass
 The full `scatto-cli --all-targets` suite and CLI Clippy pass. The full
 workspace `--all-targets` suite passes on macOS and Linux x86_64 when the
 optional HTTP server archive is built and selected through
-`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. Linux OrbStack verification reports 1123
-passed, 0 failed and 34 ignored across 78 test binaries; full-workspace Clippy
-with `-D warnings`, formatter and Go importer tests/vet also pass. External
-modules, network access, generators and build hooks remain blocked; no runtime,
-ABI or Scatto syntax changes were introduced.
+`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. On Linux OrbStack at `b32c75c`, the full
+workspace reports 1123 passed, 0 failed and 34 ignored across 78 test
+binaries; full-workspace Clippy with `-D warnings`, formatter and Go importer
+tests/vet also pass. External modules, network access, generators and build
+hooks remain blocked; no runtime, ABI or Scatto syntax changes were introduced.
+
+Test-only commit `c584517` extends the workspace integration through `verify`
+for a GO-012 candidate in `app` that has an import edge to `shared`. The exact
+CLI integration test passes on both macOS arm64 and Linux x86_64; the Linux
+targeted run was performed against `main@c584517` after the full-workspace run.
 
 ## Impacted specifications
 
