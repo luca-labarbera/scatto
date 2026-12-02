@@ -4164,7 +4164,7 @@ equivalence gates remain open. Accepted ADR 0091/D127 records the no-execution
 inventory protocol; ADR 0092/D128 bounds partial type facts and GO-008 through
 GO-013. D149/ADR 0111 enables selected local workspace imports. Owner-approved
 D156/ADR 0118 adds the bounded GO-002 sentinel subset; importer version
-0.11.0 keeps protocol 2 and existing artifact schema versions. Importer tests,
+0.12.0 adds its verifier metadata while keeping protocol 2 and existing artifact schema versions. Importer tests,
 `go vet`, the CLI all-targets suite and CLI Clippy pass on the current checkout.
 
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
@@ -4223,15 +4223,14 @@ shape: the non-nil error must be one immutable, unexported package-level
 `Result<Int, FunctionError>` with a closed enum tag and preserved message;
 dynamic, wrapped, typed-nil, reassigned and multiply-used errors stay manual.
 Importer tests verify the candidate and keep unsafe near-misses manual. The
-CLI integration test validates scan/plan/report/conversion schemas, type-checks
-the generated target and asserts explicit `rewrite verify` rejection until the
-M5.4 tagged-error fixture harness is implemented. Importer version 0.11.0
-preserves protocol 2 and artifact schema versions. GO-002 conversion remains
-equivalence-unverified. The importer suite and `go vet` pass on macOS and Linux;
-the GO-002 focused CLI integration test passes on both. macOS CLI all-targets
-tests/Clippy pass. A broader Linux CLI all-targets attempt stalled in unrelated
-subprocess cleanup and is not counted as passing; the recorded full-workspace
-Linux evidence for D149 predates GO-002.
+CLI integration test validates scan/plan/report/conversion schemas and
+type-checks the generated target. Importer version 0.12.0 adds GO-002 verifier
+metadata while preserving protocol 2 and artifact schema versions. The importer
+suite and `go vet` pass on macOS and OrbStack Linux x86_64. The current GO-002
+CLI integration and all CLI all-target tests pass on macOS (34 unit, 126 CLI,
+1 LSP and 2 SQLite tests); CLI Clippy and formatter pass. A broader Linux CLI
+all-targets attempt previously stalled in subprocess cleanup and is not counted
+as passing; the full-workspace Linux evidence for D149 predates GO-002.
 
 Verified on macOS arm64 with Rust 1.97.1 and Go 1.26.1:
 
@@ -4527,9 +4526,13 @@ Status: IN PROGRESS; the deterministic fixture verifier is implemented.
 ADR 0095/D133 was owner-approved on 2026-12-01; D148/ADR 0110 amends its
 candidate set to include GO-013 zero-input Int constants. The verifier supports
 bounded custom input cases and typed Int-result comparisons. D156/ADR 0118
-authorizes GO-002 conversion but leaves sentinel-tag/message differential
-fixtures staged; the verifier returns an explicit diagnostic for GO-002 rather
-than claiming unsupported equivalence evidence.
+authorizes GO-002 conversion; its tagged-result differential slice is implemented
+with boundary inputs, exact sentinel identity/tag/message checks, and structured
+report values. The importer tests, `go vet`, schema parsing and formatting pass.
+The current macOS GO-002 integration test passes alongside the CLI all-targets
+suite and Clippy. Linux Go importer tests/vet pass in OrbStack; the latest Linux
+Rust GO-002 integration rerun remains pending. All differential results remain
+finite evidence only.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
@@ -5460,3 +5463,107 @@ variants. No general language-speed claim is made. Raw samples are saved in
 `benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
 Executable hashes are provenance only; macOS linker UUIDs make whole-binary
 hash equality unsuitable for deciding whether a trusted helper was selected.
+
+## Managed elements in proof-gated `Array.push` (ADR 0120/D158)
+
+Status: IMPLEMENTED. Runtime ABI remains `0.32.0`; no symbol or layout change.
+
+The MIR proof now allows recursively copyable, non-affine managed elements on
+fresh local `Array.push` chains. Nested Error/Unit/type-parameter/Task/Resource
+types fail closed. Parameters, aliases/escapes, async/checkpoint and resource
+paths remain immutable; managed `Array.set` remains excluded. The runtime
+copies the complete element into an unpublished slot before increasing length,
+and the caller roots the array and element through capacity-growth allocation.
+
+Verification on macOS arm64:
+
+```text
+./scripts/cargo test -p scatto-mir --lib marks_fresh_string_array_push_but_keeps_set_ineligible --locked --offline -j1
+exit 0; 1 passed.
+
+./scripts/cargo test -p scatto-mir --lib rejects_nested_unresolved_push_element_types --locked --offline -j1
+exit 0; 1 passed.
+
+./scripts/cargo test -p scatto-runtime --lib unique_array_push_preserves_managed_elements_under_gc_stress --locked --offline -j1
+exit 0; 1 passed; 24 managed Strings survive collection at each growth.
+
+./scripts/cargo test -p scatto-conformance --test native_array_unique unique_array_push_matches_immutable_path_under_gc_stress --locked --offline -j1
+exit 0; 1 passed; Debug/Release outputs match with GC stress.
+```
+
+Paired Release A/B on macOS 27.3 arm64 (Apple M4 Pro), using 4,096 Strings,
+21 rounds, 3 warmups, 5 RSS/instruction samples and startup-inclusive timing:
+
+| Variant | Median | Paired speedup | 95% bootstrap interval | Instructions | Peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Immutable push | 8.482 ms | — | — | 84.6M | 36.4 MiB |
+| Unique managed push | 3.183 ms | 2.743x | [2.497, 2.769] | 22.4M | 2.3 MiB |
+
+Output matched on all samples. Reproduction instructions and raw samples are
+in `benches/opt/array_push_managed/` and
+`benches/raw/array-push-managed-paired-ab-2026-12-02.json`. This result covers
+the measured loop only.
+
+## Synchronous scalar locals in Cranelift SSA (ADR 0121/D159)
+
+Status: IMPLEMENTED; no MIR or ABI change.
+
+Synchronous scalar Parameter/Let/Temporary locals use Cranelift SSA variables.
+Unit, aggregates, managed types, Using and async/frame functions retain their
+prior storage path. `SCATTO_OPT_LOCAL_SSA=0|off|false` disables the pass in
+Debug and Release and changes both artifact-cache identities.
+
+`native_scalar_local_ssa` executes a parameter plus mutable locals across loop
+and branch joins in Debug and Release, both with the pass enabled and disabled.
+The paired Release `stats_workload` A/B on macOS 27.3 arm64 (Apple M4 Pro),
+with 21 rounds, 3 executions per round and 3 warmups, measured 3.268 ms off and
+3.180 ms on: 1.016x median paired speedup, bootstrap 95% interval
+[1.004, 1.074]. Retired instructions fell from 29.5M to 27.6M; peak RSS fell
+by 16 KiB. Raw samples and switch settings are recorded in
+`benches/raw/local-ssa-stats-workload-paired-ab-2026-12-02.json` and the
+reusable runner is `benches/opt/codegen_switch/run.py`.
+
+## Direct CFG branches for short-circuit conditions (ADR 0122/D160)
+
+Status: IMPLEMENTED; no syntax or ABI change.
+
+Short-circuit `&&`/`||` conditions in if/while recursively branch through MIR
+CFG edges without a Bool temporary. Logical expressions used as values keep
+the existing materialized path. `SCATTO_OPT_CONDITION=0|off|false` restores the
+old lowering and is part of Debug/Release cache identity.
+
+MIR tests verify direct CFG shape, value-context materialization, right-side
+effects, and skipping a potentially trapping division. The existing native MIR
+conformance case also executes the skipped-trap behavior. Paired Release
+Digit Squares on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
+per round and 3 warmups, measured 47.169 ms off and 44.845 ms on: 1.051x median
+paired speedup, bootstrap 95% interval [1.045, 1.053]. Retired instructions
+fell from 522.6M to 506.6M; peak RSS was unchanged. The raw report is
+`benches/raw/condition-branch-digit89-paired-ab-2026-12-02.json`.
+
+## Consolidated verification for D158-D160
+
+```text
+./scripts/cargo test -p scatto-mir --test mir --locked --offline -j1
+exit 0; 40 passed.
+
+./scripts/cargo test -p scatto-cranelift --locked --offline -j1
+exit 0; 16 passed.
+
+./scripts/cargo test -p scatto-build --test project release_cache_separates_effective_optimization_switches --locked --offline -j1
+exit 0; cache-switch subprocess cases passed.
+
+./scripts/cargo test -p scatto-conformance --test native_mir verified_mir_executes_with_checked_native_semantics --locked --offline -j1 -- --exact
+exit 0; 1 passed.
+
+./scripts/cargo fmt -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-build -p scatto-conformance -- --check
+exit 0.
+
+./scripts/cargo clippy -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-build --all-targets --locked --offline -- -D warnings
+exit 0.
+```
+
+The all-workspace fmt/Clippy commands are not recorded as passing in this
+checkout: an unrelated local Go importer edit in `crates/scatto-cli/src/rewrite.rs`
+is currently unformatted and triggers `clippy::collapsible_if`. That file was
+left untouched; the participating crates pass the targeted checks above.

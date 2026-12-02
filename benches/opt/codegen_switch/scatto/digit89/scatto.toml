@@ -1,0 +1,8 @@
+[package]
+name = "digit89"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+
+[test]
+timeout_ms = 10000

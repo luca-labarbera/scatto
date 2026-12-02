@@ -13,13 +13,13 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings;
 use cranelift_codegen::settings::Configurable;
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
     BinaryOp, BlockId, BuiltinFunction, Constant, Function, FunctionId, Inst, Layout, Layouts,
-    LocalId, NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program, Terminator,
-    TrapCode, Type, TypeKind, UnaryOp, ValueId,
+    LocalId, LocalKind, NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program,
+    Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
 use super::{CodegenError, is_supported_target};
@@ -98,6 +98,22 @@ fn trusted_map_access_enabled() -> bool {
     }
 }
 
+fn scalar_local_ssa_enabled_from(value: Option<&str>) -> bool {
+    !matches!(value, Some("0" | "off" | "false"))
+}
+
+fn scalar_local_ssa_enabled() -> bool {
+    scalar_local_ssa_enabled_from(std::env::var("SCATTO_OPT_LOCAL_SSA").ok().as_deref())
+}
+
+fn condition_branches_enabled_from(value: Option<&str>) -> bool {
+    !matches!(value, Some("0" | "off" | "false"))
+}
+
+fn condition_branches_enabled() -> bool {
+    condition_branches_enabled_from(std::env::var("SCATTO_OPT_CONDITION").ok().as_deref())
+}
+
 /// Stable cache identity for the effective Release optimization switches.
 /// These internal experiments alter generated artifacts without changing the
 /// compiler binary, so the executable cache includes their resolved values.
@@ -106,6 +122,7 @@ pub fn optimization_identity(profile: CodegenProfile) -> String {
         profile,
         trusted_access_enabled(),
         trusted_map_access_enabled(),
+        condition_branches_enabled(),
     )
 }
 
@@ -113,17 +130,38 @@ fn optimization_identity_with_trusted_access(
     profile: CodegenProfile,
     trusted_access: bool,
     trusted_map_access: bool,
+    condition_branches: bool,
+) -> String {
+    optimization_identity_with_switches(
+        profile,
+        trusted_access,
+        trusted_map_access,
+        scalar_local_ssa_enabled(),
+        condition_branches,
+    )
+}
+
+fn optimization_identity_with_switches(
+    profile: CodegenProfile,
+    trusted_access: bool,
+    trusted_map_access: bool,
+    scalar_local_ssa: bool,
+    condition_branches: bool,
 ) -> String {
     match profile {
-        CodegenProfile::Debug => "debug".to_owned(),
+        CodegenProfile::Debug => format!(
+            "debug;scalar_local_ssa={scalar_local_ssa};condition_branches={condition_branches}"
+        ),
         CodegenProfile::Release => format!(
-            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={};trusted_access={};trusted_map_access={}",
+            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={};trusted_access={};trusted_map_access={};scalar_local_ssa={};condition_branches={}",
             unique_array_updates_enabled(),
             unique_map_updates_enabled(),
             scalar_inlining_enabled(),
             range_proofs_enabled(),
             trusted_access,
             trusted_map_access,
+            scalar_local_ssa,
+            condition_branches,
         ),
     }
 }
@@ -568,6 +606,7 @@ fn emit_program_object_with_profile_and_trusted_access(
         array_updates: &array_updates,
         trusted_access,
         trusted_map_access,
+        scalar_local_ssa: scalar_local_ssa_enabled(),
         program,
         layouts: &layouts,
         range_proofs: &range_proofs,
@@ -638,6 +677,7 @@ fn define_async_poll(
         array_updates,
         trusted_access: _,
         trusted_map_access: _,
+        scalar_local_ssa: _,
         program,
         layouts,
         range_proofs,
@@ -891,6 +931,7 @@ fn define_async_poll(
             function,
             blocks: &blocks,
             slots: &[],
+            local_vars: &[],
             function_refs: &function_refs,
             poll_refs: &poll_refs,
             runtime_refs: &runtime_refs,
@@ -2620,6 +2661,7 @@ struct MirFunctionInputs<'a> {
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
     trusted_access: bool,
     trusted_map_access: bool,
+    scalar_local_ssa: bool,
     program: &'a Program,
     layouts: &'a Layouts,
     range_proofs: &'a scatto_mir::RangeProofs,
@@ -2644,6 +2686,7 @@ fn define_mir_function(
         array_updates,
         trusted_access,
         trusted_map_access,
+        scalar_local_ssa,
         program,
         layouts,
         range_proofs,
@@ -2656,7 +2699,14 @@ fn define_mir_function(
     let mut builder_context = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
-        let slots = declare_local_slots(&mut builder, program, layouts, function)?;
+        let local_vars = declare_scalar_local_variables(
+            &mut builder,
+            program,
+            layouts,
+            function,
+            *scalar_local_ssa,
+        )?;
+        let slots = declare_local_slots(&mut builder, program, layouts, function, &local_vars)?;
         let roots = prepare_function_roots(
             &mut builder,
             module,
@@ -2855,40 +2905,54 @@ fn define_mir_function(
         };
         for parameter in &function.params {
             let local = find_local(function, *parameter)?;
-            let Some(local_slot) = slot(&slots, *parameter)? else {
+            if local.ty == Type::Unit {
                 continue;
-            };
+            }
             let argument = *arguments.get(argument_index).ok_or_else(|| {
                 CodegenError::Internal(format!(
                     "function {} is missing ABI argument {argument_index}",
                     function.id.as_u32()
                 ))
             })?;
-            if is_aggregate_type(program, local.ty) {
-                let destination = builder.ins().stack_addr(types::I64, local_slot, 0);
-                let size = usize_to_i64(
-                    layouts
-                        .layout(local.ty)
-                        .ok_or_else(|| {
-                            CodegenError::Internal("aggregate parameter has no layout".to_owned())
-                        })?
-                        .size(),
-                )?;
-                let size = builder.ins().iconst(types::I64, size);
-                builder
-                    .ins()
-                    .call(runtime_refs.copy_bytes, &[destination, argument, size]);
-            } else {
-                if machine_type(program, local.ty).is_none() {
-                    return Err(CodegenError::Internal(
-                        "scalar parameter has no machine type".to_owned(),
-                    ));
+            if let Some(variable) = local_var(&local_vars, *parameter)? {
+                builder.def_var(variable, argument);
+            } else if let Some(local_slot) = slot(&slots, *parameter)? {
+                if is_aggregate_type(program, local.ty) {
+                    let destination = builder.ins().stack_addr(types::I64, local_slot, 0);
+                    let size = usize_to_i64(
+                        layouts
+                            .layout(local.ty)
+                            .ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "aggregate parameter has no layout".to_owned(),
+                                )
+                            })?
+                            .size(),
+                    )?;
+                    let size = builder.ins().iconst(types::I64, size);
+                    builder
+                        .ins()
+                        .call(runtime_refs.copy_bytes, &[destination, argument, size]);
+                } else {
+                    if machine_type(program, local.ty).is_none() {
+                        return Err(CodegenError::Internal(
+                            "scalar parameter has no machine type".to_owned(),
+                        ));
+                    }
+                    builder
+                        .ins()
+                        .stack_store(types::I64, argument, local_slot, 0);
                 }
-                builder
-                    .ins()
-                    .stack_store(types::I64, argument, local_slot, 0);
+            } else {
+                return Err(CodegenError::Internal(format!(
+                    "parameter {} has neither an SSA variable nor a stack slot",
+                    parameter.as_u32()
+                )));
             }
-            if let Some(entry) = roots.local_entries.get(parameter).copied() {
+            if let (Some(entry), Some(local_slot)) = (
+                roots.local_entries.get(parameter).copied(),
+                slot(&slots, *parameter)?,
+            ) {
                 set_root_entry(&mut builder, &roots, entry, local_slot, local.ty)?;
             }
             argument_index += 1;
@@ -2912,6 +2976,7 @@ fn define_mir_function(
             function,
             blocks: &blocks,
             slots: &slots,
+            local_vars: &local_vars,
             function_refs: &function_refs,
             poll_refs: &poll_refs,
             runtime_refs: &runtime_refs,
@@ -3099,6 +3164,7 @@ struct FunctionEmitter<'a, 'b> {
     function: &'a Function,
     blocks: &'a [Block],
     slots: &'a [Option<StackSlot>],
+    local_vars: &'a [Option<Variable>],
     function_refs: &'a [FuncRef],
     poll_refs: &'a BTreeMap<FunctionId, FuncRef>,
     runtime_refs: &'a RuntimeRefs,
@@ -3255,6 +3321,8 @@ impl FunctionEmitter<'_, '_> {
                         ))
                     })?;
                     MachineValue::Aggregate(self.builder.ins().stack_addr(types::I64, slot, 0))
+                } else if let Some(variable) = local_var(self.local_vars, *local)? {
+                    MachineValue::Scalar(self.builder.use_var(variable))
                 } else {
                     let slot = slot(self.slots, *local)?.ok_or_else(|| {
                         CodegenError::Internal(format!(
@@ -3298,6 +3366,11 @@ impl FunctionEmitter<'_, '_> {
                             .ins()
                             .store(MemFlagsData::trusted(), value, address, 0);
                     }
+                    return Ok(());
+                }
+                if let Some(variable) = local_var(self.local_vars, *local)? {
+                    let value = self.scalar(*value)?;
+                    self.builder.def_var(variable, value);
                     return Ok(());
                 }
                 let slot = slot(self.slots, *local)?.ok_or_else(|| {
@@ -7020,12 +7093,13 @@ fn declare_local_slots(
     program: &Program,
     layouts: &Layouts,
     function: &Function,
+    local_vars: &[Option<Variable>],
 ) -> Result<Vec<Option<StackSlot>>, CodegenError> {
     function
         .locals
         .iter()
         .map(|local| {
-            if local.ty == Type::Unit {
+            if local.ty == Type::Unit || local_var(local_vars, local.id)?.is_some() {
                 return Ok(None);
             }
             if !is_aggregate_type(program, local.ty) && machine_type(program, local.ty).is_none() {
@@ -7040,6 +7114,59 @@ fn declare_local_slots(
             Ok(Some(create_stack_slot(builder, layout)))
         })
         .collect()
+}
+
+fn declare_scalar_local_variables(
+    builder: &mut FunctionBuilder<'_>,
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+    enabled: bool,
+) -> Result<Vec<Option<Variable>>, CodegenError> {
+    function
+        .locals
+        .iter()
+        .map(|local| {
+            if !scalar_local_variable_eligible(program, layouts, function, local, enabled)? {
+                return Ok(None);
+            }
+            let Some(machine_type) = machine_type(program, local.ty) else {
+                return Ok(None);
+            };
+            Ok(Some(builder.declare_var(machine_type)))
+        })
+        .collect()
+}
+
+fn scalar_local_variable_eligible(
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+    local: &scatto_mir::Local,
+    enabled: bool,
+) -> Result<bool, CodegenError> {
+    let eligible_kind = matches!(
+        local.kind,
+        LocalKind::Parameter | LocalKind::Let | LocalKind::Temporary
+    );
+    Ok(enabled
+        && !function.is_async
+        && function.async_frame.is_none()
+        && eligible_kind
+        && local.ty != Type::Unit
+        && !is_aggregate_type(program, local.ty)
+        && machine_type(program, local.ty).is_some()
+        && !contains_managed(program, layouts, local.ty)?)
+}
+
+fn local_var(
+    variables: &[Option<Variable>],
+    id: LocalId,
+) -> Result<Option<Variable>, CodegenError> {
+    variables
+        .get(id.as_u32() as usize)
+        .copied()
+        .ok_or_else(|| CodegenError::Internal(format!("missing SSA local {}", id.as_u32())))
 }
 
 fn program_uses_trusted_map_get(
@@ -8094,6 +8221,77 @@ mod tests {
         }
     }
 
+    #[test]
+    fn scalar_local_ssa_policy_is_conservative() {
+        let mut program = scalar_program(0);
+        let tuple = program.types.tuple(vec![Type::Int, Type::Bool]);
+        let local = |id, ty, kind| Local {
+            id: LocalId::new(id),
+            name: None,
+            ty,
+            kind,
+        };
+        program.functions[0].locals = vec![
+            local(0, Type::Int, LocalKind::Parameter),
+            local(1, Type::Bool, LocalKind::Let),
+            local(2, Type::Int, LocalKind::Temporary),
+            local(3, Type::Int, LocalKind::Using),
+            local(4, Type::Unit, LocalKind::Let),
+            local(5, Type::String, LocalKind::Let),
+            local(6, tuple, LocalKind::Let),
+        ];
+        let layouts = Layouts::new(&program).expect("layouts");
+        let function = &program.functions[0];
+
+        for id in [0, 1, 2] {
+            assert!(
+                scalar_local_variable_eligible(
+                    &program,
+                    &layouts,
+                    function,
+                    &function.locals[id],
+                    true,
+                )
+                .expect("eligibility")
+            );
+        }
+        for id in [3, 4, 5, 6] {
+            assert!(
+                !scalar_local_variable_eligible(
+                    &program,
+                    &layouts,
+                    function,
+                    &function.locals[id],
+                    true,
+                )
+                .expect("eligibility")
+            );
+        }
+
+        program.functions[0].is_async = true;
+        let function = &program.functions[0];
+        assert!(
+            !scalar_local_variable_eligible(
+                &program,
+                &layouts,
+                function,
+                &function.locals[0],
+                true,
+            )
+            .expect("async eligibility")
+        );
+        assert!(
+            !scalar_local_variable_eligible(
+                &program,
+                &layouts,
+                function,
+                &function.locals[0],
+                false,
+            )
+            .expect("disabled eligibility")
+        );
+    }
+
     fn container_read_program(map_key: Type) -> Program {
         let mut types = TypeTable::default();
         let array_ty = types.array(Type::Int);
@@ -8485,18 +8683,56 @@ mod tests {
     #[test]
     fn trusted_access_switch_changes_release_cache_identity() {
         let array_only =
-            optimization_identity_with_trusted_access(CodegenProfile::Release, true, false);
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, false, true);
         let all_enabled =
-            optimization_identity_with_trusted_access(CodegenProfile::Release, true, true);
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, true, true);
         let disabled =
-            optimization_identity_with_trusted_access(CodegenProfile::Release, false, false);
+            optimization_identity_with_trusted_access(CodegenProfile::Release, false, false, true);
         assert_ne!(array_only, all_enabled);
         assert_ne!(array_only, disabled);
         assert_ne!(all_enabled, disabled);
         assert_eq!(
-            optimization_identity_with_trusted_access(CodegenProfile::Debug, true, true),
-            optimization_identity_with_trusted_access(CodegenProfile::Debug, false, false)
+            optimization_identity_with_switches(CodegenProfile::Debug, true, true, true, true),
+            optimization_identity_with_switches(CodegenProfile::Debug, false, false, true, true)
         );
+    }
+
+    #[test]
+    fn scalar_local_ssa_switch_defaults_on_and_accepts_disable_values() {
+        assert!(scalar_local_ssa_enabled_from(None));
+        assert!(scalar_local_ssa_enabled_from(Some("1")));
+        assert!(scalar_local_ssa_enabled_from(Some("true")));
+        assert!(!scalar_local_ssa_enabled_from(Some("0")));
+        assert!(!scalar_local_ssa_enabled_from(Some("off")));
+        assert!(!scalar_local_ssa_enabled_from(Some("false")));
+    }
+
+    #[test]
+    fn scalar_local_ssa_switch_changes_debug_and_release_cache_identity() {
+        for profile in [CodegenProfile::Debug, CodegenProfile::Release] {
+            let enabled = optimization_identity_with_switches(profile, true, false, true, true);
+            let disabled = optimization_identity_with_switches(profile, true, false, false, true);
+            assert_ne!(enabled, disabled, "{profile:?} cache identity");
+        }
+    }
+
+    #[test]
+    fn condition_switch_defaults_on_and_accepts_disable_values() {
+        assert!(condition_branches_enabled_from(None));
+        assert!(condition_branches_enabled_from(Some("1")));
+        assert!(condition_branches_enabled_from(Some("true")));
+        assert!(!condition_branches_enabled_from(Some("0")));
+        assert!(!condition_branches_enabled_from(Some("off")));
+        assert!(!condition_branches_enabled_from(Some("false")));
+    }
+
+    #[test]
+    fn condition_switch_changes_debug_and_release_cache_identity() {
+        for profile in [CodegenProfile::Debug, CodegenProfile::Release] {
+            let enabled = optimization_identity_with_switches(profile, true, false, true, true);
+            let disabled = optimization_identity_with_switches(profile, true, false, true, false);
+            assert_ne!(enabled, disabled, "{profile:?} cache identity");
+        }
     }
 
     #[test]

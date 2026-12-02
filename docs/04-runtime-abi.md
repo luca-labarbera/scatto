@@ -756,3 +756,24 @@ These are internal compiler/runtime entry points, not a Scatto pointer API.
 Generated code roots each object across the call. A caller that cannot prove
 the root, descriptor or thread contract must use the existing checked helper.
 ADR 0119 records the contract.
+
+## Managed elements in proof-gated `Array.push`
+
+The existing `scatto_rt_array_push_unique` symbol now supports recursively
+copyable, non-affine elements, including Strings and aggregate values that
+contain managed references. Debug/async and MIR-unproven sites continue to use
+immutable push. The helper copies the full element bytes before advancing the
+array length. Generated code roots both the source array and element while a
+growth allocation can collect. `Array.set` remains restricted to scalar
+elements. This extends the compiler/runtime contract without changing the
+symbol signature, object layout or runtime ABI `0.32.0`; ADR 0120 documents the
+collector constraint.
+
+## Synchronous scalar-local SSA and direct condition branches
+
+Cranelift may keep eligible synchronous scalar locals in SSA values, and MIR
+may lower short-circuit conditions directly to CFG edges. Both transformations
+preserve the checked arithmetic/runtime contract and add no ABI symbols or
+layouts. `SCATTO_OPT_LOCAL_SSA` and `SCATTO_OPT_CONDITION` control their
+respective internal experiments; resolved values are part of build-cache
+identity. ADRs 0121 and 0122 define their fallback scopes.

@@ -1,0 +1,18 @@
+import std.io as io
+import std.array as array
+import std.text as text
+
+fn main() -> Unit effects [Console] {
+    let mut values = array.empty<String>()
+    let mut index = 0
+    while index < 4096 {
+        values = array.push(values, "managed")
+        index = index + 1
+    }
+    let last = match array.get(values, 4095) {
+        Some(value) => value,
+        None => "",
+    }
+    io.print_int(array.len(values))
+    io.print_int(text.char_count(last))
+}

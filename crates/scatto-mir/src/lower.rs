@@ -46,10 +46,11 @@ impl fmt::Display for LowerError {
 impl Error for LowerError {}
 
 pub fn lower(program: &CheckedProgram) -> Result<Program, LowerError> {
-    lower_parts(
+    lower_parts_with_condition_branches(
         &program.modules,
         program.types.clone(),
         program.type_declarations.clone(),
+        condition_branches_enabled(),
     )
 }
 
@@ -64,13 +65,27 @@ pub fn lower_owned(program: CheckedProgram) -> Result<Program, LowerError> {
         types,
         type_declarations,
     } = program;
-    lower_parts(&modules, types, type_declarations)
+    lower_parts_with_condition_branches(
+        &modules,
+        types,
+        type_declarations,
+        condition_branches_enabled(),
+    )
 }
 
-fn lower_parts(
+fn condition_branches_enabled_from(value: Option<&str>) -> bool {
+    !matches!(value, Some("0" | "off" | "false"))
+}
+
+fn condition_branches_enabled() -> bool {
+    condition_branches_enabled_from(std::env::var("SCATTO_OPT_CONDITION").ok().as_deref())
+}
+
+fn lower_parts_with_condition_branches(
     modules: &[scatto_types::CheckedModule],
     mut types: scatto_hir::TypeTable,
     type_declarations: Vec<HirTypeDecl>,
+    condition_branches: bool,
 ) -> Result<Program, LowerError> {
     let mut function_ids = BTreeMap::new();
     let mut next_function = 0_u32;
@@ -102,6 +117,7 @@ fn lower_parts(
                 &async_functions,
                 &mut types,
                 &declarations,
+                LowerConfig { condition_branches },
             );
             functions.push(lowerer.lower()?);
         }
@@ -144,6 +160,7 @@ struct FunctionLowerer<'a> {
     async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
     types: &'a mut scatto_hir::TypeTable,
     declarations: &'a BTreeMap<scatto_hir::NominalTypeId, &'a HirTypeDecl>,
+    condition_branches: bool,
     locals: Vec<Local>,
     params: Vec<LocalId>,
     blocks: Vec<BlockDraft>,
@@ -151,6 +168,11 @@ struct FunctionLowerer<'a> {
     next_value: u32,
     loops: Vec<LoopTargets>,
     using_scopes: Vec<Vec<LocalId>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LowerConfig {
+    condition_branches: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -179,6 +201,7 @@ struct BlockDraft {
 }
 
 impl<'a> FunctionLowerer<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         checked: &'a CheckedFunction,
         source_path: &'a str,
@@ -187,6 +210,7 @@ impl<'a> FunctionLowerer<'a> {
         async_functions: &'a std::collections::BTreeSet<HirFunctionId>,
         types: &'a mut scatto_hir::TypeTable,
         declarations: &'a BTreeMap<scatto_hir::NominalTypeId, &'a HirTypeDecl>,
+        config: LowerConfig,
     ) -> Self {
         let locals = checked
             .locals
@@ -216,6 +240,7 @@ impl<'a> FunctionLowerer<'a> {
             async_functions,
             types,
             declarations,
+            condition_branches: config.condition_branches,
             locals,
             params,
             blocks: Vec::new(),
@@ -420,18 +445,9 @@ impl<'a> FunctionLowerer<'a> {
         else_branch: Option<&ElseBranch>,
         span: &Span,
     ) -> Result<(), LowerError> {
-        let condition = self.lower_expression(condition)?;
         let then_id = self.new_block();
         let else_id = self.new_block();
-        let branch_block = self.current_or_error(span)?;
-        self.terminate_in(
-            branch_block,
-            Terminator::Branch {
-                condition,
-                then_block: then_id,
-                else_block: else_id,
-            },
-        )?;
+        self.lower_condition(condition, then_id, else_id)?;
 
         self.switch_to(then_id);
         let then_falls = self.lower_block(then_block)?;
@@ -475,6 +491,57 @@ impl<'a> FunctionLowerer<'a> {
         Ok(())
     }
 
+    /// Lowers a condition directly into control flow, keeping short-circuit
+    /// operators out of Bool temporaries when their value is only used to
+    /// select a successor block.
+    fn lower_condition(
+        &mut self,
+        condition: &CheckedExpr,
+        then_block: BlockId,
+        else_block: BlockId,
+    ) -> Result<(), LowerError> {
+        if !self.condition_branches {
+            let value = self.lower_expression(condition)?;
+            let branch_block = self.current_or_error(&condition.span)?;
+            return self.terminate_in(
+                branch_block,
+                Terminator::Branch {
+                    condition: value,
+                    then_block,
+                    else_block,
+                },
+            );
+        }
+
+        if let CheckedExprKind::Binary(
+            operator @ (HirBinaryOp::And | HirBinaryOp::Or),
+            left,
+            right,
+        ) = &condition.kind
+        {
+            let right_block = self.new_block();
+            let (left_then, left_else) = match operator {
+                HirBinaryOp::And => (right_block, else_block),
+                HirBinaryOp::Or => (then_block, right_block),
+                _ => unreachable!("matched logical short-circuit operator"),
+            };
+            self.lower_condition(left, left_then, left_else)?;
+            self.switch_to(right_block);
+            return self.lower_condition(right, then_block, else_block);
+        }
+
+        let value = self.lower_expression(condition)?;
+        let branch_block = self.current_or_error(&condition.span)?;
+        self.terminate_in(
+            branch_block,
+            Terminator::Branch {
+                condition: value,
+                then_block,
+                else_block,
+            },
+        )
+    }
+
     fn lower_while(
         &mut self,
         condition: &CheckedExpr,
@@ -503,16 +570,7 @@ impl<'a> FunctionLowerer<'a> {
         }
 
         self.switch_to(header);
-        let condition = self.lower_expression(condition)?;
-        let condition_block = self.current_or_error(span)?;
-        self.terminate_in(
-            condition_block,
-            Terminator::Branch {
-                condition,
-                then_block: body_id,
-                else_block: exit,
-            },
-        )?;
+        self.lower_condition(condition, body_id, exit)?;
 
         self.switch_to(body_id);
         let using_depth = self.active_using_len();
@@ -3056,6 +3114,88 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Binary(HirBinaryOp::And | HirBinaryOp::Or, _, _) => true,
         CheckedExprKind::Binary(_, left, right) => {
             may_change_block(left) || may_change_block(right)
+        }
+    }
+}
+
+#[cfg(test)]
+mod condition_branch_tests {
+    use super::*;
+
+    fn lower_condition_config(source: &str, enabled: bool) -> Program {
+        let analysis =
+            scatto_hir::analyze([scatto_hir::ModuleSource::new("src/main.sctt", source)]);
+        let checked = scatto_types::check(&analysis);
+        assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+        let checked = checked.program.expect("checked program");
+        lower_parts_with_condition_branches(
+            &checked.modules,
+            checked.types.clone(),
+            checked.type_declarations.clone(),
+            enabled,
+        )
+        .expect("MIR lowering")
+    }
+
+    fn function<'a>(program: &'a Program, name: &str) -> &'a Function {
+        program
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .expect("named function")
+    }
+
+    #[test]
+    fn condition_switch_defaults_on_and_accepts_disable_values() {
+        assert!(condition_branches_enabled_from(None));
+        assert!(condition_branches_enabled_from(Some("1")));
+        assert!(condition_branches_enabled_from(Some("true")));
+        assert!(!condition_branches_enabled_from(Some("0")));
+        assert!(!condition_branches_enabled_from(Some("off")));
+        assert!(!condition_branches_enabled_from(Some("false")));
+    }
+
+    #[test]
+    fn disabling_condition_branches_restores_value_producing_condition_lowering() {
+        let source = "\
+fn choose(left: Bool, right: Bool) -> Int {
+    if left && right {
+        return 1
+    } else {
+        return 0
+    }
+}
+fn value(left: Bool, right: Bool) -> Bool {
+    return left && right
+}
+";
+        let enabled = lower_condition_config(source, true);
+        let disabled = lower_condition_config(source, false);
+
+        let enabled_choose = function(&enabled, "choose");
+        let disabled_choose = function(&disabled, "choose");
+        assert!(
+            !enabled_choose
+                .locals
+                .iter()
+                .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+        );
+        assert!(
+            disabled_choose
+                .locals
+                .iter()
+                .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+        );
+        assert!(crate::verify(&enabled).is_ok());
+        assert!(crate::verify(&disabled).is_ok());
+
+        for program in [&enabled, &disabled] {
+            assert!(
+                function(program, "value")
+                    .locals
+                    .iter()
+                    .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+            );
         }
     }
 }

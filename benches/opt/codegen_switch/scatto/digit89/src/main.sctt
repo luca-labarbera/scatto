@@ -1,0 +1,33 @@
+import std.io as io
+
+fn digit_square_sum(n: Int) -> Int {
+    let mut value = n
+    let mut sum = 0
+    while value > 0 {
+        let digit = value % 10
+        sum = sum + digit * digit
+        value = value / 10
+    }
+    return sum
+}
+
+fn reaches_89(start: Int) -> Bool {
+    let mut value = start
+    while value != 1 && value != 89 {
+        value = digit_square_sum(value)
+    }
+    return value == 89
+}
+
+fn main() -> Unit effects [Console] {
+    let limit = 1000000
+    let mut n = 1
+    let mut count = 0
+    while n <= limit {
+        if reaches_89(n) {
+            count = count + 1
+        }
+        n = n + 1
+    }
+    io.print_int(count)
+}

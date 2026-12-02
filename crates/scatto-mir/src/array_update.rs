@@ -8,7 +8,7 @@
 //! local. The seed has no aliases, so marked updates avoid full copies.
 //!
 //! The proof is narrow and fail-closed. For an array local `L` it requires:
-//! - `L` is a scalar-element array local, not a parameter and not `using`;
+//! - `L` is a copyable, non-affine array local, not a parameter and not `using`;
 //! - exactly one store gives `L` its initial buffer, from `array.empty` or the
 //!   sole-use result of immutable `array.push`;
 //! - every other store gives `L` a value derived from `L` itself, reaching it
@@ -165,16 +165,20 @@ pub fn plan_unique_array_updates(program: &Program) -> ArrayUpdatePlan {
                 continue;
             };
             let element_kind = types.kind(*element);
-            if !element_kind.is_scalar() || matches!(element_kind, TypeKind::Unit) {
+            let scalar_element =
+                element_kind.is_scalar() && !matches!(element_kind, TypeKind::Unit);
+            if !scalar_element && !unique_push_element_is_copyable(program, *element) {
                 continue;
             }
             let wrapper_type = types
                 .result_type(local.ty, crate::Type::IndexError)
                 .unwrap_or(crate::Type::Error);
             if let Some((set_sites, push_sites)) = analysis.analyze_local(id, wrapper_type) {
-                for (block, index) in set_sites {
-                    plan.in_place_sets
-                        .insert((function.id.as_u32(), block, index));
+                if scalar_element {
+                    for (block, index) in set_sites {
+                        plan.in_place_sets
+                            .insert((function.id.as_u32(), block, index));
+                    }
                 }
                 for (block, index) in push_sites {
                     plan.in_place_pushes
@@ -184,6 +188,126 @@ pub fn plan_unique_array_updates(program: &Program) -> ArrayUpdatePlan {
         }
     }
     plan
+}
+
+/// Return whether an array element can be copied byte-for-byte by the unique
+/// push runtime path. Fail closed through nested types: resources, tasks,
+/// unresolved parameters, errors and zero-sized `Unit` are never eligible.
+fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> bool {
+    fn check(
+        types: &mut crate::TypeTable,
+        declarations: &BTreeMap<crate::NominalTypeId, &scatto_hir::HirTypeDecl>,
+        ty: crate::Type,
+        visiting: &mut BTreeSet<(crate::NominalTypeId, Vec<crate::Type>)>,
+        depth: usize,
+    ) -> bool {
+        if depth >= 128 {
+            return false;
+        }
+        let kind = types.kind(ty).clone();
+        match &kind {
+            TypeKind::Error
+            | TypeKind::Unit
+            | TypeKind::Parameter(_)
+            | TypeKind::Task(_)
+            | TypeKind::Resource(_) => false,
+            TypeKind::Array(element) | TypeKind::Option(element) => {
+                check(types, declarations, *element, visiting, depth + 1)
+            }
+            TypeKind::Map(key, value) | TypeKind::Result(key, value) => {
+                check(types, declarations, *key, visiting, depth + 1)
+                    && check(types, declarations, *value, visiting, depth + 1)
+            }
+            TypeKind::Tuple(elements) => elements
+                .iter()
+                .all(|element| check(types, declarations, *element, visiting, depth + 1)),
+            TypeKind::Nominal {
+                declaration,
+                arguments,
+            } => {
+                let active_instance = (*declaration, arguments.clone());
+                if !arguments
+                    .iter()
+                    .all(|argument| check(types, declarations, *argument, visiting, depth + 1))
+                    || !visiting.insert(active_instance.clone())
+                {
+                    return false;
+                }
+                let Some(source) = declarations.get(declaration) else {
+                    visiting.remove(&active_instance);
+                    return false;
+                };
+                if source.type_parameters.len() != arguments.len() {
+                    visiting.remove(&active_instance);
+                    return false;
+                }
+                let mut substitutions = BTreeMap::new();
+                for (parameter, argument) in source.type_parameters.iter().zip(arguments) {
+                    let Some(parameter_type) = parameter.ty else {
+                        visiting.remove(&active_instance);
+                        return false;
+                    };
+                    let TypeKind::Parameter(parameter_id) = types.kind(parameter_type) else {
+                        visiting.remove(&active_instance);
+                        return false;
+                    };
+                    if substitutions.insert(*parameter_id, *argument).is_some() {
+                        visiting.remove(&active_instance);
+                        return false;
+                    }
+                }
+
+                let members: Vec<_> = match source.kind {
+                    scatto_hir::TypeDeclKind::Struct => {
+                        source.fields.iter().map(|field| field.ty).collect()
+                    }
+                    scatto_hir::TypeDeclKind::Enum => source
+                        .variants
+                        .iter()
+                        .flat_map(|variant| variant.payload.iter().copied())
+                        .collect(),
+                    scatto_hir::TypeDeclKind::Distinct | scatto_hir::TypeDeclKind::Alias => {
+                        let Some(underlying) = source.underlying_type else {
+                            visiting.remove(&active_instance);
+                            return false;
+                        };
+                        vec![underlying]
+                    }
+                };
+                let safe = members.into_iter().all(|member| {
+                    let substituted = types.substitute(member, &substitutions);
+                    check(types, declarations, substituted, visiting, depth + 1)
+                });
+                visiting.remove(&active_instance);
+                safe
+            }
+            TypeKind::Bool
+            | TypeKind::Integer { .. }
+            | TypeKind::Float { .. }
+            | TypeKind::NumericError
+            | TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::TextError
+            | TypeKind::IndexError
+            | TypeKind::FsError
+            | TypeKind::EnvError
+            | TypeKind::RandomError
+            | TypeKind::JsonValue
+            | TypeKind::JsonError
+            | TypeKind::PathError
+            | TypeKind::TaskError
+            | TypeKind::Opaque(_) => true,
+        }
+    }
+
+    let mut declarations = BTreeMap::new();
+    for declaration in &program.type_declarations {
+        if declarations.insert(declaration.id, declaration).is_some() {
+            return false;
+        }
+    }
+    let mut types = program.types.clone();
+    check(&mut types, &declarations, element, &mut BTreeSet::new(), 0)
 }
 
 struct FunctionAnalysis {
@@ -1093,6 +1217,132 @@ fn main() -> Unit { let _ignored = append_many() }
         assert_eq!(plan.in_place_pushes.len(), 1);
         assert!(plan.in_place_sets.is_empty());
         verify(&program).expect("verified MIR");
+    }
+
+    #[test]
+    fn marks_fresh_string_array_push_but_keeps_set_ineligible() {
+        let push_program = program(
+            "\
+import std.array as array
+
+fn append_many() -> Int {
+    let mut values = array.empty<String>()
+    let mut index = 0
+    while index < 8 {
+        values = array.push(values, \"value\")
+        index = index + 1
+    }
+    return array.len(values)
+}
+
+fn main() -> Unit { let _ignored = append_many() }
+",
+        );
+        let plan = plan_unique_array_updates(&push_program);
+        assert_eq!(plan.in_place_pushes.len(), 1);
+        assert!(plan.in_place_sets.is_empty());
+        verify(&push_program).expect("verified MIR");
+
+        let set_program = program(
+            "\
+import std.array as array
+
+fn replace_first() -> Int {
+    let mut values = array.push(array.empty<String>(), \"before\")
+    values = match array.set(values, 0, \"after\") {
+        Ok(updated) => updated,
+        Err(IndexError.OutOfBounds) => values,
+    }
+    return array.len(values)
+}
+
+fn main() -> Unit { let _ignored = replace_first() }
+",
+        );
+        let plan = plan_unique_array_updates(&set_program);
+        assert!(plan.is_empty(), "managed Array.set remains immutable");
+        verify(&set_program).expect("verified MIR");
+    }
+
+    #[test]
+    fn rejects_nested_unresolved_push_element_types() {
+        let mut program = program(
+            "\
+struct Box<T> { value: T, }
+struct Other<U> { value: U, }
+fn main() -> Unit {}
+",
+        );
+        let parameter_type = program.type_declarations[0].type_parameters[0]
+            .ty
+            .expect("Box type parameter");
+        let mut types = program.types.clone();
+        let optional_parameter = types.option(parameter_type);
+        let nested_parameter = types.array(optional_parameter);
+        program.types = types;
+        assert!(
+            !unique_push_element_is_copyable(&program, nested_parameter),
+            "Array<Option<T>> must stay on the checked path until T is resolved"
+        );
+
+        let unrelated_parameter = program.type_declarations[1].type_parameters[0]
+            .ty
+            .expect("Other type parameter");
+        let declaration_id = program.type_declarations[0].id;
+        let box_string = program.types.nominal(declaration_id, vec![Type::String]);
+        assert!(
+            unique_push_element_is_copyable(&program, box_string),
+            "Box<String> should be copyable through its resolved field"
+        );
+        let box_box_string = program.types.nominal(declaration_id, vec![box_string]);
+        assert!(
+            unique_push_element_is_copyable(&program, box_box_string),
+            "nested Box<Box<String>> is finite and copyable"
+        );
+        let task = program.types.task(Type::Int);
+        let box_task = program.types.nominal(declaration_id, vec![task]);
+        assert!(
+            !unique_push_element_is_copyable(&program, box_task),
+            "generic task fields must fail closed after parameter substitution"
+        );
+        let box_resource = program
+            .types
+            .nominal(declaration_id, vec![Type::SqliteConnection]);
+        assert!(
+            !unique_push_element_is_copyable(&program, box_resource),
+            "generic resource fields must fail closed after parameter substitution"
+        );
+
+        program.type_declarations[0].fields[0].ty = unrelated_parameter;
+        let nominal = program.types.nominal(declaration_id, vec![Type::Int]);
+        assert!(
+            !unique_push_element_is_copyable(&program, nominal),
+            "nominal fields with an unrelated unresolved parameter must fail closed"
+        );
+
+        program.type_declarations[0].fields[0].ty = Type::SqliteConnection;
+        let nominal = program.types.nominal(declaration_id, vec![Type::Int]);
+        assert!(
+            !unique_push_element_is_copyable(&program, nominal),
+            "nominal resource fields must fail closed"
+        );
+
+        let task = program.types.task(Type::Int);
+        program.type_declarations[0].fields[0].ty = task;
+        let nominal = program.types.nominal(declaration_id, vec![Type::Int]);
+        assert!(
+            !unique_push_element_is_copyable(&program, nominal),
+            "nominal task fields must fail closed"
+        );
+
+        let mut types = program.types.clone();
+        let error_option = types.option(Type::Error);
+        let nested_error = types.array(error_option);
+        program.types = types;
+        assert!(
+            !unique_push_element_is_copyable(&program, nested_error),
+            "nested Error types must stay on the checked path"
+        );
     }
 
     #[test]
