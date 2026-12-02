@@ -2970,6 +2970,94 @@ mod tests {
         tasks: Vec<i64>,
     }
 
+    struct TestWorkerEntry {
+        start: Option<mpsc::Sender<()>>,
+        worker: Option<std::thread::JoinHandle<usize>>,
+    }
+
+    struct TestWorkerGroup {
+        stop: Arc<AtomicBool>,
+        workers: Vec<TestWorkerEntry>,
+        tasks: Vec<i64>,
+    }
+
+    impl TestWorkerGroup {
+        fn new(stop: Arc<AtomicBool>) -> Self {
+            Self {
+                stop,
+                workers: Vec::new(),
+                tasks: Vec::new(),
+            }
+        }
+
+        fn spawn(&mut self) -> WorkerId {
+            let (ready, worker, start) = spawn_test_worker(Arc::clone(&self.stop));
+            self.workers.push(TestWorkerEntry {
+                start: Some(start),
+                worker: Some(worker),
+            });
+            ready
+                .recv_timeout(Duration::from_secs(2))
+                .expect("test worker registration deadline")
+        }
+
+        fn start_all(&mut self) {
+            for entry in &mut self.workers {
+                entry
+                    .start
+                    .take()
+                    .expect("test worker start sender")
+                    .send(())
+                    .expect("start test worker");
+            }
+        }
+
+        fn stop_and_join(&mut self) -> Vec<usize> {
+            for entry in &mut self.workers {
+                if let Some(start) = entry.start.take() {
+                    let _ = start.send(());
+                }
+            }
+            self.stop.store(true, Ordering::Release);
+            PARK_GATE.notify();
+            self.workers
+                .iter_mut()
+                .map(|entry| {
+                    entry
+                        .worker
+                        .take()
+                        .expect("test worker join handle")
+                        .join()
+                        .expect("test worker exits")
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for TestWorkerGroup {
+        fn drop(&mut self) {
+            for entry in &mut self.workers {
+                if let Some(start) = entry.start.take() {
+                    let _ = start.send(());
+                }
+            }
+            self.stop.store(true, Ordering::Release);
+            PARK_GATE.notify();
+            for entry in &mut self.workers {
+                if let Some(worker) = entry.worker.take() {
+                    let _ = worker.join();
+                }
+            }
+            with_tasks(|tasks| {
+                for handle in &self.tasks {
+                    if tasks.record(*handle).is_some() {
+                        let _ = tasks.remove(*handle);
+                    }
+                }
+            });
+        }
+    }
+
     impl TestWorkerScope {
         fn new(
             stop: Arc<AtomicBool>,
@@ -3069,6 +3157,7 @@ mod tests {
 
     #[derive(Default)]
     struct BarrierFixture {
+        parties: usize,
         arrived: AtomicUsize,
         polls: AtomicUsize,
         completed: AtomicUsize,
@@ -3081,7 +3170,12 @@ mod tests {
 
     impl BarrierFixture {
         fn new() -> Self {
+            Self::with_parties(2)
+        }
+
+        fn with_parties(parties: usize) -> Self {
             Self {
+                parties,
                 active_ownership_ok: AtomicBool::new(true),
                 ..Self::default()
             }
@@ -3108,7 +3202,7 @@ mod tests {
 
             self.arrived.fetch_add(1, Ordering::SeqCst);
             let deadline = Instant::now() + Duration::from_secs(2);
-            while self.arrived.load(Ordering::SeqCst) < 2 {
+            while self.arrived.load(Ordering::SeqCst) < self.parties {
                 if Instant::now() >= deadline {
                     self.timed_out.store(true, Ordering::SeqCst);
                     return;
@@ -4976,6 +5070,85 @@ mod tests {
         assert_eq!(task_state(first), None);
         assert_eq!(task_state(second), None);
         assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn four_os_workers_execute_independent_managed_tasks_at_a_barrier() {
+        const REPETITIONS: usize = 20;
+        const PARTIES: usize = 4;
+
+        let _guard = test_lock();
+        let _worker_limit = crate::worker::raise_test_managed_worker_limit(PARTIES);
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+
+        for repetition in 0..REPETITIONS {
+            let _scheduler = WorkStealingTestGuard;
+            let fixture = Box::new(BarrierFixture::with_parties(PARTIES));
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut helpers = TestWorkerGroup::new(Arc::clone(&stop));
+            let helper_workers = (0..PARTIES - 1)
+                .map(|_| helpers.spawn())
+                .collect::<Vec<_>>();
+            let mut workers = Vec::with_capacity(PARTIES);
+            workers.push(main_worker);
+            workers.extend(helper_workers.iter().copied());
+            workers.sort_unstable();
+            workers.dedup();
+            assert_eq!(workers.len(), PARTIES, "worker IDs must be unique");
+            install_test_work_stealing(&workers, PARTIES)
+                .expect("install four-worker test scheduler");
+
+            let mut handles = Vec::with_capacity(PARTIES);
+            for _ in 0..PARTIES {
+                let handle = new_pointer_task(
+                    barrier_poll as *const () as usize,
+                    (&*fixture as *const BarrierFixture).cast(),
+                );
+                helpers.tasks.push(handle);
+                handles.push(handle);
+            }
+            with_tasks(|tasks| {
+                for handle in &handles {
+                    assert_eq!(tasks.enqueue_first(*handle), ScheduleResult::Enqueued);
+                }
+            });
+            helpers.start_all();
+
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let main_polls = run_test_worker_loop(&stop, || {
+                fixture.completed.load(Ordering::Acquire) == PARTIES || Instant::now() >= deadline
+            });
+            let completed = fixture.completed.load(Ordering::Acquire) == PARTIES;
+            let helper_polls = helpers.stop_and_join();
+            let observed_workers = fixture.workers.lock().unwrap().clone();
+            let observed_threads = fixture.threads.lock().unwrap().clone();
+
+            assert!(completed, "barrier timed out on repetition {repetition}");
+            assert!(!fixture.timed_out.load(Ordering::SeqCst));
+            assert!(fixture.overlap.load(Ordering::SeqCst));
+            assert!(fixture.active_ownership_ok.load(Ordering::SeqCst));
+            assert_eq!(fixture.polls.load(Ordering::SeqCst), PARTIES);
+            assert_eq!(fixture.completed.load(Ordering::SeqCst), PARTIES);
+            assert_eq!(observed_workers.len(), PARTIES);
+            assert_eq!(observed_threads.len(), PARTIES);
+            let mut unique_workers = observed_workers.clone();
+            unique_workers.sort_unstable();
+            unique_workers.dedup();
+            assert_eq!(unique_workers, workers);
+            for first in 0..observed_threads.len() {
+                for second in first + 1..observed_threads.len() {
+                    assert_ne!(observed_threads[first], observed_threads[second]);
+                }
+            }
+            assert_eq!(main_polls + helper_polls.iter().sum::<usize>(), PARTIES);
+            for handle in handles {
+                assert_eq!(task_state(handle), None);
+            }
+            assert!(with_tasks(|tasks| {
+                tasks.live == 0 && tasks.active.is_empty() && tasks.runnable_is_empty()
+            }));
+            drop(_scheduler);
+        }
     }
 
     #[test]
