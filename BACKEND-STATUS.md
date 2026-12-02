@@ -70,5 +70,12 @@ and freshness checking. The additional breaking-change smoke exposed
 exits 1 for the same valid inputs. The Release compatibility test also
 fails in the contract library alone for an additive fixture.
 
+On the pinned macOS arm64 toolchain, the Release compatibility test passes
+all five cases when only `scatto-contracts` is compiled with the diagnostic
+override `profile.release.package.scatto-contracts.opt-level=1`. Levels 2 and
+3 fail the additive case. A local package built with the override passed
+the toolchain smoke and the full contract runner, including the breaking
+strict diff. The repository build profile still uses its default settings.
+
 BE-01 and BE-02 remain active. The Release diff failure and ratification
 of the proposed ADRs are open.
