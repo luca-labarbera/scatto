@@ -1,6 +1,6 @@
 # ADR 0109: O5 constant range proofs for checked `Int` arithmetic
 
-Status: IMPLEMENTED on `integration/o5-range`; review and merge are pending.
+Status: IMPLEMENTED as the same-block O5 base rule; later amended by ADR 0114/D152 and ADR 0116/D154.
 Ticket: D147.
 
 ## Context
@@ -23,10 +23,12 @@ the entire result interval is within `i64::MIN..=i64::MAX`.
 
 Parameters, call results, values from another block, arithmetic outside this
 constant-derived path, non-`Int` types and unsupported operations remain
-unknown. There is no branch-condition reasoning, loop induction, fixed-width
-integer analysis, sign-only plan, division strength reduction or syntax
-change. Debug and non-Release codegen retain overflow checks. Release emits a
-plain signed machine operation only for a site in the proof set.
+unknown under this base rule. ADR 0114/D152 later adds exact fixed-width
+domains; ADR 0116/D154 later adds only its explicitly bounded synchronous
+branch and loop facts. Other CFG facts, sign-only plans, division strength
+reduction and syntax changes remain unsupported. Debug and non-Release codegen
+retain overflow checks. Release emits a plain signed machine operation only
+for a site in the verified proof set.
 
 The verifier walks MIR again and reconstructs the complete expected proof map
 from constants, same-block local stores/loads and supported operations. It
@@ -38,12 +40,13 @@ the fallback.
 
 - Keep overflow checks at every operation: preserves behavior but forgoes the
   safe Release optimization.
-- Carry intervals across branches or loops: deferred because it needs joins,
-  mutation handling and bounded fixpoint logic beyond this ticket.
+- Carry intervals across arbitrary branches, loops or async suspension:
+  outside this decision. The narrow synchronous subset is governed by ADR
+  0116/D154; all other paths remain unknown.
 - Trust proof witnesses supplied by the optimizer: rejected because a stale or
   malformed witness could remove a required overflow trap.
-- Optimize signedness, division or fixed-width types in the same change:
-  deferred to keep the arithmetic domain and verifier small.
+- Optimize signedness or division: deferred to keep the arithmetic domain and
+  verifier small. Fixed-width domains are governed by ADR 0114/D152.
 
 ## Consequences
 

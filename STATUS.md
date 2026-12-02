@@ -5196,14 +5196,14 @@ cargo clippy -p scatto-runtime --all-targets --locked --offline -- -D warnings
 exit 0
 ```
 
-## Proposed bounded CFG loop proofs (ADR 0116/D154)
+## Bounded CFG loop proofs (ADR 0116/D154)
 
-Status: OPEN; owner approval required. No implementation was merged.
+Status: LOCKED by owner approval on 2026-12-02; implementation in progress.
 
-The proposal would extend O5 range facts across a narrow set of synchronous
-CFG edges and guarded loops. It conflicts with D147/ADR 0109 and D152/ADR 0114,
-which currently exclude branch and loop facts. Checked lowering remains the
-mainline behavior until the owner approves the proposal.
+D154 extends O5 range facts across a narrow set of synchronous CFG edges and
+guarded loops. ADR 0116 amends the earlier same-block boundaries in D147/ADR
+0109 and D152/ADR 0114 only for its listed synchronous cases. Async/resume and
+all unsupported analyses remain checked.
 
 ## Reuse validated UTF-8 slices in JSON parsing (ADR 0117/D155)
 

@@ -22,8 +22,10 @@ checked independently.
   interval fits that operation's exact type domain. All supported values fit
   the proof representation's `i64` interval bounds.
 - Calls, parameters, unsupported types, unsupported operations, and values
-  crossing a basic-block edge remain unknown. `U64`, branch facts, loop
-  induction, sign-only plans and division/remainder rewrites are excluded.
+  crossing a basic-block edge remain unknown under this same-block analysis.
+  The narrow synchronous CFG and loop subset is separately governed by ADR
+  0116/D154. `U64`, async/resume facts, sign-only plans and division/remainder
+  rewrites remain excluded.
 - The verifier independently traverses the MIR, derives typed intervals, and
   compares the complete expected proof set with the supplied set. It rejects
   altered and omitted proofs. Release codegen removes the overflow check only
@@ -37,8 +39,8 @@ checked independently.
   results that overflow narrower signed or unsigned types.
 - Track `U64` using the existing signed `i64` interval: rejected because the
   full unsigned domain cannot be represented without a wider interval model.
-- Extend branch or loop reasoning: deferred; this decision needs only
-  same-block literal/local facts.
+- Extend branch or loop reasoning beyond this same-block rule: not covered by
+  this ADR. ADR 0116/D154 separately authorizes the bounded synchronous subset.
 
 ## Consequences
 
