@@ -72,6 +72,27 @@ if [ -n "${SCATTO_BIN:-}" ]; then
   "$SCATTO_BIN" contract hash "$CONTRACT" >"$TEMP_DIR/hash.txt"
   "$SCATTO_BIN" contract diff "$CONTRACT" "$CONTRACT" --strict \
     >"$TEMP_DIR/diff.json"
+  node -e '
+    const fs = require("node:fs");
+    const contract = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    contract.operations.pop();
+    console.log(JSON.stringify(contract));
+  ' "$CONTRACT" >"$TEMP_DIR/breaking-contract.json"
+  DIFF_STATUS=0
+  "$SCATTO_BIN" contract diff "$CONTRACT" "$TEMP_DIR/breaking-contract.json" --strict \
+    >"$TEMP_DIR/breaking-diff.json" || DIFF_STATUS=$?
+  if [ "$DIFF_STATUS" -ne 1 ]; then
+    printf 'Packaged strict diff should exit 1 for a breaking contract, got %s\n' \
+      "$DIFF_STATUS" >&2
+    exit 1
+  fi
+  node -e '
+    const fs = require("node:fs");
+    const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    if (report.schema_version !== 1 || !report.changes.some(change => change.category === "breaking")) {
+      throw new Error("Packaged strict diff did not report a breaking change");
+    }
+  ' "$TEMP_DIR/breaking-diff.json"
   "$SCATTO_BIN" contract openapi "$CONTRACT" --out "$TEMP_DIR/openapi.json"
   "$SCATTO_BIN" contract sdk "$CONTRACT" --out "$TEMP_DIR/sdk"
   "$SCATTO_BIN" contract check-sdk "$CONTRACT" --dir "$TEMP_DIR/sdk" >/dev/null
