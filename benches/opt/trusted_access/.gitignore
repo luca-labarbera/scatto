@@ -1,0 +1,5 @@
+.build/
+scatto/map_reads/.scatto/
+scatto/map_reads/dist/
+scatto/map_many_reads/.scatto/
+scatto/map_many_reads/dist/

@@ -78,15 +78,17 @@ fn run(source: &str, profile: CodegenProfile, directory: &Path, runtime_archive:
         .expect("execute native case")
 }
 
-struct TrustedSwitchGuard(Option<OsString>);
+struct TrustedSwitchGuard(Option<OsString>, Option<OsString>);
 
 impl TrustedSwitchGuard {
     fn enable() -> Self {
         let previous = env::var_os("SCATTO_OPT_TRUSTED_ACCESS");
+        let previous_map = env::var_os("SCATTO_OPT_TRUSTED_MAP_ACCESS");
         // SAFETY: this integration-test binary contains one test, and no other
         // threads or child processes are active while the compiler reads the switch.
         unsafe { env::set_var("SCATTO_OPT_TRUSTED_ACCESS", "1") };
-        Self(previous)
+        unsafe { env::set_var("SCATTO_OPT_TRUSTED_MAP_ACCESS", "1") };
+        Self(previous, previous_map)
     }
 }
 
@@ -98,6 +100,13 @@ impl Drop for TrustedSwitchGuard {
             Some(value) => unsafe { env::set_var("SCATTO_OPT_TRUSTED_ACCESS", value) },
             // SAFETY: same single-test process guarantee as above.
             None => unsafe { env::remove_var("SCATTO_OPT_TRUSTED_ACCESS") },
+        }
+        match self.1.take() {
+            // SAFETY: this test is the only environment mutator in its binary;
+            // restore the caller's value after all spawned native processes exit.
+            Some(value) => unsafe { env::set_var("SCATTO_OPT_TRUSTED_MAP_ACCESS", value) },
+            // SAFETY: same single-test process guarantee as above.
+            None => unsafe { env::remove_var("SCATTO_OPT_TRUSTED_MAP_ACCESS") },
         }
     }
 }

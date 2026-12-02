@@ -1,0 +1,59 @@
+import std.io as io
+import std.map as map
+
+fn make_map(base: Int) -> Map<Int, Int> {
+    let mut values = map.empty<Int, Int>()
+    let mut index = 0
+    while index < 32 {
+        values = map.insert(values, index, base + index * 3)
+        index = index + 1
+    }
+    return values
+}
+
+fn main() -> Unit effects [Console] {
+    let map0 = make_map(0)
+    let map1 = make_map(1000)
+    let map2 = make_map(2000)
+    let map3 = make_map(3000)
+    let map4 = make_map(4000)
+    let map5 = make_map(5000)
+    let map6 = make_map(6000)
+    let map7 = make_map(7000)
+    let map8 = make_map(8000)
+    let map9 = make_map(9000)
+    let map10 = make_map(10000)
+    let map11 = make_map(11000)
+    let map12 = make_map(12000)
+    let map13 = make_map(13000)
+    let map14 = make_map(14000)
+    let map15 = make_map(15000)
+
+    let mut total = 0
+    let mut probe = 0
+    while probe < 2048 {
+        let key = probe % 32
+        let value0 = match map.get(map0, key) { Some(value) => value, None => 0 }
+        let value1 = match map.get(map1, key) { Some(value) => value, None => 0 }
+        let value2 = match map.get(map2, key) { Some(value) => value, None => 0 }
+        let value3 = match map.get(map3, key) { Some(value) => value, None => 0 }
+        let value4 = match map.get(map4, key) { Some(value) => value, None => 0 }
+        let value5 = match map.get(map5, key) { Some(value) => value, None => 0 }
+        let value6 = match map.get(map6, key) { Some(value) => value, None => 0 }
+        let value7 = match map.get(map7, key) { Some(value) => value, None => 0 }
+        let value8 = match map.get(map8, key) { Some(value) => value, None => 0 }
+        let value9 = match map.get(map9, key) { Some(value) => value, None => 0 }
+        let value10 = match map.get(map10, key) { Some(value) => value, None => 0 }
+        let value11 = match map.get(map11, key) { Some(value) => value, None => 0 }
+        let value12 = match map.get(map12, key) { Some(value) => value, None => 0 }
+        let value13 = match map.get(map13, key) { Some(value) => value, None => 0 }
+        let value14 = match map.get(map14, key) { Some(value) => value, None => 0 }
+        let value15 = match map.get(map15, key) { Some(value) => value, None => 0 }
+        total = total + value0 + value1 + value2 + value3
+        total = total + value4 + value5 + value6 + value7
+        total = total + value8 + value9 + value10 + value11
+        total = total + value12 + value13 + value14 + value15
+        probe = probe + 1
+    }
+    io.print_int(total)
+}

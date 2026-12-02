@@ -91,26 +91,39 @@ fn trusted_access_enabled() -> bool {
     }
 }
 
+fn trusted_map_access_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_TRUSTED_MAP_ACCESS") {
+        Ok(value) => matches!(value.as_str(), "1" | "on" | "true"),
+        Err(_) => false,
+    }
+}
+
 /// Stable cache identity for the effective Release optimization switches.
 /// These internal experiments alter generated artifacts without changing the
 /// compiler binary, so the executable cache includes their resolved values.
 pub fn optimization_identity(profile: CodegenProfile) -> String {
-    optimization_identity_with_trusted_access(profile, trusted_access_enabled())
+    optimization_identity_with_trusted_access(
+        profile,
+        trusted_access_enabled(),
+        trusted_map_access_enabled(),
+    )
 }
 
 fn optimization_identity_with_trusted_access(
     profile: CodegenProfile,
     trusted_access: bool,
+    trusted_map_access: bool,
 ) -> String {
     match profile {
         CodegenProfile::Debug => "debug".to_owned(),
         CodegenProfile::Release => format!(
-            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={};trusted_access={}",
+            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={};trusted_access={};trusted_map_access={}",
             unique_array_updates_enabled(),
             unique_map_updates_enabled(),
             scalar_inlining_enabled(),
             range_proofs_enabled(),
             trusted_access,
+            trusted_map_access,
         ),
     }
 }
@@ -410,6 +423,7 @@ pub fn emit_program_object_with_profile(
         export,
         profile,
         trusted_access_enabled(),
+        trusted_map_access_enabled(),
     )
 }
 
@@ -418,6 +432,7 @@ fn emit_program_object_with_profile_and_trusted_access(
     export: Option<&NativeExport>,
     profile: CodegenProfile,
     trusted_access_switch: bool,
+    trusted_map_access_switch: bool,
 ) -> Result<Vec<u8>, CodegenError> {
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
     // Both passes operate on a private MIR copy. The Debug pipeline remains the
@@ -504,8 +519,16 @@ fn emit_program_object_with_profile_and_trusted_access(
     }
 
     let trusted_access = profile == CodegenProfile::Release && trusted_access_switch;
-    let runtime_ids =
-        declare_runtime_imports(&mut module, call_conv, trusted_access, program, &layouts)?;
+    let trusted_map_access =
+        trusted_access && profile == CodegenProfile::Release && trusted_map_access_switch;
+    let runtime_ids = declare_runtime_imports(
+        &mut module,
+        call_conv,
+        trusted_access,
+        trusted_map_access,
+        program,
+        &layouts,
+    )?;
     let async_polls = collect_async_polls(program, &declared);
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
@@ -544,6 +567,7 @@ fn emit_program_object_with_profile_and_trusted_access(
         async_polls: &async_polls,
         array_updates: &array_updates,
         trusted_access,
+        trusted_map_access,
         program,
         layouts: &layouts,
         range_proofs: &range_proofs,
@@ -613,6 +637,7 @@ fn define_async_poll(
         async_polls,
         array_updates,
         trusted_access: _,
+        trusted_map_access: _,
         program,
         layouts,
         range_proofs,
@@ -876,6 +901,7 @@ fn define_async_poll(
             roots: &roots,
             return_slot: None,
             trusted_access: false,
+            trusted_map_access: false,
             async_context: Some(AsyncContext {
                 frame,
                 frame_value,
@@ -2593,6 +2619,7 @@ struct MirFunctionInputs<'a> {
     async_polls: &'a AsyncPolls,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
     trusted_access: bool,
+    trusted_map_access: bool,
     program: &'a Program,
     layouts: &'a Layouts,
     range_proofs: &'a scatto_mir::RangeProofs,
@@ -2616,6 +2643,7 @@ fn define_mir_function(
         async_polls,
         array_updates,
         trusted_access,
+        trusted_map_access,
         program,
         layouts,
         range_proofs,
@@ -2894,6 +2922,9 @@ fn define_mir_function(
             roots: &roots,
             return_slot,
             trusted_access: *trusted_access && !function.is_async && function.async_frame.is_none(),
+            trusted_map_access: *trusted_map_access
+                && !function.is_async
+                && function.async_frame.is_none(),
             async_context: None,
             current_block: None,
             values: BTreeMap::new(),
@@ -3078,6 +3109,7 @@ struct FunctionEmitter<'a, 'b> {
     roots: &'a FunctionRoots,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
     trusted_access: bool,
+    trusted_map_access: bool,
     return_slot: Option<StackSlot>,
     async_context: Option<AsyncContext<'a>>,
     current_block: Option<BlockId>,
@@ -4679,7 +4711,7 @@ impl FunctionEmitter<'_, '_> {
                     self.program.types.kind(key_underlying),
                     TypeKind::String | TypeKind::Bytes
                 );
-                let call = if self.trusted_access && !key_is_managed {
+                let call = if self.trusted_map_access && !key_is_managed {
                     let descriptor = self.container_descriptor(map_ty)?;
                     self.ensure_trusted_root(*map)?;
                     let trusted = self.runtime_refs.map_get_trusted.ok_or_else(|| {
@@ -7048,10 +7080,11 @@ fn declare_runtime_imports(
     module: &mut ObjectModule,
     call_conv: CallConv,
     trusted_access: bool,
+    trusted_map_access: bool,
     program: &Program,
     layouts: &Layouts,
 ) -> Result<RuntimeIds, CodegenError> {
-    let trusted_map_get = trusted_access && program_uses_trusted_map_get(program, layouts)?;
+    let trusted_map_get = trusted_map_access && program_uses_trusted_map_get(program, layouts)?;
     Ok(RuntimeIds {
         console: import(
             module,
@@ -8223,6 +8256,7 @@ mod tests {
             None,
             CodegenProfile::Debug,
             true,
+            true,
         )
         .expect("Debug object");
         for symbol in [
@@ -8248,16 +8282,43 @@ mod tests {
             None,
             CodegenProfile::Release,
             true,
+            false,
         )
         .expect("Release object");
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+        ] {
+            assert!(
+                object_has_symbol(&release, symbol),
+                "missing trusted {symbol}"
+            );
+        }
+        assert!(object_has_symbol(
+            &release,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &release,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+
+        let release_with_map = emit_program_object_with_profile_and_trusted_access(
+            &int_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Release object with trusted Map opt-in");
         for symbol in [
             scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
             scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
             scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL,
         ] {
             assert!(
-                object_has_symbol(&release, symbol),
-                "missing trusted {symbol}"
+                object_has_symbol(&release_with_map, symbol),
+                "missing {symbol}"
             );
         }
 
@@ -8266,6 +8327,7 @@ mod tests {
             None,
             CodegenProfile::Release,
             false,
+            true,
         )
         .expect("Release object with trusted-access switch off");
         for symbol in [
@@ -8289,6 +8351,7 @@ mod tests {
             None,
             CodegenProfile::Release,
             true,
+            true,
         )
         .expect("Release String-key object");
         assert!(object_has_symbol(
@@ -8306,6 +8369,7 @@ mod tests {
             None,
             CodegenProfile::Release,
             true,
+            true,
         )
         .expect("Release Bytes-key object");
         assert!(object_has_symbol(
@@ -8320,12 +8384,18 @@ mod tests {
 
     #[test]
     fn trusted_access_switch_changes_release_cache_identity() {
-        let enabled = optimization_identity_with_trusted_access(CodegenProfile::Release, true);
-        let disabled = optimization_identity_with_trusted_access(CodegenProfile::Release, false);
-        assert_ne!(enabled, disabled);
+        let array_only =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, false);
+        let all_enabled =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, true);
+        let disabled =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, false, false);
+        assert_ne!(array_only, all_enabled);
+        assert_ne!(array_only, disabled);
+        assert_ne!(all_enabled, disabled);
         assert_eq!(
-            optimization_identity_with_trusted_access(CodegenProfile::Debug, true),
-            optimization_identity_with_trusted_access(CodegenProfile::Debug, false)
+            optimization_identity_with_trusted_access(CodegenProfile::Debug, true, true),
+            optimization_identity_with_trusted_access(CodegenProfile::Debug, false, false)
         );
     }
 
