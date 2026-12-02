@@ -123,6 +123,7 @@ impl Diff {
         });
     }
 
+    #[inline(never)]
     fn wire(&mut self, id: &str, pointer: String, comparison: Comparison, direction: Direction) {
         let (category, reason) = match (comparison, direction) {
             (Comparison::Equal, _) => return,
@@ -549,6 +550,32 @@ mod tests {
     use super::*;
     use crate::model::Method;
 
+    #[test]
+    fn additive_report_is_well_formed_in_crate_context() {
+        const EXAMPLE: &str =
+            include_str!("../../../docs/backend-production-track/contracts/example.service.json");
+        let old_json: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        let mut new_json = old_json.clone();
+        new_json["operations"][0]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "q", "location": "query", "required": false,
+                "type": {"kind": "string"}
+            }));
+        new_json["types"][1]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "futureField", "type": {"kind": "bool"}
+            }));
+        let old = crate::parse_and_validate(&serde_json::to_vec(&old_json).unwrap()).unwrap();
+        let new = crate::parse_and_validate(&serde_json::to_vec(&new_json).unwrap()).unwrap();
+        let report = diff(&old, &new);
+        assert_eq!(report.changes.len(), 4);
+        assert!(report.passes_strict());
+    }
+
     fn operation(path: &str) -> Operation {
         Operation {
             id: "operation".to_owned(),
@@ -559,6 +586,23 @@ mod tests {
             body: None,
             responses: Vec::new(),
         }
+    }
+
+    #[test]
+    fn equal_wire_results_are_not_reported() {
+        let mut report = Diff {
+            schema_version: 1,
+            old_hash: String::new(),
+            new_hash: String::new(),
+            changes: Vec::new(),
+        };
+        report.wire(
+            "operation",
+            "/operation/response".to_owned(),
+            Comparison::Equal,
+            Direction::Response,
+        );
+        assert!(report.changes.is_empty());
     }
 
     fn matches_route(pattern: &str, request: &str) -> bool {

@@ -62,30 +62,29 @@ error variant in the loopback service. The targeted CLI test passed. The
 workspace run passed 1,125 tests with 34 ignored, and workspace formatting
 and Clippy passed.
 
-The extracted `0.1.0-aarch64-apple-darwin` package with ABI `0.31.0` passed
-normal toolchain smoke and exposed all six contract commands. Its contract
-smoke passed validation, hashing, identical strict diff, artifact generation
-and freshness checking. The additional breaking-change smoke exposed
-`SIGBUS` in the Release CLI. The Debug CLI reports the breaking change and
-exits 1 for the same valid inputs. The Release compatibility test also
-fails in the contract library alone for an additive fixture.
+The additional breaking-change smoke exposed `SIGBUS` in the Release CLI.
+The same corruption reproduced inside a Release-only contract-library test
+with the default inline behavior and stopped with `#[inline(never)]` on
+`Diff::wire`. This correlation does not establish the compiler failure's
+root cause.
 
-On the pinned macOS arm64 toolchain, the Release compatibility test passes
-all five cases when only `scatto-contracts` is compiled with
-`profile.release.package.scatto-contracts.opt-level=1`; levels 2 and 3 fail
-the additive case. The workspace pins this package-only Release setting as a
-workaround; the underlying cause remains undiagnosed. With the repository's
-default Release profile, the compatibility test passed 5/5 and the CLI strict
-breaking diff emitted schema version 1 with a breaking change at
-`/operations/1` and exited 1.
+Commit `a988ed8` adds `#[inline(never)]` to that private method and removes
+the package-specific `opt-level=1` override. This is a narrow empirical
+workaround for the pinned toolchain. The Release compatibility suite passed
+at the default optimization level and diagnostic levels 2 and 3. Additive,
+identity and breaking CLI cases passed, with the breaking strict diff
+returning schema-v1 JSON and exit 1.
 
-Commit `4c47944bb5b11952ed16c7eb2f29dd506f8b2499` was packaged on macOS arm64
-with ABI `0.31.0`; its toolchain archive SHA-256 is
-`7c4c69856ecb3bad6df718d3b859029f7e49b9fa7d4b657dbfd704b0552442af`. The
-official extracted package smoke passed. `scripts/check-contracts` passed
-against the extracted CLI: 11 contract tests, including the pinned OpenAPI
-schema, strict TypeScript compilation and HTTP loopback; the targeted CLI
-test; formatting and Clippy; and packaged breaking strict diff validation.
+After rebase onto `5d6b1b713597d6aba3b096e32e4090dd99fe0d09`, only the CLI
+rewrite source changed among packaged components; the CLI was rebuilt, while
+the already verified release tool and runtime were reused. The official
+macOS arm64 package (ABI `0.31.0`) records that exact source commit and has
+archive SHA-256
+`2d98cf08f16d0444058df4cf92d44c2458063126f7e3f1fa181b5598bc4bff2a`. Its
+extracted toolchain smoke passed. `scripts/check-contracts` passed against
+that packaged CLI, including 11 contract tests, the pinned OpenAPI schema,
+strict TypeScript compilation, HTTP loopback, the targeted CLI test,
+formatting, Clippy and the breaking strict-diff regression.
 
-BE-01 and BE-02 remain active. The Release diff failure and ratification
-of the proposed ADRs are open.
+BE-01 and BE-02 remain active pending ADR ratification and their integrated
+acceptance gates.
