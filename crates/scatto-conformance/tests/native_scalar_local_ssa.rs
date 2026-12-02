@@ -19,6 +19,29 @@ use scatto_types::check;
 
 mod common;
 
+struct LocalSsaSwitch(Option<OsString>);
+
+impl LocalSsaSwitch {
+    fn set(value: &str) -> Self {
+        let previous = env::var_os("SCATTO_OPT_LOCAL_SSA");
+        // SAFETY: this test binary has one test. Future tests that mutate this
+        // process-wide setting must use the same serialization guard.
+        unsafe { env::set_var("SCATTO_OPT_LOCAL_SSA", value) };
+        Self(previous)
+    }
+}
+
+impl Drop for LocalSsaSwitch {
+    fn drop(&mut self) {
+        match self.0.take() {
+            // SAFETY: see LocalSsaSwitch::set.
+            Some(value) => unsafe { env::set_var("SCATTO_OPT_LOCAL_SSA", value) },
+            // SAFETY: see LocalSsaSwitch::set.
+            None => unsafe { env::remove_var("SCATTO_OPT_LOCAL_SSA") },
+        }
+    }
+}
+
 fn work_dir() -> PathBuf {
     let root = env::var_os("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
@@ -92,31 +115,40 @@ fn main() -> Int {
         String::from_utf8_lossy(&compilation.stderr)
     );
 
-    for (profile_name, profile) in [
-        ("debug", CodegenProfile::Debug),
-        ("release", CodegenProfile::Release),
-    ] {
-        let object = emit_program_object_with_profile(&program, Some(&export), profile)
-            .expect("native object");
-        let object_path = directory.join(format!("main-{profile_name}.o"));
-        fs::write(&object_path, object).expect("write Scatto object");
+    for (ssa_name, ssa_switch) in [("enabled", "1"), ("disabled", "0")] {
+        for (profile_name, profile) in [
+            ("debug", CodegenProfile::Debug),
+            ("release", CodegenProfile::Release),
+        ] {
+            let object = {
+                let _ssa_switch = LocalSsaSwitch::set(ssa_switch);
+                emit_program_object_with_profile(&program, Some(&export), profile)
+                    .expect("native object")
+            };
+            let object_path = directory.join(format!("main-{ssa_name}-{profile_name}.o"));
+            fs::write(&object_path, object).expect("write Scatto object");
 
-        let executable = directory.join(format!("scalar-local-ssa-{profile_name}"));
-        SystemLinker::new(&linker)
-            .link_objects(
-                &[harness_object.as_path(), object_path.as_path()],
-                &runtime_archive,
-                &executable,
-            )
-            .expect("link native case");
-        let output = Command::new(executable)
-            .output()
-            .expect("execute native case");
-        assert_eq!(output.status.code(), Some(42), "{profile_name} profile");
-        assert!(
-            output.stderr.is_empty(),
-            "{profile_name} profile emitted stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            let executable = directory.join(format!("scalar-local-ssa-{ssa_name}-{profile_name}"));
+            SystemLinker::new(&linker)
+                .link_objects(
+                    &[harness_object.as_path(), object_path.as_path()],
+                    &runtime_archive,
+                    &executable,
+                )
+                .expect("link native case");
+            let output = Command::new(executable)
+                .output()
+                .expect("execute native case");
+            assert_eq!(
+                output.status.code(),
+                Some(42),
+                "{profile_name} profile with SSA {ssa_name}"
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{profile_name} profile with SSA {ssa_name} emitted stderr: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 }
