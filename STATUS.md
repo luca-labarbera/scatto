@@ -5409,21 +5409,47 @@ omitted.
 
 The native Debug/Release conformance test covers Array length/get, managed
 element roots, Map hit/miss, String/Bytes checked fallback and GC stress. It
-passes with the runtime and Cranelift switch tests. The paired Release
+passes with the runtime and Cranelift switch tests. Focused verification after
+rebasing:
+
+```text
+./scripts/cargo test -p scatto-runtime trusted_ --locked --offline -j1
+exit 0; 6 passed, 3 child-process fixtures ignored by the harness.
+
+./scripts/cargo test -p scatto-cranelift trusted_ --locked --offline -j1
+exit 0; 4 passed.
+
+./scripts/cargo test -p scatto-conformance --test native_trusted_access --locked --offline -j1
+exit 0; 1 passed.
+
+./scripts/cargo test -p scatto-abi --locked --offline -j1
+exit 0; 7 passed, including the native ABI inventory match.
+
+./scripts/cargo test -p scatto-runtime --test p_ticket_docs --locked --offline -j1
+exit 0; 3 passed, including the P7 classification count and ABI version checks.
+
+./scripts/cargo fmt --all -- --check
+exit 0.
+
+./scripts/cargo clippy -p scatto-abi -p scatto-runtime -p scatto-cranelift -p scatto-cli -p scatto-conformance --all-targets --locked --offline -- -D warnings
+exit 0.
+```
+
+The paired Release
 benchmark ran on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
 per sample, 3 warmups and process startup included:
 
 | Workload / variant | Median | Paired speedup vs checked | 95% bootstrap interval | Instructions retired |
 |---|---:|---:|---:|---:|
-| `sort_workload`, Array trusted | 6.779 ms | 1.064x | [1.052, 1.084] | 79.1M vs 90.5M |
-| `map_many_reads`, Map trusted | 3.802 ms | 1.106x | [1.083, 1.166] | 33.6M vs 42.7M |
-| `map_reads`, Map trusted | 5.056 ms | 0.989x | [0.942, 1.004] | 66.9M vs 62.2M |
-| `map_events`, Array-only | 3.822 ms | 1.003x | [0.975, 1.024] | 38.5M vs 38.7M |
+| `sort_workload`, Array trusted | 6.807 ms | 1.083x | [1.062, 1.091] | 79.1M vs 91.0M |
+| `map_many_reads`, Map trusted | 3.724 ms | 1.101x | [1.073, 1.156] | 33.6M vs 44.0M |
+| `map_reads`, Map trusted | 5.070 ms | 0.983x | [0.951, 1.001] | 66.8M vs 61.8M |
+| `map_events`, Array-only | 3.866 ms | 1.016x | [0.995, 1.046] | 38.7M vs 38.6M |
 
 Array access improves the array-heavy sort workload. Map access has a strong
 gain on rotating among sixteen maps but no clear gain on one repeatedly-read
-map, so the Map switch stays off by default. Peak RSS changed by at most 32
-KiB in these cases. No general language-speed claim is made. Raw samples are
-saved in `benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
+map, so the Map switch stays off by default. Peak RSS was unchanged or lower in
+the optimized variants. No general language-speed claim is made. Raw samples
+are saved in `benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
 Executable hashes are provenance only; macOS linker UUIDs make whole-binary
 hash equality unsuitable for deciding whether a trusted helper was selected.
