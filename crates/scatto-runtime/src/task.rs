@@ -4870,6 +4870,68 @@ mod tests {
     }
 
     #[test]
+    fn one_worker_completes_two_independent_barrier_equivalent_tasks() {
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let first = Box::new(CountPoll {
+            polls: AtomicUsize::new(0),
+            workers: Mutex::new(Vec::new()),
+        });
+        let second = Box::new(CountPoll {
+            polls: AtomicUsize::new(0),
+            workers: Mutex::new(Vec::new()),
+        });
+        let first_handle = new_pointer_task(
+            count_poll as *const () as usize,
+            (&*first as *const CountPoll).cast(),
+        );
+        let second_handle = new_pointer_task(
+            count_poll as *const () as usize,
+            (&*second as *const CountPoll).cast(),
+        );
+        with_tasks(|tasks| {
+            assert_eq!(tasks.enqueue_first(first_handle), ScheduleResult::Enqueued);
+            assert_eq!(tasks.enqueue_first(second_handle), ScheduleResult::Enqueued);
+        });
+
+        let stop = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let worker_polls = run_test_worker_loop(&stop, || {
+            (first.polls.load(Ordering::Acquire) == 1
+                && second.polls.load(Ordering::Acquire) == 1
+                && with_tasks(|tasks| tasks.live == 0))
+                || Instant::now() >= deadline
+        });
+        let completed = with_tasks(|tasks| {
+            tasks.live == 0 && tasks.active.is_empty() && tasks.runnable_is_empty()
+        });
+        if !completed {
+            with_tasks(|tasks| {
+                for handle in [first_handle, second_handle] {
+                    if tasks.record(handle).is_some() {
+                        let _ = tasks.remove(handle);
+                    }
+                }
+            });
+        }
+
+        assert!(
+            completed,
+            "single worker did not retire both tasks before deadline"
+        );
+        assert_eq!(worker_polls, 2);
+        assert_eq!(first.polls.load(Ordering::SeqCst), 1);
+        assert_eq!(second.polls.load(Ordering::SeqCst), 1);
+        assert_eq!(first.workers.lock().unwrap().as_slice(), &[main_worker]);
+        assert_eq!(second.workers.lock().unwrap().as_slice(), &[main_worker]);
+        assert_eq!(task_state(first_handle), None);
+        assert_eq!(task_state(second_handle), None);
+        assert!(with_tasks(|tasks| {
+            tasks.live == 0 && tasks.active.is_empty() && tasks.runnable_is_empty()
+        }));
+    }
+
+    #[test]
     fn two_os_workers_execute_managed_tasks_concurrently_with_exact_ownership() {
         let _guard = test_lock();
         let main_worker = crate::worker::current_worker_id().expect("main managed worker");
