@@ -105,8 +105,8 @@ only when both local modules are explicitly selected by a bounded root
 `replace`/`exclude` directives, external modules and package build hooks remain
 blocked. Importer tests plus the CLI scan/plan/report/convert integration test
 pass on macOS; full workspace tests pass with the HTTP server adapter archive
-selected explicitly. The importer tests and CLI integration/Clippy gates also
-pass on Linux x86_64; full-workspace Linux testing was not run for this slice.
+selected explicitly. The full workspace test and Clippy gates also pass on
+Linux x86_64 when its HTTP server adapter archive is supplied.
 
 GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
 expression, constant Bool/Int64 and integer identity patterns in

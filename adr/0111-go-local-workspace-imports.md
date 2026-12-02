@@ -92,7 +92,8 @@ Linux verification used the official Go 1.26.1 `linux-amd64` archive with
 SHA-256
 `031f088e5d955bab8657ede27ad4e3bc5b7c1ba281f05f245bcc304f327c987a`, mounted
 read-only into the existing OrbStack image
-`scatto/m43c-linux:rust-1.97.1`. Caches and `target-linux-d149` stayed on SSD.
+`scatto/m43c-linux:rust-1.97.1`. A clean source archive, caches and test target
+stayed on SSD.
 
 ```text
 cd tools/scatto-go-importer && go test -count=1 ./...
@@ -104,21 +105,24 @@ pass
 cargo fmt --all -- --check
 pass
 
-cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
-1 passed
+cargo build --locked --offline -p scatto-http-server-adapter --release
+pass
 
-cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/workspace/scatto/target/release/libscatto_http_server_adapter.a cargo test --locked --offline --workspace --all-targets
+78 test binaries; 1123 passed, 0 failed, 34 ignored
+
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 pass
 ```
 
 The full `scatto-cli --all-targets` suite and CLI Clippy pass. The full
-workspace `--all-targets` suite also passes on macOS when the optional HTTP
-server archive is built and selected through
-`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. On Linux x86_64, Go importer tests,
-`go vet`, formatting, CLI Clippy and the CLI scan/plan/report/convert
-integration test pass in OrbStack. Full-workspace Linux testing was not run for
-this slice. External modules, network access, generators and build hooks remain
-blocked; no runtime, ABI or Scatto syntax changes were introduced.
+workspace `--all-targets` suite passes on macOS and Linux x86_64 when the
+optional HTTP server archive is built and selected through
+`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. Linux OrbStack verification reports 1123
+passed, 0 failed and 34 ignored across 78 test binaries; full-workspace Clippy
+with `-D warnings`, formatter and Go importer tests/vet also pass. External
+modules, network access, generators and build hooks remain blocked; no runtime,
+ABI or Scatto syntax changes were introduced.
 
 ## Impacted specifications
 
