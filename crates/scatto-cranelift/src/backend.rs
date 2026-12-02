@@ -7015,6 +7015,9 @@ fn program_uses_trusted_map_get(
     layouts: &Layouts,
 ) -> Result<bool, CodegenError> {
     for function in &program.functions {
+        if function.is_async || function.async_frame.is_some() {
+            continue;
+        }
         for block in &function.blocks {
             let mut values = BTreeMap::new();
             for instruction in &block.instructions {
@@ -8323,6 +8326,16 @@ mod tests {
         assert_eq!(
             optimization_identity_with_trusted_access(CodegenProfile::Debug, true),
             optimization_identity_with_trusted_access(CodegenProfile::Debug, false)
+        );
+    }
+
+    #[test]
+    fn async_scalar_map_reads_do_not_request_trusted_runtime_import() {
+        let mut program = container_read_program(Type::Int);
+        program.functions[0].is_async = true;
+        let layouts = Layouts::new(&program).expect("container layouts");
+        assert!(
+            !program_uses_trusted_map_get(&program, &layouts).expect("analyze trusted map imports")
         );
     }
 

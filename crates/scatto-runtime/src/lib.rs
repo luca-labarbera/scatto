@@ -1458,9 +1458,16 @@ fn cached_object_view(payload: usize, gc_epoch: u64) -> Option<ObjectView> {
 }
 
 /// Resolves compiler-rooted managed payload metadata without the reverse map.
-/// The caller must guarantee the payload is a live object base held in a
-/// compiler-generated root for the whole call; this only validates its header.
-fn trusted_object_view(payload: usize, descriptor: *const ObjectDescriptor) -> ObjectView {
+///
+/// # Safety
+///
+/// `payload` must be the readable base payload address of a live managed
+/// allocation whose object header and full descriptor-derived header span are
+/// readable for this call. `descriptor` must point to a readable, valid
+/// `ObjectDescriptor` that is the exact descriptor for that allocation.
+/// The payload must remain live in a compiler-generated root for the whole
+/// call, and the caller must be executing on the current managed thread.
+unsafe fn trusted_object_view(payload: usize, descriptor: *const ObjectDescriptor) -> ObjectView {
     worker::claim_managed_thread();
     if payload == 0 || descriptor.is_null() {
         runtime_failure("scatto runtime: invalid trusted managed object\n");
@@ -2986,7 +2993,9 @@ pub unsafe extern "C" fn scatto_rt_array_len_trusted(
     descriptor: *const ObjectDescriptor,
 ) -> i64 {
     let payload = value as usize;
-    let view = trusted_object_view(payload, descriptor);
+    // SAFETY: this FFI contract requires a live rooted Array base and its exact
+    // readable static descriptor; `trusted_object_view` enforces thread affinity.
+    let view = unsafe { trusted_object_view(payload, descriptor) };
     if view.descriptor.kind != OBJECT_KIND_ARRAY {
         runtime_failure("scatto runtime: trusted array descriptor is not Array\n");
     }
@@ -3032,7 +3041,9 @@ pub unsafe extern "C" fn scatto_rt_array_get_trusted(
     descriptor: *const ObjectDescriptor,
 ) -> *mut u8 {
     let payload = value as usize;
-    let view = trusted_object_view(payload, descriptor);
+    // SAFETY: this FFI contract requires a live rooted Array base and its exact
+    // readable static descriptor; `trusted_object_view` enforces thread affinity.
+    let view = unsafe { trusted_object_view(payload, descriptor) };
     if view.descriptor.kind != OBJECT_KIND_ARRAY {
         runtime_failure("scatto runtime: trusted array descriptor is not Array\n");
     }
@@ -3758,7 +3769,9 @@ pub unsafe extern "C" fn scatto_rt_map_get_trusted(
     key_word: usize,
 ) -> *mut u8 {
     let payload = value as usize;
-    let view = trusted_object_view(payload, descriptor);
+    // SAFETY: this FFI contract requires a live rooted Map base and its exact
+    // readable static descriptor; `trusted_object_view` enforces thread affinity.
+    let view = unsafe { trusted_object_view(payload, descriptor) };
     if view.descriptor.kind != OBJECT_KIND_MAP {
         runtime_failure("scatto runtime: trusted map descriptor is not Map\n");
     }
