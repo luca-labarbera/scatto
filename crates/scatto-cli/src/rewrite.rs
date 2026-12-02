@@ -3493,6 +3493,64 @@ mod tests {
     }
 
     #[test]
+    fn go002_reports_sentinel_tag_and_message_mismatches() {
+        let candidate = RewriteCandidate {
+            source_path: "validate.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Validate".to_owned(),
+            rule_id: "GO-002".to_owned(),
+            target_name: "validate".to_owned(),
+            target_source: String::new(),
+            error: Some(GoErrorMetadata {
+                error_type: "ValidateError".to_owned(),
+                sentinel_name: "errInvalid".to_owned(),
+                sentinel_tag: "ErrInvalid".to_owned(),
+                sentinel_message: "invalid input".to_owned(),
+                operator: "<".to_owned(),
+                threshold: 0,
+            }),
+        };
+        let expected = FixtureResult::ErrorSentinel {
+            tag: "ErrInvalid".to_owned(),
+            message: "invalid input".to_owned(),
+            message_matches: true,
+        };
+        let fixtures = ["wrong-tag", "wrong-message"]
+            .into_iter()
+            .map(|id| VerifyFixture {
+                id: id.to_owned(),
+                inputs: vec!["-1".to_owned()],
+                kind: "automatic",
+                expected_result: Some(expected.clone()),
+            })
+            .collect::<Vec<_>>();
+        let prepared = [PreparedVerifyCandidate {
+            candidate,
+            original_function: String::new(),
+            fixtures,
+        }];
+
+        let report = build_verification_report(
+            "example.test/validate",
+            &"a".repeat(64),
+            &prepared,
+            "wrong-tag|err|ErrOther\ntrue\nwrong-message|err|ErrInvalid\nfalse\n",
+            "wrong-tag|err|ErrInvalid\ntrue\nwrong-message|err|ErrInvalid\ntrue\n",
+        )
+        .unwrap();
+
+        assert_eq!(report["status"], "fixture_failed");
+        let cases = report["symbols"][0]["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[0]["matched"], false);
+        assert_eq!(cases[0]["source_result"]["tag"], "ErrOther");
+        assert_eq!(cases[1]["matched"], false);
+        assert_eq!(cases[1]["source_result"]["message_matches"], false);
+        assert_eq!(cases[1]["target_result"]["message_matches"], true);
+    }
+
+    #[test]
     fn converted_source_is_formatted_before_utf8_ranges_are_recorded() {
         let candidates = [
             RewriteCandidate {

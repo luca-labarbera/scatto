@@ -77,7 +77,8 @@ tag/message. The Go harness confirms returned error identity and compares the
 message; the Scatto harness matches the closed enum variant and compares its
 message. The report schema carries `{kind: ok, value}` and
 `{kind: error, tag, message, message_matches}` values. Evidence is finite and
-does not assert universal equivalence.
+does not assert universal equivalence. Unit coverage also verifies that a
+different Go sentinel tag or mismatched message produces `fixture_failed`.
 
 ## Impacted specifications
 
