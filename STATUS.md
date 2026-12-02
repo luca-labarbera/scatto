@@ -5565,10 +5565,12 @@ exit 0.
 exit 0.
 ```
 
-Full workspace verification for the exact source tree (`97cf782d`) completed
-in the separate SSD checkout `/Volumes/SSD/Codex/scatto/sprint-p2`; its tree
-hash matches this `main` tree. `cargo fmt --all -- --check` and workspace
-Clippy with `-D warnings` passed. The all-targets suite reported 95 test groups,
-1,176 passed, 0 failed and 37 ignored. Adapter archives were built locally and
-provided to the HTTP conformance tests. Raw logs are under that checkout's
-ignored `target/sprint-validation-6d9f010a0d36d453cc4dbf527a96604c6d49e5af/`.
+Full workspace verification for source tree `97cf782d` completed in the
+separate SSD checkout `/Volumes/SSD/Codex/scatto/sprint-p2`; at the time, its
+tree hash matched `main`. `cargo fmt --all -- --check` and workspace Clippy with
+`-D warnings` passed. The all-targets suite reported 95 test groups, 1,176
+passed, 0 failed and 37 ignored. Adapter archives were built locally and
+provided to HTTP conformance tests. Since that run, only this status text and a
+native SSA test fixture differ; the latest fixture passed its focused native
+test. Raw logs are under that checkout's ignored
+`target/sprint-validation-6d9f010a0d36d453cc4dbf527a96604c6d49e5af/`.
