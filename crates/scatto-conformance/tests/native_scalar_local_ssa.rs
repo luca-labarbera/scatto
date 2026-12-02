@@ -28,6 +28,30 @@ fn work_dir() -> PathBuf {
 
 #[test]
 fn scalar_parameters_and_mutable_temporaries_survive_branches_and_loops() {
+    const CHILD: &str = "SCATTO_NATIVE_LOCAL_SSA_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let test_binary = env::current_exe().expect("test executable path");
+        for (setting, expected_name) in [("1", "enabled"), ("0", "disabled")] {
+            let output = Command::new(&test_binary)
+                .args([
+                    "--exact",
+                    "scalar_parameters_and_mutable_temporaries_survive_branches_and_loops",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("SCATTO_OPT_LOCAL_SSA", setting)
+                .output()
+                .expect("start local-SSA conformance child");
+            assert!(
+                output.status.success(),
+                "local SSA {expected_name} child failed\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    }
+
     let source = "\
 fn accumulate(seed: Int, limit: Int) -> Int {
     let mut index = 0
