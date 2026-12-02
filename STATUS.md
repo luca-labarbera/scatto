@@ -5576,3 +5576,65 @@ provided to HTTP conformance tests. Since that run, only this status text and a
 native SSA test fixture differ; the latest fixture passed its focused native
 test. Raw logs are under that checkout's ignored
 `target/sprint-validation-6d9f010a0d36d453cc4dbf527a96604c6d49e5af/`.
+
+## SQLite adapter handle lookup and SQL input follow-up
+
+The optional adapter caches one exact generation-tagged connection handle per
+thread only when `SCATTO_SQLITE_HANDLE_CACHE=1`; it defaults off. Cache hits
+still acquire the per-connection mutex and validate the live `Database` option,
+so close and slot reuse remain fail-closed. The adapter's `query` and
+`query_int` FFI paths validate SQL UTF-8 directly over the caller's synchronous
+input slice rather than allocating an intermediate byte vector and `String`;
+parameter decoding/result ownership are unchanged. `query_int2` already
+borrowed the SQL slice.
+
+Adapter verification after these changes: 32 unit tests, 1 doctest and Clippy
+with `-D warnings` passed offline. The cache A/B on the cached scalar profile
+was 12.577 ms off vs 12.753 ms on over 20 paired samples; speedup median
+0.989x, 95% bootstrap interval [0.966, 1.004]. There is no demonstrated gain,
+so the cache remains disabled by default. Raw evidence:
+`benches/raw/sqlite-handle-cache-ab-2026-12-02.json`.
+
+The refreshed full cross-language profile used SQLite 3.54.1 and validated
+20 samples per variant against the same seed/checksum. Scatto `query_int2`
+measured 13.441 ms median; Rust `prepare_cached` measured 12.990 ms and Rust
+uncached `query_row` 14.961 ms. Scatto remains slightly behind prepared Rust
+in this one profile. The M4 Pro was on battery, so repeat on AC before treating
+small differences as a regression gate. Full manifest and per-sample records
+are in `benches/raw/sqlite-cached-scalar-final-2026-12-02.json` and `.jsonl`.
+The runner uses Go `-mod=readonly` and a disabled module proxy; it did not
+modify `go.mod`/`go.sum` or contact the proxy.
+
+## SQLite adapter SQL borrowing and optional handle cache
+
+The adapter's `query` and `query_int` FFI entry points now validate UTF-8 over
+the caller's readable SQL slice and borrow it through the synchronous query,
+avoiding an intermediate SQL byte vector and owned string. Parameter records
+are still decoded into owned values and query results still use copied output
+buffers. `query_int2` already borrowed SQL. The SQLite ABI remains v3; no
+source API or ABI signature changed. FFI `# Safety` docs state the caller
+lifetime/immutability contract, and bad-pointer/length/UTF-8 tests cover all
+three query entry points.
+
+Adapter verification after this slice: **32 unit tests, 1 doctest and offline
+Clippy with `-D warnings` passed**. The C boundary tests returned the expected
+invalid-argument/limit/invalid-UTF-8 status without changing output slots.
+
+The per-thread single-handle lookup cache remains an explicit experiment at
+`SCATTO_SQLITE_HANDLE_CACHE=1`; default is off. Its paired 20-sample A/B on
+the current borrowed-SQL adapter measured 12.215 ms off and 12.210 ms on,
+paired speedup 0.9995x (95% interval [0.9896, 1.0069]); neither CPU nor RSS
+improved measurably. There is no basis to enable it by default. Raw evidence:
+`benches/raw/sqlite-handle-cache-ab-2026-12-02.json`.
+
+The existing full cross-language cached-scalar profile was rerun with the
+updated Release adapter and the handle cache off by default. On Apple M4 Pro,
+macOS 27.3, battery power, SQLite 3.54.1, 20 warmups and 20 samples: Scatto
+median was 13.441 ms, Rust `prepare_cached` 12.990 ms, Rust `query_row`
+14.961 ms, prepared Go 32.254 ms, cached Python 72.869 ms. All output checks,
+engine identity and read-only database hashes passed. In paired samples
+Rust-prepared/Scatto was 0.960 (95% bootstrap interval [0.949, 0.998]), so
+Scatto was slightly slower than prepared Rust in this run and faster than
+uncached Rust. The host ran on battery; repeat on AC before treating small
+differences as a performance gate. Full manifest and JSONL samples are in
+`benches/raw/sqlite-cached-scalar-final-2026-12-02.json` and `.jsonl`.

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build and run alternating, correctness-checked SQLite benchmark samples."""
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import hashlib
@@ -104,8 +106,29 @@ def build(sqlite: dict, languages: tuple[str, ...]) -> dict[str, list[str]]:
     rust_env["LIBSQLITE3_SYS_USE_PKG_CONFIG"] = "0"
     rust_env.update(sqlite_loader_env(sqlite))
     subprocess.run(("cargo", "build", "--release", "--locked", "--offline"), cwd=ROOT / "rust", check=True, stdout=subprocess.DEVNULL, env=rust_env)
-    command("go", "mod", "tidy", cwd=ROOT / "go")
-    command("go", "build", "-tags", "libsqlite3", "-trimpath", "-o", str(ROOT / "go" / "sqlite-bench"), ".", cwd=ROOT / "go")
+    go_env = os.environ.copy()
+    # Keep benchmark builds reproducible and local: the checked-in go.mod and
+    # go.sum are the dependency lock, and missing modules fail instead of
+    # being fetched or rewriting those files through `go mod tidy`.
+    go_env["GOPROXY"] = "off"
+    go_env["GOSUMDB"] = "off"
+    subprocess.run(
+        (
+            "go",
+            "build",
+            "-mod=readonly",
+            "-tags",
+            "libsqlite3",
+            "-trimpath",
+            "-o",
+            str(ROOT / "go" / "sqlite-bench"),
+            ".",
+        ),
+        cwd=ROOT / "go",
+        check=True,
+        stdout=subprocess.DEVNULL,
+        env=go_env,
+    )
     commands = {
         "python": [sys.executable, str(ROOT / "python" / "main.py")],
         "rust": [str(ROOT / "rust" / "target" / "release" / "scatto-sqlite-bench-rust")],

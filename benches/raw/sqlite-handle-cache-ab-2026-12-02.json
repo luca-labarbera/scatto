@@ -1,0 +1,1267 @@
+{
+  "database_bytes": 258048,
+  "engine": {
+    "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "sqlite_version": "3.54.1"
+  },
+  "host": {
+    "cpu_model": "Apple M4 Pro",
+    "machine": "arm64",
+    "memory_bytes": 25769803776,
+    "power_source_observation": "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=36765795)\t75%; discharging; 1:25 remaining present: true",
+    "processor": "arm",
+    "system": "macOS-27.3-arm64-arm-64bit"
+  },
+  "recorded_at_utc": "2026-12-02T16:39:08.811401+00:00",
+  "runtime_abi": "0.32.0",
+  "sample_policy": {
+    "measured_samples": 20,
+    "order": "alternating",
+    "timing": "per-child wait4; startup/open/version probe/query loop/close included",
+    "warmups": 20
+  },
+  "samples_raw": [
+    {
+      "off": {
+        "cpu_seconds": 0.011081999999999998,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012223625
+      },
+      "on": {
+        "cpu_seconds": 0.011068,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3948544,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012195583
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0022993570705065,
+      "round": 21
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010929999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4030464,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.0122425
+      },
+      "on": {
+        "cpu_seconds": 0.011420999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012659333
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9670730677516738,
+      "round": 22
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010922999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3948544,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012252375
+      },
+      "on": {
+        "cpu_seconds": 0.011250999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012532959
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9776123100697928,
+      "round": 23
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010791,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012077625
+      },
+      "on": {
+        "cpu_seconds": 0.011479999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012753792
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9469830619787433,
+      "round": 24
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010995999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012206917
+      },
+      "on": {
+        "cpu_seconds": 0.011011,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012216166
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.999242888480723,
+      "round": 25
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011575,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012722084
+      },
+      "on": {
+        "cpu_seconds": 0.011160999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012774584
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9958902771315292,
+      "round": 26
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011368999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012699167
+      },
+      "on": {
+        "cpu_seconds": 0.011429,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012844042
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9887204510854138,
+      "round": 27
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011181,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012677625
+      },
+      "on": {
+        "cpu_seconds": 0.011368,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012679
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.99989155296159,
+      "round": 28
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011005999999999998,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012194291
+      },
+      "on": {
+        "cpu_seconds": 0.01089,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3948544,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012022875
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0142574883295383,
+      "round": 29
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010564,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011748125
+      },
+      "on": {
+        "cpu_seconds": 0.010558999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.01175125
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9997340708435273,
+      "round": 30
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010662999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011771916
+      },
+      "on": {
+        "cpu_seconds": 0.010572,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011790583
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9984167873632712,
+      "round": 31
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011123,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012472709
+      },
+      "on": {
+        "cpu_seconds": 0.011259,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012462375
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.0008292159399794,
+      "round": 32
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4030464,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012192
+      },
+      "on": {
+        "cpu_seconds": 0.010749,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012053083
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.011525432953544,
+      "round": 33
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010898999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011904667
+      },
+      "on": {
+        "cpu_seconds": 0.010657,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012019334
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9904597875389769,
+      "round": 34
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010655,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011856458
+      },
+      "on": {
+        "cpu_seconds": 0.010567,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.0117065
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0128098065177467,
+      "round": 35
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011725,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013205416
+      },
+      "on": {
+        "cpu_seconds": 0.010979,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012204709
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.0819935157814906,
+      "round": 36
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011169,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3948544,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012482125
+      },
+      "on": {
+        "cpu_seconds": 0.010952,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012330541
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0122933778817977,
+      "round": 37
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010624999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.01183475
+      },
+      "on": {
+        "cpu_seconds": 0.010924,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011989
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9871340395362416,
+      "round": 38
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011288,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012609708
+      },
+      "on": {
+        "cpu_seconds": 0.010917999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.01220325
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.033307356646795,
+      "round": 39
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010964,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012146541
+      },
+      "on": {
+        "cpu_seconds": 0.011341,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012530958
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9693226168342437,
+      "round": 40
+    }
+  ],
+  "scatto": {
+    "compiler": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/scatto",
+    "compiler_build_seconds": 0.808881084,
+    "compiler_sha256": "a5976d6de69ad6780dcc1dae5a90373ba2bd2fa626d2d148390d798479e0ca02",
+    "program_sha256": "54d0ff7a319be3bfb6d73d09c1a4d1ca3e56addd48322aa3e85bfbb3ae763c4c",
+    "runtime_archive_sha256": "935f6d7882bedd3bf0b2c499d2005b7b5f425c3fd5e99450e8333a21a2310bd8",
+    "sqlite_adapter_archive_sha256": "f98ebb5c2ace76dcc90b492764d5fc19dca27219a88ef8628ce41609a50d4668"
+  },
+  "schema": "scatto-sqlite-threadlocal-registry-cache-ab-v1",
+  "seed_database_sha256": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+  "sqlite_adapter_abi": 3,
+  "summary": {
+    "off_median_cpu_seconds": 0.010997999999999999,
+    "off_median_peak_rss_bytes": 3973120,
+    "off_median_wall_seconds": 0.012215271,
+    "on_median_cpu_seconds": 0.010995,
+    "on_median_peak_rss_bytes": 3964928,
+    "on_median_wall_seconds": 0.0122104375,
+    "paired_speedup_bootstrap_95_interval": [
+      0.9895901193121954,
+      1.0069123950120251
+    ],
+    "paired_speedup_median": 0.9994884796621251
+  },
+  "switch": {
+    "cache_read_once_per_process": true,
+    "name": "SCATTO_SQLITE_HANDLE_CACHE",
+    "off": "0",
+    "on": "1",
+    "remaining_per_connection_mutex": true,
+    "stale_handles_checked_against_live_database_option": true
+  },
+  "warmups_raw": [
+    {
+      "off": {
+        "cpu_seconds": 0.011890000000000001,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013470042
+      },
+      "on": {
+        "cpu_seconds": 0.011257999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4030464,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.0124875
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.078682042042042,
+      "round": 1
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.01126,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012586125
+      },
+      "on": {
+        "cpu_seconds": 0.011244,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012468125
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.0094641335405283,
+      "round": 2
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.01121,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4030464,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012589083
+      },
+      "on": {
+        "cpu_seconds": 0.011741999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4030464,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013352333
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9428377048415434,
+      "round": 3
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011916,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013337834
+      },
+      "on": {
+        "cpu_seconds": 0.011304999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012647084
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.054617333133867,
+      "round": 4
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011019999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012536583
+      },
+      "on": {
+        "cpu_seconds": 0.011623,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013051625
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9605380939155086,
+      "round": 5
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010877,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.0120345
+      },
+      "on": {
+        "cpu_seconds": 0.010988,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012158416
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9898082118591764,
+      "round": 6
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010919,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011984041
+      },
+      "on": {
+        "cpu_seconds": 0.010688999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011852375
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0111088283993714,
+      "round": 7
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010919,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012118208
+      },
+      "on": {
+        "cpu_seconds": 0.011092,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012299167
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9852868897544037,
+      "round": 8
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011286,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012747
+      },
+      "on": {
+        "cpu_seconds": 0.011273,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012203875
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0445043070336266,
+      "round": 9
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010827999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011990917
+      },
+      "on": {
+        "cpu_seconds": 0.010655999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012064917
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9938665139594413,
+      "round": 10
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010881,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012018708
+      },
+      "on": {
+        "cpu_seconds": 0.010884,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011894459
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0104459563902821,
+      "round": 11
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011516,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.01264525
+      },
+      "on": {
+        "cpu_seconds": 0.011465999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012845542
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9844076645422981,
+      "round": 12
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011174,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012516834
+      },
+      "on": {
+        "cpu_seconds": 0.011448999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012730708
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9832001488055495,
+      "round": 13
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.01117,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012466458
+      },
+      "on": {
+        "cpu_seconds": 0.01119,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012401833
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.0052109232562638,
+      "round": 14
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011032,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012268667
+      },
+      "on": {
+        "cpu_seconds": 0.010658999999999998,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011735375
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 1.0454431153669994,
+      "round": 15
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.010915,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012217875
+      },
+      "on": {
+        "cpu_seconds": 0.010955,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012193875
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 1.0019682012485776,
+      "round": 16
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.01064,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.011891083
+      },
+      "on": {
+        "cpu_seconds": 0.010914,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012401416
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9588488121033921,
+      "round": 17
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011307999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012607291
+      },
+      "on": {
+        "cpu_seconds": 0.011552999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4014080,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012994125
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9702300847498389,
+      "round": 18
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.011687999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3981312,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012884125
+      },
+      "on": {
+        "cpu_seconds": 0.011861,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 4046848,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.013314125
+      },
+      "order": [
+        "0",
+        "1"
+      ],
+      "paired_speedup": 0.9677034728155248,
+      "round": 19
+    },
+    {
+      "off": {
+        "cpu_seconds": 0.01103,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "0",
+        "peak_rss_bytes": 3964928,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.012310958
+      },
+      "on": {
+        "cpu_seconds": 0.011217999999999999,
+        "database_sha256_after": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "database_sha256_before": "cef924d104f61c8eb8ee1857f68d3f32e9f47cd3ba82b7ec287056290414b376",
+        "mode": "1",
+        "peak_rss_bytes": 3997696,
+        "read_checksum": 10001343,
+        "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+        "sqlite_version": "3.54.1",
+        "wall_seconds": 0.01244175
+      },
+      "order": [
+        "1",
+        "0"
+      ],
+      "paired_speedup": 0.9894876524604658,
+      "round": 20
+    }
+  ],
+  "workload": {
+    "database_copy_and_compiler_build_excluded": true,
+    "database_read_only_hash_checked_every_sample": true,
+    "operations_per_process": 2000,
+    "process_startup_included": true,
+    "profile": "cached-scalar-v1",
+    "read_checksum": 10001343
+  }
+}

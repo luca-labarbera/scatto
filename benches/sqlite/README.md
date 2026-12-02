@@ -287,3 +287,72 @@ Scatto result is from the Apple M4 Pro and does not establish performance on
 Linux or other targets. The benchmark uses the host's default SQLite
 locking/synchronous settings and never disables safety or durability options
 to improve timings.
+
+## Adapter lookup-cache and borrowed-SQL follow-up (2026-12-02)
+
+The adapter now has an internal, one-entry per-thread cache for the exact
+generation-tagged connection handle. `SCATTO_SQLITE_HANDLE_CACHE` defaults to
+off and `1`/`on`/`true` opts in. Every call still takes the per-connection
+mutex and checks that the database is live. A 20-warmup/20-sample paired
+`cached-scalar-v1` A/B measured 12.577 ms with cache off and 12.753 ms with it
+on; the paired speedup median was 0.989x (95% bootstrap interval
+[0.966, 1.004]). CPU and RSS were effectively unchanged, so the cache remains
+opt-in. Raw data is in
+[`benches/raw/sqlite-handle-cache-ab-2026-12-02.json`](../raw/sqlite-handle-cache-ab-2026-12-02.json).
+
+The C adapter's general `query` and scalar `query_int` paths now validate and
+borrow the caller's SQL byte slice for the synchronous call instead of making
+an intermediate byte vector and owned string. Parameter records and result
+buffers keep their existing copies. `query_int2` already borrowed its SQL
+slice. These changes do not alter the SQLite adapter ABI. The latest full
+20-warmup/20-sample `cached-scalar-v1` comparison after these changes used
+SQLite 3.54.1 and validated the database hash and read checksum on every
+sample:
+
+| Variant | Median wall time | Median peak RSS |
+| --- | ---: | ---: |
+| Scatto `query_int2` (handle cache off) | 13.441 ms | 3.81 MiB |
+| Rust `query_row` uncached | 14.961 ms | 3.55 MiB |
+| Rust `prepare_cached`, capacity 1 | 12.990 ms | 3.56 MiB |
+| Go prepared `Stmt.QueryRow` | 32.254 ms | 10.97 MiB |
+| Python `cached_statements=1` | 72.869 ms | 24.70 MiB |
+
+In this run, Scatto beat uncached Rust by 10.2% but was 3.5% slower than
+Rust's prepared path; the paired Rust-prepared/Scatto ratio was 0.960 with a
+95% bootstrap interval [0.949, 0.998]. The M4 Pro was on battery, so treat
+small cross-language differences as host-specific and repeat on AC before
+using them as a gate. The full manifest and samples are in
+[`benches/raw/sqlite-cached-scalar-final-2026-12-02.json`](../raw/sqlite-cached-scalar-final-2026-12-02.json)
+and
+[`benches/raw/sqlite-cached-scalar-final-2026-12-02.jsonl`](../raw/sqlite-cached-scalar-final-2026-12-02.jsonl).
+
+The runner builds Go with `-mod=readonly`, `GOPROXY=off` and `GOSUMDB=off`; it
+does not rewrite `go.mod`/`go.sum` or contact the module proxy. If the pinned Go
+module is absent locally, populate the Go module cache on the SSD before
+running the offline profile.
+
+### Adapter connection-handle cache A/B
+
+The focused cache A/B reuses the same `cached-scalar-v1` seed, SQL and checksum
+while toggling only `SCATTO_SQLITE_HANDLE_CACHE`. The setting is read once per
+Scatto process. For a full run, first build matching Release artifacts on the
+SSD, then run:
+
+```sh
+./scripts/cargo build --locked --offline --release -p scatto-cli -p scatto-runtime
+CARGO_TARGET_DIR="$PWD/target" ./scripts/cargo build \
+  --manifest-path crates/scatto-sqlite-adapter/Cargo.toml --release --locked --offline
+
+SCATTO_BIN="$PWD/target/release/scatto" \
+SCATTO_RUNTIME_ARCHIVE="$PWD/target/release/libscatto_runtime.a" \
+SCATTO_SQLITE_ADAPTER_ARCHIVE="$PWD/target/release/libscatto_sqlite_adapter.a" \
+python3 benches/sqlite/registry_cache_ab.py \
+  --profile full --samples 20 --warmups 20 \
+  --output benches/raw/sqlite-handle-cache-ab.json
+```
+
+The recorded 2026-12-02 result is 12.215 ms with the cache disabled and
+12.210 ms enabled, paired speedup 0.9995x (95% interval [0.9896, 1.0069]); the
+cache therefore stays off by default. Per-sample raw data, the seed hash,
+SQLite identity, artifacts and environment are stored in
+`benches/raw/sqlite-handle-cache-ab-2026-12-02.json`.

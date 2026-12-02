@@ -21,10 +21,18 @@ opening paths, requires read and write directory grants for SQLite sidecars,
 and checks the adapter ABI before dispatch. Those path checks are policy
 preflight, not OS isolation, and retain the documented TOCTOU boundary.
 
+A one-entry thread-local handle lookup cache is available behind the internal
+`SCATTO_SQLITE_HANDLE_CACHE=1` switch. It defaults off because the measured
+single-threaded `cached-scalar-v1` workload did not show a speedup over the
+global-registry lookup. When enabled it caches only the exact generation-tagged
+handle; each operation still locks the per-connection mutex and checks that
+the connection remains live. Closing/reusing a slot cannot make a stale token
+valid.
+
 Run the local adapter suite with:
 
 ```sh
-cargo test --locked --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
 ```
 
 The `bundled` feature includes SQLite source and avoids a system SQLite
