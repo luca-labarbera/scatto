@@ -103,8 +103,8 @@ only when both local modules are explicitly selected by a bounded root
 `go.work`, the importing module declares the target in `require`, and Go's
 `internal` visibility permits the import. Workspace and selected-module
 `replace`/`exclude` directives, external modules and package build hooks remain
-blocked. Importer tests plus the CLI scan/plan/report/convert integration test
-pass on macOS; full workspace tests pass with the HTTP server adapter archive
+blocked. Importer tests plus the CLI scan/plan/report/convert/verify integration
+test pass on macOS; full workspace tests pass with the HTTP server adapter archive
 selected explicitly. The full workspace test and Clippy gates also pass on
 Linux x86_64 when its HTTP server adapter archive is supplied.
 

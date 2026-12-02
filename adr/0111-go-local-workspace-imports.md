@@ -71,9 +71,11 @@ or migration IR schema. Importer tests cover local selected-module resolution,
 dependency order, undeclared and external imports, `internal` visibility,
 unselected modules, cycles, unsupported directives, missing/duplicate/nested
 modules, traversal, symlinks, malformed versions and `replace`/`exclude`.
-The CLI integration test validates manifest, inventory, IR, plan, report and
-conversion schemas; confirms `scan`, `plan`, `report` and `convert`; and checks
-that editing `go.work` changes the source snapshot hash.
+The CLI integration test validates manifest, inventory, IR, plan, report,
+conversion and verification schemas; confirms `scan`, `plan`, `report`,
+`convert` and `verify`; checks a GO-012 identity candidate in one workspace
+module with a local imported dependency; and verifies that editing `go.work`
+changes the source snapshot hash.
 
 Verified on macOS arm64 with Go 1.26.1 and SSD-backed Go caches:
 

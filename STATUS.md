@@ -4247,9 +4247,10 @@ D149/ADR 0111 is owner-approved. The implementation now parses a bounded root
 cross-module `require` edges, preserves Go `internal` visibility, and records
 the workspace snapshot and dependency order. Go importer tests pass locally;
 `go vet` and the CLI scan/plan/report/convert integration test pass on macOS
-arm64. The integration test validates all six artifact schemas and verifies
-that editing `go.work` changes the snapshot hash. The full CLI crate suite and
-Clippy pass. Full workspace `--all-targets` tests pass after building the
+arm64. The integration test validates all seven artifact schemas, verifies a
+GO-012 identity candidate in a cross-module workspace with five bounded
+fixtures, and checks that editing `go.work` changes the snapshot hash. The full
+CLI crate suite and Clippy pass. Full workspace `--all-targets` tests pass after building the
 optional HTTP server adapter and supplying its archive explicitly. On Linux
 x86_64 in OrbStack, the full workspace `--all-targets` suite passes with 1123
 passed, 0 failed and 34 ignored across 78 test binaries; full-workspace Clippy

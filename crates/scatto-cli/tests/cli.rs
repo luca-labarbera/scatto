@@ -5802,6 +5802,46 @@ fn go_workspace_scan_resolves_selected_local_modules_offline() {
     assert_eq!(conversion["converted_symbols"].as_array().unwrap().len(), 1);
     assert!(converted.join("src/converted.sctt").is_file());
 
+    let host_path = std::env::var("PATH").expect("test runner PATH must be present");
+    let verify = project.command_with_env(
+        &[
+            "rewrite",
+            "verify",
+            migration_path,
+            "--module",
+            "example.test/app",
+            "--source",
+            source,
+            "--converted",
+            converted.to_str().unwrap(),
+            "--approve-execution",
+            "--offline",
+            "--json",
+        ],
+        &[
+            ("SCATTO_GO_IMPORTER", importer_path),
+            ("GOTOOLCHAIN", "local"),
+            ("GOPROXY", "off"),
+            ("GOSUMDB", "off"),
+            ("PATH", host_path.as_str()),
+        ],
+    );
+    assert_eq!(
+        verify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let verification: Value = serde_json::from_slice(&verify.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &verification,
+        "Go workspace verification report",
+    );
+    assert_eq!(verification["status"], "fixture_passed");
+    assert_eq!(verification["fixture_count"], 5);
+    assert_eq!(verification["symbols"][0]["rule_id"], "GO-012");
+
     fs::write(
         source_root.join("go.work"),
         "go 1.26.1\n// snapshot revision\nuse (\n ./app\n ./shared\n)\n",
