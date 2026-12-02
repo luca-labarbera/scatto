@@ -4023,6 +4023,184 @@ mod tests {
         assert_eq!(worker::registered_worker_count(), 1);
     }
 
+    #[cfg(unix)]
+    struct NativeReadFifo {
+        _reader_anchor: std::fs::File,
+        writer: Option<std::fs::File>,
+    }
+
+    #[cfg(unix)]
+    impl NativeReadFifo {
+        fn new(path: &std::path::Path) -> std::io::Result<Self> {
+            use std::os::fd::FromRawFd;
+            use std::os::unix::ffi::OsStrExt;
+
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+                .expect("temporary FIFO path has no NUL bytes");
+            // SAFETY: mkfifo reads a live NUL-terminated path owned by TempDir.
+            if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: open reads the same live path and returns a fresh fd;
+            // nonblocking read mode permits opening an anchor before a writer.
+            let reader_fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+            if reader_fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: reader_fd is fresh and transferred to one File owner.
+            let reader_anchor = unsafe { std::fs::File::from_raw_fd(reader_fd) };
+            // SAFETY: open returns a fresh fd; the anchor guarantees this
+            // nonblocking writer open succeeds before the adapter opens its fd.
+            let writer_fd = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK) };
+            if writer_fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: writer_fd is fresh and transferred to one File owner.
+            let writer = unsafe { std::fs::File::from_raw_fd(writer_fd) };
+            Ok(Self {
+                _reader_anchor: reader_anchor,
+                writer: Some(writer),
+            })
+        }
+
+        fn release(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            use std::io::Write;
+
+            let mut writer = self.writer.take().expect("FIFO writer released once");
+            let result = writer.write_all(bytes);
+            drop(writer);
+            result
+        }
+    }
+
+    #[cfg(unix)]
+    fn p2_native_file_read_chunk_participates_in_gc_rendezvous_body() {
+        const PAYLOAD: &[u8] = b"gc-rendezvous";
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        test_reset_read_files();
+
+        let directory = TempDir::new("native-gc-fifo");
+        let fifo_path = directory.0.join("input.fifo");
+        let mut fifo = NativeReadFifo::new(&fifo_path).expect("create anchored FIFO");
+        let _roots = ReadRootEnv::new(&[&directory.0]);
+        let managed_path = managed_string(fifo_path.to_string_lossy().as_bytes()) as usize;
+        let (opened_tx, opened_rx) = std::sync::mpsc::channel();
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let helper = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let opened = open_result(managed_path as *const u8);
+            let open_tag = fs_result_tag(&opened);
+            let file = fs_result_payload(&opened) as i64;
+            opened_tx
+                .send((worker_guard.id(), open_tag, file))
+                .expect("report opened adapter descriptor");
+            let (read_tag, bytes) = if open_tag == FS_RESULT_OK {
+                let result = read_chunk_result(file, PAYLOAD.len() as i64);
+                let tag = fs_result_tag(&result);
+                let bytes = (tag == FS_RESULT_OK)
+                    .then(|| object_bytes(fs_result_payload(&result) as usize).to_vec());
+                scatto_rt_fs_close_read(file);
+                (tag, bytes)
+            } else {
+                (open_tag, None)
+            };
+            result_tx
+                .send((worker_guard.id(), read_tag, bytes))
+                .expect("report native adapter result");
+        });
+
+        let (worker_id, open_tag, file) = opened_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("filesystem adapter opens its reader descriptor");
+        assert_eq!(open_tag, FS_RESULT_OK);
+        assert_ne!(file, 0);
+        let native_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut native_quiescent = false;
+        while std::time::Instant::now() < native_deadline {
+            if worker::registered_worker_state(worker_id)
+                == Some(worker::WorkerState::NativeQuiescent)
+            {
+                native_quiescent = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+
+        // The returned adapter handle identifies its reader fd. The separate
+        // anchor never reads; the held writer keeps this read pending until the
+        // test releases exactly the number of bytes requested.
+        let collection = native_quiescent
+            .then(|| collect_garbage_with_timeout(std::time::Duration::from_millis(500)));
+        fifo.release(PAYLOAD).expect("release blocked native read");
+        let (reported_worker, read_tag, bytes) = result_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("filesystem adapter returns after FIFO release");
+        helper.join().expect("adapter worker exits cleanly");
+
+        assert!(native_quiescent, "adapter never entered native quiescence");
+        assert!(
+            matches!(collection, Some(Ok(()))),
+            "GC during native read: {collection:?}"
+        );
+        assert_eq!(reported_worker, worker_id);
+        assert_eq!(read_tag, FS_RESULT_OK);
+        assert_eq!(bytes.as_deref(), Some(PAYLOAD));
+        assert_eq!(worker::registered_worker_state(worker_id), None);
+        assert_eq!(worker::registered_worker_count(), 1);
+        test_reset_read_files();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn p2_native_file_read_chunk_participates_in_gc_rendezvous() {
+        const CHILD_ENV: &str = "SCATTO_P05_NATIVE_FS_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            p2_native_file_read_chunk_participates_in_gc_rendezvous_body();
+            return;
+        }
+
+        let mut child = std::process::Command::new(
+            std::env::current_exe().expect("runtime test executable path"),
+        )
+        .args([
+            "--exact",
+            "tests::p2_native_file_read_chunk_participates_in_gc_rendezvous",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hard-deadline child");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if let Some(status) = child.try_wait().expect("poll child test") {
+                let output = child.wait_with_output().expect("collect child test output");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    stdout.contains("p2_native_file_read_chunk_participates_in_gc_rendezvous"),
+                    "child did not run the selected test: {stdout}"
+                );
+                assert!(
+                    status.success(),
+                    "T-P05 child failed: stdout={} stderr={}",
+                    stdout,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("T-P05 child exceeded its 8s hard deadline");
+            }
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn p2_idle_quiescent_worker_is_stopped_and_can_reenter() {
         let _guard = test_lock();
