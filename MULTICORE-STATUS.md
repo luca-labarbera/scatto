@@ -1000,6 +1000,11 @@ limit raised only inside a test guard and verifies distinct OS worker IDs,
 exact task completion, stack ownership and queue drain. No production worker
 pool is enabled.
 
+Linux x86_64 workflow-dispatch run 46890737693 passed on PR #21 head
+`2f37748a084663dd5a6bfd90c53a65b17ea7202d`. Its serial runtime suite passed
+217 tests with 26 ignored, including the named N=1, N=2 and N=4 barrier
+cases; the full all-target workspace suite and Release build also passed.
+
 A test worker's OS-thread guard unregisters its scheduler ownership before
 registry exit; queued handles transfer atomically to the injector, and active
 frames or a saturated injector reject exit without partial mutation. This
