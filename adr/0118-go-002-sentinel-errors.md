@@ -36,9 +36,9 @@ The converter emits `Result<Int, FunctionError>`. The generated closed
 static message as `String`; the tag preserves the sentinel identity within the
 converted function, and the payload preserves its `Error()` text. The variant
 is used only for the corresponding immutable sentinel. No runtime, ABI or
-Scatto language syntax changes are introduced. Conversion remains a candidate
-with equivalence unverified until the bounded M5.4 verifier covers error
-results.
+Scatto language syntax changes are introduced. `rewrite verify` records finite
+success/error comparison evidence for converted candidates; that evidence does
+not establish universal equivalence.
 
 ## Required verification
 
@@ -46,14 +46,14 @@ results.
   reassigned, exported or multiply-used sentinels, wrong signatures, extra
   statements and unsupported conditions manual.
 - CLI conversion checks the generated enum/function and rejects stale source.
-- M5.4 must compare both nil-success results and the exact mapped sentinel tag
-  and message; its report must distinguish error results from Bool/Int results.
+- M5.4 compares nil-success results and the exact mapped sentinel tag and
+  message; its report distinguishes structured error results from Bool/Int.
 - Existing GO-008 through GO-013 rules and artifact schemas remain unchanged
   except for adding GO-002 to the existing closed rule-id enums.
 
 ## Implementation evidence
 
-Implemented by importer 0.11.0 and deterministic conversion. Importer tests
+Implemented by importer 0.12.0 and deterministic conversion. Importer tests
 cover the accepted sentinel guard plus exported, reassigned, multiply-used,
 wrapped, custom-error, partial-value and wrong-result near-misses. The CLI test
 scans the source, validates the IR/plan/report/conversion schemas, converts it
@@ -61,20 +61,23 @@ to the generated `Result<Int, ValidateError>` enum/function, type-checks the
 output, and confirms that wrapped errors stay manual. The conversion report
 keeps `equivalence: unverified`.
 
-`go test -count=1 ./...`, `go vet ./...`,
-`./scripts/cargo fmt --all -- --check`,
-`./scripts/cargo test --locked --offline -p scatto-cli --all-targets` (33 unit,
-126 CLI, 1 LSP and 2 SQLite tests), and CLI Clippy with `-D warnings` pass on
-macOS arm64 with caches on SSD. The Go importer suite and `go vet` also pass in
-OrbStack Linux x86_64; the exact GO-002 CLI integration test passes there. A
-separate Linux full CLI all-targets run stalled in subprocess cleanup and is
-not counted as passing. The full-workspace Linux result recorded for D149
-predates this GO-002 change.
+Before the current M5.4 result-protocol hardening,
+`go test -count=1 ./...`, `go vet ./...`, formatter, CLI all-targets (33 unit,
+126 CLI, 1 LSP and 2 SQLite tests), and CLI Clippy passed on macOS; the importer
+suite and exact CLI test passed in OrbStack Linux x86_64. The importer suite and
+`go vet` pass again on both current hosts. After the final message-comparison
+protocol update, the exact GO-002 CLI integration test passes on macOS and
+OrbStack Linux x86_64. A separate Linux full CLI all-targets run previously
+stalled in subprocess cleanup and is not counted as passing. The full-workspace
+Linux result recorded for D149 predates GO-002.
 
-The M5.4 harness does not yet compare error results. `rewrite verify` rejects a
-GO-002 candidate with an explicit diagnostic rather than running a Bool/Int
-harness against a Result value. Finite error fixtures and their report schema
-are the next GO-002 sub-slice.
+M5.4 generates bounded boundary fixtures around the comparison threshold, plus
+optional typed custom inputs with an expected `ok` value or exact error
+tag/message. The Go harness confirms returned error identity and compares the
+message; the Scatto harness matches the closed enum variant and compares its
+message. The report schema carries `{kind: ok, value}` and
+`{kind: error, tag, message, message_matches}` values. Evidence is finite and
+does not assert universal equivalence.
 
 ## Impacted specifications
 

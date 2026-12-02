@@ -705,16 +705,6 @@ pub(super) fn verify(
             return Ok(EXIT_DIAGNOSTIC);
         }
     };
-    if candidates
-        .iter()
-        .any(|candidate| candidate.rule_id == "GO-002")
-    {
-        writeln!(
-            stderr,
-            "scatto rewrite verify: GO-002 error-result fixtures are not implemented yet; conversion remains equivalence-unverified"
-        )?;
-        return Ok(EXIT_DIAGNOSTIC);
-    }
     if candidates.len() > MAX_VERIFY_CANDIDATES {
         writeln!(
             stderr,
@@ -1006,6 +996,17 @@ struct RewriteCandidate {
     rule_id: String,
     target_name: String,
     target_source: String,
+    error: Option<GoErrorMetadata>,
+}
+
+#[derive(Debug, Clone)]
+struct GoErrorMetadata {
+    error_type: String,
+    sentinel_name: String,
+    sentinel_tag: String,
+    sentinel_message: String,
+    operator: String,
+    threshold: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1032,6 +1033,12 @@ struct VerifyFixture {
 enum FixtureResult {
     Bool(bool),
     Int(i64),
+    ErrorOk(i64),
+    ErrorSentinel {
+        tag: String,
+        message: String,
+        message_matches: bool,
+    },
 }
 
 impl FixtureResult {
@@ -1039,6 +1046,14 @@ impl FixtureResult {
         match self {
             Self::Bool(value) => json!(value),
             Self::Int(value) => json!(value),
+            Self::ErrorOk(value) => json!({"kind": "ok", "value": value}),
+            Self::ErrorSentinel {
+                tag,
+                message,
+                message_matches,
+            } => {
+                json!({"kind": "error", "tag": tag, "message": message, "message_matches": message_matches})
+            }
         }
     }
 }
@@ -1298,7 +1313,15 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
             candidate.symbol
         ));
     }
-    let result_type = verification_result_type(&candidate.rule_id);
+    let result_type = if candidate.rule_id == "GO-002" {
+        candidate
+            .error
+            .as_ref()
+            .map(|error| format!("Result<Int, {}>", error.error_type))
+            .unwrap_or_else(|| "Result<Int, Error>".to_owned())
+    } else {
+        verification_result_type(&candidate.rule_id).to_owned()
+    };
     if header[close + 1..].trim() != format!("-> {result_type} {{") {
         return Err(format!(
             "candidate {} must return {result_type}",
@@ -1332,6 +1355,7 @@ fn parse_target_parameters(candidate: &RewriteCandidate) -> Result<Vec<VerifyPar
             .collect::<Result<Vec<_>, String>>()?
     };
     let supported = match candidate.rule_id.as_str() {
+        "GO-002" => parameters.len() == 1 && parameters[0].ty == "Int",
         "GO-008" => parameters.len() == 1 && parameters[0].ty == "Int",
         "GO-009" => {
             (1..=4).contains(&parameters.len())
@@ -1361,7 +1385,9 @@ fn is_source_identifier(value: &str) -> bool {
 }
 
 fn verification_result_type(rule_id: &str) -> &'static str {
-    if matches!(rule_id, "GO-012" | "GO-013") {
+    if rule_id == "GO-002" {
+        "ErrorResult"
+    } else if matches!(rule_id, "GO-012" | "GO-013") {
         "Int"
     } else {
         "Bool"
@@ -1447,6 +1473,23 @@ fn build_verify_fixtures(
             .into_iter()
             .map(|value| vec![value.to_string()])
             .collect(),
+        "GO-002" => {
+            let error = candidate.error.as_ref().ok_or_else(|| {
+                format!(
+                    "candidate {} is missing GO-002 error metadata",
+                    candidate.symbol
+                )
+            })?;
+            let mut values = vec![i64::MIN, i64::MAX, error.threshold];
+            values.push(error.threshold.saturating_sub(1));
+            values.push(error.threshold.saturating_add(1));
+            values.sort_unstable();
+            values.dedup();
+            values
+                .into_iter()
+                .map(|value| vec![value.to_string()])
+                .collect()
+        }
         "GO-013" => vec![vec![]],
         _ => {
             return Err(format!(
@@ -1460,6 +1503,32 @@ fn build_verify_fixtures(
         .enumerate()
         .map(|(index, inputs)| {
             let expected_result = match candidate.rule_id.as_str() {
+                "GO-002" => {
+                    let error = candidate.error.as_ref().expect("GO-002 metadata validated");
+                    inputs
+                        .first()
+                        .and_then(|input| input.parse::<i64>().ok())
+                        .map(|value| {
+                            let failed = match error.operator.as_str() {
+                                "<" => value < error.threshold,
+                                "<=" => value <= error.threshold,
+                                ">" => value > error.threshold,
+                                ">=" => value >= error.threshold,
+                                "==" => value == error.threshold,
+                                "!=" => value != error.threshold,
+                                _ => false,
+                            };
+                            if failed {
+                                FixtureResult::ErrorSentinel {
+                                    tag: error.sentinel_tag.clone(),
+                                    message: error.sentinel_message.clone(),
+                                    message_matches: true,
+                                }
+                            } else {
+                                FixtureResult::ErrorOk(value)
+                            }
+                        })
+                }
                 "GO-011" => candidate
                     .target_source
                     .lines()
@@ -1581,19 +1650,19 @@ fn append_custom_fixtures(
             }
             let expected_result = if has_expected {
                 let expected = case.get("expected").expect("key presence checked");
-                Some(
-                    if verification_result_type(&candidate.candidate.rule_id) == "Int" {
-                        FixtureResult::Int(expected.as_i64().ok_or_else(|| {
+                Some(if candidate.candidate.rule_id == "GO-002" {
+                    parse_custom_go002_expected(expected, &candidate.candidate)?
+                } else if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+                    FixtureResult::Int(expected.as_i64().ok_or_else(|| {
                         format!(
                             "custom case {id} expected result must be a signed 64-bit JSON integer"
                         )
                     })?)
-                    } else {
-                        FixtureResult::Bool(expected.as_bool().ok_or_else(|| {
-                            format!("custom case {id} expected result must be a JSON boolean")
-                        })?)
-                    },
-                )
+                } else {
+                    FixtureResult::Bool(expected.as_bool().ok_or_else(|| {
+                        format!("custom case {id} expected result must be a JSON boolean")
+                    })?)
+                })
             } else {
                 None
             };
@@ -1639,6 +1708,49 @@ fn append_custom_fixtures(
     Ok(total_custom)
 }
 
+fn parse_custom_go002_expected(
+    value: &Value,
+    candidate: &RewriteCandidate,
+) -> Result<FixtureResult, String> {
+    let error = candidate
+        .error
+        .as_ref()
+        .ok_or_else(|| "GO-002 candidate has no error metadata".to_owned())?;
+    if value.get("kind").and_then(Value::as_str) == Some("ok")
+        && has_exact_json_keys(value, &["kind", "value"])
+    {
+        return value["value"]
+            .as_i64()
+            .map(FixtureResult::ErrorOk)
+            .ok_or_else(|| "GO-002 expected ok result needs a signed 64-bit value".to_owned());
+    }
+    if value.get("kind").and_then(Value::as_str) == Some("error")
+        && has_exact_json_keys(value, &["kind", "tag", "message"])
+    {
+        let tag = value["tag"]
+            .as_str()
+            .ok_or_else(|| "GO-002 expected error tag must be a string".to_owned())?;
+        let message = value["message"]
+            .as_str()
+            .ok_or_else(|| "GO-002 expected error message must be a string".to_owned())?;
+        if tag != error.sentinel_tag || message != error.sentinel_message {
+            return Err(
+                "GO-002 custom expected error must match the candidate sentinel tag and message"
+                    .to_owned(),
+            );
+        }
+        return Ok(FixtureResult::ErrorSentinel {
+            tag: tag.to_owned(),
+            message: message.to_owned(),
+            message_matches: true,
+        });
+    }
+    Err(
+        "GO-002 expected result must be {kind: ok, value} or {kind: error, tag, message}"
+            .to_owned(),
+    )
+}
+
 fn has_exact_json_keys(value: &Value, expected: &[&str]) -> bool {
     let Some(object) = value.as_object() else {
         return false;
@@ -1649,15 +1761,58 @@ fn has_exact_json_keys(value: &Value, expected: &[&str]) -> bool {
 fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<String, String> {
     let used_names = candidates
         .iter()
-        .map(|candidate| candidate.candidate.symbol.as_str())
+        .flat_map(|candidate| {
+            std::iter::once(candidate.candidate.symbol.as_str()).chain(
+                candidate
+                    .candidate
+                    .error
+                    .iter()
+                    .map(|error| error.sentinel_name.as_str()),
+            )
+        })
         .collect::<std::collections::BTreeSet<_>>();
     let fmt_alias = fresh_verify_alias("scattoVerifyFmt", &used_names)?;
-    let mut source = format!("package main\n\nimport {fmt_alias} \"fmt\"\n\n");
+    let has_go002 = candidates
+        .iter()
+        .any(|candidate| candidate.candidate.rule_id == "GO-002");
+    let errors_alias = if has_go002 {
+        Some(fresh_verify_alias("scattoVerifyErrors", &used_names)?)
+    } else {
+        None
+    };
+    let mut source = if let Some(errors_alias) = &errors_alias {
+        format!(
+            "package main\n\nimport (\n    {fmt_alias} \"fmt\"\n    {errors_alias} \"errors\"\n)\n\n"
+        )
+    } else {
+        format!("package main\n\nimport {fmt_alias} \"fmt\"\n\n")
+    };
+    let mut sentinels = std::collections::BTreeMap::new();
     for candidate in candidates {
+        if let Some(error) = &candidate.candidate.error
+            && let Some(existing) = sentinels.insert(
+                error.sentinel_name.as_str(),
+                error.sentinel_message.as_str(),
+            )
+            && existing != error.sentinel_message
+        {
+            return Err(format!(
+                "GO-002 sentinel {} has inconsistent messages",
+                error.sentinel_name
+            ));
+        }
         source.push_str(&candidate.original_function);
         source.push_str("\n\n");
     }
+    if let Some(errors_alias) = &errors_alias {
+        for (name, message) in sentinels {
+            let quoted = serde_json::to_string(message).map_err(|error| error.to_string())?;
+            writeln!(source, "var {name} = {errors_alias}.New({quoted})\n")
+                .map_err(|error| error.to_string())?;
+        }
+    }
     source.push_str("func main() {\n");
+    let mut output_index = 0usize;
     for candidate in candidates {
         if !is_source_identifier(&candidate.candidate.symbol) {
             return Err(format!(
@@ -1666,7 +1821,26 @@ fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<St
             ));
         }
         for fixture in &candidate.fixtures {
-            if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+            let index = output_index;
+            output_index += 1;
+            if candidate.candidate.rule_id == "GO-002" {
+                let error = candidate
+                    .candidate
+                    .error
+                    .as_ref()
+                    .expect("validated GO-002 metadata");
+                writeln!(source,
+                    "    value_{index}, err_{index} := {}({})\n    if err_{index} == nil {{\n        {fmt_alias}.Println({})\n        {fmt_alias}.Println(value_{index})\n    }} else if err_{index} == {} {{\n        {fmt_alias}.Println({})\n        {fmt_alias}.Println(err_{index}.Error() == {})\n    }} else {{\n        {fmt_alias}.Println({})\n        {fmt_alias}.Println(err_{index}.Error() == {})\n    }}",
+                    candidate.candidate.symbol,
+                    fixture.inputs.join(", "),
+                    serde_json::to_string(&format!("{}|ok", fixture.id)).map_err(|e| e.to_string())?,
+                    error.sentinel_name,
+                    serde_json::to_string(&format!("{}|err|{}", fixture.id, error.sentinel_tag)).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&error.sentinel_message).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&format!("{}|unexpected-error", fixture.id)).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&error.sentinel_message).map_err(|e| e.to_string())?,
+                ).map_err(|error| error.to_string())?;
+            } else if verification_result_type(&candidate.candidate.rule_id) == "Int" {
                 writeln!(
                     source,
                     "    {fmt_alias}.Printf(\"{}=%d\\n\", {}({}))",
@@ -1694,7 +1868,15 @@ fn render_go_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<St
 fn render_scatto_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Result<String, String> {
     let used_names = candidates
         .iter()
-        .map(|candidate| candidate.candidate.target_name.as_str())
+        .flat_map(|candidate| {
+            std::iter::once(candidate.candidate.target_name.as_str()).chain(
+                candidate
+                    .candidate
+                    .error
+                    .iter()
+                    .map(|error| error.error_type.as_str()),
+            )
+        })
         .collect::<std::collections::BTreeSet<_>>();
     let io_alias = fresh_verify_alias("verify_io", &used_names)?;
     let mut source = format!("import std.io as {io_alias}\n\n");
@@ -1702,10 +1884,42 @@ fn render_scatto_fixture_source(candidates: &[PreparedVerifyCandidate]) -> Resul
         source.push_str(candidate.candidate.target_source.trim());
         source.push_str("\n\n");
     }
+    let has_go002 = candidates
+        .iter()
+        .any(|candidate| candidate.candidate.rule_id == "GO-002");
+    let (ok_helper, error_helper) = if has_go002 {
+        let ok_helper = fresh_verify_alias("verify_go002_ok", &used_names)?;
+        let error_helper = fresh_verify_alias("verify_go002_error", &used_names)?;
+        writeln!(source,
+            "fn {ok_helper}(marker: String, value: Int) -> Unit effects [Console] {{ {io_alias}.print(marker); {io_alias}.print_int(value) }}\nfn {error_helper}(marker: String, message: String, expected: String) -> Unit effects [Console] {{ {io_alias}.print(marker); let _ = match message == expected {{ true => {io_alias}.print(\"true\"), false => {io_alias}.print(\"false\") }} }}\n"
+        ).map_err(|error| error.to_string())?;
+        (Some(ok_helper), Some(error_helper))
+    } else {
+        (None, None)
+    };
     source.push_str("fn main() -> Unit effects [Console] {\n");
     for candidate in candidates {
         for fixture in &candidate.fixtures {
-            if verification_result_type(&candidate.candidate.rule_id) == "Int" {
+            if candidate.candidate.rule_id == "GO-002" {
+                let error = candidate
+                    .candidate
+                    .error
+                    .as_ref()
+                    .expect("validated GO-002 metadata");
+                let ok_helper = ok_helper.as_deref().expect("GO-002 helper exists");
+                let error_helper = error_helper.as_deref().expect("GO-002 helper exists");
+                writeln!(source,
+                    "    let _ = match {}({}) {{\n        Ok(value) => {ok_helper}(\"{}|ok\", value),\n        Err({}.{}(message)) => {error_helper}(\"{}|err|{}\", message, {}),\n    }}",
+                    candidate.candidate.target_name,
+                    fixture.inputs.join(", "),
+                    fixture.id,
+                    error.error_type,
+                    error.sentinel_tag,
+                    fixture.id,
+                    error.sentinel_tag,
+                    scatto_string_literal(&error.sentinel_message),
+                ).map_err(|error| error.to_string())?;
+            } else if verification_result_type(&candidate.candidate.rule_id) == "Int" {
                 writeln!(
                     source,
                     "    {io_alias}.print_int({}({}))",
@@ -1744,6 +1958,27 @@ fn fresh_verify_alias(
         }
     }
     Err("cannot choose a temporary fixture import alias".to_owned())
+}
+
+fn scatto_string_literal(value: &str) -> String {
+    let mut literal = String::with_capacity(value.len() + 2);
+    literal.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => literal.push_str("\\\""),
+            '\\' => literal.push_str("\\\\"),
+            '\n' => literal.push_str("\\n"),
+            '\r' => literal.push_str("\\r"),
+            '\t' => literal.push_str("\\t"),
+            character if character.is_control() => {
+                use std::fmt::Write as _;
+                let _ = write!(literal, "\\u{{{:x}}}", character as u32);
+            }
+            character => literal.push(character),
+        }
+    }
+    literal.push('"');
+    literal
 }
 
 #[derive(Clone, Copy)]
@@ -2023,31 +2258,19 @@ fn build_verification_report(
         .filter(|fixture| fixture.kind == "custom")
         .count();
     let automatic_fixture_count = total - custom_fixture_count;
-    let source_lines = source_output.lines().collect::<Vec<_>>();
-    let target_lines = target_output.lines().collect::<Vec<_>>();
-    if source_lines.len() != total || target_lines.len() != total {
-        return Err(format!(
-            "generated programs returned {} Go and {} Scatto lines for {total} fixtures",
-            source_lines.len(),
-            target_lines.len()
-        ));
+    let source_results = parse_fixture_results(source_output, candidates, true)?;
+    let target_results = parse_fixture_results(target_output, candidates, false)?;
+    if source_results.len() != total || target_results.len() != total {
+        return Err("generated programs returned an inconsistent fixture result count".to_owned());
     }
-    let mut line_index = 0;
+    let mut result_index = 0;
     let mut failed = false;
     let mut symbols = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let mut cases = Vec::with_capacity(candidate.fixtures.len());
         for fixture in &candidate.fixtures {
-            let source_result = parse_go_fixture_result(
-                source_lines[line_index],
-                &fixture.id,
-                &candidate.candidate.rule_id,
-            )?;
-            let target_result = parse_scatto_fixture_result(
-                target_lines[line_index],
-                &fixture.id,
-                &candidate.candidate.rule_id,
-            )?;
+            let source_result = source_results[result_index].clone();
+            let target_result = target_results[result_index].clone();
             let matched = source_result == target_result
                 && fixture
                     .expected_result
@@ -2066,7 +2289,7 @@ fn build_verification_report(
                 case["expected_result"] = expected.to_json();
             }
             cases.push(case);
-            line_index += 1;
+            result_index += 1;
         }
         let candidate_failed = cases.iter().any(|case| case["matched"] == false);
         symbols.push(json!({
@@ -2104,6 +2327,87 @@ fn build_verification_report(
             "generated processes use filtered environments but are not an OS sandbox"
         ]
     }))
+}
+
+fn parse_fixture_results(
+    output: &str,
+    candidates: &[PreparedVerifyCandidate],
+    source_side: bool,
+) -> Result<Vec<FixtureResult>, String> {
+    let bytes = output.as_bytes();
+    let mut cursor = 0usize;
+    let mut results = Vec::new();
+    for candidate in candidates {
+        for fixture in &candidate.fixtures {
+            if candidate.candidate.rule_id == "GO-002" {
+                let error = candidate.candidate.error.as_ref().ok_or_else(|| {
+                    format!(
+                        "candidate {} is missing GO-002 error metadata",
+                        candidate.candidate.symbol
+                    )
+                })?;
+                let marker = take_protocol_line(bytes, &mut cursor)?;
+                if marker == format!("{}|ok", fixture.id) {
+                    let value = take_protocol_line(bytes, &mut cursor)?
+                        .parse::<i64>()
+                        .map_err(|_| "generated GO-002 success value is not Int".to_owned())?;
+                    results.push(FixtureResult::ErrorOk(value));
+                } else if marker == format!("{}|unexpected-error", fixture.id) {
+                    let message_matches =
+                        parse_fixture_bool(take_protocol_line(bytes, &mut cursor)?)?;
+                    results.push(FixtureResult::ErrorSentinel {
+                        tag: "<unexpected>".to_owned(),
+                        message: error.sentinel_message.clone(),
+                        message_matches,
+                    });
+                } else if let Some(tag) = marker.strip_prefix(&format!("{}|err|", fixture.id)) {
+                    let message_matches =
+                        parse_fixture_bool(take_protocol_line(bytes, &mut cursor)?)?;
+                    results.push(FixtureResult::ErrorSentinel {
+                        tag: tag.to_owned(),
+                        message: error.sentinel_message.clone(),
+                        message_matches,
+                    });
+                } else {
+                    return Err(format!(
+                        "generated GO-002 {} output marker is malformed",
+                        if source_side { "Go" } else { "Scatto" }
+                    ));
+                }
+            } else {
+                let line = take_protocol_line(bytes, &mut cursor)?;
+                results.push(if source_side {
+                    parse_go_fixture_result(line, &fixture.id, &candidate.candidate.rule_id)?
+                } else {
+                    parse_scatto_fixture_result(line, &fixture.id, &candidate.candidate.rule_id)?
+                });
+            }
+        }
+    }
+    if cursor != bytes.len() {
+        return Err("generated fixture output contains extra lines".to_owned());
+    }
+    Ok(results)
+}
+
+fn take_protocol_line<'a>(bytes: &'a [u8], cursor: &mut usize) -> Result<&'a str, String> {
+    let relative_end = bytes
+        .get(*cursor..)
+        .and_then(|remaining| remaining.iter().position(|byte| *byte == b'\n'))
+        .ok_or_else(|| "generated fixture output ended before a line terminator".to_owned())?;
+    let end = *cursor + relative_end;
+    let line = std::str::from_utf8(&bytes[*cursor..end])
+        .map_err(|_| "generated fixture protocol line is not UTF-8".to_owned())?;
+    *cursor = end + 1;
+    Ok(line)
+}
+
+fn parse_fixture_bool(value: &str) -> Result<bool, String> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("generated GO-002 message comparison is not Bool".to_owned()),
+    }
 }
 
 fn build_verification_failure_report(
@@ -2297,6 +2601,38 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
         if source_end < source_start {
             return Err("candidate has a reversed source range".to_owned());
         }
+        let error = if rule_id == "GO-002" {
+            let metadata_string = |field: &str| string(candidate, field);
+            let error_type = metadata_string("error_type")?;
+            let sentinel_name = metadata_string("sentinel_name")?;
+            let sentinel_tag = metadata_string("sentinel_tag")?;
+            let sentinel_message = metadata_string("sentinel_message")?;
+            let operator = metadata_string("error_operator")?;
+            let threshold = candidate
+                .get("error_threshold")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| format!("module {import_path} has invalid error_threshold"))?;
+            if !matches!(operator.as_str(), "<" | "<=" | ">" | ">=" | "==" | "!=")
+                || !is_source_identifier(&sentinel_name)
+                || !is_source_identifier(&sentinel_tag)
+                || !is_source_identifier(&error_type)
+                || sentinel_message.len() > 4096
+            {
+                return Err(format!(
+                    "module {import_path} has invalid GO-002 error metadata"
+                ));
+            }
+            Some(GoErrorMetadata {
+                error_type,
+                sentinel_name,
+                sentinel_tag,
+                sentinel_message,
+                operator,
+                threshold,
+            })
+        } else {
+            None
+        };
         candidates.push(RewriteCandidate {
             source_path: string(symbol, "source_path")?,
             source_start,
@@ -2305,6 +2641,7 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
             rule_id,
             target_name: string(candidate, "target_name")?,
             target_source: string(candidate, "target_source")?,
+            error,
         });
     }
     candidates.sort_by(|left, right| {
@@ -3058,7 +3395,7 @@ mod tests {
         let package = json!({
             "import_path": "example.test/app",
             "symbols": [
-                {"name":"Validate", "source_path":"validate.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-002", "target_name":"validate", "target_source":"pub fn validate(value: Int) -> Result<Int, ValidateError> { if value < 0 { return Err(ValidateError.ErrNegative(\"negative\")) } return Ok(value) } pub enum ValidateError { ErrNegative(String) }"}},
+                {"name":"Validate", "source_path":"validate.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-002", "target_name":"validate", "target_source":"pub fn validate(value: Int) -> Result<Int, ValidateError> { if value < 0 { return Err(ValidateError.ErrNegative(\"negative\")) } return Ok(value) } pub enum ValidateError { ErrNegative(String) }", "error_type":"ValidateError", "sentinel_name":"errNegative", "sentinel_tag":"ErrNegative", "sentinel_message":"negative", "error_operator":"<", "error_threshold":0}},
                 {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
                 {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
                 {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}},
@@ -3090,6 +3427,7 @@ mod tests {
             target_name: "minimum".to_owned(),
             target_source: "pub fn minimum() -> Int {\n    return -9223372036854775808\n}"
                 .to_owned(),
+            error: None,
         };
 
         let parameters = parse_target_parameters(&candidate).unwrap();
@@ -3105,6 +3443,56 @@ mod tests {
     }
 
     #[test]
+    fn go002_boundary_matrix_covers_each_supported_comparison_operator() {
+        for operator in ["<", "<=", ">", ">=", "==", "!="] {
+            let candidate = RewriteCandidate {
+                source_path: "validate.go".to_owned(),
+                source_start: 0,
+                source_end: 1,
+                symbol: "Validate".to_owned(),
+                rule_id: "GO-002".to_owned(),
+                target_name: "validate".to_owned(),
+                target_source: String::new(),
+                error: Some(GoErrorMetadata {
+                    error_type: "ValidateError".to_owned(),
+                    sentinel_name: "errInvalid".to_owned(),
+                    sentinel_tag: "ErrInvalid".to_owned(),
+                    sentinel_message: "invalid".to_owned(),
+                    operator: operator.to_owned(),
+                    threshold: 0,
+                }),
+            };
+            let fixtures = build_verify_fixtures(
+                &candidate,
+                &[VerifyParameter {
+                    name: "value".to_owned(),
+                    ty: "Int".to_owned(),
+                }],
+            )
+            .unwrap();
+            assert_eq!(fixtures.len(), 5, "operator {operator}");
+            assert!(
+                fixtures.iter().any(|fixture| {
+                    matches!(
+                        fixture.expected_result.as_ref(),
+                        Some(FixtureResult::ErrorSentinel { .. })
+                    )
+                }),
+                "operator {operator} must include an error case"
+            );
+            assert!(
+                fixtures.iter().any(|fixture| {
+                    matches!(
+                        fixture.expected_result.as_ref(),
+                        Some(FixtureResult::ErrorOk(_))
+                    )
+                }),
+                "operator {operator} must include a success case"
+            );
+        }
+    }
+
+    #[test]
     fn converted_source_is_formatted_before_utf8_ranges_are_recorded() {
         let candidates = [
             RewriteCandidate {
@@ -3115,6 +3503,7 @@ mod tests {
                 rule_id: "GO-008".to_owned(),
                 target_name: "first".to_owned(),
                 target_source: "pub fn first( ) -> String {\nreturn \"café\"\n}".to_owned(),
+                error: None,
             },
             RewriteCandidate {
                 source_path: "second.go".to_owned(),
@@ -3124,6 +3513,7 @@ mod tests {
                 rule_id: "GO-011".to_owned(),
                 target_name: "second".to_owned(),
                 target_source: "pub fn second( ) -> Bool { return true }".to_owned(),
+                error: None,
             },
         ];
 
@@ -3155,6 +3545,7 @@ mod tests {
             target_name: "is_adult".to_owned(),
             target_source: "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
                 .to_owned(),
+            error: None,
         };
         let go009 = RewriteCandidate {
             source_path: "flags.go".to_owned(),
@@ -3166,6 +3557,7 @@ mod tests {
             target_source:
                 "pub fn both(left: Bool, right: Bool) -> Bool {\n    return left && right\n}"
                     .to_owned(),
+            error: None,
         };
         let go010 = RewriteCandidate {
             source_path: "compare.go".to_owned(),
@@ -3177,6 +3569,7 @@ mod tests {
             target_source:
                 "pub fn less(left: Int, right: Int) -> Bool {\n    return left < right\n}"
                     .to_owned(),
+            error: None,
         };
         let go008_parameters = parse_target_parameters(&go008).unwrap();
         let go009_parameters = parse_target_parameters(&go009).unwrap();
@@ -3196,6 +3589,7 @@ mod tests {
             rule_id: "GO-011".to_owned(),
             target_name: "always_ready".to_owned(),
             target_source: "pub fn always_ready() -> Bool {\n    return true\n}".to_owned(),
+            error: None,
         };
         let go011_parameters = parse_target_parameters(&go011).unwrap();
         let go011_fixtures = build_verify_fixtures(&go011, &go011_parameters).unwrap();
@@ -3210,6 +3604,7 @@ mod tests {
             rule_id: "GO-012".to_owned(),
             target_name: "identity".to_owned(),
             target_source: "pub fn identity(value: Int) -> Int {\n    return value\n}".to_owned(),
+            error: None,
         };
         let go012_parameters = parse_target_parameters(&go012).unwrap();
         let go012_fixtures = build_verify_fixtures(&go012, &go012_parameters).unwrap();
@@ -3315,6 +3710,7 @@ mod tests {
             target_name: "is_adult".to_owned(),
             target_source: "pub fn is_adult(age: Int) -> Bool {\n    return age >= 18\n}"
                 .to_owned(),
+            error: None,
         };
         let report = build_converted_library(
             &stage,

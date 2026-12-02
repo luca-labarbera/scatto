@@ -5637,7 +5637,7 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     .unwrap();
     fs::write(
         source_root.join("validate.go"),
-        "package validate\nimport \"errors\"\nvar errUnderage = errors.New(\"underage: minimum is 18\")\nfunc Validate(age int64) (int64, error) { if age < 18 { return 0, errUnderage }; return age, nil }\nfunc Wrapped(age int64) (int64, error) { if age < 18 { return 0, errors.New(\"wrapped\") }; return age, nil }\n",
+        "package validate\nimport \"errors\"\nvar errUnderage = errors.New(\"underage:\\nminimum é\")\nfunc Validate(age int64) (int64, error) { if age < 18 { return 0, errUnderage }; return age, nil }\nfunc Wrapped(age int64) (int64, error) { if age < 18 { return 0, errors.New(\"wrapped\") }; return age, nil }\n",
     )
     .unwrap();
 
@@ -5673,9 +5673,11 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     let migration_path = migration.to_str().unwrap();
     let importer_path = importer.to_str().unwrap();
     let go_cache_path = go_cache.to_str().unwrap();
+    let host_path = std::env::var("PATH").expect("test runner PATH must be present");
     let importer_env = [
         ("SCATTO_GO_IMPORTER", importer_path),
         ("GOCACHE", go_cache_path),
+        ("PATH", host_path.as_str()),
         ("GOTOOLCHAIN", "local"),
         ("GOPROXY", "off"),
         ("GOSUMDB", "off"),
@@ -5778,7 +5780,7 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     let target = fs::read_to_string(converted.join("src/converted.sctt")).unwrap();
     assert!(target.contains("Result < Int, ValidateError >"), "{target}");
     assert!(
-        target.contains("ValidateError.ErrUnderage(\"underage: minimum is 18\")"),
+        target.contains("ValidateError.ErrUnderage(\"underage:\\nminimum é\")"),
         "{target}"
     );
     assert!(
@@ -5786,6 +5788,21 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
         "{target}"
     );
 
+    let fixtures_path = project.root.join("go002-fixtures.json");
+    fs::write(
+        &fixtures_path,
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "fixtures": [{
+                "symbol": "Validate",
+                "cases": [
+                    {"id": "negative", "inputs": [-1], "expected": {"kind": "error", "tag": "ErrUnderage", "message": "underage:\nminimum é"}},
+                    {"id": "valid", "inputs": [22], "expected": {"kind": "ok", "value": 22}}
+                ]
+            }]
+        })).unwrap(),
+    )
+    .unwrap();
     let verify = project.command_with_env(
         &[
             "rewrite",
@@ -5799,14 +5816,36 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
             converted.to_str().unwrap(),
             "--approve-execution",
             "--offline",
+            "--fixtures",
+            fixtures_path.to_str().unwrap(),
+            "--json",
         ],
         &importer_env,
     );
-    assert_eq!(verify.status.code(), Some(1));
-    assert!(
+    assert_eq!(
+        verify.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&verify.stdout),
         String::from_utf8_lossy(&verify.stderr)
-            .contains("GO-002 error-result fixtures are not implemented yet")
     );
+    let verification: Value = serde_json::from_slice(&verify.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-verification-report.schema.json",
+        &verification,
+        "GO-002 verification report",
+    );
+    assert_eq!(verification["status"], "fixture_passed");
+    let cases = verification["symbols"][0]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7);
+    assert!(cases.iter().all(|case| case["matched"] == true));
+    assert!(cases.iter().any(|case| {
+        case["source_result"] == serde_json::json!({"kind":"error", "tag":"ErrUnderage", "message":"underage:\nminimum é", "message_matches":true})
+    }));
+    assert!(cases.iter().any(|case| {
+        case["source_result"] == serde_json::json!({"kind":"ok", "value":22})
+            && case["kind"] == "custom"
+    }));
 }
 
 #[test]

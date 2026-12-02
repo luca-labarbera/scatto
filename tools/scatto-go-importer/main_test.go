@@ -856,6 +856,11 @@ func Validate(age int64) (int64, error) {
 	if candidate == nil || candidate.RuleID != "GO-002" || candidate.TargetName != "validate" {
 		t.Fatalf("unexpected GO-002 candidate: %+v", result.ir.Packages[0].Symbols)
 	}
+	if candidate.ErrorType != "ValidateError" || candidate.SentinelName != "errUnderage" ||
+		candidate.SentinelTag != "ErrUnderage" || candidate.SentinelMessage != "underage: minimum is 18" ||
+		candidate.ErrorOperator != "<" || candidate.ErrorThreshold == nil || *candidate.ErrorThreshold != 18 {
+		t.Fatalf("GO-002 verification metadata = %+v", candidate)
+	}
 	want := "pub fn validate(age: Int) -> Result<Int, ValidateError> {\n" +
 		"    if age < 18 {\n" +
 		"        return Err(ValidateError.ErrUnderage(\"underage: minimum is 18\"))\n" +
@@ -865,6 +870,22 @@ func Validate(age int64) (int64, error) {
 		"pub enum ValidateError { ErrUnderage(String), }"
 	if candidate.TargetSource != want {
 		t.Fatalf("GO-002 target source = %q, want %q", candidate.TargetSource, want)
+	}
+	writeFixture(t, root, "validate.go", `package validate
+import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) {
+	if value < 0 { return 0, errInvalid }
+	return value, nil
+}
+`)
+	zeroResult, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := zeroResult.ir.Packages[0].Symbols[1].RewriteCandidate
+	if zero == nil || zero.ErrorThreshold == nil || *zero.ErrorThreshold != 0 {
+		t.Fatalf("zero GO-002 threshold was not preserved: %+v", zero)
 	}
 }
 
