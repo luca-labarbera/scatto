@@ -13,6 +13,7 @@
 | `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
 | `scatto search QUERY [--json] [--limit N]` | unified search over live CLI commands and checked local public APIs |
 | `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
+| `scatto contract ...` | offline validation, compatibility reports, and artifact generation from a portable service contract |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -270,6 +271,26 @@ or named explicitly through `SCATTO_RUNTIME_ARCHIVE`. `CC`, when present, is a
 literal executable path, not a shell command line; otherwise the host `cc` is
 used. Missing runtime, linker or target support is reported rather than
 silently substituted.
+
+### Portable service contracts
+
+`scatto contract` takes explicit local JSON files in the
+[ServiceContract v1 format](backend-production-track/contracts/contract-v1.schema.json).
+Use `scatto cli search contract` to discover the commands in the installed
+toolchain.
+
+| Command | Output |
+|---|---|
+| `scatto contract validate FILE` | Schema-v1 JSON validation report on stdout. Invalid contracts exit 1. |
+| `scatto contract hash FILE` | Canonical SHA-256 identity on stdout. |
+| `scatto contract diff OLD_FILE NEW_FILE [--strict]` | Schema-v1 JSON report for an old client against the new contract. Strict mode exits 1 for breaking changes or changes requiring review. |
+| `scatto contract openapi FILE --out OUTPUT_FILE` | OpenAPI 3.1 JSON at the requested path. |
+| `scatto contract sdk FILE --out DIR` | TypeScript client and artifact manifest published together. |
+| `scatto contract check-sdk FILE --dir DIR` | JSON state `fresh`, `missing`, `stale`, or `unowned_or_modified`. Only `fresh` exits 0. |
+
+Use an existing parent directory for generated artifacts. Identical generation
+can be repeated at the same path. Choose a new destination when existing
+contents differ. See the [example contract](backend-production-track/contracts/example.service.json).
 
 ## Manifest example
 
