@@ -21,8 +21,10 @@ The harness uses the existing map_events and sort_workload programs plus
 read-dominated scalar-map workloads for one repeatedly-read map and a rotating
 set of sixteen maps. It checks expected output before and during timing,
 alternates variant order, and records raw per-round samples plus five
-RSS/instruction samples per case. These workloads are evidence for this helper
-only, not a general language-speed claim.
+RSS/instruction samples per case. Executable hashes are recorded for
+provenance; Cranelift tests verify the exact trusted-import selection because
+macOS assigns linked executables fresh UUIDs. These workloads are evidence for
+this helper only, not a general language-speed claim.
 
 The output defaults to
 benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json.

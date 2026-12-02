@@ -77,23 +77,16 @@ def build_variants(scatto: Path) -> dict[str, dict[str, object]]:
             shutil.copy2(produced, binary)
             binaries.setdefault(workload, {})[variant] = binary
 
+    # Keep whole-binary hashes as provenance only. On macOS ld64 assigns each
+    # linked executable a fresh LC_UUID, so hashes cannot prove whether
+    # Cranelift selected a trusted helper. The backend import-selection tests
+    # assert that switch matrix directly; runtime outputs are checked by
+    # run_once before and during sampling.
     for workload, variants in binaries.items():
-        off = variants["off"]
-        if not isinstance(off, Path):
+        if not all(isinstance(variants[name], Path) for name in VARIANTS):
             raise SystemExit(f"{workload}: invalid benchmark executable")
         variants["sha256"] = {name: sha256(path) for name, path in variants.items() if isinstance(path, Path)}
         variants["bytes"] = {name: path.stat().st_size for name, path in variants.items() if isinstance(path, Path)}
-        hashes = variants["sha256"]
-        if workload == "sort_workload":
-            if hashes["off"] == hashes["array-only"]:
-                raise SystemExit(f"{workload}: array-only executable matches off; verify Array trusted reads")
-            if hashes["array-only"] != hashes["array+map"]:
-                raise SystemExit(f"{workload}: Map opt-in changed an Array-only workload executable")
-        else:
-            if hashes["off"] != hashes["array-only"]:
-                raise SystemExit(f"{workload}: Array-only switch changed a workload with no Array reads")
-            if hashes["array-only"] == hashes["array+map"]:
-                raise SystemExit(f"{workload}: Map opt-in executable matches array-only; verify the Map switch")
     return binaries
 
 

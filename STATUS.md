@@ -5392,3 +5392,38 @@ exit 0
 git diff --check HEAD^ HEAD
 exit 0
 ```
+
+## Release trusted Array and Map reads (ADR 0119/D157)
+
+Status: IMPLEMENTED on the rebased `integration/trusted-container-read` branch.
+
+Runtime ABI `0.32.0` adds descriptor-backed trusted helpers for synchronous
+Release `Array.len/get` and opt-in scalar-key `Map.get`. Array trusted reads are
+enabled by default behind `SCATTO_OPT_TRUSTED_ACCESS`; Map trusted reads need
+`SCATTO_OPT_TRUSTED_MAP_ACCESS=1` and remain disabled by default. String/Bytes
+Map keys, Debug, async and checkpoint code keep checked helpers. The runtime
+validates descriptor identity, object header/kind, payload size and container
+geometry; generated code roots the object across the helper call. The cache
+identity includes both optimization switches, and unused trusted imports are
+omitted.
+
+The native Debug/Release conformance test covers Array length/get, managed
+element roots, Map hit/miss, String/Bytes checked fallback and GC stress. It
+passes with the runtime and Cranelift switch tests. The paired Release
+benchmark ran on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
+per sample, 3 warmups and process startup included:
+
+| Workload / variant | Median | Paired speedup vs checked | 95% bootstrap interval | Instructions retired |
+|---|---:|---:|---:|---:|
+| `sort_workload`, Array trusted | 6.779 ms | 1.064x | [1.052, 1.084] | 79.1M vs 90.5M |
+| `map_many_reads`, Map trusted | 3.802 ms | 1.106x | [1.083, 1.166] | 33.6M vs 42.7M |
+| `map_reads`, Map trusted | 5.056 ms | 0.989x | [0.942, 1.004] | 66.9M vs 62.2M |
+| `map_events`, Array-only | 3.822 ms | 1.003x | [0.975, 1.024] | 38.5M vs 38.7M |
+
+Array access improves the array-heavy sort workload. Map access has a strong
+gain on rotating among sixteen maps but no clear gain on one repeatedly-read
+map, so the Map switch stays off by default. Peak RSS changed by at most 32
+KiB in these cases. No general language-speed claim is made. Raw samples are
+saved in `benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
+Executable hashes are provenance only; macOS linker UUIDs make whole-binary
+hash equality unsuitable for deciding whether a trusted helper was selected.
