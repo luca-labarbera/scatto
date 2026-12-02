@@ -996,16 +996,22 @@ reference path and one managed worker.
   `benches/raw/p3-worker-loop-smoke.md`. These remain shared-host reporting
   smokes, not repeated performance evidence.
 
-T-P01 test-only barrier coverage now covers N=1 (PR #14), N=2 (PR #5) and
-N=4 (PR #21). The N=4 test runs twenty bounded repetitions with the worker
-limit raised only inside a test guard and verifies distinct OS worker IDs,
-exact task completion, stack ownership and queue drain. No production worker
-pool is enabled.
+### T-P01 functional barrier matrix
+
+Status: VERIFIED as test-only behavior for N=1, N=2 and N=4.
+
+- N=1: `task::tests::one_worker_completes_two_independent_barrier_equivalent_tasks` (PR #14).
+- N=2: `task::tests::two_os_workers_execute_managed_tasks_concurrently_with_exact_ownership` (PR #5).
+- N=4: `task::tests::four_os_workers_execute_independent_managed_tasks_at_a_barrier` (PR #21). It runs twenty bounded repetitions, raises the worker limit only inside a test guard, and checks distinct OS worker IDs, exact task completion, stack ownership and queue drain.
 
 Linux x86_64 workflow-dispatch run 46890737693 passed on PR #21 head
 `2f37748a084663dd5a6bfd90c53a65b17ea7202d`. Its serial runtime suite passed
-217 tests with 26 ignored, including the named N=1, N=2 and N=4 barrier
-cases; the full all-target workspace suite and Release build also passed.
+217 tests with 26 ignored and logged all three barrier cases as passed. The
+full workspace suite and Release build also passed.
+
+This closes T-P01's functional test matrix. P-B1 performance evidence and
+production worker-pool lifecycle are separate P3 gates. Production continues
+to use one managed worker.
 
 A test worker's OS-thread guard unregisters its scheduler ownership before
 registry exit; queued handles transfer atomically to the injector, and active
