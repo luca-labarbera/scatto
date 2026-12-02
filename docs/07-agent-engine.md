@@ -26,9 +26,11 @@ exact `PublicApi.revision`. Diagnostic code, condition and expected-repair
 search terms come from the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`;
 results link to the diagnostic registry section in `docs/02-types-and-checks.md`.
 Without a project the revision is null. Only available results are emitted;
-warnings identify unverified task recipes. Private symbols, standalone
-Markdown, installed dependency APIs, planned entries and pagination remain
-outside this slice. Full X2.1 evaluation is still open.
+warnings identify unverified task recipes. CLI JSON pagination uses a bounded
+cursor tied to query, limit, compiler version, checked API revision and the full
+ordered result projection; human search, `ask` and MCP retain first-page
+behavior. Private symbols, standalone Markdown, installed dependency APIs and
+planned entries remain outside this slice. Full X2.1 evaluation is still open.
 
 ADR 0003 fixes the bootstrap interpretation: stored source is LF-normalized,
 diagnostic and parser spans use normalized UTF-8 bytes, and original ranges

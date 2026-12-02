@@ -11,7 +11,7 @@
 | `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
 | `scatto fmt [--check]` | canonical formatter, no semantics changes |
 | `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
-| `scatto search QUERY [--json] [--limit N]` | unified search over live CLI commands and checked local public APIs |
+| `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` | unified search over live CLI commands and checked local public APIs |
 | `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
 | `scatto contract ...` | offline validation, compatibility reports, and artifact generation from a portable service contract |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
@@ -233,16 +233,20 @@ a broken local reference. The report marks stale examples as
 `not_implemented`. Doctest execution, API diffing and richer metadata still
 need explicit source contracts.
 
-X2.1's initial slice is `scatto search QUERY [--json] [--limit N]` under
-provisional ADR 0070. It combines live Clap command results with the checked
+X2.1's initial slice is
+`scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` under provisional
+ADR 0070 and ADR 0123/D161. It combines live Clap command results with the checked
 local public API index and attached `///` documentation. API results carry
 the exact `PublicApi.revision`; without a project, `revision` is `null`. Results
 currently use only `availability: "available"`. Diagnostic results come from
 the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`; verified task recipes
 remain omitted with an explicit warning because no verified recipe catalog
 exists.
-Private symbols, standalone Markdown, dependency API indexes, scope flags,
-planned results and pagination are not part of this slice. The 60-query
+JSON pagination uses a bounded cursor tied to the query, limit, compiler
+version, checked API revision and full ordered result projection; human search,
+`ask` and MCP keep first-page behavior.
+Private symbols, standalone Markdown, dependency API indexes, scope flags and
+planned results are not part of this slice. The 60-query
 development/held-out evaluation remains an open X2.1 gate.
 
 X2.2 adds retrieval-only `scatto ask QUERY` under provisional ADR 0073. It calls

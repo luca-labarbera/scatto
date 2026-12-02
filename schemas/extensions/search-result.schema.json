@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://scatto.dev/schemas/extensions/search-result-v1.json",
-  "$comment": "Unified search v1. CLI enforces a 4096 UTF-8 byte query bound. revision is the exact checked workspace snapshot used for api results, or null when no such snapshot is available. Diagnostic results come from scatto_diagnostics::DIAGNOSTIC_REGISTRY. Unverified task recipes are omitted with a warning.",
+  "$comment": "Unified search v1. CLI enforces a 4096 UTF-8 byte query bound. revision is the exact checked workspace snapshot used for api results, or null when no such snapshot is available. The CLI may return an opaque revision-bound next_cursor; ask and MCP retain first-page behavior. Diagnostic results come from scatto_diagnostics::DIAGNOSTIC_REGISTRY. Unverified task recipes are omitted with a warning.",
   "title": "Scatto unified search result v1",
   "type": "object",
   "additionalProperties": false,
@@ -47,6 +47,7 @@
       "type": "boolean"
     },
     "next_cursor": {
+      "description": "Opaque CLI continuation token for the next ranked page, or null when continuation is unavailable or no results remain.",
       "type": [
         "string",
         "null"

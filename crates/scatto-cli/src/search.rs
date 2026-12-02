@@ -42,12 +42,20 @@ enum WorkspaceApi {
     Ready(PublicApi),
 }
 
+enum SearchFailure {
+    Cursor(String),
+    Registry(String),
+}
+
 pub(crate) struct RetrievalReport {
     query: String,
     revision: Option<String>,
     status: &'static str,
     results: Vec<SearchItem>,
     truncated: bool,
+    offset: usize,
+    cursor_fingerprint: u64,
+    emit_next_cursor: bool,
     warnings: Vec<String>,
 }
 
@@ -55,6 +63,7 @@ pub(crate) fn run(
     query: Option<&str>,
     json_output: bool,
     limit: u8,
+    cursor: Option<&str>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
@@ -70,9 +79,18 @@ pub(crate) fn run(
         }
     };
 
-    let report = match retrieve(&query, usize::from(limit)) {
+    if cursor.is_some() && !json_output {
+        writeln!(stderr, "scatto: --cursor requires --json")?;
+        return Ok(EXIT_USAGE);
+    }
+
+    let report = match retrieve_page(&query, usize::from(limit), cursor, None, json_output) {
         Ok(report) => report,
-        Err(error) => {
+        Err(SearchFailure::Cursor(error)) => {
+            writeln!(stderr, "scatto: invalid search cursor: {error}")?;
+            return Ok(EXIT_USAGE);
+        }
+        Err(SearchFailure::Registry(error)) => {
             writeln!(stderr, "scatto: command registry error: {error}")?;
             return Ok(EXIT_INTERNAL);
         }
@@ -122,7 +140,19 @@ pub(crate) fn retrieve_at(
     limit: usize,
     root: Option<&Path>,
 ) -> Result<RetrievalReport, String> {
-    let command_hits = discovery::unified_command_hits(query)?;
+    retrieve_page(query, limit, None, root, false).map_err(|error| match error {
+        SearchFailure::Cursor(message) | SearchFailure::Registry(message) => message,
+    })
+}
+
+fn retrieve_page(
+    query: &str,
+    limit: usize,
+    cursor: Option<&str>,
+    root: Option<&Path>,
+    emit_next_cursor: bool,
+) -> Result<RetrievalReport, SearchFailure> {
+    let command_hits = discovery::unified_command_hits(query).map_err(SearchFailure::Registry)?;
     let mut results = command_hits
         .into_iter()
         .map(|hit| SearchItem {
@@ -168,8 +198,25 @@ pub(crate) fn retrieve_at(
             .cmp(&left.score)
             .then_with(|| left.id.cmp(&right.id))
     });
-    let truncated = results.len() > limit;
-    results.truncate(limit);
+    let cursor_fingerprint = cursor_fingerprint(query, revision.as_deref(), limit, &results);
+    let offset = cursor
+        .map(|cursor| parse_cursor(cursor, cursor_fingerprint))
+        .transpose()
+        .map_err(SearchFailure::Cursor)?
+        .unwrap_or(0);
+    if cursor.is_some() && offset >= results.len() {
+        return Err(SearchFailure::Cursor(
+            "token points past the end of the current result set".to_owned(),
+        ));
+    }
+    let total = results.len();
+    let end = offset.saturating_add(limit).min(total);
+    let truncated = end < total;
+    let results = results
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .collect::<Vec<_>>();
     let status = if incomplete {
         "incomplete"
     } else if results.is_empty() {
@@ -184,6 +231,9 @@ pub(crate) fn retrieve_at(
         status,
         results,
         truncated,
+        offset,
+        cursor_fingerprint,
+        emit_next_cursor,
         warnings,
     })
 }
@@ -194,6 +244,14 @@ impl RetrievalReport {
     }
 
     fn to_json(&self) -> Value {
+        let next_cursor = if self.emit_next_cursor && self.truncated {
+            Value::String(encode_cursor(
+                self.offset.saturating_add(self.results.len()),
+                self.cursor_fingerprint,
+            ))
+        } else {
+            Value::Null
+        };
         json!({
             "schema_version": SCHEMA_VERSION,
             "query": self.query,
@@ -201,7 +259,7 @@ impl RetrievalReport {
             "status": self.status,
             "results": self.results.iter().map(SearchItem::to_json).collect::<Vec<_>>(),
             "truncated": self.truncated,
-            "next_cursor": Value::Null,
+            "next_cursor": next_cursor,
             "warnings": self.warnings,
         })
     }
@@ -223,6 +281,122 @@ impl RetrievalReport {
         }
         Ok(json)
     }
+}
+
+fn cursor_fingerprint(
+    query: &str,
+    revision: Option<&str>,
+    limit: usize,
+    results: &[SearchItem],
+) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
+    let mut hash = OFFSET_BASIS;
+    feed_cursor_field(&mut hash, b"scatto-search-cursor-v1");
+    feed_cursor_field(&mut hash, query.as_bytes());
+    feed_cursor_field(&mut hash, revision.unwrap_or("<no-project>").as_bytes());
+    feed_cursor_field(&mut hash, VersionInfo::current().compiler.as_bytes());
+    feed_cursor_field(
+        &mut hash,
+        &u64::try_from(limit).unwrap_or(u64::MAX).to_le_bytes(),
+    );
+    feed_cursor_field(
+        &mut hash,
+        &u64::try_from(results.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    for result in results {
+        feed_cursor_field(&mut hash, result.id.as_bytes());
+        feed_cursor_field(&mut hash, result.kind.as_bytes());
+        feed_cursor_field(&mut hash, result.title.as_bytes());
+        feed_cursor_field(&mut hash, result.summary.as_bytes());
+        feed_cursor_field(&mut hash, result.source_ref.as_bytes());
+        feed_cursor_field(&mut hash, result.version.as_bytes());
+        feed_cursor_field(&mut hash, result.availability.as_bytes());
+        feed_optional_cursor_field(&mut hash, result.signature.as_deref());
+        feed_cursor_field(
+            &mut hash,
+            &u64::try_from(result.effects.len())
+                .unwrap_or(u64::MAX)
+                .to_le_bytes(),
+        );
+        for effect in &result.effects {
+            feed_cursor_field(&mut hash, effect.as_bytes());
+        }
+        feed_optional_cursor_field(&mut hash, result.verified_fixture.as_deref());
+        feed_cursor_field(&mut hash, &result.score.to_le_bytes());
+    }
+    hash
+}
+
+fn feed_cursor_field(hash: &mut u64, bytes: &[u8]) {
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    for byte in bytes.iter().copied().chain(std::iter::once(0xff)) {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(PRIME);
+    }
+}
+
+fn feed_optional_cursor_field(hash: &mut u64, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            feed_cursor_field(hash, &[1]);
+            feed_cursor_field(hash, value.as_bytes());
+        }
+        None => feed_cursor_field(hash, &[0]),
+    }
+}
+
+fn encode_cursor(offset: usize, context: u64) -> String {
+    format!(
+        "v1.{offset}.{fingerprint:016x}",
+        fingerprint = cursor_token_fingerprint(offset, context)
+    )
+}
+
+fn parse_cursor(cursor: &str, expected_fingerprint: u64) -> Result<usize, String> {
+    if cursor.len() > 64 {
+        return Err("token exceeds the 64-byte limit".to_owned());
+    }
+    let mut fields = cursor.split('.');
+    if fields.next() != Some("v1") {
+        return Err("unsupported token version".to_owned());
+    }
+    let offset = fields
+        .next()
+        .ok_or_else(|| "token is missing its offset".to_owned())?
+        .parse::<usize>()
+        .map_err(|_| "token offset is invalid".to_owned())?;
+    if offset == 0 {
+        return Err("token offset must be positive".to_owned());
+    }
+    let fingerprint = fields
+        .next()
+        .ok_or_else(|| "token is missing its context fingerprint".to_owned())?;
+    if fields.next().is_some() {
+        return Err("token has extra fields".to_owned());
+    }
+    let fingerprint = u64::from_str_radix(fingerprint, 16)
+        .map_err(|_| "token context fingerprint is invalid".to_owned())?;
+    if fingerprint != cursor_token_fingerprint(offset, expected_fingerprint) {
+        return Err(
+            "token does not match this query, limit, compiler version, or project revision"
+                .to_owned(),
+        );
+    }
+    Ok(offset)
+}
+
+fn cursor_token_fingerprint(offset: usize, context: u64) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET_BASIS ^ context;
+    for byte in u64::try_from(offset).unwrap_or(u64::MAX).to_le_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
 }
 
 impl SearchItem {
@@ -644,6 +818,28 @@ mod tests {
     }
 
     #[test]
+    fn cursor_context_changes_when_the_ranked_catalog_changes() {
+        let item = |summary: &str| SearchItem {
+            id: "cli:build".to_owned(),
+            kind: "command",
+            title: "scatto build".to_owned(),
+            summary: summary.to_owned(),
+            source_ref: "cli:build".to_owned(),
+            version: VersionInfo::current().compiler.to_owned(),
+            availability: "available".to_owned(),
+            signature: Some("scatto build".to_owned()),
+            effects: Vec::new(),
+            verified_fixture: None,
+            score: 12,
+        };
+        let first = item("Build a checked project.");
+        let rebuilt = item("Build and link a checked project.");
+        let first_fingerprint = cursor_fingerprint("build", None, 10, &[first]);
+        let rebuilt_fingerprint = cursor_fingerprint("build", None, 10, &[rebuilt]);
+        assert_ne!(first_fingerprint, rebuilt_fingerprint);
+    }
+
+    #[test]
     fn diagnostic_results_cover_the_shared_registry() {
         let results = diagnostic_results("diagnostic");
         assert_eq!(results.len(), DIAGNOSTIC_REGISTRY.len());
@@ -692,6 +888,9 @@ mod tests {
             status: "ok",
             results,
             truncated: false,
+            offset: 0,
+            cursor_fingerprint: 0,
+            emit_next_cursor: false,
             warnings: Vec::new(),
         };
 

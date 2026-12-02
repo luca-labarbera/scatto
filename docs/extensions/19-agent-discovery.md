@@ -65,7 +65,8 @@ Golden queries in English and curated Italian aliases; at least 60 task queries 
 
 ## X2.1 initial implementation status
 
-ADR 0070 implements `scatto search QUERY [--json] [--limit N]` over the
+ADR 0070 and ADR 0123/D161 implement
+`scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` over the
 running Clap command tree and the checked local public API index. API results
 include attached `///` docs, signatures, effects, source locations and the
 exact checked revision. Search uses only `available` results.
@@ -75,10 +76,12 @@ Search includes diagnostic codes, condition and repair terms from the shared
 diagnostic registry section in `docs/02-types-and-checks.md`. The local recipe
 documents are migration/design notes, not a verified task-recipe catalog;
 recipes are omitted with an explicit warning. Installed dependency indexes,
-private workspace symbols, standalone Markdown, scope/availability flags,
-planned entries and pagination remain deferred. The 60-query
-held-out/development relevance gate has not been run, so this is an initial
-slice rather than full X2.1 completion.
+private workspace symbols, standalone Markdown, scope/availability flags and
+planned entries remain deferred. CLI JSON pagination uses a bounded cursor
+tied to the query, limit, compiler version, checked API revision and full
+ordered result projection; `ask` and MCP retain first-page behavior. The
+60-query held-out/development relevance gate has not been run, so this is an
+initial slice rather than full X2.1 completion.
 
 ## X2.2 retrieval-only ask status
 

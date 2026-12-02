@@ -2451,8 +2451,12 @@ all-target workspace tests, native conformance and release workspace build.
 Status: IN PROGRESS under provisional ADR 0070. This slice does not close the
 60-query X2.1 relevance gate.
 
-- CLI: `scatto search QUERY [--json] [--limit N]`; query is capped at 4096
-  UTF-8 bytes, limit defaults to 10 and is bounded to 1-50.
+- CLI: `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]`; query is
+  capped at 4096 UTF-8 bytes, limit defaults to 10 and is bounded to 1-50.
+  JSON cursors resume after the last returned result and are bound to the query,
+  limit, compiler version, checked API revision and full ordered result set;
+  stale or mismatched tokens fail with usage status 2. Human search, `ask` and
+  MCP keep first-page behavior.
 - Sources: live Clap command records, diagnostic code/condition/repair terms
   from `scatto_diagnostics::DIAGNOSTIC_REGISTRY`, and local public
   functions/types plus attached `///` docs from `Project::documentation()`.
@@ -2466,8 +2470,8 @@ Status: IN PROGRESS under provisional ADR 0070. This slice does not close the
 - Ranking: deterministic lexical scorer shared with X0.2; result order is
   descending score and then stable ID. Scores are relative ranking values.
 - Output: schema v1 in `schemas/extensions/search-result.schema.json`.
-  Truncation is explicit; pagination is not implemented, so
-  `next_cursor` is null.
+  Truncation is explicit. The JSON CLI returns a continuation cursor when
+  more ranked results remain; `ask` and MCP do not expose continuation.
 - Omitted sources: local recipe notes are illustrative or migration guidance,
   not verified task recipes; that omission is warned in every report. Private
   symbols, standalone Markdown and dependency API indexes are also outside

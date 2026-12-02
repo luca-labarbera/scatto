@@ -56,6 +56,7 @@ const ARG_QUERY: &str = "query";
 const ARG_COMMAND: &str = "command";
 const ARG_CODE: &str = "code";
 const ARG_LIMIT: &str = "limit";
+const ARG_CURSOR: &str = "cursor";
 const ARG_OFFLINE: &str = "offline";
 const ARG_LOCKED: &str = "locked";
 const ARG_PACKAGE: &str = "package";
@@ -639,6 +640,13 @@ pub fn command() -> Command {
                         .default_value("10")
                         .value_parser(discovery::parse_limit)
                         .help("Return between 1 and 50 ranked results"),
+                )
+                .arg(
+                    Arg::new(ARG_CURSOR)
+                        .long("cursor")
+                        .value_name("TOKEN")
+                        .requires(ARG_JSON)
+                        .help("Continue a JSON search page with its next_cursor token"),
                 ),
         )
         .subcommand(
@@ -1034,6 +1042,7 @@ where
             matches.get_one::<String>(ARG_QUERY).map(String::as_str),
             matches.get_flag(ARG_JSON),
             matches.get_one::<u8>(ARG_LIMIT).copied().unwrap_or(10),
+            matches.get_one::<String>(ARG_CURSOR).map(String::as_str),
             stdout,
             stderr,
         ),

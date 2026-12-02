@@ -4554,7 +4554,7 @@ fn unified_search_limit_and_query_bytes_are_bounded() {
     validate_unified_search_schema(&report);
     assert_eq!(report["results"].as_array().unwrap().len(), 1);
     assert_eq!(report["truncated"], true);
-    assert_eq!(report["next_cursor"], Value::Null);
+    assert!(report["next_cursor"].as_str().is_some());
 
     for limit in ["0", "51", "invalid"] {
         let invalid = project.command(&["search", "build", "--limit", limit]);
@@ -4567,6 +4567,145 @@ fn unified_search_limit_and_query_bytes_are_bounded() {
     assert_eq!(invalid.status.code(), Some(2));
     assert!(invalid.stdout.is_empty());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("maximum is 4096"));
+}
+
+#[test]
+fn unified_search_cursor_pages_are_stable_and_context_bound() {
+    let project = TempProject::new("unified-search-pagination");
+    let source = "/// Build a greeting for a name.\npub fn build_greeting(name: String) -> String { return name }\n\
+                  /// Build a greeting with a suffix.\npub fn build_greeting_with_suffix(name: String) -> String { return name }\n\
+                  fn main() -> Unit {}\n";
+    project.source(source);
+
+    let full = project.command(&["search", "build greeting", "--json", "--limit", "50"]);
+    assert_eq!(
+        full.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+    let full: Value = serde_json::from_slice(&full.stdout).unwrap();
+    validate_unified_search_schema(&full);
+    let expected_ids = full["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert!(expected_ids.len() >= 2);
+
+    let first = project.command(&["search", "build greeting", "--json", "--limit", "1"]);
+    assert_eq!(first.status.code(), Some(0));
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    validate_unified_search_schema(&first);
+    assert_eq!(first["truncated"], true);
+    let first_cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let mut actual_ids = first["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let mut cursor = Some(first_cursor.clone());
+
+    for _ in 0..50 {
+        let Some(token) = cursor.take() else {
+            break;
+        };
+        let page = project.command(&[
+            "search",
+            "build greeting",
+            "--json",
+            "--limit",
+            "1",
+            "--cursor",
+            token.as_str(),
+        ]);
+        assert_eq!(
+            page.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&page.stderr)
+        );
+        let page: Value = serde_json::from_slice(&page.stdout).unwrap();
+        validate_unified_search_schema(&page);
+        let results = page["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        actual_ids.push(results[0]["id"].as_str().unwrap().to_owned());
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert!(cursor.is_none(), "pagination did not reach the final page");
+    assert_eq!(actual_ids, expected_ids);
+    assert!(first_cursor.starts_with("v1.1."));
+    let tampered_cursor = first_cursor.replacen("v1.1.", "v1.2.", 1);
+
+    for args in [
+        vec![
+            "search",
+            "different query",
+            "--json",
+            "--limit",
+            "1",
+            "--cursor",
+            first_cursor.as_str(),
+        ],
+        vec![
+            "search",
+            "build greeting",
+            "--json",
+            "--limit",
+            "1",
+            "--cursor",
+            tampered_cursor.as_str(),
+        ],
+        vec![
+            "search",
+            "build greeting",
+            "--json",
+            "--limit",
+            "2",
+            "--cursor",
+            first_cursor.as_str(),
+        ],
+        vec![
+            "search",
+            "build greeting",
+            "--json",
+            "--limit",
+            "1",
+            "--cursor",
+            "invalid",
+        ],
+    ] {
+        let invalid = project.command(&args);
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(invalid.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("search cursor"));
+    }
+
+    let without_json = project.command(&[
+        "search",
+        "build greeting",
+        "--limit",
+        "1",
+        "--cursor",
+        first_cursor.as_str(),
+    ]);
+    assert_eq!(without_json.status.code(), Some(2));
+    assert!(without_json.stdout.is_empty());
+
+    project.source(&format!("{source}\n// revision changed\n"));
+    let stale = project.command(&[
+        "search",
+        "build greeting",
+        "--json",
+        "--limit",
+        "1",
+        "--cursor",
+        first_cursor.as_str(),
+    ]);
+    assert_eq!(stale.status.code(), Some(2));
+    assert!(stale.stdout.is_empty());
 }
 
 #[test]
