@@ -7,8 +7,8 @@
     "source_sha256": "6f9da54519a3fa785b7779e4548daa195893dadf98d4a2ab85f3eeefa67719e1"
   },
   "comparison": {
-    "off_commit": "06482a4-working-tree",
-    "on_commit": "06482a4-working-tree",
+    "off_commit": "683e5f1-working-tree",
+    "on_commit": "683e5f1-working-tree",
     "compiler": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/scatto",
     "compiler_sha256": "a5976d6de69ad6780dcc1dae5a90373ba2bd2fa626d2d148390d798479e0ca02",
     "off_switch": "SCATTO_OPT_ARRAY_UNIQUE=0; others fixed at defaults",

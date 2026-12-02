@@ -15,8 +15,8 @@
     "switch": "SCATTO_OPT_CONDITION",
     "off_value": "0",
     "on_value": "1",
-    "off_commit": "06482a4-working-tree",
-    "on_commit": "06482a4-working-tree",
+    "off_commit": "683e5f1-working-tree",
+    "on_commit": "683e5f1-working-tree",
     "off_executable_sha256": "488e739aaedae96eedf6c6a792aa8b3f111c638b6d4d43a83577a7d75ab6a6a8",
     "on_executable_sha256": "4af5f274606de07598046e534d8abdbc49d12b71e0e3a77148361e3a84795669",
     "fixed_switches": {
