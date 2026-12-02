@@ -856,10 +856,27 @@ exactly one managed worker. This does not close the source-level T-P05 case.
 - Full workspace `--all-targets`, formatter check and Clippy with
   `-D warnings` passed on the branch.
 
-Still open for T-P05: real source/native adapter cases with an outstanding
-native call, worker limits, and process-level failure handling. This test
-covers a frozen root snapshot during exit, not the full source-level T-P05
-gate.
+## T-P05 source native-read rendezvous case (PR #17)
+
+PR #17 adds
+`p2_native_fs_read_completes_gc_while_reading_fifo` in
+`crates/scatto-runtime/src/lib.rs`. A registered helper calls the real
+full-file filesystem adapter on a FIFO. Test-only synchronization waits for
+the adapter's `File::open` to complete while the worker is
+`NativeQuiescent`, collects garbage, then releases the exact payload and
+verifies bytes and worker deregistration. The FIFO writer remains open until
+the read completes, so the open handshake is distinguished from the pending
+read. A child process imposes an eight-second hard deadline.
+
+The focused test, runtime Clippy and formatter passed on macOS arm64. GitHub
+run 46871450463 on the original PR candidate was cancelled after earlier P2
+tests failed because the worker registry reported `Limit`; the new
+native-read case itself reported `ok` in that run. It is not Linux conformance
+evidence.
+
+This covers the filesystem full-read plus GC portion of T-P05. Channel
+suspension, worker registration/exit during a native call, worker limits and
+process-level failure handling remain open. T-P05 as a whole remains open.
 
 ## P3a bounded work-stealing queue core
 
