@@ -35,13 +35,14 @@ generated UTF-8 byte spans for each candidate. The verifier checks those spans
 against a fresh scan and the complete generated source; version-1 reports must
 be regenerated before verification.
 `go-verification-report.schema.json` records only the bounded fixture results
-for explicitly approved GO-008/009/010/011/012/013 candidate execution; GO-002
-sentinel-error verification remains staged. Finite fixture
-coverage is not a proof of universal equivalence. Compilation and execution
-stages are reported separately from each fixture's Bool or Int result, and
+for explicitly approved GO-002/008/009/010/011/012/013 candidate execution.
+GO-002 uses structured `ok` or exact sentinel tag/message results. Finite
+fixture coverage is not a proof of universal equivalence. Compilation and
+execution stages are reported separately from each fixture result, and
 compile/run failures retain the failed stage and bounded diagnostic under
 `--json`.
 `go-verification-fixtures.schema.json` describes optional typed cases added
-to the automatic fixture matrix; fixture data cannot provide expressions or
+to the automatic fixture matrix; GO-002 expected results are typed success
+values or exact sentinel errors. Fixture data cannot provide expressions or
 executable source. The output report marks automatic and custom case counts
 separately.

@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	importerVersion       = "0.11.0"
+	importerVersion       = "0.12.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -125,9 +125,15 @@ type irSymbol struct {
 }
 
 type rewriteCandidate struct {
-	RuleID       string `json:"rule_id"`
-	TargetName   string `json:"target_name"`
-	TargetSource string `json:"target_source"`
+	RuleID          string `json:"rule_id"`
+	TargetName      string `json:"target_name"`
+	TargetSource    string `json:"target_source"`
+	ErrorType       string `json:"error_type,omitempty"`
+	SentinelName    string `json:"sentinel_name,omitempty"`
+	SentinelTag     string `json:"sentinel_tag,omitempty"`
+	SentinelMessage string `json:"sentinel_message,omitempty"`
+	ErrorOperator   string `json:"error_operator,omitempty"`
+	ErrorThreshold  *int64 `json:"error_threshold,omitempty"`
 }
 
 type goFile struct {
@@ -1523,7 +1529,12 @@ func int64SentinelErrorCandidate(file *ast.File, fn *ast.FuncDecl, object types.
 		parameter.Name, comparison.Op, threshold,
 		errorTypeName, sentinel.Variant, message, parameter.Name,
 		visibility, errorTypeName, sentinel.Variant)
-	return &rewriteCandidate{RuleID: "GO-002", TargetName: targetName, TargetSource: target}
+	return &rewriteCandidate{
+		RuleID: "GO-002", TargetName: targetName, TargetSource: target,
+		ErrorType: errorTypeName, SentinelName: sentinel.Name,
+		SentinelTag: sentinel.Variant, SentinelMessage: sentinel.Message,
+		ErrorOperator: comparison.Op.String(), ErrorThreshold: &threshold,
+	}
 }
 
 func isIntegerComparison(operator token.Token) bool {
