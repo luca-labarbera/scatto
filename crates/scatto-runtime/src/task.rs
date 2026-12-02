@@ -5322,6 +5322,113 @@ mod tests {
     }
 
     #[test]
+    fn parked_worker_repeatedly_steals_each_single_admission() {
+        const CYCLES: usize = 100;
+
+        let _guard = test_lock();
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let _scheduler = WorkStealingTestGuard;
+        let mut fixture: Option<Box<CountPoll>>;
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut helper_scope = TestWorkerGroup::new(Arc::clone(&stop));
+        let helper_worker = helper_scope.spawn();
+        install_test_work_stealing(&[main_worker, helper_worker], 4)
+            .expect("install single-admission work-stealing scheduler");
+        helper_scope.start_all();
+
+        let mut previous_handle = None;
+        for cycle in 0..CYCLES {
+            let parked_deadline = Instant::now() + Duration::from_secs(2);
+            while PARK_GATE.parked_waiters() != 1 && Instant::now() < parked_deadline {
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                PARK_GATE.parked_waiters(),
+                1,
+                "helper must be parked before admission cycle {cycle}"
+            );
+            assert!(with_tasks(|tasks| {
+                let queues = tasks.stealing.as_ref().expect("work-stealing queues");
+                tasks.live == 0
+                    && tasks.active.is_empty()
+                    && tasks.runnable_is_empty()
+                    && queues.total_len() == 0
+                    && queues.lengths(main_worker).unwrap().local == 0
+                    && queues.lengths(main_worker).unwrap().injector == 0
+                    && queues.lengths(helper_worker).unwrap().local == 0
+            }));
+
+            fixture = Some(Box::new(CountPoll {
+                polls: AtomicUsize::new(0),
+                workers: Mutex::new(Vec::new()),
+            }));
+            let current_fixture = fixture.as_ref().expect("current task fixture");
+            let handle = new_pointer_task(
+                count_poll as *const () as usize,
+                (&**current_fixture as *const CountPoll).cast(),
+            );
+            helper_scope.tasks.push(handle);
+            if let Some(previous_handle) = previous_handle {
+                assert_ne!(
+                    handle, previous_handle,
+                    "task handle must be generation-distinct"
+                );
+            }
+
+            with_tasks(|tasks| {
+                assert_eq!(tasks.enqueue_first(handle), ScheduleResult::Enqueued);
+                let queues = tasks.stealing.as_ref().expect("work-stealing queues");
+                assert_eq!(queues.lengths(main_worker).unwrap().local, 1);
+                assert_eq!(queues.lengths(main_worker).unwrap().injector, 0);
+                assert_eq!(queues.lengths(helper_worker).unwrap().local, 0);
+            });
+
+            let drain_deadline = Instant::now() + Duration::from_secs(2);
+            let mut drained_and_parked = false;
+            while Instant::now() < drain_deadline {
+                let retired = task_state(handle).is_none();
+                if current_fixture.polls.load(Ordering::Acquire) == 1
+                    && retired
+                    && PARK_GATE.parked_waiters() == 1
+                {
+                    drained_and_parked = true;
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(
+                drained_and_parked,
+                "helper did not poll, retire, and park for cycle {cycle}"
+            );
+            assert_eq!(current_fixture.polls.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                current_fixture.workers.lock().unwrap().as_slice(),
+                &[helper_worker],
+                "admitted local task must be stolen by the parked helper"
+            );
+            with_tasks(|tasks| {
+                assert_eq!(tasks.live, 0);
+                assert!(tasks.active.is_empty());
+                assert!(tasks.runnable_is_empty());
+                let queues = tasks.stealing.as_ref().expect("work-stealing queues");
+                assert_eq!(queues.total_len(), 0);
+                assert_eq!(queues.lengths(main_worker).unwrap().local, 0);
+                assert_eq!(queues.lengths(main_worker).unwrap().injector, 0);
+                assert_eq!(queues.lengths(helper_worker).unwrap().local, 0);
+            });
+            assert_eq!(PARK_GATE.parked_waiters(), 1);
+
+            helper_scope.tasks.clear();
+            previous_handle = Some(handle);
+            drop(fixture.take().expect("retired task fixture"));
+        }
+
+        let helper_polls = helper_scope.stop_and_join();
+        assert_eq!(helper_polls.as_slice(), &[CYCLES]);
+        assert_eq!(crate::worker::registered_worker_count(), 1);
+    }
+
+    #[test]
     fn enqueue_after_idle_snapshot_wakes_without_fallback_delay() {
         let _guard = test_lock();
         let request = with_tasks(|tasks| {
