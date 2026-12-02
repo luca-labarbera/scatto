@@ -55,6 +55,13 @@ def build_variants(scatto: Path) -> dict[str, dict[str, object]]:
         variant_dir = build_dir / variant
         variant_dir.mkdir(parents=True, exist_ok=True)
         build_env = os.environ.copy()
+        # Keep every other Release experiment fixed at its documented default.
+        for switch in (
+            "SCATTO_OPT_INLINE",
+            "SCATTO_OPT_MAP_UNIQUE",
+            "SCATTO_OPT_ARRAY_UNIQUE",
+        ):
+            build_env.pop(switch, None)
         build_env["SCATTO_OPT_TRUSTED_ACCESS"] = "0" if variant == "off" else "1"
         if variant == "array+map":
             build_env["SCATTO_OPT_TRUSTED_MAP_ACCESS"] = "1"
@@ -74,15 +81,19 @@ def build_variants(scatto: Path) -> dict[str, dict[str, object]]:
         off = variants["off"]
         if not isinstance(off, Path):
             raise SystemExit(f"{workload}: invalid benchmark executable")
-        off_hash = sha256(off)
         variants["sha256"] = {name: sha256(path) for name, path in variants.items() if isinstance(path, Path)}
         variants["bytes"] = {name: path.stat().st_size for name, path in variants.items() if isinstance(path, Path)}
-        if variants["sha256"]["off"] == variants["sha256"]["array-only"] and workload == "sort_workload":
-            raise SystemExit(f"{workload}: array-only executable matches off; verify the array switch")
-        if workload in {"map_events", "map_reads", "map_many_reads"} and variants["sha256"]["array-only"] == variants["sha256"]["array+map"]:
-            raise SystemExit(f"{workload}: Map opt-in executable matches array-only; verify the Map switch")
-        if workload == "sort_workload" and variants["sha256"]["array-only"] != variants["sha256"]["array+map"]:
-            raise SystemExit(f"{workload}: Map opt-in changed an Array-only workload executable")
+        hashes = variants["sha256"]
+        if workload == "sort_workload":
+            if hashes["off"] == hashes["array-only"]:
+                raise SystemExit(f"{workload}: array-only executable matches off; verify Array trusted reads")
+            if hashes["array-only"] != hashes["array+map"]:
+                raise SystemExit(f"{workload}: Map opt-in changed an Array-only workload executable")
+        else:
+            if hashes["off"] != hashes["array-only"]:
+                raise SystemExit(f"{workload}: Array-only switch changed a workload with no Array reads")
+            if hashes["array-only"] == hashes["array+map"]:
+                raise SystemExit(f"{workload}: Map opt-in executable matches array-only; verify the Map switch")
     return binaries
 
 

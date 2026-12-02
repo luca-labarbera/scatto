@@ -7076,6 +7076,16 @@ fn program_uses_trusted_map_get(
     Ok(false)
 }
 
+fn program_uses_trusted_array_reads(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .filter(|function| !function.is_async && function.async_frame.is_none())
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction, Inst::ArrayLen { .. } | Inst::ArrayGet { .. }))
+}
+
 fn declare_runtime_imports(
     module: &mut ObjectModule,
     call_conv: CallConv,
@@ -7084,6 +7094,7 @@ fn declare_runtime_imports(
     program: &Program,
     layouts: &Layouts,
 ) -> Result<RuntimeIds, CodegenError> {
+    let trusted_array_reads = trusted_access && program_uses_trusted_array_reads(program);
     let trusted_map_get = trusted_map_access && program_uses_trusted_map_get(program, layouts)?;
     Ok(RuntimeIds {
         console: import(
@@ -7198,7 +7209,7 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I64),
         )?,
-        array_len_trusted: trusted_access
+        array_len_trusted: trusted_array_reads
             .then(|| {
                 import(
                     module,
@@ -7216,7 +7227,7 @@ fn declare_runtime_imports(
             &[types::I64, types::I64],
             Some(types::I64),
         )?,
-        array_get_trusted: trusted_access
+        array_get_trusted: trusted_array_reads
             .then(|| {
                 import(
                     module,
@@ -8222,6 +8233,22 @@ mod tests {
         }
     }
 
+    fn map_only_read_program() -> Program {
+        let mut program = container_read_program(Type::Int);
+        program.functions[0].blocks[0]
+            .instructions
+            .retain(|instruction| {
+                !matches!(
+                    instruction,
+                    Inst::ArrayEmpty { .. }
+                        | Inst::ArrayPush { .. }
+                        | Inst::ArrayLen { .. }
+                        | Inst::ArrayGet { .. }
+                )
+            });
+        program
+    }
+
     fn object_has_symbol(object: &[u8], symbol: &str) -> bool {
         use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8379,6 +8406,79 @@ mod tests {
         assert!(!object_has_symbol(
             &bytes_release,
             scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+    }
+
+    #[test]
+    fn trusted_array_imports_are_only_declared_for_array_reads() {
+        let program = map_only_read_program();
+        assert!(!program_uses_trusted_array_reads(&program));
+
+        let off = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            false,
+            false,
+        )
+        .expect("Map-only Release object with trusted reads off");
+        let array_only = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            true,
+            false,
+        )
+        .expect("Map-only Release object with Array reads enabled");
+
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+        ] {
+            assert_eq!(
+                object_has_symbol(&off, symbol),
+                object_has_symbol(&array_only, symbol),
+                "Map-only trusted switch changed Array import {symbol}"
+            );
+        }
+        assert!(object_has_symbol(
+            &off,
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL
+        ));
+        assert!(object_has_symbol(
+            &off,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &array_only,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &array_only,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL
+        ));
+
+        let map_opt_in = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Map-only Release object with Map opt-in");
+        assert!(object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL
         ));
     }
 
