@@ -64,8 +64,8 @@ N-greater-than-1 path exists.
 |---|---|---|
 | P0 | Accepted (staged) | Owner directed continuation after the approval gate on 2026-11-28. ADR 0032/0033/0034, the 54-entry-point inventory and the real single-worker baseline are recorded; release wording remains provisional. |
 | P1 | In progress | TLS `WorkerContext`, stable local worker identity/lifecycle state, worker-owned LIFO root stack, nested task-context tracking, immutable request-token polling, the N=1 owner-thread assertion, bounded runnable-queue dispatch, verified MIR async-frame metadata, ABI `0.16.0` frame/await handoff, canonical await resume blocks, the waiter/retained-completion protocol, hidden-state dispatch, frame-relative locals, compiler-generated Pending/resume, the ADR 0044 per-worker execution budget, ABI `0.17.0` generated async-loop checkpoints, ADR 0049 N=1 GC-epoch checkpoint observation, ABI `0.18.0` cooperative running cancellation at eligible checkpoints, ADR 0052 internal monotonic cancellation deadlines for parked and running tasks, ADR 0053 fail-closed native transition quiescence for current blocking filesystem/entropy adapters, ADR 0054 ordered direct-resource cleanup at cancellation/deadline checkpoints, ADR 0055 stable TLS identity/lifecycle state, the public structured `std.task.timeout` surface under ADR 0060 / ABI `0.20.0`, and the P1 T-P02 race matrix are implemented. The internal monotonic wake-timer reactor is integrated under ADR 0043. Resumable-frame and queue contracts are in `docs/25-p1-resumable-frame-contract.md` and `docs/24-p1-runnable-queue-contract.md`. Runtime, integration, conformance and CLI tests plus Clippy pass; C ABI probes cover yields, `task_await_into`, one/two awaits, nested aggregates, managed capture under GC stress, checkpoint resume, cancellation, live-resource cleanup, terminal resume rejection, `join2`, `try_join2` and timeout. Q-B1/Q-B3 have a single-worker baseline; Q-B2 has a real timer wake but no scheduler park or external I/O wake. Composite resource cleanup remains open; the P2 worker registry/STW reference exists, but K=2 is test-only and production N>1 is not enabled. |
-| P2 | IN PROGRESS (P2a/P2b/P2c integrated) | Registry/STW reference is integrated: stable worker IDs, published roots, stop epochs, serialized collector, watchdog and coalesced concurrent requests. Commit `20f310c` adds three-OS-worker P2c epoch-progress and abort-without-sweep tests (100 fixed-seed repetitions each); K=3 is test-only. Production still permits one managed worker. The global allocation mutex remains the P2 reference; worker-local allocation is P6, and source-level T-P04/T-P05/T-P06/T-P13 remain open. |
-| P3 | IN PROGRESS (P3a/P3b/P3c integrated) | P3a queue primitives/benchmark and P3b test-only TaskTable wiring/park gate are integrated. P3c adds a test-only worker loop with two real OS threads, per-worker active stacks, timer wake, cancellation, GC rendezvous and actual test-worker exit transfer coverage. Production uses FIFO with one managed worker. Repeated P-B0/P-B6, remaining P2 source-level cases and production worker-pool gates remain open. |
+| P2 | IN PROGRESS (P2a/P2b/P2c integrated) | Registry/STW reference is integrated: stable worker IDs, published roots, stop epochs, serialized collector, watchdog and coalesced concurrent requests. Commit `20f310c` adds three-OS-worker P2c epoch-progress and abort-without-sweep tests (100 fixed-seed repetitions each); K=3 is test-only. PR #15 adds one source-level native filesystem read/GC rendezvous case for T-P05. Production still permits one managed worker. The global allocation mutex remains the P2 reference; T-P04/T-P06/T-P13 and the rest of T-P05 remain open. |
+| P3 | IN PROGRESS (P3a/P3b/P3c integrated) | P3a queue primitives/benchmark and P3b test-only TaskTable wiring/park gate are integrated. P3c adds a test-only worker loop with two real OS threads, per-worker active stacks, timer wake, cancellation, GC rendezvous and actual test-worker exit transfer coverage. PRs #14 and #21 add nonblocking T-P01 barrier-equivalent coverage at N=1 and N=4, complementing the existing N=2 case. Production uses FIFO with one managed worker. T-P03 interleaving coverage, repeated P-B0/P-B6 measurement protocols and production worker-pool gates remain open. |
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
 | P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
 | P6 | Blocked; contract models ready | Depends on P5 and measured P2/P3 contention. Recursive immutable capture validation, rejection paths, closure snapshot/root and allocator accounting contracts are executable; worker-local allocation remains gated by A-04 evidence and SIMD readiness is design-only. |
@@ -981,17 +981,29 @@ reference path and one managed worker.
   ignored; workspace tests, formatter and Clippy pass. Commands use Homebrew
   Rust/Cargo 1.97.1 because this worktree-local rustup cache lacks the pinned
   toolchain required by `scripts/cargo`.
-- P-B0/P-B6 were rerun as release smoke tests. P-B0 N=2/1000 showed a
+- The following are historical single-run release smokes. Their N=1
+  serial-await and N=2 batch P-B0 workloads were not directly comparable.
+  P-B0 N=2/1000 showed a
   216,319,083 ns first-park/startup outlier; N=2/10000 completed in
   18,175,042 ns. Both workers participated and every task was polled once.
   The P-B6 sample cancelled its target before the first poll, so its zero latency
   is not a running-cancellation measurement. These are single-run smokes only.
+  Later P-B0 runs add the same batch workload at N=1 and N=2. P-B6 now labels
+  pre-start cancellation as `not_running` with no checkpoint latency. The
+  later raw output and commands are in
+  `benches/raw/p3-worker-loop-smoke.md`. These remain shared-host reporting
+  smokes, not repeated performance evidence.
 
-T-P01 has a test-only two-thread functional fixture. A test worker's OS-thread
-guard now unregisters its scheduler ownership before registry exit; queued
-handles transfer atomically to the injector, and active frames or a saturated
-injector reject exit without partial mutation. This covers the test lifecycle,
-not production worker-pool startup/shutdown. T-P03's full interleaving matrix
-and repeated P-B0/P-B6 protocol remain open. N>1 is not enabled in production;
+T-P01 test-only barrier coverage now covers N=1 (PR #14), N=2 (PR #5) and
+N=4 (PR #21). The N=4 test runs twenty bounded repetitions with the worker
+limit raised only inside a test guard and verifies distinct OS worker IDs,
+exact task completion, stack ownership and queue drain. No production worker
+pool is enabled.
+
+A test worker's OS-thread guard unregisters its scheduler ownership before
+registry exit; queued handles transfer atomically to the injector, and active
+frames or a saturated injector reject exit without partial mutation. This
+covers the test lifecycle, not production worker-pool startup/shutdown.
+T-P03's full interleaving matrix and repeated P-B0/P-B6 protocol remain open.
 P2's remaining source-level cases and worker-start failure gates remain
-prerequisites to any such enablement.
+prerequisites to any production N>1 enablement.
