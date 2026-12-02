@@ -72,6 +72,8 @@ const ENV_OPTION_SOME: u32 = 1;
 const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
 const FS_READ_ROOT_ENV_PREFIX: &str = "SCATTO_FS_READ_ROOT_";
 const FS_MAX_READ_ROOTS: usize = 64;
+#[cfg(test)]
+static FS_READ_TEST_STAGE: AtomicUsize = AtomicUsize::new(0);
 const FS_WRITE_ROOT_COUNT_ENV: &str = "SCATTO_FS_WRITE_ROOT_COUNT";
 const FS_WRITE_ROOT_ENV_PREFIX: &str = "SCATTO_FS_WRITE_ROOT_";
 const FS_MAX_WRITE_ROOTS: usize = 64;
@@ -528,7 +530,14 @@ pub unsafe extern "C" fn scatto_rt_fs_read(path: *const u8, max_bytes: i64, outp
     let bytes = {
         let _native = worker::NativeBoundary::enter();
         resolve_read_path(&path)
-            .and_then(|canonical| File::open(canonical).map_err(|error| fs_error_from_io(&error)))
+            .and_then(|canonical| {
+                let opened = File::open(canonical).map_err(|error| fs_error_from_io(&error));
+                #[cfg(test)]
+                if opened.is_ok() {
+                    FS_READ_TEST_STAGE.store(3, Ordering::SeqCst);
+                }
+                opened
+            })
             .and_then(|mut file| {
                 let mut buffer = Vec::with_capacity(limit.min(8 * 1024));
                 let mut limited = std::io::Read::take(&mut file, limit as u64);
@@ -4064,12 +4073,22 @@ mod tests {
         }
 
         fn release(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            let result = self.write_payload(bytes);
+            self.close_writer();
+            result
+        }
+
+        fn write_payload(&mut self, bytes: &[u8]) -> std::io::Result<()> {
             use std::io::Write;
 
-            let mut writer = self.writer.take().expect("FIFO writer released once");
-            let result = writer.write_all(bytes);
-            drop(writer);
-            result
+            self.writer
+                .as_mut()
+                .expect("FIFO writer remains open")
+                .write_all(bytes)
+        }
+
+        fn close_writer(&mut self) {
+            drop(self.writer.take());
         }
     }
 
@@ -4196,6 +4215,142 @@ mod tests {
                 let _ = child.kill();
                 let _ = child.wait();
                 panic!("T-P05 child exceeded its 8s hard deadline");
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    #[cfg(unix)]
+    fn p05_fs_read_fifo_gc_body() {
+        const PAYLOAD: &[u8] = b"gc-rendezvous";
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        FS_READ_TEST_STAGE.store(0, Ordering::SeqCst);
+
+        let directory = TempDir::new("fs-read-native-gc");
+        let fifo_path = directory.0.join("input.fifo");
+        let mut fifo = NativeReadFifo::new(&fifo_path).expect("create anchored FIFO");
+        let _roots = ReadRootEnv::new(&[&directory.0]);
+        let managed_path = managed_string(fifo_path.to_string_lossy().as_bytes()) as usize;
+        let (worker_id_tx, worker_id_rx) = std::sync::mpsc::channel();
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let helper = std::thread::spawn(move || {
+            let worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            worker_id_tx
+                .send(worker_guard.id())
+                .expect("report fs_read worker");
+            let result = read_result(managed_path as *const u8, PAYLOAD.len() as i64);
+            let tag = fs_result_tag(&result);
+            let bytes = (tag == FS_RESULT_OK)
+                .then(|| object_bytes(fs_result_payload(&result) as usize).to_vec());
+            result_tx
+                .send((worker_guard.id(), tag, bytes))
+                .expect("report fs_read outcome");
+        });
+
+        let worker_id = worker_id_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("fs_read worker registration");
+        // NativeQuiescent is published at NativeBoundary entry, before path
+        // resolution and File::open; stage 3 synchronizes on the real open.
+        let open_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while FS_READ_TEST_STAGE.load(Ordering::SeqCst) != 3
+            && std::time::Instant::now() < open_deadline
+        {
+            if let Ok((reported_worker, tag, _)) = result_rx.try_recv() {
+                helper.join().expect("failed fs_read helper exits");
+                panic!(
+                    "fs_read returned before post-open rendezvous: worker={reported_worker}, tag={tag}"
+                );
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            FS_READ_TEST_STAGE.load(Ordering::SeqCst),
+            3,
+            "File::open did not complete before its deadline"
+        );
+        assert_eq!(
+            worker::registered_worker_state(worker_id),
+            Some(worker::WorkerState::NativeQuiescent),
+            "the adapter must remain in its native read after opening the FIFO"
+        );
+
+        let collection = collect_garbage_with_timeout(std::time::Duration::from_millis(500));
+        fifo.write_payload(PAYLOAD)
+            .expect("write payload while keeping FIFO writer open");
+        let (reported_worker, tag, bytes) = result_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "fs_read did not finish its exact limit: {error:?}; stage={}, state={:?}, stop={}",
+                    FS_READ_TEST_STAGE.load(Ordering::SeqCst),
+                    worker::registered_worker_state(worker_id),
+                    worker::stop_requested()
+                )
+            });
+        helper
+            .join()
+            .expect("fs_read helper exits after exact limit");
+        fifo.close_writer();
+
+        assert!(
+            collection.is_ok(),
+            "GC during native fs_read: {collection:?}"
+        );
+        assert_eq!(reported_worker, worker_id);
+        assert_eq!(tag, FS_RESULT_OK);
+        assert_eq!(bytes.as_deref(), Some(PAYLOAD));
+        assert_eq!(FS_READ_TEST_STAGE.load(Ordering::SeqCst), 3);
+        assert_eq!(worker::registered_worker_state(worker_id), None);
+        assert_eq!(worker::registered_worker_count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn p2_native_fs_read_completes_gc_while_reading_fifo() {
+        const CHILD_ENV: &str = "SCATTO_P05_FS_READ_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            p05_fs_read_fifo_gc_body();
+            return;
+        }
+
+        let mut child = std::process::Command::new(
+            std::env::current_exe().expect("runtime test executable path"),
+        )
+        .args([
+            "--exact",
+            "tests::p2_native_fs_read_completes_gc_while_reading_fifo",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hard-deadline child");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if let Some(status) = child.try_wait().expect("poll child test") {
+                let output = child.wait_with_output().expect("collect child test output");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    stdout.contains("p2_native_fs_read_completes_gc_while_reading_fifo"),
+                    "child did not run the selected test: {stdout}"
+                );
+                assert!(
+                    status.success(),
+                    "native fs_read child failed: stdout={} stderr={}",
+                    stdout,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("native fs_read child exceeded its 8s hard deadline");
             }
             std::thread::yield_now();
         }
