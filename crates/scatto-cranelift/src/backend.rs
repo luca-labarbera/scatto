@@ -8746,6 +8746,104 @@ mod tests {
     }
 
     #[test]
+    fn trusted_map_import_detection_handles_map_parameters_loaded_from_locals() {
+        fn map_parameter_program(map_key: Type) -> Program {
+            let mut program = container_read_program(map_key);
+            let map_ty = program.functions[0].locals[2].ty;
+            let option_int = program
+                .types
+                .option_type(Type::Int)
+                .expect("map value option type");
+            let key_instruction = if map_key == Type::String {
+                Inst::StringLiteral {
+                    result: ValueId::new(1),
+                    value: "key".to_owned(),
+                }
+            } else {
+                Inst::Const {
+                    result: ValueId::new(1),
+                    value: Constant::Integer {
+                        value: 7,
+                        ty: map_key,
+                    },
+                }
+            };
+            let function = &mut program.functions[0];
+            function.signature.parameters = vec![map_ty];
+            function.params = vec![LocalId::new(0)];
+            function.locals = vec![
+                Local {
+                    id: LocalId::new(0),
+                    name: Some("map".to_owned()),
+                    ty: map_ty,
+                    kind: LocalKind::Parameter,
+                },
+                Local {
+                    id: LocalId::new(1),
+                    name: None,
+                    ty: option_int,
+                    kind: LocalKind::Temporary,
+                },
+            ];
+            function.blocks[0].instructions = vec![
+                Inst::LoadLocal {
+                    result: ValueId::new(0),
+                    local: LocalId::new(0),
+                },
+                key_instruction,
+                Inst::MapGet {
+                    result: ValueId::new(2),
+                    map: ValueId::new(0),
+                    key: ValueId::new(1),
+                },
+            ];
+            program
+        }
+
+        let program = map_parameter_program(Type::Int);
+
+        let layouts = Layouts::new(&program).expect("container layouts");
+        assert!(
+            program_uses_trusted_map_get(&program, &layouts).expect("analyze trusted map imports")
+        );
+        let object = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("sync Map parameter Release object");
+        assert!(object_has_symbol(
+            &object,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+
+        let string_program = map_parameter_program(Type::String);
+        let layouts = Layouts::new(&string_program).expect("String map parameter layouts");
+        assert!(
+            !program_uses_trusted_map_get(&string_program, &layouts)
+                .expect("analyze String-key map imports")
+        );
+        let object = emit_program_object_with_profile_and_trusted_access(
+            &string_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("sync String-key Map parameter Release object");
+        assert!(object_has_symbol(
+            &object,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &object,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+    }
+
+    #[test]
     fn native_export_symbols_are_strictly_validated() {
         let function = FunctionId::new(0);
         assert!(NativeExport::new(function, "scatto_test").is_ok());
