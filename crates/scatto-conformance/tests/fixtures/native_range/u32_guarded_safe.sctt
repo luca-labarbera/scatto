@@ -1,0 +1,8 @@
+fn main() -> Int {
+    let mut index: U32 = 4294967292
+    while index < 4294967295 {
+        index = index + 1
+    }
+    if index == 4294967295 { return 42 }
+    return 43
+}

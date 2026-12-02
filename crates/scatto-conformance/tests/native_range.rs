@@ -212,6 +212,48 @@ fn release_range_proofs_preserve_values_and_overflow_traps() {
             stderr: "scatto trap: integer overflow\n",
             has_proof: false,
         },
+        Case {
+            name: "positive-seed-loop",
+            source: include_str!("fixtures/native_range/positive_seed.sctt"),
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "negative-seed-loop",
+            source: include_str!("fixtures/native_range/negative_seed.sctt"),
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "reversed-comparison",
+            source: include_str!("fixtures/native_range/reversed_comparison.sctt"),
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "false-comparison-edge",
+            source: include_str!("fixtures/native_range/false_edge.sctt"),
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "u32-guarded-safe-loop",
+            source: include_str!("fixtures/native_range/u32_guarded_safe.sctt"),
+            exit_code: 42,
+            stderr: "",
+            has_proof: true,
+        },
+        Case {
+            name: "u32-guarded-overflow-loop",
+            source: include_str!("fixtures/native_range/u32_guarded_overflow.sctt"),
+            exit_code: 70,
+            stderr: "scatto trap: integer overflow\n",
+            has_proof: false,
+        },
     ];
 
     for (index, case) in cases.iter().enumerate() {

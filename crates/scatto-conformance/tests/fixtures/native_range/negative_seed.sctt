@@ -1,0 +1,8 @@
+fn main() -> Int {
+    let mut index = -10
+    while index < 0 {
+        index = index + 1
+    }
+    if index == 0 { return 42 }
+    return 43
+}

@@ -1,19 +1,21 @@
 //! Narrow, conservative range proofs for checked integer arithmetic.
 //!
-//! This pass tracks constants written and read within a single MIR block. It
-//! proves only `+`, `-` and `*` when both operands have known intervals and the
-//! complete result interval fits the exact `Int`, I8/I16/I32, or U8/U16/U32
-//! domain. Parameters, call results,
-//! values crossing a basic-block edge, and every unsupported operation are
-//! `Top`. There is no branch reasoning or loop induction.
+//! This pass tracks exact integer locals through synchronous MIR control flow,
+//! refines only direct local comparisons, and uses bounded widening/narrowing
+//! for loops. It proves `+`, `-` and `*` only when the complete result interval
+//! fits the exact `Int`, I8/I16/I32, or U8/U16/U32 domain. Unsupported facts,
+//! async state changes and analyses that exceed their iteration bound remain
+//! unknown, so checked lowering is the fallback.
 //!
 //! Release codegen may omit the overflow flag only at a verified proof site.
 //! Any invalid or stale proof set is discarded by the backend, preserving the
 //! checked lowering as the fallback.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-use crate::model::{BinaryOp, Constant, Function, FunctionId, Inst, LocalId, Program, ValueId};
+use crate::model::{
+    BinaryOp, BlockId, Constant, Function, FunctionId, Inst, LocalId, Program, Terminator, ValueId,
+};
 use crate::{Type, TypeKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,13 +122,53 @@ impl std::fmt::Display for RangeProofError {
 
 impl std::error::Error for RangeProofError {}
 
-/// Build proofs for operations whose operands are constant within one block.
+type LocalRanges = BTreeMap<LocalId, Option<AbstractValue>>;
+type EdgeRanges = BTreeMap<usize, LocalRanges>;
+
+const WIDEN_AFTER_UPDATES: usize = 3;
+const MAX_FLOW_STEPS: usize = 100_000;
+const MAX_CFG_BLOCKS: usize = 512;
+
+#[derive(Debug)]
+struct ControlFlowGraph {
+    block_indices: BTreeMap<BlockId, usize>,
+    successors: Vec<Vec<usize>>,
+    predecessors: Vec<Vec<usize>>,
+    loop_headers: Vec<bool>,
+    entry: usize,
+}
+
+#[derive(Debug)]
+struct FlowAnalysis {
+    graph: ControlFlowGraph,
+    incoming: Vec<Option<LocalRanges>>,
+    local_types: BTreeMap<LocalId, Type>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LoadedLocal {
+    local: LocalId,
+    last_store: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ComparisonFact {
+    local: LocalId,
+    ty: Type,
+    operator: BinaryOp,
+    constant: i64,
+    last_store: Option<usize>,
+}
+
+#[derive(Debug, Default)]
+struct BlockTransfer {
+    edges: EdgeRanges,
+    proofs: Vec<(usize, CheckedProof)>,
+}
+
+/// Build proofs for operations whose operands fit their exact integer domain.
 pub fn prove_program(program: &Program) -> RangeProofs {
-    let mut proofs = RangeProofs::default();
-    for function in &program.functions {
-        prove_function(program, function, &mut proofs);
-    }
-    proofs
+    derive_proofs(program)
 }
 
 /// Recompute the complete expected proof set from MIR and compare it with the
@@ -140,158 +182,781 @@ pub fn verify_proofs(program: &Program, proofs: &RangeProofs) -> Result<(), Rang
     }
 }
 
-fn prove_function(program: &Program, function: &Function, proofs: &mut RangeProofs) {
-    for block in &function.blocks {
-        let mut values = BTreeMap::<ValueId, Option<AbstractValue>>::new();
-        let mut locals = BTreeMap::<LocalId, Option<AbstractValue>>::new();
+fn recompute_expected(program: &Program) -> RangeProofs {
+    // The witness is deliberately not an input: recreate control-flow facts
+    // and every proof from the original MIR before comparing complete sets.
+    derive_proofs(program)
+}
 
-        for (index, instruction) in block.instructions.iter().enumerate() {
-            match instruction {
-                Inst::Const {
-                    result,
-                    value: Constant::Integer { value, ty },
-                } => {
-                    values.insert(
-                        *result,
-                        integer_domain(program, *ty).and_then(|domain| {
-                            if *value < domain.lo || *value > domain.hi {
-                                None
-                            } else {
-                                Some(AbstractValue {
-                                    ty: *ty,
-                                    interval: interval(*value, *value)?,
-                                })
-                            }
-                        }),
-                    );
+fn derive_proofs(program: &Program) -> RangeProofs {
+    let mut proofs = RangeProofs::default();
+    for function in &program.functions {
+        let Some(analysis) = analyze_control_flow(program, function) else {
+            continue;
+        };
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let Some(incoming) = analysis.incoming[block_index].as_ref() else {
+                continue;
+            };
+            let transfer = transfer_block(
+                program,
+                function,
+                &analysis.graph,
+                block_index,
+                incoming,
+                &analysis.local_types,
+                true,
+            );
+            for (instruction_index, proof) in transfer.proofs {
+                proofs.proofs.insert(
+                    (function.id.as_u32(), block.id.as_u32(), instruction_index),
+                    proof,
+                );
+            }
+        }
+    }
+    proofs
+}
+
+fn analyze_control_flow(program: &Program, function: &Function) -> Option<FlowAnalysis> {
+    if function.blocks.len() > MAX_CFG_BLOCKS
+        || function.is_async
+        || function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    Inst::TaskAwait { .. } | Inst::TaskCombinator { .. }
+                )
+            })
+        })
+    {
+        return None;
+    }
+    let graph = build_graph(function)?;
+    let local_types = function
+        .locals
+        .iter()
+        .map(|local| (local.id, local.ty))
+        .collect::<BTreeMap<_, _>>();
+    let initial = unknown_local_ranges(function);
+    let states = widen_to_fixed_point(program, function, &graph, &local_types, &initial)?;
+    let incoming =
+        narrow_to_fixed_point(program, function, &graph, &local_types, &initial, states)?;
+    Some(FlowAnalysis {
+        graph,
+        incoming,
+        local_types,
+    })
+}
+
+fn build_graph(function: &Function) -> Option<ControlFlowGraph> {
+    let mut block_indices = BTreeMap::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        if block_indices.insert(block.id, index).is_some() {
+            return None;
+        }
+    }
+    let entry = *block_indices.get(&function.entry)?;
+    let mut successors = vec![Vec::new(); function.blocks.len()];
+    let mut predecessors = vec![Vec::new(); function.blocks.len()];
+    for (index, block) in function.blocks.iter().enumerate() {
+        let targets = match &block.terminator {
+            Terminator::Goto(target) => vec![*target],
+            Terminator::Branch {
+                then_block,
+                else_block,
+                ..
+            } => vec![*then_block, *else_block],
+            Terminator::SwitchTag { cases, default, .. } => cases
+                .iter()
+                .map(|(_, target)| *target)
+                .chain(std::iter::once(*default))
+                .collect(),
+            Terminator::Checkpoint { next, .. } => vec![*next],
+            Terminator::Return(_) | Terminator::Trap(_) => Vec::new(),
+        };
+        for target in targets {
+            let target_index = *block_indices.get(&target)?;
+            if !successors[index].contains(&target_index) {
+                successors[index].push(target_index);
+                predecessors[target_index].push(index);
+            }
+        }
+    }
+    let loop_headers = find_loop_headers(entry, &successors, &predecessors)?;
+    Some(ControlFlowGraph {
+        block_indices,
+        successors,
+        predecessors,
+        loop_headers,
+        entry,
+    })
+}
+
+fn find_loop_headers(
+    entry: usize,
+    successors: &[Vec<usize>],
+    predecessors: &[Vec<usize>],
+) -> Option<Vec<bool>> {
+    let mut reachable = vec![false; successors.len()];
+    let mut stack = vec![entry];
+    while let Some(block) = stack.pop() {
+        if std::mem::replace(&mut reachable[block], true) {
+            continue;
+        }
+        stack.extend(successors[block].iter().copied());
+    }
+    let reachable_blocks = reachable
+        .iter()
+        .enumerate()
+        .filter_map(|(block, is_reachable)| is_reachable.then_some(block))
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut dominators = vec![std::collections::BTreeSet::new(); successors.len()];
+    for &block in &reachable_blocks {
+        dominators[block] = if block == entry {
+            [entry].into_iter().collect()
+        } else {
+            reachable_blocks.clone()
+        };
+    }
+
+    for _ in 0..=successors.len() {
+        let mut changed = false;
+        for &block in &reachable_blocks {
+            if block == entry {
+                continue;
+            }
+            let mut incoming = predecessors[block]
+                .iter()
+                .copied()
+                .filter(|predecessor| reachable[*predecessor]);
+            let Some(first) = incoming.next() else {
+                continue;
+            };
+            let mut common = dominators[first].clone();
+            for predecessor in incoming {
+                common.retain(|candidate| dominators[predecessor].contains(candidate));
+            }
+            common.insert(block);
+            if common != dominators[block] {
+                dominators[block] = common;
+                changed = true;
+            }
+        }
+        if !changed {
+            let mut headers = vec![false; successors.len()];
+            for (source, targets) in successors.iter().enumerate() {
+                if !reachable[source] {
+                    continue;
                 }
-                Inst::LoadLocal { result, local } => {
-                    values.insert(*result, locals.get(local).copied().flatten());
-                }
-                Inst::StoreLocal { local, value } => {
-                    locals.insert(*local, values.get(value).copied().flatten());
-                }
-                Inst::Binary {
-                    result,
-                    operator,
-                    left,
-                    right,
-                } => {
-                    let left_value = values.get(left).copied().flatten();
-                    let right_value = values.get(right).copied().flatten();
-                    let proof = left_value.zip(right_value).and_then(|(left, right)| {
-                        (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
-                            arithmetic_proof(program, ty, *operator, left.interval, right.interval)
-                        })
-                    });
-                    let result_ty = left_value.map(|value| value.ty);
-                    values.insert(
-                        *result,
-                        proof.zip(result_ty).map(|(proof, ty)| AbstractValue {
-                            ty,
-                            interval: proof.result,
-                        }),
-                    );
-                    if let Some(proof) = proof {
-                        proofs
-                            .proofs
-                            .insert((function.id.as_u32(), block.id.as_u32(), index), proof);
-                    }
-                }
-                _ => {
-                    if let Some(result) = instruction_result(instruction) {
-                        values.insert(result, None);
+                for &target in targets {
+                    if dominators[source].contains(&target) {
+                        headers[target] = true;
                     }
                 }
             }
+            return Some(headers);
+        }
+    }
+    None
+}
+
+fn unknown_local_ranges(function: &Function) -> LocalRanges {
+    function
+        .locals
+        .iter()
+        .map(|local| (local.id, None))
+        .collect()
+}
+
+fn flow_step_limit(block_count: usize, local_count: usize) -> usize {
+    block_count
+        .saturating_mul(local_count.max(1))
+        .saturating_mul(64)
+        .clamp(256, MAX_FLOW_STEPS)
+}
+
+fn widen_to_fixed_point(
+    program: &Program,
+    function: &Function,
+    graph: &ControlFlowGraph,
+    local_types: &BTreeMap<LocalId, Type>,
+    initial: &LocalRanges,
+) -> Option<Vec<Option<LocalRanges>>> {
+    let block_count = function.blocks.len();
+    let mut incoming = vec![None; block_count];
+    incoming[graph.entry] = Some(initial.clone());
+    let mut edge_ranges = vec![BTreeMap::new(); block_count];
+    let mut update_counts = vec![0; block_count];
+    let mut queued = vec![false; block_count];
+    let mut queue = VecDeque::from([graph.entry]);
+    queued[graph.entry] = true;
+    let step_limit = flow_step_limit(block_count, local_types.len());
+    let mut steps = 0;
+
+    while let Some(block_index) = queue.pop_front() {
+        queued[block_index] = false;
+        steps += 1;
+        if steps > step_limit {
+            return None;
+        }
+        let Some(state) = incoming[block_index].clone() else {
+            continue;
+        };
+        let next_edges = transfer_block(
+            program,
+            function,
+            graph,
+            block_index,
+            &state,
+            local_types,
+            false,
+        )
+        .edges;
+        if next_edges == edge_ranges[block_index] {
+            continue;
+        }
+        edge_ranges[block_index] = next_edges;
+        for &successor in &graph.successors[block_index] {
+            let candidate = recompute_incoming(successor, graph, &edge_ranges, initial);
+            let next = widen_state_update(
+                incoming[successor].as_ref(),
+                candidate,
+                successor,
+                graph.loop_headers[successor],
+                &mut update_counts,
+                program,
+                local_types,
+            );
+            if incoming[successor] != next {
+                incoming[successor] = next;
+                if !queued[successor] {
+                    queue.push_back(successor);
+                    queued[successor] = true;
+                }
+            }
+        }
+    }
+    Some(incoming)
+}
+
+fn narrow_to_fixed_point(
+    program: &Program,
+    function: &Function,
+    graph: &ControlFlowGraph,
+    local_types: &BTreeMap<LocalId, Type>,
+    initial: &LocalRanges,
+    mut incoming: Vec<Option<LocalRanges>>,
+) -> Option<Vec<Option<LocalRanges>>> {
+    let block_count = function.blocks.len();
+    let mut edge_ranges = vec![BTreeMap::new(); block_count];
+    for (block_index, state) in incoming.iter().enumerate() {
+        if let Some(state) = state {
+            edge_ranges[block_index] = transfer_block(
+                program,
+                function,
+                graph,
+                block_index,
+                state,
+                local_types,
+                false,
+            )
+            .edges;
+        }
+    }
+
+    let mut queued = vec![false; block_count];
+    let mut queue = VecDeque::new();
+    for block_index in 0..block_count {
+        let candidate = recompute_incoming(block_index, graph, &edge_ranges, initial);
+        let next = narrow_state(incoming[block_index].as_ref(), candidate);
+        if incoming[block_index] != next {
+            incoming[block_index] = next;
+            queue.push_back(block_index);
+            queued[block_index] = true;
+        }
+    }
+
+    let step_limit = flow_step_limit(block_count, local_types.len());
+    let mut steps = 0;
+    while let Some(block_index) = queue.pop_front() {
+        queued[block_index] = false;
+        steps += 1;
+        if steps > step_limit {
+            return None;
+        }
+        let next_edges = match incoming[block_index].as_ref() {
+            Some(state) => {
+                transfer_block(
+                    program,
+                    function,
+                    graph,
+                    block_index,
+                    state,
+                    local_types,
+                    false,
+                )
+                .edges
+            }
+            None => BTreeMap::new(),
+        };
+        if next_edges == edge_ranges[block_index] {
+            continue;
+        }
+        edge_ranges[block_index] = next_edges;
+        for &successor in &graph.successors[block_index] {
+            let candidate = recompute_incoming(successor, graph, &edge_ranges, initial);
+            let next = narrow_state(incoming[successor].as_ref(), candidate);
+            if incoming[successor] != next {
+                incoming[successor] = next;
+                if !queued[successor] {
+                    queue.push_back(successor);
+                    queued[successor] = true;
+                }
+            }
+        }
+    }
+    Some(incoming)
+}
+
+fn recompute_incoming(
+    block_index: usize,
+    graph: &ControlFlowGraph,
+    edge_ranges: &[EdgeRanges],
+    initial: &LocalRanges,
+) -> Option<LocalRanges> {
+    let mut merged = (block_index == graph.entry).then(|| initial.clone());
+    for &predecessor in &graph.predecessors[block_index] {
+        let Some(edge) = edge_ranges[predecessor].get(&block_index) else {
+            continue;
+        };
+        merged = Some(match merged {
+            Some(state) => join_local_ranges(&state, edge),
+            None => edge.clone(),
+        });
+    }
+    merged
+}
+
+fn join_local_ranges(left: &LocalRanges, right: &LocalRanges) -> LocalRanges {
+    left.iter()
+        .map(|(&local, left_value)| {
+            let left_value = *left_value;
+            let right_value = right.get(&local).copied().flatten();
+            let joined = left_value.zip(right_value).and_then(|(left, right)| {
+                (left.ty == right.ty).then_some(AbstractValue {
+                    ty: left.ty,
+                    interval: Interval {
+                        lo: left.interval.lo.min(right.interval.lo),
+                        hi: left.interval.hi.max(right.interval.hi),
+                    },
+                })
+            });
+            (local, joined)
+        })
+        .collect()
+}
+
+fn widen_state_update(
+    old: Option<&LocalRanges>,
+    candidate: Option<LocalRanges>,
+    block_index: usize,
+    should_widen: bool,
+    update_counts: &mut [usize],
+    program: &Program,
+    local_types: &BTreeMap<LocalId, Type>,
+) -> Option<LocalRanges> {
+    match (old, candidate) {
+        (None, candidate) => candidate,
+        (Some(old), None) => Some(old.clone()),
+        (Some(old), Some(candidate)) => {
+            let joined = join_local_ranges(old, &candidate);
+            if &joined == old || !should_widen {
+                return Some(joined);
+            }
+            update_counts[block_index] = update_counts[block_index].saturating_add(1);
+            if update_counts[block_index] < WIDEN_AFTER_UPDATES {
+                return Some(joined);
+            }
+            Some(widen_local_ranges(old, &joined, program, local_types))
         }
     }
 }
 
-fn recompute_expected(program: &Program) -> RangeProofs {
-    // Keep verification as a separate traversal over the original MIR. It
-    // rebuilds values/locals and derives every entry rather than validating a
-    // candidate witness in place.
-    let mut expected = RangeProofs::default();
-    for function in &program.functions {
-        for block in &function.blocks {
-            let mut intervals = BTreeMap::<ValueId, Option<AbstractValue>>::new();
-            let mut local_intervals = BTreeMap::<LocalId, Option<AbstractValue>>::new();
-            for (instruction_index, instruction) in block.instructions.iter().enumerate() {
-                let derived = match instruction {
-                    Inst::Const {
-                        result,
-                        value: Constant::Integer { value, ty },
-                    } => {
-                        let abstract_value = integer_domain(program, *ty).and_then(|domain| {
-                            if *value < domain.lo || *value > domain.hi {
-                                None
-                            } else {
-                                Some(AbstractValue {
-                                    ty: *ty,
-                                    interval: interval(*value, *value)?,
-                                })
-                            }
-                        });
-                        intervals.insert(*result, abstract_value);
-                        None
-                    }
-                    Inst::LoadLocal { result, local } => {
-                        intervals.insert(*result, local_intervals.get(local).copied().flatten());
-                        None
-                    }
-                    Inst::StoreLocal { local, value } => {
-                        local_intervals.insert(*local, intervals.get(value).copied().flatten());
-                        None
-                    }
-                    Inst::Binary {
-                        result,
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        let left_value = intervals.get(left).copied().flatten();
-                        let right_value = intervals.get(right).copied().flatten();
-                        let witness = left_value.zip(right_value).and_then(|(left, right)| {
-                            (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
-                                arithmetic_proof(
-                                    program,
-                                    ty,
-                                    *operator,
-                                    left.interval,
-                                    right.interval,
-                                )
+fn widen_local_ranges(
+    old: &LocalRanges,
+    joined: &LocalRanges,
+    program: &Program,
+    local_types: &BTreeMap<LocalId, Type>,
+) -> LocalRanges {
+    old.iter()
+        .map(|(&local, old_value)| {
+            let old_value = *old_value;
+            let joined_value = joined.get(&local).copied().flatten();
+            let widened = old_value.zip(joined_value).and_then(|(old, joined)| {
+                if old.ty != joined.ty {
+                    return None;
+                }
+                let domain = integer_domain(program, *local_types.get(&local)?)?;
+                Some(AbstractValue {
+                    ty: old.ty,
+                    interval: Interval {
+                        lo: if joined.interval.lo < old.interval.lo {
+                            i64::try_from(domain.lo).ok()?
+                        } else {
+                            joined.interval.lo
+                        },
+                        hi: if joined.interval.hi > old.interval.hi {
+                            i64::try_from(domain.hi).ok()?
+                        } else {
+                            joined.interval.hi
+                        },
+                    },
+                })
+            });
+            (local, widened)
+        })
+        .collect()
+}
+
+fn narrow_state(old: Option<&LocalRanges>, candidate: Option<LocalRanges>) -> Option<LocalRanges> {
+    match (old, candidate) {
+        (_, None) => None,
+        (None, Some(candidate)) => Some(candidate),
+        (Some(old), Some(candidate)) => Some(
+            old.iter()
+                .map(|(&local, old_value)| {
+                    let old_value = *old_value;
+                    let candidate_value = candidate.get(&local).copied().flatten();
+                    let narrowed = match (old_value, candidate_value) {
+                        (Some(old), Some(candidate)) if old.ty == candidate.ty => {
+                            let lo = old.interval.lo.max(candidate.interval.lo);
+                            let hi = old.interval.hi.min(candidate.interval.hi);
+                            (lo <= hi).then_some(AbstractValue {
+                                ty: old.ty,
+                                interval: Interval { lo, hi },
                             })
-                        });
-                        let result_ty = left_value.map(|value| value.ty);
-                        intervals.insert(
-                            *result,
-                            witness.zip(result_ty).map(|(proof, ty)| AbstractValue {
-                                ty,
-                                interval: proof.result,
-                            }),
-                        );
-                        witness.map(|proof| {
-                            (
-                                (function.id.as_u32(), block.id.as_u32(), instruction_index),
-                                proof,
-                            )
-                        })
-                    }
-                    _ => {
-                        if let Some(result) = instruction_result(instruction) {
-                            intervals.insert(result, None);
                         }
-                        None
-                    }
-                };
-                if let Some((key, proof)) = derived {
-                    expected.proofs.insert(key, proof);
+                        (Some(old), None) => Some(old),
+                        (None, Some(candidate)) => Some(candidate),
+                        _ => None,
+                    };
+                    (local, narrowed)
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn transfer_block(
+    program: &Program,
+    function: &Function,
+    graph: &ControlFlowGraph,
+    block_index: usize,
+    incoming: &LocalRanges,
+    local_types: &BTreeMap<LocalId, Type>,
+    collect_proofs: bool,
+) -> BlockTransfer {
+    let block = &function.blocks[block_index];
+    let mut state = incoming.clone();
+    let mut values = BTreeMap::<ValueId, Option<AbstractValue>>::new();
+    let mut loaded_locals = BTreeMap::<ValueId, LoadedLocal>::new();
+    let mut comparisons = BTreeMap::<ValueId, ComparisonFact>::new();
+    let mut last_stores = BTreeMap::<LocalId, Option<usize>>::new();
+    let mut proofs = Vec::new();
+
+    for (index, instruction) in block.instructions.iter().enumerate() {
+        match instruction {
+            Inst::Const {
+                result,
+                value: Constant::Integer { value, ty },
+            } => {
+                values.insert(*result, abstract_constant(program, *value, *ty));
+            }
+            Inst::LoadLocal { result, local } => {
+                values.insert(*result, state.get(local).copied().flatten());
+                loaded_locals.insert(
+                    *result,
+                    LoadedLocal {
+                        local: *local,
+                        last_store: last_stores.get(local).copied().flatten(),
+                    },
+                );
+            }
+            Inst::StoreLocal { local, value } => {
+                let stored = values.get(value).copied().flatten();
+                let value = stored.filter(|value| local_types.get(local) == Some(&value.ty));
+                state.insert(*local, value);
+                last_stores.insert(*local, Some(index));
+            }
+            Inst::Binary {
+                result,
+                operator,
+                left,
+                right,
+            } => {
+                let left_value = values.get(left).copied().flatten();
+                let right_value = values.get(right).copied().flatten();
+                let proof = left_value.zip(right_value).and_then(|(left, right)| {
+                    (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
+                        arithmetic_proof(program, ty, *operator, left.interval, right.interval)
+                    })
+                });
+                let result_ty = left_value.map(|value| value.ty);
+                values.insert(
+                    *result,
+                    proof.zip(result_ty).map(|(proof, ty)| AbstractValue {
+                        ty,
+                        interval: proof.result,
+                    }),
+                );
+                if collect_proofs && let Some(proof) = proof {
+                    proofs.push((index, proof));
+                }
+                if let Some(fact) = comparison_fact(
+                    *operator,
+                    *left,
+                    *right,
+                    &values,
+                    &loaded_locals,
+                    &last_stores,
+                    local_types,
+                ) {
+                    comparisons.insert(*result, fact);
+                }
+            }
+            _ => {
+                if let Some(result) = instruction_result(instruction) {
+                    values.insert(result, None);
                 }
             }
         }
     }
-    expected
+
+    let mut edges = BTreeMap::new();
+    let mut route = |target: BlockId, target_state: LocalRanges| {
+        if let Some(&target_index) = graph.block_indices.get(&target) {
+            edges
+                .entry(target_index)
+                .and_modify(|existing| {
+                    *existing = join_local_ranges(existing, &target_state);
+                })
+                .or_insert(target_state);
+        }
+    };
+    match &block.terminator {
+        Terminator::Goto(target) => route(*target, state),
+        Terminator::Branch {
+            condition,
+            then_block,
+            else_block,
+        } if then_block == else_block => route(*then_block, state),
+        Terminator::Branch {
+            condition,
+            then_block,
+            else_block,
+        } => {
+            let fact = comparisons
+                .get(condition)
+                .copied()
+                .filter(|fact| last_stores.get(&fact.local).copied().flatten() == fact.last_store);
+            match fact {
+                Some(fact) => {
+                    if let Some(then_state) = refine_local(program, local_types, &state, fact, true)
+                    {
+                        route(*then_block, then_state);
+                    }
+                    if let Some(else_state) =
+                        refine_local(program, local_types, &state, fact, false)
+                    {
+                        route(*else_block, else_state);
+                    }
+                }
+                None => {
+                    route(*then_block, state.clone());
+                    route(*else_block, state);
+                }
+            }
+        }
+        Terminator::SwitchTag { cases, default, .. } => {
+            for (_, target) in cases {
+                route(*target, state.clone());
+            }
+            route(*default, state);
+        }
+        Terminator::Checkpoint { next, .. } => {
+            route(*next, unknown_local_ranges(function));
+        }
+        Terminator::Return(_) | Terminator::Trap(_) => {}
+    }
+    BlockTransfer { edges, proofs }
+}
+
+fn abstract_constant(program: &Program, value: i128, ty: Type) -> Option<AbstractValue> {
+    let domain = integer_domain(program, ty)?;
+    if value < domain.lo || value > domain.hi {
+        return None;
+    }
+    Some(AbstractValue {
+        ty,
+        interval: interval(value, value)?,
+    })
+}
+
+fn comparison_fact(
+    operator: BinaryOp,
+    left: ValueId,
+    right: ValueId,
+    values: &BTreeMap<ValueId, Option<AbstractValue>>,
+    loaded_locals: &BTreeMap<ValueId, LoadedLocal>,
+    last_stores: &BTreeMap<LocalId, Option<usize>>,
+    local_types: &BTreeMap<LocalId, Type>,
+) -> Option<ComparisonFact> {
+    if !is_comparison(operator) {
+        return None;
+    }
+    if let Some(loaded) = loaded_locals.get(&left).copied()
+        && last_stores.get(&loaded.local).copied().flatten() == loaded.last_store
+        && let (Some(ty), Some(constant)) = (
+            local_types.get(&loaded.local).copied(),
+            values.get(&right).copied().flatten(),
+        )
+        && ty == constant.ty
+        && constant.interval.lo == constant.interval.hi
+    {
+        return Some(ComparisonFact {
+            local: loaded.local,
+            ty,
+            operator,
+            constant: constant.interval.lo,
+            last_store: loaded.last_store,
+        });
+    }
+    if let Some(loaded) = loaded_locals.get(&right).copied()
+        && last_stores.get(&loaded.local).copied().flatten() == loaded.last_store
+        && let (Some(ty), Some(constant)) = (
+            local_types.get(&loaded.local).copied(),
+            values.get(&left).copied().flatten(),
+        )
+        && ty == constant.ty
+        && constant.interval.lo == constant.interval.hi
+    {
+        return Some(ComparisonFact {
+            local: loaded.local,
+            ty,
+            operator: reverse_comparison(operator)?,
+            constant: constant.interval.lo,
+            last_store: loaded.last_store,
+        });
+    }
+    None
+}
+
+fn is_comparison(operator: BinaryOp) -> bool {
+    matches!(
+        operator,
+        BinaryOp::Less
+            | BinaryOp::LessEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterEqual
+            | BinaryOp::Equal
+            | BinaryOp::NotEqual
+    )
+}
+
+fn reverse_comparison(operator: BinaryOp) -> Option<BinaryOp> {
+    match operator {
+        BinaryOp::Less => Some(BinaryOp::Greater),
+        BinaryOp::LessEqual => Some(BinaryOp::GreaterEqual),
+        BinaryOp::Greater => Some(BinaryOp::Less),
+        BinaryOp::GreaterEqual => Some(BinaryOp::LessEqual),
+        BinaryOp::Equal => Some(BinaryOp::Equal),
+        BinaryOp::NotEqual => Some(BinaryOp::NotEqual),
+        _ => None,
+    }
+}
+
+fn negate_comparison(operator: BinaryOp) -> Option<BinaryOp> {
+    match operator {
+        BinaryOp::Less => Some(BinaryOp::GreaterEqual),
+        BinaryOp::LessEqual => Some(BinaryOp::Greater),
+        BinaryOp::Greater => Some(BinaryOp::LessEqual),
+        BinaryOp::GreaterEqual => Some(BinaryOp::Less),
+        BinaryOp::Equal => Some(BinaryOp::NotEqual),
+        BinaryOp::NotEqual => Some(BinaryOp::Equal),
+        _ => None,
+    }
+}
+
+fn refine_local(
+    program: &Program,
+    local_types: &BTreeMap<LocalId, Type>,
+    state: &LocalRanges,
+    fact: ComparisonFact,
+    truth: bool,
+) -> Option<LocalRanges> {
+    let ty = local_types.get(&fact.local).copied()?;
+    if ty != fact.ty {
+        return Some(state.clone());
+    }
+    let domain = integer_domain(program, ty)?;
+    let domain_interval = interval(domain.lo, domain.hi)?;
+    let current = state
+        .get(&fact.local)
+        .copied()
+        .flatten()
+        .filter(|value| value.ty == ty)
+        .map_or(domain_interval, |value| value.interval);
+    let operator = if truth {
+        fact.operator
+    } else {
+        negate_comparison(fact.operator)?
+    };
+    let narrowed = refine_interval(current, operator, fact.constant)?;
+    let mut refined = state.clone();
+    refined.insert(
+        fact.local,
+        Some(AbstractValue {
+            ty,
+            interval: narrowed,
+        }),
+    );
+    Some(refined)
+}
+
+fn refine_interval(current: Interval, operator: BinaryOp, constant: i64) -> Option<Interval> {
+    let current_lo = i128::from(current.lo);
+    let current_hi = i128::from(current.hi);
+    let constant = i128::from(constant);
+    let (lo, hi) = match operator {
+        BinaryOp::Less => (current_lo, current_hi.min(constant - 1)),
+        BinaryOp::LessEqual => (current_lo, current_hi.min(constant)),
+        BinaryOp::Greater => (current_lo.max(constant + 1), current_hi),
+        BinaryOp::GreaterEqual => (current_lo.max(constant), current_hi),
+        BinaryOp::Equal => {
+            if constant < current_lo || constant > current_hi {
+                return None;
+            }
+            (constant, constant)
+        }
+        BinaryOp::NotEqual => {
+            if constant < current_lo || constant > current_hi {
+                return Some(current);
+            }
+            if current_lo == current_hi {
+                return None;
+            }
+            if constant == current_lo {
+                (current_lo + 1, current_hi)
+            } else if constant == current_hi {
+                (current_lo, current_hi - 1)
+            } else {
+                return Some(current);
+            }
+        }
+        _ => return Some(current),
+    };
+    interval(lo, hi)
 }
 
 fn arithmetic_proof(
@@ -456,6 +1121,46 @@ mod tests {
         }
     }
 
+    fn block(id: u32, instructions: Vec<Inst>, terminator: Terminator) -> Block {
+        Block {
+            id: BlockId::new(id),
+            instructions,
+            terminator,
+        }
+    }
+
+    fn local(id: u32, ty: Type, kind: LocalKind) -> Local {
+        Local {
+            id: LocalId::new(id),
+            name: Some(format!("local_{id}")),
+            ty,
+            kind,
+        }
+    }
+
+    fn cfg_program(locals: Vec<Local>, params: Vec<LocalId>, blocks: Vec<Block>) -> Program {
+        Program {
+            types: TypeTable::default(),
+            type_declarations: vec![],
+            functions: vec![Function {
+                id: FunctionId::new(0),
+                source_path: "src/main.sctt".to_owned(),
+                module_path: "test".to_owned(),
+                name: "main".to_owned(),
+                is_async: false,
+                async_frame: None,
+                signature: Signature {
+                    parameters: vec![],
+                    return_type: Type::Unit,
+                },
+                params,
+                locals,
+                entry: BlockId::new(0),
+                blocks,
+            }],
+        }
+    }
+
     fn program(instructions: Vec<Inst>) -> Program {
         Program {
             types: TypeTable::default(),
@@ -549,7 +1254,7 @@ mod tests {
     }
 
     #[test]
-    fn does_not_carry_local_constants_across_basic_blocks() {
+    fn propagates_local_constants_across_basic_blocks() {
         let mut program = program(vec![
             constant(0, 40),
             Inst::StoreLocal {
@@ -576,7 +1281,12 @@ mod tests {
             ],
             terminator: crate::Terminator::Return(None),
         });
-        assert!(prove_program(&program).is_empty());
+        let proofs = prove_program(&program);
+        let proof = proofs
+            .get(FunctionId::new(0), BlockId::new(1), 2)
+            .expect("constant local reaches the successor block");
+        assert_eq!((proof.result.lo(), proof.result.hi()), (42, 42));
+        verify_proofs(&program, &proofs).expect("cross-block proof reconstruction");
     }
 
     #[test]
@@ -742,5 +1452,719 @@ mod tests {
             );
         }
         verify_proofs(&program, &proofs).expect("fixed-width boundary proofs");
+    }
+
+    #[test]
+    fn proves_positive_and_negative_seed_guarded_loops() {
+        let program = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 0),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, 10),
+                        binary(3, BinaryOp::Less, 1, 2),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(3),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(4),
+                    },
+                ),
+                block(
+                    2,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(4),
+                            local: LocalId::new(0),
+                        },
+                        constant(5, 1),
+                        binary(6, BinaryOp::Add, 4, 5),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(6),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(
+                    4,
+                    vec![
+                        constant(7, -10),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(7),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(5)),
+                ),
+                block(
+                    5,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(8),
+                            local: LocalId::new(0),
+                        },
+                        constant(9, 0),
+                        binary(10, BinaryOp::Less, 8, 9),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(10),
+                        then_block: BlockId::new(6),
+                        else_block: BlockId::new(7),
+                    },
+                ),
+                block(
+                    6,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(11),
+                            local: LocalId::new(0),
+                        },
+                        constant(12, 1),
+                        binary(13, BinaryOp::Add, 11, 12),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(13),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(5)),
+                ),
+                block(7, vec![], Terminator::Return(None)),
+            ],
+        );
+        let proofs = prove_program(&program);
+        let positive = proofs
+            .get(FunctionId::new(0), BlockId::new(2), 2)
+            .expect("positive loop body proof");
+        assert_eq!((positive.left.lo(), positive.left.hi()), (0, 9));
+        assert_eq!((positive.result.lo(), positive.result.hi()), (1, 10));
+        let negative = proofs
+            .get(FunctionId::new(0), BlockId::new(6), 2)
+            .expect("negative loop body proof");
+        assert_eq!((negative.left.lo(), negative.left.hi()), (-10, -1));
+        assert_eq!((negative.result.lo(), negative.result.hi()), (-9, 0));
+        verify_proofs(&program, &proofs).expect("loop proofs reconstruct");
+    }
+
+    #[test]
+    fn refines_reversed_comparisons_and_false_edges() {
+        let reversed = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Parameter)],
+            vec![LocalId::new(0)],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 10),
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        binary(2, BinaryOp::Greater, 0, 1),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(2),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(3),
+                            local: LocalId::new(0),
+                        },
+                        constant(4, 1),
+                        binary(5, BinaryOp::Add, 3, 4),
+                    ],
+                    Terminator::Return(None),
+                ),
+                block(2, vec![], Terminator::Return(None)),
+            ],
+        );
+        let reversed_proofs = prove_program(&reversed);
+        let proof = reversed_proofs
+            .get(FunctionId::new(0), BlockId::new(1), 2)
+            .expect("reversed comparison proves i < 10");
+        assert_eq!((proof.left.lo(), proof.left.hi()), (i64::MIN, 9));
+        assert_eq!((proof.result.lo(), proof.result.hi()), (i64::MIN + 1, 10));
+
+        let false_edge = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Parameter)],
+            vec![LocalId::new(0)],
+            vec![
+                block(
+                    0,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(0),
+                            local: LocalId::new(0),
+                        },
+                        constant(1, 0),
+                        binary(2, BinaryOp::GreaterEqual, 0, 1),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(2),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(1),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(4),
+                            local: LocalId::new(0),
+                        },
+                        constant(5, 1),
+                        binary(6, BinaryOp::Add, 4, 5),
+                    ],
+                    Terminator::Return(None),
+                ),
+                block(2, vec![], Terminator::Return(None)),
+            ],
+        );
+        let false_proofs = prove_program(&false_edge);
+        let proof = false_proofs
+            .get(FunctionId::new(0), BlockId::new(1), 2)
+            .expect("false edge of i >= 0 proves i < 0");
+        assert_eq!((proof.left.lo(), proof.left.hi()), (i64::MIN, -1));
+        assert_eq!((proof.result.lo(), proof.result.hi()), (i64::MIN + 1, 0));
+    }
+
+    #[test]
+    fn joins_multiple_predecessors_and_rejects_stale_or_duplicate_guards() {
+        let joined = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![Inst::Const {
+                        result: ValueId::new(0),
+                        value: Constant::Bool(true),
+                    }],
+                    Terminator::Branch {
+                        condition: ValueId::new(0),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        constant(1, 1),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(1),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(3)),
+                ),
+                block(
+                    2,
+                    vec![
+                        constant(2, 10),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(2),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(3)),
+                ),
+                block(
+                    3,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(3),
+                            local: LocalId::new(0),
+                        },
+                        constant(4, 1),
+                        binary(5, BinaryOp::Add, 3, 4),
+                    ],
+                    Terminator::Return(None),
+                ),
+            ],
+        );
+        let joined_proofs = prove_program(&joined);
+        let proof = joined_proofs
+            .get(FunctionId::new(0), BlockId::new(3), 2)
+            .expect("join keeps the union of both predecessor ranges");
+        assert_eq!((proof.left.lo(), proof.left.hi()), (1, 10));
+        assert_eq!((proof.result.lo(), proof.result.hi()), (2, 11));
+
+        let stale_guard = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 0),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, 10),
+                        binary(3, BinaryOp::Less, 1, 2),
+                        constant(4, i64::MAX as i128),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(4),
+                        },
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(3),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(3),
+                    },
+                ),
+                block(
+                    2,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(5),
+                            local: LocalId::new(0),
+                        },
+                        constant(6, 1),
+                        binary(7, BinaryOp::Add, 5, 6),
+                    ],
+                    Terminator::Return(None),
+                ),
+                block(3, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&stale_guard).is_empty());
+
+        let duplicate_target = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 0),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, 10),
+                        binary(3, BinaryOp::Less, 1, 2),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(3),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    2,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(4),
+                            local: LocalId::new(0),
+                        },
+                        constant(5, 1),
+                        binary(6, BinaryOp::Add, 4, 5),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(6),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+            ],
+        );
+        assert!(prove_program(&duplicate_target).is_empty());
+    }
+
+    #[test]
+    fn keeps_unknown_unbounded_impossible_and_unsupported_ranges_checked() {
+        let unknown_seed = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Parameter)],
+            vec![LocalId::new(0)],
+            vec![
+                block(
+                    0,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(0),
+                            local: LocalId::new(0),
+                        },
+                        constant(1, 0),
+                        binary(2, BinaryOp::Greater, 0, 1),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(2),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(3),
+                            local: LocalId::new(0),
+                        },
+                        constant(4, 1),
+                        binary(5, BinaryOp::Add, 3, 4),
+                    ],
+                    Terminator::Goto(BlockId::new(0)),
+                ),
+                block(2, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&unknown_seed).is_empty());
+
+        let unbounded = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 0),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(
+                    1,
+                    vec![Inst::Const {
+                        result: ValueId::new(1),
+                        value: Constant::Bool(true),
+                    }],
+                    Terminator::Branch {
+                        condition: ValueId::new(1),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(3),
+                    },
+                ),
+                block(
+                    2,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(2),
+                            local: LocalId::new(0),
+                        },
+                        constant(3, 1),
+                        binary(4, BinaryOp::Add, 2, 3),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(4),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(3, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&unbounded).is_empty());
+
+        let impossible_minimum = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, i64::MIN as i128),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, i64::MIN as i128),
+                        binary(3, BinaryOp::Less, 1, 2),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(3),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(4),
+                            local: LocalId::new(0),
+                        },
+                        constant(5, 1),
+                        binary(6, BinaryOp::Subtract, 4, 5),
+                    ],
+                    Terminator::Return(None),
+                ),
+                block(2, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&impossible_minimum).is_empty());
+
+        let impossible_maximum = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, i64::MAX as i128),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, i64::MAX as i128),
+                        binary(3, BinaryOp::Greater, 1, 2),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(3),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(4),
+                            local: LocalId::new(0),
+                        },
+                        constant(5, 1),
+                        binary(6, BinaryOp::Add, 4, 5),
+                    ],
+                    Terminator::Return(None),
+                ),
+                block(2, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&impossible_maximum).is_empty());
+
+        let unsupported = program(vec![
+            typed_constant(0, u64::MAX as i128, Type::U64),
+            typed_constant(1, 1, Type::U64),
+            binary(2, BinaryOp::Add, 0, 1),
+        ]);
+        assert!(prove_program(&unsupported).is_empty());
+    }
+
+    #[test]
+    fn does_not_propagate_async_or_checkpoint_local_facts() {
+        let mut asynchronous = program(vec![
+            constant(0, 1),
+            constant(1, 2),
+            binary(2, BinaryOp::Add, 0, 1),
+        ]);
+        asynchronous.functions[0].is_async = true;
+        assert!(prove_program(&asynchronous).is_empty());
+
+        let checkpoint = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 40),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                    ],
+                    Terminator::Checkpoint {
+                        next: BlockId::new(1),
+                        cleanup: vec![],
+                    },
+                ),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(1),
+                            local: LocalId::new(0),
+                        },
+                        constant(2, 2),
+                        binary(3, BinaryOp::Add, 1, 2),
+                    ],
+                    Terminator::Return(None),
+                ),
+            ],
+        );
+        assert!(prove_program(&checkpoint).is_empty());
+    }
+
+    #[test]
+    fn leaves_nested_unknown_loops_unproved() {
+        let nested = cfg_program(
+            vec![
+                local(0, Type::Int, LocalKind::Parameter),
+                local(1, Type::Int, LocalKind::Parameter),
+            ],
+            vec![LocalId::new(0), LocalId::new(1)],
+            vec![
+                block(0, vec![], Terminator::Goto(BlockId::new(1))),
+                block(
+                    1,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(0),
+                            local: LocalId::new(0),
+                        },
+                        constant(1, 0),
+                        binary(2, BinaryOp::Greater, 0, 1),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(2),
+                        then_block: BlockId::new(2),
+                        else_block: BlockId::new(6),
+                    },
+                ),
+                block(2, vec![], Terminator::Goto(BlockId::new(3))),
+                block(
+                    3,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(3),
+                            local: LocalId::new(1),
+                        },
+                        constant(4, 0),
+                        binary(5, BinaryOp::Greater, 3, 4),
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(5),
+                        then_block: BlockId::new(4),
+                        else_block: BlockId::new(5),
+                    },
+                ),
+                block(
+                    4,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(6),
+                            local: LocalId::new(1),
+                        },
+                        constant(7, 1),
+                        binary(8, BinaryOp::Add, 6, 7),
+                        Inst::StoreLocal {
+                            local: LocalId::new(1),
+                            value: ValueId::new(8),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(3)),
+                ),
+                block(
+                    5,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(9),
+                            local: LocalId::new(0),
+                        },
+                        constant(10, 1),
+                        binary(11, BinaryOp::Add, 9, 10),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(11),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+                block(6, vec![], Terminator::Return(None)),
+            ],
+        );
+        assert!(prove_program(&nested).is_empty());
+    }
+
+    #[test]
+    fn abandons_nonconvergent_irreducible_control_flow() {
+        let irreducible = cfg_program(
+            vec![local(0, Type::Int, LocalKind::Let)],
+            vec![],
+            vec![
+                block(
+                    0,
+                    vec![
+                        constant(0, 0),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(0),
+                        },
+                        Inst::Const {
+                            result: ValueId::new(1),
+                            value: Constant::Bool(true),
+                        },
+                    ],
+                    Terminator::Branch {
+                        condition: ValueId::new(1),
+                        then_block: BlockId::new(1),
+                        else_block: BlockId::new(2),
+                    },
+                ),
+                block(1, vec![], Terminator::Goto(BlockId::new(2))),
+                block(
+                    2,
+                    vec![
+                        Inst::LoadLocal {
+                            result: ValueId::new(2),
+                            local: LocalId::new(0),
+                        },
+                        constant(3, 1),
+                        binary(4, BinaryOp::Add, 2, 3),
+                        Inst::StoreLocal {
+                            local: LocalId::new(0),
+                            value: ValueId::new(4),
+                        },
+                    ],
+                    Terminator::Goto(BlockId::new(1)),
+                ),
+            ],
+        );
+        assert!(prove_program(&irreducible).is_empty());
     }
 }
