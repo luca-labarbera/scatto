@@ -870,9 +870,11 @@ read. A child process imposes an eight-second hard deadline.
 
 The focused test, runtime Clippy and formatter passed on macOS arm64. GitHub
 run 46871450463 on the original PR candidate was cancelled after earlier P2
-tests failed because the worker registry reported `Limit`; the new
-native-read case itself reported `ok` in that run. It is not Linux conformance
-evidence.
+tests failed because the worker registry reported `Limit`; the new native-read
+case itself reported `ok` in that run. A later full Linux workflow-dispatch
+run 46887922492 passed on `dfd1805452c3fadaf4a2e0ecbf9ed1e9b500183f` with
+217 serial runtime tests and the complete workspace suite; it also logged this
+native-read case as passed.
 
 This covers the filesystem full-read plus GC portion of T-P05. Channel
 suspension, worker registration/exit during a native call, worker limits and
