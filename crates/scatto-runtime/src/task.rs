@@ -3202,7 +3202,7 @@ mod tests {
     struct BatchBenchCounter {
         polls: AtomicUsize,
         main_worker: WorkerId,
-        helper_worker: WorkerId,
+        helper_worker: Option<WorkerId>,
         main_seen: AtomicBool,
         helper_seen: AtomicBool,
     }
@@ -3221,7 +3221,7 @@ mod tests {
         if worker == counter.main_worker {
             counter.main_seen.store(true, Ordering::SeqCst);
         }
-        if worker == counter.helper_worker {
+        if counter.helper_worker == Some(worker) {
             counter.helper_seen.store(true, Ordering::SeqCst);
         }
         TASK_STATUS_READY
@@ -5174,7 +5174,7 @@ mod tests {
             }
             let elapsed = started.elapsed();
             println!(
-                "p-b0,n=1,tasks={},elapsed_ns={},ns_per_task={}",
+                "p-b0,n=1,workload=serial_await,tasks={},elapsed_ns={},ns_per_task={}",
                 size,
                 elapsed.as_nanos(),
                 elapsed.as_nanos() / *size as u128
@@ -5182,54 +5182,132 @@ mod tests {
         }
 
         let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+
         for size in sizes {
-            let stop = Arc::new(AtomicBool::new(false));
-            let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
-            let helper_worker = ready.recv().expect("helper worker identity");
-            install_test_work_stealing(&[main_worker, helper_worker], size)
-                .expect("install work-stealing queues");
-            let scheduler = WorkStealingTestGuard;
-            let counter = Box::new(BatchBenchCounter {
-                polls: AtomicUsize::new(0),
-                main_worker,
-                helper_worker,
-                main_seen: AtomicBool::new(false),
-                helper_seen: AtomicBool::new(false),
-            });
-            let started = Instant::now();
-            let mut handles = Vec::with_capacity(size);
-            for _ in 0..size {
-                handles.push(new_pointer_task(
-                    benchmark_batch_poll as *const () as usize,
-                    (&*counter as *const BatchBenchCounter).cast(),
-                ));
-            }
-            with_tasks(|tasks| {
-                for handle in &handles {
-                    assert_eq!(tasks.enqueue_first(*handle), ScheduleResult::Enqueued);
+            for with_helper in [false, true] {
+                let stop = Arc::new(AtomicBool::new(false));
+                let (helper_worker, helper, start) = if with_helper {
+                    let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+                    let helper_worker = match ready.recv_timeout(Duration::from_secs(1)) {
+                        Ok(worker) => worker,
+                        Err(error) => {
+                            stop.store(true, Ordering::Release);
+                            let _ = start.send(());
+                            let _ = helper.join();
+                            panic!("helper worker did not report identity: {error}");
+                        }
+                    };
+                    (Some(helper_worker), Some(helper), Some(start))
+                } else {
+                    (None, None, None)
+                };
+                let mut workers = vec![main_worker];
+                if let Some(worker) = helper_worker {
+                    workers.push(worker);
                 }
-            });
-            start.send(()).expect("start helper worker");
-            let deadline = Instant::now() + Duration::from_secs(30);
-            let main_polls = run_test_worker_loop(&stop, || {
-                counter.polls.load(Ordering::Acquire) >= size || Instant::now() >= deadline
-            });
-            let helper_polls = stop_test_worker(&stop, helper);
-            let elapsed = started.elapsed();
-            assert_eq!(counter.polls.load(Ordering::SeqCst), size);
-            assert!(counter.main_seen.load(Ordering::SeqCst));
-            assert!(counter.helper_seen.load(Ordering::SeqCst));
-            assert!(with_tasks(|tasks| tasks.active.is_empty()));
-            println!(
-                "p-b0,n=2,tasks={},elapsed_ns={},ns_per_task={},polls={},main_polls={},helper_polls={}",
-                size,
-                elapsed.as_nanos(),
-                elapsed.as_nanos() / size as u128,
-                counter.polls.load(Ordering::SeqCst),
-                main_polls,
-                helper_polls
-            );
-            drop(scheduler);
+                if let Err(error) = install_test_work_stealing(&workers, size) {
+                    if let (Some(helper), Some(start)) = (helper, start) {
+                        stop.store(true, Ordering::Release);
+                        let _ = start.send(());
+                        let _ = helper.join();
+                    }
+                    panic!("install work-stealing queues: {error:?}");
+                }
+                let scheduler = WorkStealingTestGuard;
+                let counter = Box::new(BatchBenchCounter {
+                    polls: AtomicUsize::new(0),
+                    main_worker,
+                    helper_worker,
+                    main_seen: AtomicBool::new(false),
+                    helper_seen: AtomicBool::new(false),
+                });
+                if let Some(start) = start.as_ref() {
+                    start.send(()).expect("start helper worker");
+                    if !wait_for(|| PARK_GATE.parked_waiters() > 0, Duration::from_secs(2)) {
+                        let _ = stop_test_worker(&stop, helper.expect("helper handle"));
+                        panic!("helper worker did not park before the batch workload");
+                    }
+                }
+                let started = Instant::now();
+                let mut handles = Vec::with_capacity(size);
+                for _ in 0..size {
+                    handles.push(new_pointer_task(
+                        benchmark_batch_poll as *const () as usize,
+                        (&*counter as *const BatchBenchCounter).cast(),
+                    ));
+                }
+                let (admitted, live, local, injector) = with_tasks(|tasks| {
+                    let mut admitted = true;
+                    for handle in &handles {
+                        if tasks.enqueue_first(*handle) != ScheduleResult::Enqueued {
+                            admitted = false;
+                            break;
+                        }
+                    }
+                    let (local, injector) = tasks
+                        .stealing
+                        .as_ref()
+                        .and_then(|queues| queues.lengths(main_worker))
+                        .map(|lengths| (lengths.local, lengths.injector))
+                        .unwrap_or((0, 0));
+                    (admitted, tasks.live, local, injector)
+                });
+                if !admitted {
+                    if let Some(helper) = helper {
+                        let _ = stop_test_worker(&stop, helper);
+                    }
+                    with_tasks(|tasks| {
+                        for handle in &handles {
+                            if tasks.record(*handle).is_some() {
+                                let _ = tasks.remove(*handle);
+                            }
+                        }
+                    });
+                    panic!("batch admission failed");
+                }
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let main_polls = run_test_worker_loop(&stop, || {
+                    (counter.polls.load(Ordering::Acquire) >= size
+                        && with_tasks(|tasks| tasks.live == 0))
+                        || Instant::now() >= deadline
+                });
+                let completed = with_tasks(|tasks| tasks.live == 0);
+                let elapsed = started.elapsed();
+                let helper_polls = helper
+                    .map(|helper| stop_test_worker(&stop, helper))
+                    .unwrap_or(0);
+                if !completed {
+                    with_tasks(|tasks| {
+                        for handle in &handles {
+                            if tasks.record(*handle).is_some() {
+                                let _ = tasks.remove(*handle);
+                            }
+                        }
+                    });
+                }
+                assert!(completed, "batch did not drain before deadline");
+                assert_eq!(live, size);
+                assert_eq!(local, size);
+                assert_eq!(injector, 0);
+                assert_eq!(counter.polls.load(Ordering::SeqCst), size);
+                assert!(counter.main_seen.load(Ordering::SeqCst));
+                assert_eq!(counter.helper_seen.load(Ordering::SeqCst), with_helper);
+                assert_eq!(main_polls + helper_polls, size);
+                assert!(with_tasks(|tasks| {
+                    tasks.active.is_empty() && tasks.runnable_is_empty()
+                }));
+                println!(
+                    "p-b0,n={},workload=batch,tasks={},elapsed_ns={},ns_per_task={},polls={},main_polls={},helper_polls={}",
+                    if with_helper { 2 } else { 1 },
+                    size,
+                    elapsed.as_nanos(),
+                    elapsed.as_nanos() / size as u128,
+                    counter.polls.load(Ordering::SeqCst),
+                    main_polls,
+                    helper_polls
+                );
+                drop(scheduler);
+            }
         }
     }
 

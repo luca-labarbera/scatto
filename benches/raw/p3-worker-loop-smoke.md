@@ -60,9 +60,46 @@ p-b0,n=2,tasks=1000,elapsed_ns=216319083,ns_per_task=216319,polls=1000,main_poll
 p-b0,n=2,tasks=10000,elapsed_ns=18175042,ns_per_task=1817,polls=10000,main_polls=4225,helper_polls=5775
 ```
 
+These are historical rows from before workload labels were added. The N=1
+measurements create and await each task serially, while N=2 creates and queues
+the batch before dispatch. They do not form a matched N=1/N=2 comparison.
+
 The N=2/1000 row remains a large first-park/startup outlier. Both workers
 participated and all 1,000 tasks were polled exactly once, but this single-run
 smoke is not suitable for a performance conclusion.
+
+## Matched P-B0 batch reporting smoke
+
+Date: 2026-12-02
+
+Command:
+
+```sh
+./scripts/cargo test --locked --offline --release -p scatto-runtime --lib \
+  task::tests::p3_worker_loop_dispatch_benchmark \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+Observed on the shared SSD host:
+
+```text
+p-b0,n=1,workload=serial_await,tasks=1000,elapsed_ns=215459,ns_per_task=215
+p-b0,n=1,workload=serial_await,tasks=10000,elapsed_ns=2116792,ns_per_task=211
+p-b0,n=1,workload=batch,tasks=1000,elapsed_ns=503834,ns_per_task=503,polls=1000,main_polls=1000,helper_polls=0
+p-b0,n=2,workload=batch,tasks=1000,elapsed_ns=104737625,ns_per_task=104737,polls=1000,main_polls=519,helper_polls=481
+p-b0,n=1,workload=batch,tasks=10000,elapsed_ns=16955292,ns_per_task=1695,polls=10000,main_polls=10000,helper_polls=0
+p-b0,n=2,workload=batch,tasks=10000,elapsed_ns=122350917,ns_per_task=12235,polls=10000,main_polls=3846,helper_polls=6154
+```
+
+The batch rows use the same test callback, task creation, local-queue
+admission, dispatch and drain checks. Both modes install the test-only
+work-stealing scheduler with the full stock initially in the main worker's
+local queue. N=2 registers and parks the helper before timing. The measured
+interval includes task creation, queue admission and draining every task. It
+excludes scheduler setup and helper shutdown. Both N=2 rows are much slower
+than their N=1 counterparts in this single run; no cause is inferred. These
+shared-host rows verify the matched workload and accounting only. They are
+not performance evidence.
 
 P-B6 command:
 
