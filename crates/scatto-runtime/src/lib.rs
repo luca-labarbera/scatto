@@ -1439,6 +1439,9 @@ fn resolve_object_view(header_address: usize, payload: usize) -> ObjectView {
         .total_size
         .checked_sub(payload_offset)
         .unwrap_or_else(|| runtime_failure("scatto runtime: invalid managed size\n"));
+    if payload_size > GC_MAX_ALLOCATION {
+        runtime_failure("scatto runtime: managed object exceeds allocation limit\n");
+    }
     ObjectView {
         payload_size,
         descriptor,
@@ -1452,6 +1455,52 @@ fn cached_object_view(payload: usize, gc_epoch: u64) -> Option<ObjectView> {
             .filter(|entry| entry.payload == payload && entry.gc_epoch == gc_epoch)
             .map(|entry| entry.view)
     })
+}
+
+/// Resolves compiler-rooted managed payload metadata without the reverse map.
+/// The caller must guarantee the payload is a live object base held in a
+/// compiler-generated root for the whole call; this only validates its header.
+fn trusted_object_view(payload: usize, descriptor: *const ObjectDescriptor) -> ObjectView {
+    worker::claim_managed_thread();
+    if payload == 0 || descriptor.is_null() {
+        runtime_failure("scatto runtime: invalid trusted managed object\n");
+    }
+    let descriptor_address = descriptor as usize;
+    let descriptor = validate_object_descriptor(descriptor_address);
+    let payload_offset = object_payload_offset(descriptor);
+    let header_address = payload
+        .checked_sub(payload_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: invalid managed payload address\n"));
+    // SAFETY: this private helper is called only with a live allocation base
+    // held in a compiler-generated root; the descriptor determines the exact
+    // payload offset and the caller contract excludes interior/foreign pointers.
+    let header = unsafe { ptr::read_unaligned(header_address as *const ObjectHeader) };
+    if header.magic != OBJECT_MAGIC {
+        runtime_failure("scatto runtime: invalid managed object\n");
+    }
+    if header.descriptor != descriptor_address {
+        runtime_failure("scatto runtime: managed descriptor mismatch\n");
+    }
+    if header.kind != descriptor.kind {
+        runtime_failure("scatto runtime: managed object kind mismatch\n");
+    }
+    let expected_payload = header_address
+        .checked_add(payload_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: managed payload overflow\n"));
+    if expected_payload != payload {
+        runtime_failure("scatto runtime: invalid managed payload address\n");
+    }
+    let payload_size = header
+        .total_size
+        .checked_sub(payload_offset)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: invalid managed size\n"));
+    if payload_size > GC_MAX_ALLOCATION {
+        runtime_failure("scatto runtime: managed object exceeds allocation limit\n");
+    }
+    ObjectView {
+        payload_size,
+        descriptor,
+    }
 }
 
 fn object_view(payload: usize) -> ObjectView {
@@ -2762,9 +2811,20 @@ fn array_header(
     payload: usize,
     descriptor: &ObjectDescriptor,
 ) -> (ArrayHeader, usize, usize, usize) {
+    array_header_with_size(payload, object_payload_size(payload), descriptor)
+}
+
+fn array_header_with_size(
+    payload: usize,
+    available: usize,
+    descriptor: &ObjectDescriptor,
+) -> (ArrayHeader, usize, usize, usize) {
     let (data_offset, element_size, _, stride) = array_layout(descriptor);
     if payload == 0 {
         runtime_failure("scatto runtime: null array pointer\n");
+    }
+    if available < std::mem::size_of::<ArrayHeader>() {
+        runtime_failure("scatto runtime: truncated array object\n");
     }
     // SAFETY: `payload` is a validated live object pointer with room for its
     // array header; the unaligned read matches the payload ABI.
@@ -2779,7 +2839,6 @@ fn array_header(
     let end = data_offset
         .checked_add(bytes)
         .unwrap_or_else(|| runtime_failure("scatto runtime: array size overflow\n"));
-    let available = object_payload_size(payload);
     if end > available {
         runtime_failure("scatto runtime: array header exceeds object size\n");
     }
@@ -2914,6 +2973,29 @@ pub unsafe extern "C" fn scatto_rt_array_len(value: *const u8) -> i64 {
 }
 
 #[unsafe(no_mangle)]
+/// Reads the length from a rooted, statically typed managed array.
+///
+/// # Safety
+///
+/// `value` must be the base payload pointer of a live managed array held in a
+/// compiler-generated GC root for this call. `descriptor` must be the exact
+/// static descriptor for that array. The caller must be the managed thread;
+/// this entry point is not for async frames or external/native callers.
+pub unsafe extern "C" fn scatto_rt_array_len_trusted(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+) -> i64 {
+    let payload = value as usize;
+    let view = trusted_object_view(payload, descriptor);
+    if view.descriptor.kind != OBJECT_KIND_ARRAY {
+        runtime_failure("scatto runtime: trusted array descriptor is not Array\n");
+    }
+    let (header, _, _, _) = array_header_with_size(payload, view.payload_size, view.descriptor);
+    i64::try_from(header.length)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: array length exceeds i64\n"))
+}
+
+#[unsafe(no_mangle)]
 /// Returns a pointer to an element, or null when the index is out of bounds.
 ///
 /// # Safety
@@ -2923,6 +3005,39 @@ pub unsafe extern "C" fn scatto_rt_array_get(value: *const u8, index: i64) -> *m
     let payload = value as usize;
     let descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
     let (header, data_offset, _, stride) = array_header(payload, descriptor);
+    let Ok(index) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    if index >= header.length {
+        return ptr::null_mut();
+    }
+    payload
+        .checked_add(data_offset)
+        .and_then(|base| base.checked_add(index.checked_mul(stride)?))
+        .map_or(ptr::null_mut(), |address| address as *mut u8)
+}
+
+#[unsafe(no_mangle)]
+/// Reads a rooted array element, returning null when out of bounds.
+///
+/// # Safety
+///
+/// `value` must be the base payload pointer of a live managed array held in a
+/// compiler-generated GC root for this call. `descriptor` must be the exact
+/// static descriptor for that array. The caller must be the managed thread;
+/// this entry point is not for async frames or external/native callers.
+pub unsafe extern "C" fn scatto_rt_array_get_trusted(
+    value: *const u8,
+    index: i64,
+    descriptor: *const ObjectDescriptor,
+) -> *mut u8 {
+    let payload = value as usize;
+    let view = trusted_object_view(payload, descriptor);
+    if view.descriptor.kind != OBJECT_KIND_ARRAY {
+        runtime_failure("scatto runtime: trusted array descriptor is not Array\n");
+    }
+    let (header, data_offset, _, stride) =
+        array_header_with_size(payload, view.payload_size, view.descriptor);
     let Ok(index) = usize::try_from(index) else {
         return ptr::null_mut();
     };
@@ -3607,6 +3722,62 @@ pub unsafe extern "C" fn scatto_rt_map_get(
     let (_, value_offset, _, descriptor_kind, _) = layout;
     if key_kind != descriptor_kind {
         runtime_failure("scatto runtime: map key kind mismatch\n");
+    }
+    let hash = hash_key(key_kind, key_word, header.seed);
+    let Some(index) = map_find_slot(
+        payload,
+        view.payload_size,
+        &header,
+        hash,
+        key_kind,
+        key_word,
+    ) else {
+        return ptr::null_mut();
+    };
+    let entry = payload
+        .checked_add(map_entry_offset(&header, index))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entry address overflow\n"));
+    entry
+        .checked_add(value_offset)
+        .map_or(ptr::null_mut(), |address| address as *mut u8)
+}
+
+#[unsafe(no_mangle)]
+/// Reads a rooted map using trusted metadata and an unmanaged scalar key.
+///
+/// # Safety
+///
+/// `value` must be the base payload pointer of a live managed map held in a
+/// compiler-generated GC root for this call. `descriptor` must be its exact
+/// static descriptor. `key_word` must encode a valid non-managed key of the
+/// descriptor's key kind. The caller must be the managed thread; this entry
+/// point is not for async frames or external/native callers.
+pub unsafe extern "C" fn scatto_rt_map_get_trusted(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+    key_word: usize,
+) -> *mut u8 {
+    let payload = value as usize;
+    let view = trusted_object_view(payload, descriptor);
+    if view.descriptor.kind != OBJECT_KIND_MAP {
+        runtime_failure("scatto runtime: trusted map descriptor is not Map\n");
+    }
+    let layout = map_layout(view.descriptor);
+    let (_, value_offset, stride, key_kind, _) = layout;
+    if matches!(key_kind, KEY_KIND_STRING | KEY_KIND_BYTES) {
+        runtime_failure("scatto runtime: trusted map access requires an unmanaged key\n");
+    }
+    let header = map_geometry_with_layout(payload, view.payload_size, layout);
+    if header.length > map_entry_capacity(&header) {
+        runtime_failure("scatto runtime: map length exceeds entry capacity\n");
+    }
+    let entries_end = header
+        .length
+        .checked_mul(stride)
+        .and_then(|bytes| bytes.checked_add(header.entries_offset))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map entries overflow\n"));
+    if entries_end > view.payload_size {
+        runtime_failure("scatto runtime: map entries exceed object size\n");
     }
     let hash = hash_key(key_kind, key_word, header.seed);
     let Some(index) = map_find_slot(
@@ -6079,6 +6250,27 @@ mod tests {
     }
 
     #[test]
+    fn trusted_descriptor_mismatch_fails_closed() {
+        let output = run_fatal_child("tests::trusted_descriptor_mismatch_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("managed descriptor mismatch"));
+    }
+
+    #[test]
+    fn trusted_malformed_header_fails_closed() {
+        let output = run_fatal_child("tests::trusted_malformed_header_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("invalid managed object"));
+    }
+
+    #[test]
+    fn trusted_payload_over_limit_fails_closed() {
+        let output = run_fatal_child("tests::trusted_payload_over_limit_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("exceeds allocation limit"));
+    }
+
+    #[test]
     #[ignore = "spawned by the allocation-limit regression test"]
     fn allocation_limit_child() {
         let _guard = test_lock();
@@ -6105,6 +6297,91 @@ mod tests {
         unsafe {
             scatto_rt_string_len(not_an_object.as_ptr());
         }
+    }
+
+    #[test]
+    #[ignore = "spawned by the trusted descriptor mismatch regression test"]
+    fn trusted_descriptor_mismatch_child() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let different_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let different_ptr =
+            &different_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the root entry points to writable stack storage and a static
+        // pointer-root descriptor valid for the duration of this child test.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        // SAFETY: `descriptor_ptr` references a valid local Array descriptor.
+        root = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+        // SAFETY: the object remains live in `root`; `different_ptr` is a valid
+        // descriptor but intentionally does not match the object's descriptor.
+        unsafe { scatto_rt_array_len_trusted(root as *const u8, different_ptr) };
+    }
+
+    #[test]
+    #[ignore = "spawned by the trusted malformed header regression test"]
+    fn trusted_malformed_header_child() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the root entry points to writable stack storage and a static
+        // pointer-root descriptor valid for the duration of this child test.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        // SAFETY: `descriptor_ptr` references a valid local Array descriptor.
+        root = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+        let payload_offset = std::mem::size_of::<ObjectHeader>();
+        let header_address = root
+            .checked_sub(payload_offset)
+            .expect("array payload follows its header");
+        // SAFETY: this test deliberately corrupts the initialized header of its
+        // rooted live object to verify fail-closed validation.
+        unsafe { ptr::write_unaligned(header_address as *mut u64, 0) };
+        // SAFETY: the pointer and descriptor are valid; the header is
+        // intentionally malformed by the write above.
+        unsafe { scatto_rt_array_len_trusted(root as *const u8, descriptor_ptr) };
+    }
+
+    #[test]
+    #[ignore = "spawned by the trusted allocation-cap regression test"]
+    fn trusted_payload_over_limit_child() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the root entry points to writable stack storage and a static
+        // pointer-root descriptor valid for the duration of this child test.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        // SAFETY: `descriptor_ptr` references a valid local Array descriptor.
+        root = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+        let payload_offset = std::mem::size_of::<ObjectHeader>();
+        let header_address = root
+            .checked_sub(payload_offset)
+            .expect("array payload follows its header");
+        // SAFETY: the object header is initialized and rooted; changing its size
+        // field to exceed the cap exercises the trusted path's bound check.
+        unsafe {
+            ptr::write_unaligned(
+                (header_address + std::mem::offset_of!(ObjectHeader, total_size)) as *mut usize,
+                payload_offset + GC_MAX_ALLOCATION + 1,
+            );
+        }
+        // SAFETY: the pointer and descriptor are valid; only total_size was
+        // intentionally corrupted above.
+        unsafe { scatto_rt_array_len_trusted(root as *const u8, descriptor_ptr) };
     }
 
     #[test]
@@ -6262,6 +6539,189 @@ mod tests {
             root_offset: 0,
             reserved: 0,
         }
+    }
+
+    #[test]
+    fn trusted_array_reads_match_checked_after_gc_stress() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the entry points to stack root storage with a valid pointer descriptor.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        scatto_rt_gc_stress(1);
+        // SAFETY: the descriptor is valid and the root frame is active.
+        root = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+        for value in [10_i64, 20, 30] {
+            let mut value = value;
+            // SAFETY: the prior array is rooted and `value` points to a readable i64.
+            root = unsafe {
+                scatto_rt_array_push(
+                    root as *const u8,
+                    descriptor_ptr,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        assert_eq!(
+            // SAFETY: the array remains live in the registered root.
+            unsafe { scatto_rt_array_len_trusted(root as *const u8, descriptor_ptr) },
+            // SAFETY: the same rooted array is a live checked-runtime operand.
+            unsafe { scatto_rt_array_len(root as *const u8) }
+        );
+        for index in 0..3 {
+            // SAFETY: the rooted array remains live across this checked access.
+            let checked = unsafe { scatto_rt_array_get(root as *const u8, index) };
+            // SAFETY: the array root and exact static descriptor remain valid.
+            let trusted =
+                unsafe { scatto_rt_array_get_trusted(root as *const u8, index, descriptor_ptr) };
+            assert_eq!(trusted, checked);
+            // SAFETY: a successful in-bounds access returns a readable i64 element.
+            assert_eq!(
+                unsafe { ptr::read_unaligned(trusted.cast::<i64>()) },
+                10 * (index + 1)
+            );
+        }
+        for index in [-1, 3, i64::MAX] {
+            assert_eq!(
+                // SAFETY: the rooted array remains live with its exact descriptor.
+                unsafe { scatto_rt_array_get_trusted(root as *const u8, index, descriptor_ptr) },
+                // SAFETY: the same rooted array is a live checked-runtime operand.
+                unsafe { scatto_rt_array_get(root as *const u8, index) }
+            );
+        }
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+    }
+
+    #[test]
+    fn trusted_map_reads_match_checked_for_hits_and_misses() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut root = 0usize;
+        let mut entry = RootEntry {
+            address: &mut root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the entry points to stack root storage with a valid pointer descriptor.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        // SAFETY: the descriptor is valid and the root frame is active.
+        root = unsafe { scatto_rt_map_empty(descriptor_ptr) } as usize;
+        scatto_rt_gc_stress(1);
+        for (key, value) in [(1_i64, 10_i64), (2, 20), (3, 30), (4, 40), (5, 50)] {
+            let mut value = value;
+            // SAFETY: the prior map is rooted and `value` points to a readable i64.
+            root = unsafe {
+                scatto_rt_map_insert(
+                    root as *const u8,
+                    descriptor_ptr,
+                    KEY_KIND_I64,
+                    key as usize,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        for (key, expected) in [(1_i64, 10_i64), (2, 20), (3, 30), (4, 40), (5, 50)] {
+            // SAFETY: the map remains live in the registered root.
+            let checked =
+                unsafe { scatto_rt_map_get(root as *const u8, KEY_KIND_I64, key as usize) };
+            // SAFETY: the map root and exact descriptor remain valid; key is scalar.
+            let trusted = unsafe {
+                scatto_rt_map_get_trusted(root as *const u8, descriptor_ptr, key as usize)
+            };
+            assert_eq!(trusted, checked);
+            assert!(!trusted.is_null());
+            // SAFETY: a successful map lookup returns a readable i64 value.
+            assert_eq!(
+                unsafe { ptr::read_unaligned(trusted.cast::<i64>()) },
+                expected
+            );
+        }
+        for key in [0_usize, 6, 99] {
+            assert_eq!(
+                // SAFETY: the rooted map remains live with its exact descriptor.
+                unsafe { scatto_rt_map_get_trusted(root as *const u8, descriptor_ptr, key) },
+                // SAFETY: the same rooted map is a live checked-runtime operand.
+                unsafe { scatto_rt_map_get(root as *const u8, KEY_KIND_I64, key) }
+            );
+        }
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+    }
+
+    #[test]
+    fn trusted_array_get_preserves_managed_elements_across_collection() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut roots = [0usize; 2];
+        let mut entries = [
+            RootEntry {
+                address: 0,
+                descriptor: 0,
+            },
+            RootEntry {
+                address: 0,
+                descriptor: 0,
+            },
+        ];
+        for (entry, root) in entries.iter_mut().zip(&mut roots) {
+            *entry = RootEntry {
+                address: root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            };
+        }
+        // SAFETY: every entry points to stack root storage with a valid pointer descriptor.
+        unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+        scatto_rt_gc_stress(1);
+        let content = b"trusted managed element";
+        // SAFETY: content is a readable byte slice and the root frame is active.
+        roots[0] = unsafe { scatto_rt_string_new(content.as_ptr(), content.len()) } as usize;
+        // SAFETY: the descriptor is valid and the root frame is active.
+        roots[1] = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+        // SAFETY: the array is rooted and the element points to a rooted managed handle.
+        roots[1] = unsafe {
+            scatto_rt_array_push(
+                roots[1] as *const u8,
+                descriptor_ptr,
+                (&mut roots[0] as *mut usize).cast(),
+            )
+        } as usize;
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        // SAFETY: the array remains live in its registered root.
+        let checked = unsafe { scatto_rt_array_get(roots[1] as *const u8, 0) };
+        // SAFETY: the array root and exact static descriptor remain valid.
+        let trusted =
+            unsafe { scatto_rt_array_get_trusted(roots[1] as *const u8, 0, descriptor_ptr) };
+        assert_eq!(trusted, checked);
+        // SAFETY: the successful access returns a readable managed handle slot.
+        assert_eq!(
+            unsafe { ptr::read_unaligned(trusted.cast::<usize>()) },
+            roots[0]
+        );
+        // SAFETY: the String handle is independently rooted and remains live.
+        assert!(unsafe { scatto_rt_string_len(roots[0] as *const u8) } > 0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
     }
 
     #[test]
