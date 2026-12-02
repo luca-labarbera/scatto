@@ -289,6 +289,287 @@ func TestMigrationIRResolvesLocalPackagesWithinOneModule(t *testing.T) {
 	}
 }
 
+func TestMigrationIRResolvesOnlySelectedLocalGoWorkspaceImports(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.work", "go 1.26.1\ntoolchain go1.26.1\nuse (\n ./app\n ./shared\n)\n")
+	writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nrequire example.test/shared v0.0.0\n")
+	writeFixture(t, root, "app/app.go", "package app\nimport shared \"example.test/shared\"\nfunc Value() int64 { return shared.Value() }\n")
+	writeFixture(t, root, "shared/go.mod", "module example.test/shared\n\ngo 1.26.1\n")
+	writeFixture(t, root, "shared/shared.go", "package shared\nfunc Value() int64 { return 7 }\n")
+	writeFixture(t, root, "unused/go.mod", "module example.test/unused\n\ngo 1.26.1\n")
+	writeFixture(t, root, "unused/unused.go", "package unused\nfunc Value() int64 { return 9 }\n")
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 2 || result.ir.BlockedPackages != 1 {
+		t.Fatalf("unexpected local workspace package states: %+v", result.ir)
+	}
+	workspaceCount := 0
+	for _, file := range result.inventory.SpecialFiles {
+		if file.Path == "go.work" && file.Kind == "go_workspace" {
+			workspaceCount++
+		}
+	}
+	if workspaceCount != 1 {
+		t.Fatalf("workspace file was not recorded in the source snapshot inventory: %+v", result.inventory.SpecialFiles)
+	}
+	packages := make(map[string]packageIR)
+	for _, pkg := range result.ir.Packages {
+		packages[pkg.ImportPath] = pkg
+	}
+	if got, want := packages["example.test/app"].DependsOn, []string{"example.test/shared"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cross-module edge = %v, want %v", got, want)
+	}
+	if got, want := result.ir.ConversionOrder, []string{"example.test/shared", "example.test/app"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("workspace dependency order = %v, want %v", got, want)
+	}
+	if pkg := packages["example.test/unused"]; pkg.Status != "blocked" {
+		t.Fatalf("unselected nested module was not blocked: %+v", pkg)
+	} else {
+		reasonFound := false
+		for _, reason := range pkg.Reasons {
+			reasonFound = reasonFound || reason == "module_not_selected_by_go_workspace"
+		}
+		if !reasonFound {
+			t.Fatalf("unselected module lacks an explicit reason: %+v", pkg)
+		}
+	}
+}
+
+func TestMigrationIRBlocksUndeclaredAndExternalWorkspaceImports(t *testing.T) {
+	tests := []struct {
+		name       string
+		importPath string
+		require    string
+	}{
+		{name: "undeclared local module", importPath: "example.test/shared"},
+		{name: "external module", importPath: "example.test/external", require: "require example.test/external v1.2.3\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "go.work", "go 1.26.1\nuse ./app\nuse ./shared\n")
+			writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n"+test.require)
+			writeFixture(t, root, "app/app.go", "package app\nimport shared \""+test.importPath+"\"\nfunc Value() int64 { return shared.Value() }\n")
+			writeFixture(t, root, "shared/go.mod", "module example.test/shared\n\ngo 1.26.1\n")
+			writeFixture(t, root, "shared/shared.go", "package shared\nfunc Value() int64 { return 7 }\n")
+
+			result, err := scan(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var app packageIR
+			for _, pkg := range result.ir.Packages {
+				if pkg.ImportPath == "example.test/app" {
+					app = pkg
+				}
+			}
+			if app.Status != "blocked" {
+				t.Fatalf("workspace import %q was resolved without an eligible dependency: %+v", test.importPath, app)
+			}
+		})
+	}
+}
+
+func TestMigrationIRPreservesInternalVisibilityAcrossWorkspaceModules(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.work", "go 1.26.1\nuse ./app\nuse ./shared\n")
+	writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nrequire example.test/shared v0.0.0\n")
+	writeFixture(t, root, "app/app.go", "package app\nimport private \"example.test/shared/internal/private\"\nfunc Value() int64 { return private.Value() }\n")
+	writeFixture(t, root, "shared/go.mod", "module example.test/shared\n\ngo 1.26.1\n")
+	writeFixture(t, root, "shared/internal/private/private.go", "package private\nfunc Value() int64 { return 7 }\n")
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range result.ir.Packages {
+		if pkg.ImportPath == "example.test/app" {
+			if pkg.Status != "blocked" {
+				t.Fatalf("cross-module internal package import was incorrectly resolved: %+v", pkg)
+			}
+			return
+		}
+	}
+	t.Fatalf("workspace IR omitted importer package: %+v", result.ir.Packages)
+}
+
+func TestMigrationIRBlocksCyclesAcrossSelectedWorkspaceModules(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.work", "go 1.26.1\nuse ./app\nuse ./shared\n")
+	writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nrequire example.test/shared v0.0.0\n")
+	writeFixture(t, root, "app/app.go", "package app\nimport shared \"example.test/shared\"\nfunc Value() int64 { return shared.Value() }\n")
+	writeFixture(t, root, "shared/go.mod", "module example.test/shared\n\ngo 1.26.1\nrequire example.test/app v0.0.0\n")
+	writeFixture(t, root, "shared/shared.go", "package shared\nimport app \"example.test/app\"\nfunc Value() int64 { return app.Value() }\n")
+
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.BlockedPackages != 2 || result.ir.ResolvedPackages != 0 {
+		t.Fatalf("cross-module import cycle was not blocked: %+v", result.ir)
+	}
+	if len(result.ir.ConversionOrder) != 0 {
+		t.Fatalf("blocked cross-module cycle appeared in conversion order: %v", result.ir.ConversionOrder)
+	}
+}
+
+func TestMigrationIRBlocksUnsupportedAndUnsafeGoWorkspaceSelections(t *testing.T) {
+	tests := []struct {
+		name      string
+		work      string
+		makeFiles func(*testing.T, string)
+	}{
+		{
+			name: "workspace replace",
+			work: "go 1.26.1\nuse ./app\nreplace example.test/ext => ./ext\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "unsupported workspace directive",
+			work: "go 1.26.1\nuse ./app\ngodebug default=go1.26\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "workspace version exceeds local toolchain",
+			work: "go 99.0\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 99.0\n")
+			},
+		},
+		{
+			name: "path traversal",
+			work: "go 1.26.1\nuse ../outside\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "missing selected module",
+			work: "go 1.26.1\nuse ./app\nuse ./missing\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "duplicate selected module path",
+			work: "go 1.26.1\nuse ./app\nuse ./shared\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/same\n\ngo 1.26.1\n")
+				writeFixture(t, root, "shared/go.mod", "module example.test/same\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "module go version exceeds workspace version",
+			work: "go 1.26\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "module replace",
+			work: "go 1.26.1\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nreplace example.test/ext => ./ext\n")
+			},
+		},
+		{
+			name: "module exclude",
+			work: "go 1.26.1\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nexclude example.test/ext v1.0.0\n")
+			},
+		},
+		{
+			name: "duplicate module go directive",
+			work: "go 1.26.1\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "duplicate module require directive",
+			work: "go 1.26.1\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\nrequire example.test/dep v1.0.0\nrequire example.test/dep v1.0.0\n")
+			},
+		},
+		{
+			name: "toolchain mismatch",
+			work: "go 1.26.1\ntoolchain go1.0.0\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "duplicate use path",
+			work: "go 1.26.1\nuse ./app\nuse ./app\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+			},
+		},
+		{
+			name: "nested modules",
+			work: "go 1.26.1\nuse ./app\nuse ./app/child\n",
+			makeFiles: func(t *testing.T, root string) {
+				writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+				writeFixture(t, root, "app/child/go.mod", "module example.test/app/child\n\ngo 1.26.1\n")
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "go.work", test.work)
+			test.makeFiles(t, root)
+			if _, err := scan(root); err == nil {
+				t.Fatal("unsafe or unsupported workspace selection should fail closed")
+			}
+		})
+	}
+}
+
+func TestMigrationIRRejectsSymlinkedRootWorkspaceFile(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "actual.work", "go 1.26.1\nuse ./app\n")
+	writeFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+	if err := os.Symlink(filepath.Join(root, "actual.work"), filepath.Join(root, "go.work")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := scan(root); err == nil {
+		t.Fatal("symlinked root go.work should fail closed")
+	}
+}
+
+func TestMigrationIRRejectsSymlinkedWorkspaceModuleDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.work", "go 1.26.1\nuse ./link\n")
+	writeFixture(t, root, "actual/go.mod", "module example.test/app\n\ngo 1.26.1\n")
+	writeFixture(t, root, "actual/app.go", "package app\n")
+	if err := os.Symlink(filepath.Join(root, "actual"), filepath.Join(root, "link")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := scan(root); err == nil {
+		t.Fatal("symlinked workspace module directory should fail closed")
+	}
+}
+
+func TestParseGoReleaseRejectsNonDecimalComponents(t *testing.T) {
+	for _, value := range []string{"+1.26", "1.-1", "1..26", "1.26rc1", "1.26.1.2"} {
+		t.Run(value, func(t *testing.T) {
+			if _, ok := parseGoRelease(value); ok {
+				t.Fatalf("parseGoRelease(%q) unexpectedly succeeded", value)
+			}
+		})
+	}
+}
+
 func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/cycle\n\ngo 1.26\n")

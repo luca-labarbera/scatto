@@ -4242,10 +4242,45 @@ built-in `int64` decimal literal, optionally negated, with a value inside the
 signed 64-bit range. It is not implemented pending owner approval; named
 constants, constant expressions, conversions and all calls remain manual.
 
-D149/ADR 0111 is the next proposed M5.3 resolver slice: type-check imports
-across local modules explicitly selected by a bounded `go.work` file, while
-keeping network, external module downloads, replacements and build hooks
-blocked. It is documentation-only pending owner approval.
+D149/ADR 0111 is owner-approved. The implementation now parses a bounded root
+`go.work`, validates selected local module roots/toolchains, requires declared
+cross-module `require` edges, preserves Go `internal` visibility, and records
+the workspace snapshot and dependency order. Go importer tests pass locally;
+`go vet` and the CLI scan/plan/report/convert integration test pass on macOS
+arm64. The integration test validates all six artifact schemas and verifies
+that editing `go.work` changes the snapshot hash. The full CLI crate suite and
+Clippy pass. Full workspace `--all-targets` tests pass after building the
+optional HTTP server adapter and supplying its archive explicitly. Linux
+x86_64 verification remains open for this slice. Network, external modules,
+replacements/exclusions and build hooks remain blocked.
+
+Verified with Go 1.26.1 and SSD-backed Go caches:
+
+```text
+GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 ./...
+pass
+
+GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+pass
+
+./scripts/cargo fmt --all -- --check
+pass
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
+1 passed
+
+./scripts/cargo test --locked --offline -p scatto-cli --all-targets
+33 unit, 125 CLI, 1 LSP, 2 SQLite tests passed
+
+./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+pass
+
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter --release
+pass; target/release/libscatto_http_server_adapter.a
+
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/scatto-spec/target/release/libscatto_http_server_adapter.a ./scripts/cargo test --locked --offline --workspace --all-targets
+exit 0; full workspace suite passed
+```
 
 Follow-up M5.3 slice implements the formatter requirement from `docs/08`: each
 candidate is independently passed through `scatto-fmt` before concatenation,

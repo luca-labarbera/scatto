@@ -789,7 +789,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.29.0");
+    assert_eq!(object["abi"], "0.31.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -3146,7 +3146,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.29.0");
+    assert_eq!(report["compiler"]["abi"], "0.31.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()
@@ -5611,6 +5611,230 @@ fn go013_constant_int64_functions_convert_and_verify_at_signed_boundaries() {
             && symbol["cases"][0]["source_result"] == i64::MAX
             && symbol["cases"][0]["target_result"] == i64::MAX
     }));
+}
+
+#[test]
+fn go_workspace_scan_resolves_selected_local_modules_offline() {
+    let project = TempProject::new("go-workspace-scan");
+    let source_root = project.root.join("go");
+    fs::create_dir_all(source_root.join("app")).unwrap();
+    fs::create_dir_all(source_root.join("shared")).unwrap();
+    fs::write(
+        source_root.join("go.work"),
+        "go 1.26.1\nuse (\n ./app\n ./shared\n)\n",
+    )
+    .unwrap();
+    fs::write(
+        source_root.join("app/go.mod"),
+        "module example.test/app\n\ngo 1.26.1\nrequire example.test/shared v0.0.0\n",
+    )
+    .unwrap();
+    fs::write(
+        source_root.join("app/app.go"),
+        "package app\nimport shared \"example.test/shared\"\nfunc Value() int64 { return shared.Value() }\nfunc Identity(value int64) int64 { return value }\n",
+    )
+    .unwrap();
+    fs::write(
+        source_root.join("shared/go.mod"),
+        "module example.test/shared\n\ngo 1.26.1\n",
+    )
+    .unwrap();
+    fs::write(
+        source_root.join("shared/shared.go"),
+        "package shared\nfunc Value() int64 { return 7 }\n",
+    )
+    .unwrap();
+
+    let importer_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scatto-go-importer");
+    let importer = project.root.join(if cfg!(windows) {
+        "scatto-go-importer.exe"
+    } else {
+        "scatto-go-importer"
+    });
+    let go_cache = target_root().join("tmp").join("go-workspace-cache");
+    fs::create_dir_all(&go_cache).unwrap();
+    let build_importer = Command::new("go")
+        .args(["build", "-o"])
+        .arg(&importer)
+        .arg(".")
+        .current_dir(importer_dir)
+        .env("GOCACHE", go_cache)
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .output()
+        .expect("Go must be available to build the workspace integration-test importer");
+    assert!(
+        build_importer.status.success(),
+        "Go importer build failed:\n{}",
+        String::from_utf8_lossy(&build_importer.stderr)
+    );
+
+    let migration = project.root.join("migration");
+    let source = source_root.to_str().unwrap();
+    let migration_path = migration.to_str().unwrap();
+    let importer_path = importer.to_str().unwrap();
+    let scan = project.command_with_env(
+        &[
+            "rewrite",
+            "scan",
+            source,
+            "--from",
+            "go",
+            "--out",
+            migration_path,
+        ],
+        &[
+            ("SCATTO_GO_IMPORTER", importer_path),
+            ("GOTOOLCHAIN", "local"),
+            ("GOPROXY", "off"),
+            ("GOSUMDB", "off"),
+        ],
+    );
+    assert_eq!(
+        scan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(migration.join("manifest.json")).unwrap()).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-importer-manifest.schema.json",
+        &manifest,
+        "Go workspace manifest",
+    );
+    let ir: Value =
+        serde_json::from_slice(&fs::read(migration.join("migration-ir.json")).unwrap()).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-importer-migration-ir.schema.json",
+        &ir,
+        "Go workspace migration IR",
+    );
+    assert_eq!(ir["resolved_packages"], 2);
+    assert_eq!(ir["blocked_packages"], 0);
+    assert_eq!(
+        ir["conversion_order"],
+        serde_json::json!(["example.test/shared", "example.test/app"])
+    );
+    let inventory: Value =
+        serde_json::from_slice(&fs::read(migration.join("inventory.json")).unwrap()).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-importer-inventory.schema.json",
+        &inventory,
+        "Go workspace inventory",
+    );
+    let workspace_files = inventory["special_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|file| file["path"] == "go.work" && file["kind"] == "go_workspace")
+        .count();
+    assert_eq!(workspace_files, 1);
+
+    let plan = project.command(&["rewrite", "plan", migration_path, "--json"]);
+    assert_eq!(
+        plan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let plan: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-migration-plan.schema.json",
+        &plan,
+        "Go workspace migration plan",
+    );
+    assert_eq!(
+        plan["conversion_order"],
+        serde_json::json!(["example.test/shared", "example.test/app"])
+    );
+
+    let report = project.command(&["rewrite", "report", migration_path, "--json"]);
+    assert_eq!(
+        report.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let report: Value = serde_json::from_slice(&report.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-migration-report.schema.json",
+        &report,
+        "Go workspace migration report",
+    );
+
+    let converted = project.root.join("converted");
+    let convert = project.command_with_env(
+        &[
+            "rewrite",
+            "convert",
+            migration_path,
+            "--module",
+            "example.test/app",
+            "--source",
+            source,
+            "--out",
+            converted.to_str().unwrap(),
+            "--mode",
+            "deterministic",
+            "--json",
+        ],
+        &[
+            ("SCATTO_GO_IMPORTER", importer_path),
+            ("GOTOOLCHAIN", "local"),
+            ("GOPROXY", "off"),
+            ("GOSUMDB", "off"),
+        ],
+    );
+    assert_eq!(
+        convert.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&convert.stderr)
+    );
+    let conversion: Value = serde_json::from_slice(&convert.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/go-conversion-report.schema.json",
+        &conversion,
+        "Go workspace conversion report",
+    );
+    assert_eq!(conversion["converted_symbols"].as_array().unwrap().len(), 1);
+    assert!(converted.join("src/converted.sctt").is_file());
+
+    fs::write(
+        source_root.join("go.work"),
+        "go 1.26.1\n// snapshot revision\nuse (\n ./app\n ./shared\n)\n",
+    )
+    .unwrap();
+    let revised_migration = project.root.join("migration-revised");
+    let revised_scan = project.command_with_env(
+        &[
+            "rewrite",
+            "scan",
+            source,
+            "--from",
+            "go",
+            "--out",
+            revised_migration.to_str().unwrap(),
+        ],
+        &[
+            ("SCATTO_GO_IMPORTER", importer_path),
+            ("GOTOOLCHAIN", "local"),
+            ("GOPROXY", "off"),
+            ("GOSUMDB", "off"),
+        ],
+    );
+    assert_eq!(
+        revised_scan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&revised_scan.stderr)
+    );
+    let revised_manifest: Value =
+        serde_json::from_slice(&fs::read(revised_migration.join("manifest.json")).unwrap())
+            .unwrap();
+    assert_ne!(manifest["snapshot_hash"], revised_manifest["snapshot_hash"]);
 }
 
 #[test]

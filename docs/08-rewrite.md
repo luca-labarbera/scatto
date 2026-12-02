@@ -98,10 +98,14 @@ and disables Go proxy/checksum network access. Missing export data blocks the
 package. Scans without `GOCACHE` still produce the syntax inventory and report
 affected packages as blocked.
 
-D149/ADR 0111 proposes an offline resolver for cross-module packages only
-when they are explicitly selected by a bounded local `go.work` file. It is not
-implemented pending owner approval; external modules, workspace replacements
-and package build hooks remain blocked.
+D149/ADR 0111 is owner-approved. The importer resolves cross-module packages
+only when both local modules are explicitly selected by a bounded root
+`go.work`, the importing module declares the target in `require`, and Go's
+`internal` visibility permits the import. Workspace and selected-module
+`replace`/`exclude` directives, external modules and package build hooks remain
+blocked. Importer tests plus the CLI scan/plan/report/convert integration test
+pass on macOS; full workspace tests pass with the HTTP server adapter archive
+selected explicitly. Linux x86_64 verification remains open.
 
 GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
 expression, constant Bool/Int64 and integer identity patterns in

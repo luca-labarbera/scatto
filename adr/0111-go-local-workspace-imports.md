@@ -1,6 +1,6 @@
 # ADR 0111: offline local Go workspace imports
 
-Status: PROPOSED; owner approval required before implementation.
+Status: ACCEPTED; owner-approved on 2026-12-02.
 
 Date: 2026-12-01
 
@@ -37,7 +37,11 @@ workspace file. Same-module imports and selected standard-library imports keep
 their existing behavior. Imports outside the workspace remain blocked as
 `external_module_requires_resolution`. Workspace modules not selected by
 `use`, missing/ambiguous package directories, cycles, build variants,
-generated code, cgo/unsafe and native files retain explicit block reasons.
+generated code, cgo/unsafe and native files retain explicit block reasons. A
+cross-module import must also name a module in the importing module's `require`
+directives. `replace` and `exclude` directives in selected modules are blocked.
+Go `internal` package visibility is preserved; workspace membership does not
+grant access to another module's internal subtree.
 
 The importer reads and hashes `go.work` as part of the existing source
 snapshot, records it in the existing special-file inventory, and derives the
@@ -60,16 +64,36 @@ generator, build hook, package download or target project execution is added.
   directives alter module identity and package selection; they require an
   explicit resolver contract.
 
-## Tests and verification required
+## Implementation evidence
 
-Cover single-module compatibility; workspace roots with one and multiple
-selected modules; dependency-first cross-module edges; unused nested modules;
-missing, duplicate and ambiguous module paths; malformed/absolute/traversing/
-symlinked `use` paths; unsupported directives; unresolved external imports;
-cycles; workspace-file snapshot tampering; and unchanged no-network/no-hook
-behavior. Validate the existing manifest, inventory, migration IR, plan and
-report schemas against the resulting artifacts. Run importer tests, targeted
-CLI scan/plan/report/convert tests, formatter, workspace tests and Clippy.
+Implemented in importer protocol 2 without changing the manifest, inventory
+or migration IR schema. Importer tests cover local selected-module resolution,
+dependency order, undeclared and external imports, `internal` visibility,
+unselected modules, cycles, unsupported directives, missing/duplicate/nested
+modules, traversal, symlinks, malformed versions and `replace`/`exclude`.
+The CLI integration test validates manifest, inventory, IR, plan, report and
+conversion schemas; confirms `scan`, `plan`, `report` and `convert`; and checks
+that editing `go.work` changes the source snapshot hash.
+
+Verified on macOS arm64 with Go 1.26.1:
+
+```text
+GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 ./...
+pass
+
+GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+pass
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
+1 passed
+```
+
+The full `scatto-cli --all-targets` suite and CLI Clippy pass. The full
+workspace `--all-targets` suite also passes when the optional HTTP server
+archive is built and selected through
+`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`; Linux x86_64 verification remains open
+for this slice. External modules, network access, generators and build hooks
+remain blocked; no runtime, ABI or Scatto syntax changes were introduced.
 
 ## Impacted specifications
 

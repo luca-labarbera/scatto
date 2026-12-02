@@ -31,6 +31,7 @@ const (
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
+	maxWorkspaceBytes     = int64(1 << 20)
 	maxBoolPredicateDepth = 64
 	maxFileBytes          = int64(16 << 20)
 )
@@ -51,10 +52,21 @@ type manifest struct {
 }
 
 type moduleInfo struct {
-	Path       string `json:"path"`
-	ModulePath string `json:"module_path,omitempty"`
-	GoVersion  string `json:"go_version,omitempty"`
-	SHA256     string `json:"sha256"`
+	Path          string          `json:"path"`
+	ModulePath    string          `json:"module_path,omitempty"`
+	GoVersion     string          `json:"go_version,omitempty"`
+	SHA256        string          `json:"sha256"`
+	Requires      map[string]bool `json:"-"`
+	Toolchain     string          `json:"-"`
+	HasReplace    bool            `json:"-"`
+	HasExclude    bool            `json:"-"`
+	MetadataError string          `json:"-"`
+}
+
+type workspaceInfo struct {
+	GoVersion string
+	Toolchain string
+	UseDirs   []string
 }
 
 type fileRecord struct {
@@ -250,15 +262,26 @@ type scanResult struct {
 }
 
 func scan(root string) (scanResult, error) {
+	if info, err := os.Lstat(filepath.Join(root, "go.work")); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return scanResult{}, errors.New("root go.work must be a regular non-symlink file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return scanResult{}, fmt.Errorf("inspect root go.work: %w", err)
+	}
 	fset := token.NewFileSet()
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		return scanResult{}, fmt.Errorf("open source root: %w", err)
 	}
 	defer rootDir.Close()
-	result := scanResult{inventory: inventory{Schema: 1, Analysis: "go_syntax_only"}}
+	result := scanResult{inventory: inventory{
+		Schema: 1, Analysis: "go_syntax_only", Files: []goFile{},
+		SpecialFiles: []specialFile{}, Diagnostics: []diagnostic{},
+	}}
 	var moduleFiles []moduleInfo
-	var licenseFiles []fileRecord
+	var workspace *workspaceInfo
+	licenseFiles := []fileRecord{}
 	var digestLines []string
 	var totalBytes int64
 	fileCount := 0
@@ -304,7 +327,22 @@ func scan(root string) (scanResult, error) {
 			if parseErr != nil {
 				return fmt.Errorf("%s: %w", rel, parseErr)
 			}
-			moduleFiles = append(moduleFiles, moduleInfo{Path: rel, ModulePath: modulePath, GoVersion: goVersion, SHA256: hash})
+			requires, toolchain, hasReplace, hasExclude, metadataErr := parseModuleWorkspaceDirectives(data)
+			metadataError := ""
+			if metadataErr != nil {
+				metadataError = metadataErr.Error()
+			}
+			moduleFiles = append(moduleFiles, moduleInfo{
+				Path: rel, ModulePath: modulePath, GoVersion: goVersion, SHA256: hash,
+				Requires: requires, Toolchain: toolchain, HasReplace: hasReplace, HasExclude: hasExclude, MetadataError: metadataError,
+			})
+		case entry.Name() == "go.work" && rel == "go.work":
+			parsed, parseErr := parseWorkspaceFile(data)
+			if parseErr != nil {
+				return fmt.Errorf("go.work: %w", parseErr)
+			}
+			workspace = &parsed
+			result.inventory.SpecialFiles = append(result.inventory.SpecialFiles, specialFile{Path: rel, Kind: "go_workspace", SHA256: hash})
 		case isLicenseName(entry.Name()):
 			licenseFiles = append(licenseFiles, fileRecord{Path: rel, SHA256: hash})
 		case entry.Name() == "go.work" || entry.Name() == "go.work.sum" || entry.Name() == "go.sum":
@@ -346,6 +384,13 @@ func scan(root string) (scanResult, error) {
 	if len(moduleFiles) == 0 {
 		return scanResult{}, errors.New("source root contains no go.mod; select a Go module root")
 	}
+	var selectedWorkspaceModules map[string]bool
+	if workspace != nil {
+		selectedWorkspaceModules, err = selectWorkspaceModules(root, *workspace, moduleFiles)
+		if err != nil {
+			return scanResult{}, fmt.Errorf("go.work: %w", err)
+		}
+	}
 	sort.Strings(digestLines)
 	digest := sha256.Sum256([]byte(strings.Join(digestLines, "\n")))
 	snapshot := hex.EncodeToString(digest[:])
@@ -354,7 +399,7 @@ func scan(root string) (scanResult, error) {
 		SnapshotHash: snapshot, Modules: moduleFiles, LicenseFiles: licenseFiles,
 	}
 	result.inventory.SnapshotHash = snapshot
-	result.ir = buildMigrationIR(rootDir, root, result.inventory, moduleFiles, snapshot)
+	result.ir = buildMigrationIR(rootDir, root, result.inventory, moduleFiles, snapshot, selectedWorkspaceModules)
 	return result, nil
 }
 
@@ -378,12 +423,13 @@ type migrationTypeResolver struct {
 	filesByPath      map[string]goFile
 	groups           map[string]*sourcePackage
 	modules          []moduleInfo
+	workspaceModules map[string]bool
 	packagePaths     map[string][]string
 	checks           map[string]*packageCheck
 	standardImporter types.Importer
 }
 
-func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []moduleInfo, snapshot string) migrationIR {
+func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []moduleInfo, snapshot string, workspaceModules map[string]bool) migrationIR {
 	ir := migrationIR{
 		Schema: 1, SnapshotHash: snapshot, Analysis: "partial_go_types_v1",
 		GoToolchain: runtime.Version(), ConversionOrder: []string{}, Packages: []packageIR{},
@@ -407,6 +453,12 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 			groups[key] = group
 		}
 		group.paths = append(group.paths, file.Path)
+		if workspaceModules != nil {
+			module := moduleForDirectory(group.directory, modules)
+			if module == nil || !workspaceModules[module.Path] {
+				group.reasons["module_not_selected_by_go_workspace"] = true
+			}
+		}
 		if packageNames[directory] == nil {
 			packageNames[directory] = make(map[string]bool)
 		}
@@ -426,7 +478,9 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 		for _, imported := range file.Imports {
 			if imported.Path == "unsafe" || imported.Path == "C" {
 				group.reasons["unsafe_or_cgo_source"] = true
-			} else if !isStandardLibraryImport(imported.Path) && !isSameModuleImport(group.directory, imported.Path, modules) {
+			} else if !isStandardLibraryImport(imported.Path) &&
+				!isSameModuleImport(group.directory, imported.Path, modules) &&
+				!isSelectedWorkspaceImport(group.directory, imported.Path, modules, workspaceModules) {
 				group.reasons["third_party_import_requires_module_resolution"] = true
 			}
 		}
@@ -462,7 +516,8 @@ func buildMigrationIR(rootDir *os.Root, root string, inv inventory, modules []mo
 	})
 	resolver := &migrationTypeResolver{
 		rootDir: rootDir, root: root, filesByPath: filesByPath, groups: groups,
-		modules: modules, packagePaths: make(map[string][]string), checks: make(map[string]*packageCheck),
+		modules: modules, workspaceModules: workspaceModules,
+		packagePaths: make(map[string][]string), checks: make(map[string]*packageCheck),
 		standardImporter: standardLibraryImporter{delegate: importer.Default()},
 	}
 	for key, group := range groups {
@@ -539,7 +594,8 @@ func (r *migrationTypeResolver) analyzePackage(group *sourcePackage) (packageIR,
 			continue
 		}
 		for _, imported := range r.filesByPath[path].Imports {
-			if isSameModuleImport(group.directory, imported.Path, r.modules) {
+			if isSameModuleImport(group.directory, imported.Path, r.modules) ||
+				isSelectedWorkspaceImport(group.directory, imported.Path, r.modules, r.workspaceModules) {
 				result.DependsOn = appendUnique(result.DependsOn, imported.Path)
 			}
 		}
@@ -596,9 +652,20 @@ func (i workspaceImporter) Import(path string) (*types.Package, error) {
 	if isStandardLibraryImport(path) && path != "unsafe" {
 		return i.resolver.standardImporter.Import(path)
 	}
+	if i.resolver.workspaceModules != nil {
+		importerPath := packageImportPath(i.current.directory, i.resolver.modules)
+		if !internalImportAllowed(importerPath, path) {
+			return nil, fmt.Errorf("import %q violates Go internal package visibility and is blocked", path)
+		}
+	}
 	currentModule := moduleForDirectory(i.current.directory, i.resolver.modules)
-	if currentModule == nil || !importPathWithinModule(currentModule.ModulePath, path) {
-		return nil, fmt.Errorf("import %q is outside the current module and is blocked", path)
+	if currentModule == nil {
+		return nil, fmt.Errorf("current package %q has no module", i.current.directory)
+	}
+	workspaceModule := workspaceModuleForImport(path, i.resolver.modules, i.resolver.workspaceModules)
+	if !importPathWithinModule(currentModule.ModulePath, path) &&
+		(!i.resolver.workspaceModules[currentModule.Path] || workspaceModule == nil || !currentModule.Requires[workspaceModule.ModulePath]) {
+		return nil, fmt.Errorf("import %q is outside the current module and selected local workspace and is blocked", path)
 	}
 	keys := i.resolver.packagePaths[path]
 	if len(keys) != 1 {
@@ -606,7 +673,14 @@ func (i workspaceImporter) Import(path string) (*types.Package, error) {
 	}
 	target := i.resolver.groups[keys[0]]
 	targetModule := moduleForDirectory(target.directory, i.resolver.modules)
-	if targetModule == nil || targetModule.Path != currentModule.Path {
+	if targetModule == nil {
+		return nil, fmt.Errorf("local package %q has no module", path)
+	}
+	if targetModule.Path != currentModule.Path &&
+		(!i.resolver.workspaceModules[currentModule.Path] ||
+			!i.resolver.workspaceModules[targetModule.Path] ||
+			workspaceModule == nil || workspaceModule.Path != targetModule.Path ||
+			!currentModule.Requires[targetModule.ModulePath]) {
 		return nil, fmt.Errorf("local package %q crosses a module boundary and is blocked", path)
 	}
 	_, checked, err := i.resolver.checkPackage(keys[0])
@@ -614,6 +688,46 @@ func (i workspaceImporter) Import(path string) (*types.Package, error) {
 		return nil, fmt.Errorf("local package %q is blocked: %w", path, err)
 	}
 	return checked, nil
+}
+
+func isSelectedWorkspaceImport(currentDirectory, importPath string, modules []moduleInfo, selected map[string]bool) bool {
+	current := moduleForDirectory(currentDirectory, modules)
+	target := workspaceModuleForImport(importPath, modules, selected)
+	return current != nil && selected[current.Path] && target != nil &&
+		current.Requires[target.ModulePath] &&
+		internalImportAllowed(packageImportPath(currentDirectory, modules), importPath)
+}
+
+func workspaceModuleForImport(importPath string, modules []moduleInfo, selected map[string]bool) *moduleInfo {
+	if selected == nil {
+		return nil
+	}
+	var match *moduleInfo
+	for index := range modules {
+		module := &modules[index]
+		if selected[module.Path] && importPathWithinModule(module.ModulePath, importPath) &&
+			(match == nil || len(module.ModulePath) > len(match.ModulePath)) {
+			match = module
+		}
+	}
+	return match
+}
+
+func internalImportAllowed(importerPath, importedPath string) bool {
+	parts := strings.Split(importedPath, "/")
+	for index, part := range parts {
+		if part != "internal" {
+			continue
+		}
+		if index == 0 {
+			return false
+		}
+		parent := strings.Join(parts[:index], "/")
+		if importerPath != parent && !strings.HasPrefix(importerPath, parent+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 func importPathWithinModule(modulePath, importPath string) bool {
@@ -1566,6 +1680,384 @@ func parseModuleHeader(source []byte) (string, string, error) {
 		return "", "", fmt.Errorf("missing module directive")
 	}
 	return modulePath, goVersion, nil
+}
+
+func goModToken(value string) (string, error) {
+	if strings.HasPrefix(value, "\"") {
+		return strconv.Unquote(value)
+	}
+	if strings.ContainsAny(value, "\\\"'\t ") {
+		return "", errors.New("module token is not normalized")
+	}
+	return value, nil
+}
+
+func parseModuleWorkspaceDirectives(source []byte) (map[string]bool, string, bool, bool, error) {
+	requires := make(map[string]bool)
+	toolchain := ""
+	hasReplace, hasExclude := false, false
+	inRequireBlock := false
+	seenGo := false
+	for lineIndex, rawLine := range strings.Split(string(source), "\n") {
+		line, err := stripWorkspaceComment(strings.TrimSpace(rawLine))
+		if err != nil {
+			return nil, "", false, false, fmt.Errorf("line %d: %w", lineIndex+1, err)
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inRequireBlock {
+			if line == ")" {
+				inRequireBlock = false
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				return nil, "", false, false, fmt.Errorf("line %d: malformed require entry", lineIndex+1)
+			}
+			modulePath, err := goModToken(fields[0])
+			if err != nil || modulePath == "" || requires[modulePath] {
+				return nil, "", false, false, fmt.Errorf("line %d: invalid required module path", lineIndex+1)
+			}
+			requires[modulePath] = true
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "go":
+			if seenGo || len(fields) != 2 {
+				return nil, "", false, false, fmt.Errorf("line %d: malformed or duplicate go directive", lineIndex+1)
+			}
+			if _, ok := parseGoRelease(fields[1]); !ok {
+				return nil, "", false, false, fmt.Errorf("line %d: invalid go version", lineIndex+1)
+			}
+			seenGo = true
+		case "require":
+			if len(fields) == 2 && fields[1] == "(" {
+				inRequireBlock = true
+				continue
+			}
+			if len(fields) != 3 {
+				return nil, "", false, false, fmt.Errorf("line %d: malformed require directive", lineIndex+1)
+			}
+			modulePath, err := goModToken(fields[1])
+			if err != nil || modulePath == "" || requires[modulePath] {
+				return nil, "", false, false, fmt.Errorf("line %d: invalid required module path", lineIndex+1)
+			}
+			requires[modulePath] = true
+		case "replace":
+			hasReplace = true
+		case "exclude":
+			hasExclude = true
+		case "toolchain":
+			if toolchain != "" || len(fields) != 2 || !strings.HasPrefix(fields[1], "go") {
+				return nil, "", false, false, fmt.Errorf("line %d: malformed or duplicate toolchain directive", lineIndex+1)
+			}
+			if _, ok := parseGoRelease(strings.TrimPrefix(fields[1], "go")); !ok {
+				return nil, "", false, false, fmt.Errorf("line %d: invalid toolchain version", lineIndex+1)
+			}
+			toolchain = fields[1]
+		}
+	}
+	if inRequireBlock {
+		return nil, "", false, false, errors.New("unterminated require block")
+	}
+	return requires, toolchain, hasReplace, hasExclude, nil
+}
+
+func parseWorkspaceFile(source []byte) (workspaceInfo, error) {
+	if int64(len(source)) > maxWorkspaceBytes {
+		return workspaceInfo{}, fmt.Errorf("workspace file exceeds the %d-byte limit", maxWorkspaceBytes)
+	}
+	var result workspaceInfo
+	seenGo, seenToolchain := false, false
+	inUseBlock := false
+	for lineIndex, rawLine := range strings.Split(string(source), "\n") {
+		line, err := stripWorkspaceComment(strings.TrimSpace(rawLine))
+		if err != nil {
+			return workspaceInfo{}, fmt.Errorf("line %d: %w", lineIndex+1, err)
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inUseBlock {
+			if line == ")" {
+				inUseBlock = false
+				continue
+			}
+			if strings.ContainsAny(line, "()") {
+				return workspaceInfo{}, fmt.Errorf("line %d: malformed use block", lineIndex+1)
+			}
+			useDir, err := parseWorkspaceUsePath(line)
+			if err != nil {
+				return workspaceInfo{}, fmt.Errorf("line %d: %w", lineIndex+1, err)
+			}
+			result.UseDirs = append(result.UseDirs, useDir)
+			continue
+		}
+		if line == ")" {
+			return workspaceInfo{}, fmt.Errorf("line %d: unexpected closing parenthesis", lineIndex+1)
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "use" && fields[1] == "(" {
+			inUseBlock = true
+			continue
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "go":
+			if seenGo || len(fields) != 2 {
+				return workspaceInfo{}, fmt.Errorf("line %d: malformed or duplicate go directive", lineIndex+1)
+			}
+			if _, ok := parseGoRelease(fields[1]); !ok {
+				return workspaceInfo{}, fmt.Errorf("line %d: invalid go version", lineIndex+1)
+			}
+			result.GoVersion, seenGo = fields[1], true
+		case "toolchain":
+			if seenToolchain || len(fields) != 2 || !strings.HasPrefix(fields[1], "go") {
+				return workspaceInfo{}, fmt.Errorf("line %d: malformed or duplicate toolchain directive", lineIndex+1)
+			}
+			if _, ok := parseGoRelease(strings.TrimPrefix(fields[1], "go")); !ok {
+				return workspaceInfo{}, fmt.Errorf("line %d: invalid toolchain version", lineIndex+1)
+			}
+			result.Toolchain, seenToolchain = fields[1], true
+		case "use":
+			argument := strings.TrimSpace(strings.TrimPrefix(line, "use"))
+			if argument == "" {
+				return workspaceInfo{}, fmt.Errorf("line %d: use requires a module directory", lineIndex+1)
+			}
+			useDir, err := parseWorkspaceUsePath(argument)
+			if err != nil {
+				return workspaceInfo{}, fmt.Errorf("line %d: %w", lineIndex+1, err)
+			}
+			result.UseDirs = append(result.UseDirs, useDir)
+		default:
+			return workspaceInfo{}, fmt.Errorf("line %d: unsupported workspace directive %q", lineIndex+1, fields[0])
+		}
+	}
+	if inUseBlock {
+		return workspaceInfo{}, errors.New("unterminated use block")
+	}
+	if len(result.UseDirs) == 0 {
+		return workspaceInfo{}, errors.New("workspace must select at least one local module with use")
+	}
+	if result.GoVersion != "" {
+		workspaceVersion, _ := parseGoRelease(result.GoVersion)
+		toolVersion, ok := parseGoRelease(strings.TrimPrefix(runtime.Version(), "go"))
+		if !ok || compareGoRelease(workspaceVersion, toolVersion) > 0 {
+			return workspaceInfo{}, fmt.Errorf("workspace go version %s exceeds selected Go toolchain %s", result.GoVersion, runtime.Version())
+		}
+	}
+	if result.Toolchain != "" && result.Toolchain != runtime.Version() {
+		return workspaceInfo{}, fmt.Errorf("workspace toolchain %s does not match selected local Go toolchain %s", result.Toolchain, runtime.Version())
+	}
+	return result, nil
+}
+
+func stripWorkspaceComment(line string) (string, error) {
+	inQuote, escaped := false, false
+	for index := 0; index < len(line); index++ {
+		byte := line[index]
+		if inQuote {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if byte == '\\' {
+				escaped = true
+			} else if byte == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		if byte == '"' {
+			inQuote = true
+			continue
+		}
+		if byte == '/' && index+1 < len(line) && line[index+1] == '/' {
+			return strings.TrimSpace(line[:index]), nil
+		}
+	}
+	if inQuote || escaped {
+		return "", errors.New("unterminated quoted string")
+	}
+	return line, nil
+}
+
+func parseWorkspaceUsePath(argument string) (string, error) {
+	value := strings.TrimSpace(argument)
+	if strings.HasPrefix(value, "\"") {
+		unquoted, err := strconv.Unquote(value)
+		if err != nil {
+			return "", errors.New("invalid quoted use path")
+		}
+		value = unquoted
+	} else if strings.ContainsAny(value, "\\\"'\t ") {
+		return "", errors.New("use path with whitespace must be quoted; backslashes are not accepted")
+	}
+	if value == "" || strings.Contains(value, "\\") || filepath.IsAbs(filepath.FromSlash(value)) {
+		return "", errors.New("use path must be a nonempty relative path")
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(value)))
+	comparison := strings.TrimPrefix(value, "./")
+	if clean != comparison && !(clean == "." && value == ".") {
+		return "", errors.New("use path must be normalized")
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", errors.New("use path escapes the workspace root")
+	}
+	return clean, nil
+}
+
+func parseGoRelease(value string) ([3]int, bool) {
+	var release [3]int
+	parts := strings.Split(value, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return release, false
+	}
+	for index, part := range parts {
+		if part == "" {
+			return release, false
+		}
+		for _, digit := range part {
+			if digit < '0' || digit > '9' {
+				return release, false
+			}
+		}
+		number, err := strconv.Atoi(part)
+		if err != nil || number < 0 {
+			return release, false
+		}
+		release[index] = number
+	}
+	return release, true
+}
+
+func compareGoRelease(left, right [3]int) int {
+	for index := range left {
+		if left[index] < right[index] {
+			return -1
+		}
+		if left[index] > right[index] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func selectWorkspaceModules(root string, workspace workspaceInfo, modules []moduleInfo) (map[string]bool, error) {
+	selected := make(map[string]bool, len(workspace.UseDirs))
+	modulePaths := make(map[string]string, len(workspace.UseDirs))
+	selectedDirectories := make([]string, 0, len(workspace.UseDirs))
+	toolVersion, toolVersionOK := parseGoRelease(strings.TrimPrefix(runtime.Version(), "go"))
+	if !toolVersionOK {
+		return nil, fmt.Errorf("cannot identify selected Go toolchain %s", runtime.Version())
+	}
+	var workspaceVersion [3]int
+	if workspace.GoVersion != "" {
+		workspaceVersion, _ = parseGoRelease(workspace.GoVersion)
+	}
+	for _, useDir := range workspace.UseDirs {
+		absolute := filepath.Join(root, filepath.FromSlash(useDir))
+		if err := validateWorkspaceDirectory(root, absolute); err != nil {
+			return nil, fmt.Errorf("use path %q: %w", useDir, err)
+		}
+		moduleFile := filepath.ToSlash(filepath.Join(filepath.FromSlash(useDir), "go.mod"))
+		if useDir == "." {
+			moduleFile = "go.mod"
+		}
+		var found *moduleInfo
+		for index := range modules {
+			if modules[index].Path == moduleFile {
+				if found != nil {
+					return nil, fmt.Errorf("use path %q matches multiple go.mod files", useDir)
+				}
+				found = &modules[index]
+			}
+		}
+		if found == nil {
+			return nil, fmt.Errorf("use path %q has no inventoried go.mod", useDir)
+		}
+		if found.MetadataError != "" {
+			return nil, fmt.Errorf("selected module %q metadata is malformed: %s", found.ModulePath, found.MetadataError)
+		}
+		if found.GoVersion != "" {
+			moduleVersion, ok := parseGoRelease(found.GoVersion)
+			if !ok || compareGoRelease(moduleVersion, toolVersion) > 0 {
+				return nil, fmt.Errorf("module %q requires go %s beyond selected local toolchain %s", found.ModulePath, found.GoVersion, runtime.Version())
+			}
+			if workspace.GoVersion != "" && compareGoRelease(moduleVersion, workspaceVersion) > 0 {
+				return nil, fmt.Errorf("workspace go version %s is lower than module %q requirement %s", workspace.GoVersion, found.ModulePath, found.GoVersion)
+			}
+		}
+		if found.HasReplace || found.HasExclude {
+			return nil, fmt.Errorf("module %q uses replace or exclude directives, which are outside the local workspace subset", found.ModulePath)
+		}
+		if found.Toolchain != "" && found.Toolchain != runtime.Version() {
+			return nil, fmt.Errorf("module %q toolchain %s does not match selected local Go toolchain %s", found.ModulePath, found.Toolchain, runtime.Version())
+		}
+		if selected[found.Path] {
+			return nil, fmt.Errorf("use path %q is selected more than once", useDir)
+		}
+		if prior, exists := modulePaths[found.ModulePath]; exists {
+			return nil, fmt.Errorf("module path %q is selected by both %q and %q", found.ModulePath, prior, useDir)
+		}
+		for _, priorDirectory := range selectedDirectories {
+			priorAbsolute := filepath.Join(root, filepath.FromSlash(priorDirectory))
+			if within(priorAbsolute, absolute) || within(absolute, priorAbsolute) {
+				return nil, fmt.Errorf("nested workspace modules %q and %q are ambiguous", priorDirectory, useDir)
+			}
+		}
+		selected[found.Path] = true
+		modulePaths[found.ModulePath] = useDir
+		selectedDirectories = append(selectedDirectories, useDir)
+	}
+	return selected, nil
+}
+
+func validateWorkspaceDirectory(root, directory string) error {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return errors.New("workspace root cannot be resolved")
+	}
+	if !within(root, directory) {
+		return errors.New("directory escapes the workspace root")
+	}
+	relative, err := filepath.Rel(root, directory)
+	if err != nil {
+		return errors.New("cannot normalize directory path")
+	}
+	current := root
+	if relative != "." {
+		for _, component := range strings.Split(relative, string(filepath.Separator)) {
+			if component == "" || component == "." || component == ".." {
+				return errors.New("directory path is not normalized")
+			}
+			current = filepath.Join(current, component)
+			info, err := os.Lstat(current)
+			if err != nil {
+				return errors.New("directory does not exist")
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("symlink path components are not accepted")
+			}
+			if !info.IsDir() {
+				return errors.New("path component is not a directory")
+			}
+		}
+	}
+	canonicalDirectory, err := filepath.EvalSymlinks(directory)
+	if err != nil || !within(canonicalRoot, canonicalDirectory) {
+		return errors.New("directory cannot be resolved inside the workspace root")
+	}
+	return nil
 }
 
 func prepareOutputPath(value string) (string, string, error) {
