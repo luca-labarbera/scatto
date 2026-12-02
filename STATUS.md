@@ -4250,9 +4250,11 @@ the workspace snapshot and dependency order. Go importer tests pass locally;
 arm64. The integration test validates all six artifact schemas and verifies
 that editing `go.work` changes the snapshot hash. The full CLI crate suite and
 Clippy pass. Full workspace `--all-targets` tests pass after building the
-optional HTTP server adapter and supplying its archive explicitly. Linux
-x86_64 verification remains open for this slice. Network, external modules,
-replacements/exclusions and build hooks remain blocked.
+optional HTTP server adapter and supplying its archive explicitly. On Linux
+x86_64, Go importer tests, the CLI scan/plan/report/convert test, Go vet,
+workspace formatting and CLI Clippy pass in OrbStack. The full workspace test
+suite was run on macOS; Linux validation for this slice is targeted. Network,
+external modules, replacements/exclusions and build hooks remain blocked.
 
 Verified with Go 1.26.1 and SSD-backed Go caches:
 
@@ -4280,6 +4282,33 @@ pass; target/release/libscatto_http_server_adapter.a
 
 SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/scatto-spec/target/release/libscatto_http_server_adapter.a ./scripts/cargo test --locked --offline --workspace --all-targets
 exit 0; full workspace suite passed
+```
+
+Linux x86_64 used the official Go 1.26.1 archive
+`go1.26.1.linux-amd64.tar.gz` (SHA-256
+`031f088e5d955bab8657ede27ad4e3bc5b7c1ba281f05f245bcc304f327c987a`) mounted
+read-only in the existing `scatto/m43c-linux:rust-1.97.1` OrbStack image.
+Go/Cargo caches and `target-linux-d149` stayed under the SSD checkout. Inside
+that container, with `GOROOT=/opt/go`, `GOCACHE=/workspace/scatto/.cache/linux-go-cache`,
+`GOMODCACHE=/workspace/scatto/.cache/linux-go-mod-cache`,
+`CARGO_HOME=/workspace/scatto/.cache/cargo` and
+`CARGO_TARGET_DIR=/workspace/scatto/target-linux-d149`:
+
+```text
+cd tools/scatto-go-importer && go test -count=1 ./...
+pass
+
+cd tools/scatto-go-importer && go vet ./...
+pass
+
+cargo fmt --all -- --check
+pass
+
+cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
+1 passed
+
+cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+pass
 ```
 
 Follow-up M5.3 slice implements the formatter requirement from `docs/08`: each

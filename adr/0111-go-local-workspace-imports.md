@@ -75,7 +75,7 @@ The CLI integration test validates manifest, inventory, IR, plan, report and
 conversion schemas; confirms `scan`, `plan`, `report` and `convert`; and checks
 that editing `go.work` changes the source snapshot hash.
 
-Verified on macOS arm64 with Go 1.26.1:
+Verified on macOS arm64 with Go 1.26.1 and SSD-backed Go caches:
 
 ```text
 GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 ./...
@@ -88,12 +88,37 @@ pass
 1 passed
 ```
 
+Linux verification used the official Go 1.26.1 `linux-amd64` archive with
+SHA-256
+`031f088e5d955bab8657ede27ad4e3bc5b7c1ba281f05f245bcc304f327c987a`, mounted
+read-only into the existing OrbStack image
+`scatto/m43c-linux:rust-1.97.1`. Caches and `target-linux-d149` stayed on SSD.
+
+```text
+cd tools/scatto-go-importer && go test -count=1 ./...
+pass
+
+cd tools/scatto-go-importer && go vet ./...
+pass
+
+cargo fmt --all -- --check
+pass
+
+cargo test --locked --offline -p scatto-cli --test cli go_workspace_scan_resolves_selected_local_modules_offline -- --exact
+1 passed
+
+cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+pass
+```
+
 The full `scatto-cli --all-targets` suite and CLI Clippy pass. The full
-workspace `--all-targets` suite also passes when the optional HTTP server
-archive is built and selected through
-`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`; Linux x86_64 verification remains open
-for this slice. External modules, network access, generators and build hooks
-remain blocked; no runtime, ABI or Scatto syntax changes were introduced.
+workspace `--all-targets` suite also passes on macOS when the optional HTTP
+server archive is built and selected through
+`SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. On Linux x86_64, Go importer tests,
+`go vet`, formatting, CLI Clippy and the CLI scan/plan/report/convert
+integration test pass in OrbStack. Full-workspace Linux testing was not run for
+this slice. External modules, network access, generators and build hooks remain
+blocked; no runtime, ABI or Scatto syntax changes were introduced.
 
 ## Impacted specifications
 
