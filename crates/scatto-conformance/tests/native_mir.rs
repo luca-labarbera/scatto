@@ -1001,6 +1001,52 @@ async fn main() -> Unit effects [Console, Task] {
             false,
         ),
         (
+            "nested-aggregate-task-result-gc-stress",
+            "\
+import std.array as array
+import std.io
+
+struct Payload {
+    label: String,
+    values: Array<String>,
+}
+
+enum Outcome {
+    Pending,
+    Ready(Payload),
+}
+
+fn show_payload(payload: Payload) -> Unit effects [Console] {
+    io.print(payload.label)
+    for value in payload.values {
+        io.print(value)
+    }
+}
+
+async fn make_payload() -> Outcome {
+    let first = array.push(array.empty<String>(), \"alpha\")
+    let values = array.push(first, \"beta\")
+    return Outcome.Ready(Payload { label: \"retained\", values: values })
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let pending = make_payload()
+    let result = await pending
+    let mut index = 0
+    while index < 24 {
+        let discarded = array.push(array.empty<String>(), \"temporary\")
+        index = index + array.len(discarded)
+    }
+    let _printed = match result {
+        Outcome.Pending => io.print(\"pending\"),
+        Outcome.Ready(payload) => show_payload(payload),
+    }
+}
+",
+            "retained\nalpha\nbeta\n",
+            true,
+        ),
+        (
             "managed-capture",
             "\
 import std.io
@@ -1390,7 +1436,8 @@ async fn main() -> Unit effects [Console, Task] {
             has_checkpoint,
             name == "budget-loop"
                 || name == "async-array-await-continue"
-                || name == "array-iteration-gc-managed-elements",
+                || name == "array-iteration-gc-managed-elements"
+                || name == "nested-aggregate-task-result-gc-stress",
             "{name}: unexpected checkpoint presence"
         );
         let frame = main
