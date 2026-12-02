@@ -5392,3 +5392,71 @@ exit 0
 git diff --check HEAD^ HEAD
 exit 0
 ```
+
+## Release trusted Array and Map reads (ADR 0119/D157)
+
+Status: IMPLEMENTED on the rebased `integration/trusted-container-read` branch.
+
+Runtime ABI `0.32.0` adds descriptor-backed trusted helpers for synchronous
+Release `Array.len/get` and opt-in scalar-key `Map.get`. Array trusted reads are
+enabled by default behind `SCATTO_OPT_TRUSTED_ACCESS`; Map trusted reads need
+`SCATTO_OPT_TRUSTED_MAP_ACCESS=1` and remain disabled by default. String/Bytes
+Map keys, Debug, async and checkpoint code keep checked helpers. The runtime
+validates descriptor identity, object header/kind, payload size and container
+geometry; generated code roots the object across the helper call. The cache
+identity includes both optimization switches, and unused trusted imports are
+omitted.
+
+The native Debug/Release conformance test covers Array length/get, managed
+element roots, Map hit/miss, String/Bytes checked fallback and GC stress. It
+passes with the runtime and Cranelift switch tests. Focused verification after
+rebasing:
+
+```text
+./scripts/cargo test -p scatto-runtime trusted_ --locked --offline -j1
+exit 0; 6 passed, 3 child-process fixtures ignored by the harness.
+
+./scripts/cargo test -p scatto-cranelift trusted_ --locked --offline -j1
+exit 0; 4 passed.
+
+./scripts/cargo test -p scatto-conformance --test native_trusted_access --locked --offline -j1
+exit 0; 1 passed.
+
+./scripts/cargo test -p scatto-abi --locked --offline -j1
+exit 0; 7 passed, including the native ABI inventory match.
+
+./scripts/cargo test -p scatto-runtime --test p_ticket_docs --locked --offline -j1
+exit 0; 3 passed, including the P7 classification count and ABI version checks.
+
+./scripts/cargo fmt --all -- --check
+exit 0.
+
+./scripts/cargo clippy -p scatto-abi -p scatto-runtime -p scatto-cranelift -p scatto-cli -p scatto-conformance --all-targets --locked --offline -- -D warnings
+exit 0.
+
+./scripts/cargo build --locked --offline --release -p scatto-cli -p scatto-runtime
+exit 0.
+
+python3 benches/opt/trusted_access/run.py --rounds 21 --executions 3 --warmups 3
+exit 0; four workloads, three variants, outputs and raw samples verified.
+```
+
+The paired Release benchmark ran on macOS 27.3 arm64 (Apple M4 Pro), with 21 rounds, 3 executions
+per sample, 3 warmups and process startup included:
+
+| Workload / variant | Median | Paired speedup vs checked | 95% bootstrap interval | Instructions retired |
+|---|---:|---:|---:|---:|
+| `sort_workload`, Array-only | 5.665 ms | 1.081x | [1.075, 1.093] | 78.9M vs 91.1M |
+| `map_many_reads`, Map trusted | 2.935 ms | 1.147x | [1.118, 1.160] | 33.6M vs 42.8M |
+| `map_reads`, Map trusted | 4.120 ms | 0.977x | [0.971, 0.997] | 66.5M vs 61.8M |
+| `map_events`, Array-only | 3.018 ms | 0.991x | [0.971, 1.010] | 38.6M vs 38.8M |
+| `map_events`, Map trusted | 3.104 ms | 0.992x | [0.966, 0.996] | 39.7M vs 38.8M |
+
+Array access improves the array-heavy sort workload. Map access gains 14.7%
+when rotating among sixteen maps, but regresses about 2.3% on one repeatedly
+read map and slightly regresses on the insert-heavy `map_events` case. Keep the
+Map switch off by default. Peak RSS was unchanged or lower in the optimized
+variants. No general language-speed claim is made. Raw samples are saved in
+`benches/raw/trusted-access-three-way-paired-ab-2026-12-02.json`.
+Executable hashes are provenance only; macOS linker UUIDs make whole-binary
+hash equality unsuitable for deciding whether a trusted helper was selected.

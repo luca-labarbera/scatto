@@ -732,3 +732,27 @@ fits, it allocates the exact capacity so the optimization does not reject an
 append accepted by immutable push. The source remains rooted by the generated
 MIR local across allocation-triggered collection; Debug builds keep the
 immutable operation.
+
+## Release trusted Array and Map reads (runtime ABI 0.32.0)
+
+ABI `0.32.0` adds `scatto_rt_array_len_trusted`,
+`scatto_rt_array_get_trusted` and `scatto_rt_map_get_trusted`. Synchronous
+Release code passes the live container base together with its exact static
+descriptor. The helpers check managed-thread affinity, object header and kind,
+descriptor identity, payload size and container geometry. Array reads retain
+the checked negative/out-of-range behavior. Trusted Map reads accept only
+unmanaged scalar keys.
+
+`SCATTO_OPT_TRUSTED_ACCESS` controls the Release Array fast path and defaults
+to enabled; `0`, `off` or `false` disables it. Map reads also require
+`SCATTO_OPT_TRUSTED_MAP_ACCESS=1|on|true`, which defaults to disabled. The Map
+opt-in remains separate because performance varies between workloads. String
+and Bytes keys always use checked hashing/equality. Debug, async and
+checkpoint code use checked helpers. The compiler declares trusted imports
+only when a synchronous function needs them, and includes both effective
+switches in the Release artifact-cache identity.
+
+These are internal compiler/runtime entry points, not a Scatto pointer API.
+Generated code roots each object across the call. A caller that cannot prove
+the root, descriptor or thread contract must use the existing checked helper.
+ADR 0119 records the contract.

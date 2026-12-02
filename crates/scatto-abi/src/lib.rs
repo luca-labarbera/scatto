@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.31.0";
+pub const ABI_VERSION: &str = "0.32.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -46,7 +46,11 @@ pub const RUNTIME_TEXT_SLICE_SYMBOL: &str = "scatto_rt_text_slice";
 pub const RUNTIME_CONSOLE_PRINT_STRING_SYMBOL: &str = "scatto_rt_console_print_string";
 pub const RUNTIME_ARRAY_EMPTY_SYMBOL: &str = "scatto_rt_array_empty";
 pub const RUNTIME_ARRAY_LEN_SYMBOL: &str = "scatto_rt_array_len";
+/// Internal fast path for Release codegen with a rooted, statically typed array.
+pub const RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL: &str = "scatto_rt_array_len_trusted";
 pub const RUNTIME_ARRAY_GET_SYMBOL: &str = "scatto_rt_array_get";
+/// Internal fast path for Release codegen with a rooted, statically typed array.
+pub const RUNTIME_ARRAY_GET_TRUSTED_SYMBOL: &str = "scatto_rt_array_get_trusted";
 pub const RUNTIME_ARRAY_PUSH_SYMBOL: &str = "scatto_rt_array_push";
 /// Internal fast path emitted only when MIR proves a fresh local scalar array
 /// is appended at one loop site without observable aliases.
@@ -56,6 +60,8 @@ pub const RUNTIME_ARRAY_SET_SYMBOL: &str = "scatto_rt_array_set";
 pub const RUNTIME_ARRAY_SET_UNIQUE_SYMBOL: &str = "scatto_rt_array_set_unique";
 pub const RUNTIME_MAP_EMPTY_SYMBOL: &str = "scatto_rt_map_empty";
 pub const RUNTIME_MAP_GET_SYMBOL: &str = "scatto_rt_map_get";
+/// Internal fast path for Release codegen with a rooted map and unmanaged key.
+pub const RUNTIME_MAP_GET_TRUSTED_SYMBOL: &str = "scatto_rt_map_get_trusted";
 pub const RUNTIME_MAP_INSERT_SYMBOL: &str = "scatto_rt_map_insert";
 /// Internal fast path emitted only when MIR proves the source Map is unique.
 pub const RUNTIME_MAP_INSERT_UNIQUE_SYMBOL: &str = "scatto_rt_map_insert_unique";
@@ -315,7 +321,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.31.0`.
+/// Complete native runtime entry-point inventory for ABI `0.32.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -324,7 +330,9 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_ALLOC_SYMBOL,
     RUNTIME_ARRAY_EMPTY_SYMBOL,
     RUNTIME_ARRAY_GET_SYMBOL,
+    RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
     RUNTIME_ARRAY_LEN_SYMBOL,
+    RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
     RUNTIME_ARRAY_PUSH_SYMBOL,
     RUNTIME_ARRAY_PUSH_UNIQUE_SYMBOL,
     RUNTIME_ARRAY_SET_SYMBOL,
@@ -380,6 +388,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_JSON_STRINGIFY_SYMBOL,
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
+    RUNTIME_MAP_GET_TRUSTED_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
     RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_PATH_EXTENSION_SYMBOL,
@@ -527,11 +536,14 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,
     RUNTIME_ARRAY_EMPTY_SYMBOL,
     RUNTIME_ARRAY_LEN_SYMBOL,
+    RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
     RUNTIME_ARRAY_GET_SYMBOL,
+    RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
     RUNTIME_ARRAY_PUSH_SYMBOL,
     RUNTIME_ARRAY_SET_SYMBOL,
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
+    RUNTIME_MAP_GET_TRUSTED_SYMBOL,
     RUNTIME_MAP_INSERT_SYMBOL,
     RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_FS_OPEN_SYMBOL,

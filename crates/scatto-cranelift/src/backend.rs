@@ -84,18 +84,46 @@ fn range_proofs_enabled() -> bool {
     }
 }
 
+fn trusted_access_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_TRUSTED_ACCESS") {
+        Ok(value) => !matches!(value.as_str(), "0" | "off" | "false"),
+        Err(_) => true,
+    }
+}
+
+fn trusted_map_access_enabled() -> bool {
+    match std::env::var("SCATTO_OPT_TRUSTED_MAP_ACCESS") {
+        Ok(value) => matches!(value.as_str(), "1" | "on" | "true"),
+        Err(_) => false,
+    }
+}
+
 /// Stable cache identity for the effective Release optimization switches.
 /// These internal experiments alter generated artifacts without changing the
 /// compiler binary, so the executable cache includes their resolved values.
 pub fn optimization_identity(profile: CodegenProfile) -> String {
+    optimization_identity_with_trusted_access(
+        profile,
+        trusted_access_enabled(),
+        trusted_map_access_enabled(),
+    )
+}
+
+fn optimization_identity_with_trusted_access(
+    profile: CodegenProfile,
+    trusted_access: bool,
+    trusted_map_access: bool,
+) -> String {
     match profile {
         CodegenProfile::Debug => "debug".to_owned(),
         CodegenProfile::Release => format!(
-            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={}",
+            "release;array_unique={};map_unique={};scalar_inline={};range_proofs={};trusted_access={};trusted_map_access={}",
             unique_array_updates_enabled(),
             unique_map_updates_enabled(),
             scalar_inlining_enabled(),
             range_proofs_enabled(),
+            trusted_access,
+            trusted_map_access,
         ),
     }
 }
@@ -197,13 +225,16 @@ struct RuntimeIds {
     text_slice: FuncId,
     array_empty: FuncId,
     array_len: FuncId,
+    array_len_trusted: Option<FuncId>,
     array_get: FuncId,
+    array_get_trusted: Option<FuncId>,
     array_push: FuncId,
     array_push_unique: FuncId,
     array_set: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
     map_get: FuncId,
+    map_get_trusted: Option<FuncId>,
     map_insert: FuncId,
     map_insert_unique: FuncId,
     fs_open: FuncId,
@@ -283,13 +314,16 @@ struct RuntimeRefs {
     text_slice: FuncRef,
     array_empty: FuncRef,
     array_len: FuncRef,
+    array_len_trusted: Option<FuncRef>,
     array_get: FuncRef,
+    array_get_trusted: Option<FuncRef>,
     array_push: FuncRef,
     array_push_unique: FuncRef,
     array_set: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_get: FuncRef,
+    map_get_trusted: Option<FuncRef>,
     map_insert: FuncRef,
     map_insert_unique: FuncRef,
     fs_open: FuncRef,
@@ -384,6 +418,22 @@ pub fn emit_program_object_with_profile(
     export: Option<&NativeExport>,
     profile: CodegenProfile,
 ) -> Result<Vec<u8>, CodegenError> {
+    emit_program_object_with_profile_and_trusted_access(
+        program,
+        export,
+        profile,
+        trusted_access_enabled(),
+        trusted_map_access_enabled(),
+    )
+}
+
+fn emit_program_object_with_profile_and_trusted_access(
+    program: &Program,
+    export: Option<&NativeExport>,
+    profile: CodegenProfile,
+    trusted_access_switch: bool,
+    trusted_map_access_switch: bool,
+) -> Result<Vec<u8>, CodegenError> {
     scatto_mir::verify(program).map_err(CodegenError::InvalidMir)?;
     // Both passes operate on a private MIR copy. The Debug pipeline remains the
     // checked reference for differential tests.
@@ -468,7 +518,17 @@ pub fn emit_program_object_with_profile(
         declared.push(DeclaredFunction { id, signature });
     }
 
-    let runtime_ids = declare_runtime_imports(&mut module, call_conv)?;
+    let trusted_access = profile == CodegenProfile::Release && trusted_access_switch;
+    let trusted_map_access =
+        trusted_access && profile == CodegenProfile::Release && trusted_map_access_switch;
+    let runtime_ids = declare_runtime_imports(
+        &mut module,
+        call_conv,
+        trusted_access,
+        trusted_map_access,
+        program,
+        &layouts,
+    )?;
     let async_polls = collect_async_polls(program, &declared);
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
@@ -506,6 +566,8 @@ pub fn emit_program_object_with_profile(
         declared: &declared,
         async_polls: &async_polls,
         array_updates: &array_updates,
+        trusted_access,
+        trusted_map_access,
         program,
         layouts: &layouts,
         range_proofs: &range_proofs,
@@ -574,6 +636,8 @@ fn define_async_poll(
         declared,
         async_polls,
         array_updates,
+        trusted_access: _,
+        trusted_map_access: _,
         program,
         layouts,
         range_proofs,
@@ -649,7 +713,13 @@ fn define_async_poll(
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
             array_len: module.declare_func_in_func(runtime_ids.array_len, builder.func),
+            array_len_trusted: runtime_ids
+                .array_len_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
+            array_get_trusted: runtime_ids
+                .array_get_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
             array_push_unique: module
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
@@ -658,6 +728,9 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
+            map_get_trusted: runtime_ids
+                .map_get_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
             map_insert_unique: module
                 .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
@@ -827,6 +900,8 @@ fn define_async_poll(
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
             return_slot: None,
+            trusted_access: false,
+            trusted_map_access: false,
             async_context: Some(AsyncContext {
                 frame,
                 frame_value,
@@ -2543,6 +2618,8 @@ struct MirFunctionInputs<'a> {
     declared: &'a [DeclaredFunction],
     async_polls: &'a AsyncPolls,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
+    trusted_access: bool,
+    trusted_map_access: bool,
     program: &'a Program,
     layouts: &'a Layouts,
     range_proofs: &'a scatto_mir::RangeProofs,
@@ -2565,6 +2642,8 @@ fn define_mir_function(
         declared,
         async_polls,
         array_updates,
+        trusted_access,
+        trusted_map_access,
         program,
         layouts,
         range_proofs,
@@ -2623,7 +2702,13 @@ fn define_mir_function(
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
             array_len: module.declare_func_in_func(runtime_ids.array_len, builder.func),
+            array_len_trusted: runtime_ids
+                .array_len_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             array_get: module.declare_func_in_func(runtime_ids.array_get, builder.func),
+            array_get_trusted: runtime_ids
+                .array_get_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             array_push: module.declare_func_in_func(runtime_ids.array_push, builder.func),
             array_push_unique: module
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
@@ -2632,6 +2717,9 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
+            map_get_trusted: runtime_ids
+                .map_get_trusted
+                .map(|id| module.declare_func_in_func(id, builder.func)),
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
             map_insert_unique: module
                 .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
@@ -2833,6 +2921,10 @@ fn define_mir_function(
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
             return_slot,
+            trusted_access: *trusted_access && !function.is_async && function.async_frame.is_none(),
+            trusted_map_access: *trusted_map_access
+                && !function.is_async
+                && function.async_frame.is_none(),
             async_context: None,
             current_block: None,
             values: BTreeMap::new(),
@@ -3016,6 +3108,8 @@ struct FunctionEmitter<'a, 'b> {
     frame_zero_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     roots: &'a FunctionRoots,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
+    trusted_access: bool,
+    trusted_map_access: bool,
     return_slot: Option<StackSlot>,
     async_context: Option<AsyncContext<'a>>,
     current_block: Option<BlockId>,
@@ -4474,11 +4568,21 @@ impl FunctionEmitter<'_, '_> {
                 self.define(*result, MachineValue::Scalar(value), array_ty)
             }
             Inst::ArrayLen { result, array } => {
-                let array = self.scalar(*array)?;
-                let call = self
-                    .builder
-                    .ins()
-                    .call(self.runtime_refs.array_len, &[array]);
+                let call = if self.trusted_access {
+                    let array_ty = self.value_type(*array)?;
+                    let descriptor = self.container_descriptor(array_ty)?;
+                    self.ensure_trusted_root(*array)?;
+                    let array = self.scalar(*array)?;
+                    let trusted = self.runtime_refs.array_len_trusted.ok_or_else(|| {
+                        CodegenError::Internal("trusted array length import is missing".to_owned())
+                    })?;
+                    self.builder.ins().call(trusted, &[array, descriptor])
+                } else {
+                    let array = self.scalar(*array)?;
+                    self.builder
+                        .ins()
+                        .call(self.runtime_refs.array_len, &[array])
+                };
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Int)
             }
@@ -4496,12 +4600,22 @@ impl FunctionEmitter<'_, '_> {
                 let option_ty = self.program.types.option_type(*element).ok_or_else(|| {
                     CodegenError::Internal("array.get result type is not registered".to_owned())
                 })?;
-                let array = self.scalar(*array)?;
+                let array_value = self.scalar(*array)?;
                 let index = self.scalar(*index)?;
-                let call = self
-                    .builder
-                    .ins()
-                    .call(self.runtime_refs.array_get, &[array, index]);
+                let call = if self.trusted_access {
+                    let descriptor = self.container_descriptor(array_ty)?;
+                    self.ensure_trusted_root(*array)?;
+                    let trusted = self.runtime_refs.array_get_trusted.ok_or_else(|| {
+                        CodegenError::Internal("trusted array get import is missing".to_owned())
+                    })?;
+                    self.builder
+                        .ins()
+                        .call(trusted, &[array_value, index, descriptor])
+                } else {
+                    self.builder
+                        .ins()
+                        .call(self.runtime_refs.array_get, &[array_value, index])
+                };
                 let address = self.call_result(call)?;
                 let value = self.option_from_address(option_ty, address)?;
                 self.define(*result, MachineValue::Aggregate(value), option_ty)
@@ -4590,13 +4704,28 @@ impl FunctionEmitter<'_, '_> {
                     CodegenError::Internal("map.get result type is not registered".to_owned())
                 })?;
                 let key_kind = map_key_kind(self.program, key_ty)?;
-                let map = self.scalar(*map)?;
+                let map_value = self.scalar(*map)?;
                 let key_word = self.scalar_as_i64(*key)?;
-                let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
-                let call = self
-                    .builder
-                    .ins()
-                    .call(self.runtime_refs.map_get, &[map, key_kind, key_word]);
+                let key_underlying = distinct_underlying(self.program, key_ty).unwrap_or(key_ty);
+                let key_is_managed = matches!(
+                    self.program.types.kind(key_underlying),
+                    TypeKind::String | TypeKind::Bytes
+                );
+                let call = if self.trusted_map_access && !key_is_managed {
+                    let descriptor = self.container_descriptor(map_ty)?;
+                    self.ensure_trusted_root(*map)?;
+                    let trusted = self.runtime_refs.map_get_trusted.ok_or_else(|| {
+                        CodegenError::Internal("trusted map get import is missing".to_owned())
+                    })?;
+                    self.builder
+                        .ins()
+                        .call(trusted, &[map_value, descriptor, key_word])
+                } else {
+                    let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
+                    self.builder
+                        .ins()
+                        .call(self.runtime_refs.map_get, &[map_value, key_kind, key_word])
+                };
                 let address = self.call_result(call)?;
                 let value = self.option_from_address(option_ty, address)?;
                 self.define(*result, MachineValue::Aggregate(value), option_ty)
@@ -6588,6 +6717,20 @@ impl FunctionEmitter<'_, '_> {
         Ok(self.builder.ins().symbol_value(types::I64, global))
     }
 
+    /// Trusted reads bypass the runtime reverse map, so both root maps must
+    /// contain the managed MIR operand before selecting the helper.
+    fn ensure_trusted_root(&self, value: ValueId) -> Result<(), CodegenError> {
+        if self.roots.value_entries.contains_key(&value)
+            && self.roots.value_slots.contains_key(&value)
+        {
+            return Ok(());
+        }
+        Err(CodegenError::Internal(format!(
+            "trusted container value {} has no GC root",
+            value.as_u32()
+        )))
+    }
+
     fn http_payload_descriptor(
         &mut self,
         ty: Type,
@@ -6899,10 +7042,60 @@ fn declare_local_slots(
         .collect()
 }
 
+fn program_uses_trusted_map_get(
+    program: &Program,
+    layouts: &Layouts,
+) -> Result<bool, CodegenError> {
+    for function in &program.functions {
+        if function.is_async || function.async_frame.is_some() {
+            continue;
+        }
+        for block in &function.blocks {
+            let mut values = BTreeMap::new();
+            for instruction in &block.instructions {
+                if let Inst::MapGet { map, .. } = instruction
+                    && let Some(map_ty) = values.get(map).copied()
+                    && let TypeKind::Map(key_ty, _) = program.types.kind(map_ty)
+                {
+                    let key_ty = distinct_underlying(program, *key_ty).unwrap_or(*key_ty);
+                    if !matches!(
+                        program.types.kind(key_ty),
+                        TypeKind::String | TypeKind::Bytes
+                    ) {
+                        return Ok(true);
+                    }
+                }
+                if let Some((result, ty)) =
+                    instruction_result_type(program, layouts, function, instruction, &values)?
+                {
+                    values.insert(result, ty);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn program_uses_trusted_array_reads(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .filter(|function| !function.is_async && function.async_frame.is_none())
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction, Inst::ArrayLen { .. } | Inst::ArrayGet { .. }))
+}
+
 fn declare_runtime_imports(
     module: &mut ObjectModule,
     call_conv: CallConv,
+    trusted_access: bool,
+    trusted_map_access: bool,
+    program: &Program,
+    layouts: &Layouts,
 ) -> Result<RuntimeIds, CodegenError> {
+    let trusted_array_reads = trusted_access && program_uses_trusted_array_reads(program);
+    let trusted_map_get = trusted_map_access && program_uses_trusted_map_get(program, layouts)?;
     Ok(RuntimeIds {
         console: import(
             module,
@@ -7016,6 +7209,17 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I64),
         )?,
+        array_len_trusted: trusted_array_reads
+            .then(|| {
+                import(
+                    module,
+                    scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+                    call_conv,
+                    &[types::I64, types::I64],
+                    Some(types::I64),
+                )
+            })
+            .transpose()?,
         array_get: import(
             module,
             scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
@@ -7023,6 +7227,17 @@ fn declare_runtime_imports(
             &[types::I64, types::I64],
             Some(types::I64),
         )?,
+        array_get_trusted: trusted_array_reads
+            .then(|| {
+                import(
+                    module,
+                    scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+                    call_conv,
+                    &[types::I64, types::I64, types::I64],
+                    Some(types::I64),
+                )
+            })
+            .transpose()?,
         array_push: import(
             module,
             scatto_abi::RUNTIME_ARRAY_PUSH_SYMBOL,
@@ -7065,6 +7280,17 @@ fn declare_runtime_imports(
             &[types::I64, types::I32, types::I64],
             Some(types::I64),
         )?,
+        map_get_trusted: trusted_map_get
+            .then(|| {
+                import(
+                    module,
+                    scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL,
+                    call_conv,
+                    &[types::I64, types::I64, types::I64],
+                    Some(types::I64),
+                )
+            })
+            .transpose()?,
         map_insert: import(
             module,
             scatto_abi::RUNTIME_MAP_INSERT_SYMBOL,
@@ -7804,7 +8030,7 @@ fn internal_symbol(id: FunctionId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use scatto_mir::{Signature, TrapCode, TypeTable};
+    use scatto_mir::{Local, LocalKind, Signature, TrapCode, TypeTable};
 
     use super::*;
 
@@ -7866,6 +8092,421 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    fn container_read_program(map_key: Type) -> Program {
+        let mut types = TypeTable::default();
+        let array_ty = types.array(Type::Int);
+        let option_int = types.option(Type::Int);
+        let map_ty = types.map(map_key, Type::Int);
+        let option_map_value = types.option(Type::Int);
+        let mut instructions = vec![
+            Inst::ArrayEmpty {
+                result: ValueId::new(0),
+                element: Type::Int,
+            },
+            Inst::Const {
+                result: ValueId::new(1),
+                value: Constant::Integer {
+                    value: 42,
+                    ty: Type::Int,
+                },
+            },
+            Inst::ArrayPush {
+                result: ValueId::new(2),
+                array: ValueId::new(0),
+                value: ValueId::new(1),
+            },
+            Inst::ArrayLen {
+                result: ValueId::new(3),
+                array: ValueId::new(2),
+            },
+            Inst::Const {
+                result: ValueId::new(4),
+                value: Constant::Integer {
+                    value: 0,
+                    ty: Type::Int,
+                },
+            },
+            Inst::ArrayGet {
+                result: ValueId::new(5),
+                array: ValueId::new(2),
+                index: ValueId::new(4),
+            },
+            Inst::MapEmpty {
+                result: ValueId::new(6),
+                key: map_key,
+                value: Type::Int,
+            },
+        ];
+        let key_value = match map_key {
+            Type::String => {
+                instructions.push(Inst::StringLiteral {
+                    result: ValueId::new(7),
+                    value: "key".to_owned(),
+                });
+                ValueId::new(7)
+            }
+            Type::Bytes => {
+                instructions.push(Inst::StringLiteral {
+                    result: ValueId::new(7),
+                    value: "key".to_owned(),
+                });
+                instructions.push(Inst::TextToUtf8 {
+                    result: ValueId::new(8),
+                    argument: ValueId::new(7),
+                });
+                ValueId::new(8)
+            }
+            _ => {
+                instructions.push(Inst::Const {
+                    result: ValueId::new(7),
+                    value: Constant::Integer {
+                        value: 7,
+                        ty: map_key,
+                    },
+                });
+                ValueId::new(7)
+            }
+        };
+        instructions.extend([
+            Inst::MapInsert {
+                result: ValueId::new(9),
+                map: ValueId::new(6),
+                key: key_value,
+                value: ValueId::new(1),
+            },
+            Inst::MapGet {
+                result: ValueId::new(10),
+                map: ValueId::new(9),
+                key: key_value,
+            },
+        ]);
+        Program {
+            types,
+            type_declarations: Vec::new(),
+            functions: vec![Function {
+                id: FunctionId::new(0),
+                source_path: "src/main.sctt".to_owned(),
+                module_path: "main".to_owned(),
+                name: "main".to_owned(),
+                is_async: false,
+                async_frame: None,
+                signature: Signature {
+                    parameters: Vec::new(),
+                    return_type: Type::Unit,
+                },
+                params: Vec::new(),
+                locals: vec![
+                    Local {
+                        id: LocalId::new(0),
+                        name: None,
+                        ty: array_ty,
+                        kind: LocalKind::Temporary,
+                    },
+                    Local {
+                        id: LocalId::new(1),
+                        name: None,
+                        ty: option_int,
+                        kind: LocalKind::Temporary,
+                    },
+                    Local {
+                        id: LocalId::new(2),
+                        name: None,
+                        ty: map_ty,
+                        kind: LocalKind::Temporary,
+                    },
+                    Local {
+                        id: LocalId::new(3),
+                        name: None,
+                        ty: option_map_value,
+                        kind: LocalKind::Temporary,
+                    },
+                ],
+                entry: BlockId::new(0),
+                blocks: vec![scatto_mir::Block {
+                    id: BlockId::new(0),
+                    instructions,
+                    terminator: Terminator::Return(None),
+                }],
+            }],
+        }
+    }
+
+    fn map_only_read_program() -> Program {
+        let mut program = container_read_program(Type::Int);
+        program.functions[0].blocks[0]
+            .instructions
+            .retain(|instruction| {
+                !matches!(
+                    instruction,
+                    Inst::ArrayEmpty { .. }
+                        | Inst::ArrayPush { .. }
+                        | Inst::ArrayLen { .. }
+                        | Inst::ArrayGet { .. }
+                )
+            });
+        program
+    }
+
+    fn object_has_symbol(object: &[u8], symbol: &str) -> bool {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_OBJECT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "scatto-container-read-{}-{}.o",
+            std::process::id(),
+            NEXT_OBJECT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, object).expect("write native object for symbol inspection");
+        let output = std::process::Command::new("nm")
+            .args(["-u", "-j"])
+            .arg(&path)
+            .output()
+            .expect("run nm to inspect native undefined symbols");
+        let _ = std::fs::remove_file(path);
+        assert!(
+            output.status.success(),
+            "nm failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|name| name.trim_start_matches('_') == symbol)
+    }
+
+    #[test]
+    fn native_debug_release_and_switch_select_trusted_reads_safely() {
+        let int_program = container_read_program(Type::Int);
+        let debug = emit_program_object_with_profile_and_trusted_access(
+            &int_program,
+            None,
+            CodegenProfile::Debug,
+            true,
+            true,
+        )
+        .expect("Debug object");
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL,
+        ] {
+            assert!(
+                object_has_symbol(&debug, symbol),
+                "missing checked {symbol}"
+            );
+        }
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL,
+        ] {
+            assert!(!object_has_symbol(&debug, symbol), "Debug emitted {symbol}");
+        }
+
+        let release = emit_program_object_with_profile_and_trusted_access(
+            &int_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            false,
+        )
+        .expect("Release object");
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+        ] {
+            assert!(
+                object_has_symbol(&release, symbol),
+                "missing trusted {symbol}"
+            );
+        }
+        assert!(object_has_symbol(
+            &release,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &release,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+
+        let release_with_map = emit_program_object_with_profile_and_trusted_access(
+            &int_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Release object with trusted Map opt-in");
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL,
+        ] {
+            assert!(
+                object_has_symbol(&release_with_map, symbol),
+                "missing {symbol}"
+            );
+        }
+
+        let switch_off = emit_program_object_with_profile_and_trusted_access(
+            &int_program,
+            None,
+            CodegenProfile::Release,
+            false,
+            true,
+        )
+        .expect("Release object with trusted-access switch off");
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL,
+        ] {
+            assert!(
+                object_has_symbol(&switch_off, symbol),
+                "missing checked {symbol}"
+            );
+        }
+        assert!(!object_has_symbol(
+            &switch_off,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+
+        let string_program = container_read_program(Type::String);
+        let string_release = emit_program_object_with_profile_and_trusted_access(
+            &string_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Release String-key object");
+        assert!(object_has_symbol(
+            &string_release,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &string_release,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+
+        let bytes_program = container_read_program(Type::Bytes);
+        let bytes_release = emit_program_object_with_profile_and_trusted_access(
+            &bytes_program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Release Bytes-key object");
+        assert!(object_has_symbol(
+            &bytes_release,
+            scatto_abi::RUNTIME_MAP_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &bytes_release,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+    }
+
+    #[test]
+    fn trusted_array_imports_are_only_declared_for_array_reads() {
+        let program = map_only_read_program();
+        assert!(!program_uses_trusted_array_reads(&program));
+
+        let off = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            false,
+            false,
+        )
+        .expect("Map-only Release object with trusted reads off");
+        let array_only = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            true,
+            false,
+        )
+        .expect("Map-only Release object with Array reads enabled");
+
+        for symbol in [
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL,
+        ] {
+            assert_eq!(
+                object_has_symbol(&off, symbol),
+                object_has_symbol(&array_only, symbol),
+                "Map-only trusted switch changed Array import {symbol}"
+            );
+        }
+        assert!(object_has_symbol(
+            &off,
+            scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL
+        ));
+        assert!(object_has_symbol(
+            &off,
+            scatto_abi::RUNTIME_ARRAY_GET_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &array_only,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &array_only,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL
+        ));
+
+        let map_opt_in = emit_program_object_with_profile_and_trusted_access(
+            &program,
+            None,
+            CodegenProfile::Release,
+            true,
+            true,
+        )
+        .expect("Map-only Release object with Map opt-in");
+        assert!(object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_MAP_GET_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_ARRAY_LEN_TRUSTED_SYMBOL
+        ));
+        assert!(!object_has_symbol(
+            &map_opt_in,
+            scatto_abi::RUNTIME_ARRAY_GET_TRUSTED_SYMBOL
+        ));
+    }
+
+    #[test]
+    fn trusted_access_switch_changes_release_cache_identity() {
+        let array_only =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, false);
+        let all_enabled =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, true, true);
+        let disabled =
+            optimization_identity_with_trusted_access(CodegenProfile::Release, false, false);
+        assert_ne!(array_only, all_enabled);
+        assert_ne!(array_only, disabled);
+        assert_ne!(all_enabled, disabled);
+        assert_eq!(
+            optimization_identity_with_trusted_access(CodegenProfile::Debug, true, true),
+            optimization_identity_with_trusted_access(CodegenProfile::Debug, false, false)
+        );
+    }
+
+    #[test]
+    fn async_scalar_map_reads_do_not_request_trusted_runtime_import() {
+        let mut program = container_read_program(Type::Int);
+        program.functions[0].is_async = true;
+        let layouts = Layouts::new(&program).expect("container layouts");
+        assert!(
+            !program_uses_trusted_map_get(&program, &layouts).expect("analyze trusted map imports")
+        );
     }
 
     #[test]
