@@ -317,9 +317,10 @@ fn main() -> Int {
             false,
         ),
         (
-            "managed elements remain on immutable push",
+            "managed strings grow in place and remain live through GC",
             "\
 import std.array as array
+import std.text as text
 fn main() -> Int {
     let mut values = array.empty<String>()
     let mut index = 0
@@ -327,11 +328,14 @@ fn main() -> Int {
         values = array.push(values, \"value\")
         index = index + 1
     }
-    return array.len(values)
+    return match array.get(values, 19) {
+        Some(value) => text.char_count(value),
+        None => 0,
+    }
 }
 ",
-            20,
-            false,
+            5,
+            true,
         ),
     ];
 

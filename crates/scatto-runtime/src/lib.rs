@@ -3122,18 +3122,20 @@ pub unsafe extern "C" fn scatto_rt_array_push(
 }
 
 #[unsafe(no_mangle)]
-/// Appends a scalar element to a compiler-proven uniquely owned array.
-/// Capacity grows geometrically; when growth allocates, the source array stays
-/// unchanged and the returned pointer owns the new array.
+/// Appends a copyable element to a compiler-proven uniquely owned array.
+/// Managed elements are copied into the next unpublished slot before the
+/// length is advanced. Capacity grows geometrically; when growth allocates,
+/// the source array stays unchanged and the returned pointer owns the new array.
 ///
 /// # Safety
 ///
 /// `value` must be a live managed array with no other observable alias,
-/// `descriptor` must be its matching descriptor for a scalar-element array,
-/// and `element` must point to a readable element value for the duration of
-/// the call without overlapping the destination element slot. The caller must
-/// keep both the array and element storage live across any allocation-triggered
-/// collection; generated code's root frame provides that guarantee.
+/// `descriptor` must be its exact descriptor for a copyable, non-affine
+/// element type, and `element` must point to a readable value with that exact
+/// layout. The source must not overlap the destination slot. The caller must
+/// keep the array and the element value, including any managed references it
+/// contains, live in compiler roots across any allocation-triggered collection.
+/// The caller must also run on the managed thread.
 pub unsafe extern "C" fn scatto_rt_array_push_unique(
     value: *const u8,
     descriptor: *const ObjectDescriptor,
@@ -3167,7 +3169,9 @@ pub unsafe extern "C" fn scatto_rt_array_push_unique(
             .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
         if element_size != 0 {
             // SAFETY: MIR proves unique ownership; the checked offset and
-            // validated capacity bound a non-overlapping scalar destination.
+            // validated capacity bound a non-overlapping element slot. The
+            // caller roots managed source references, and the length is not
+            // published until after the full element copy.
             unsafe {
                 ptr::copy_nonoverlapping(
                     element,
@@ -3201,8 +3205,9 @@ pub unsafe extern "C" fn scatto_rt_array_push_unique(
             }))
             .unwrap_or_else(|| runtime_failure("scatto runtime: array element offset overflow\n"));
     if element_size != 0 {
-        // SAFETY: the caller keeps the scalar source live; the checked offset
-        // is the new element slot inside the newly allocated destination.
+        // SAFETY: the caller roots the element, including managed references,
+        // across allocation. The checked offset names a new destination slot;
+        // no collection occurs between the copy and publishing the new length.
         unsafe {
             ptr::copy_nonoverlapping(
                 element,
@@ -7345,6 +7350,67 @@ mod tests {
         let text = unsafe { ptr::read_unaligned(element as *const usize) };
         assert_eq!(unsafe { scatto_rt_text_char_count(text as *const u8) }, 4);
         scatto_rt_gc_stress(0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn unique_array_push_preserves_managed_elements_under_gc_stress() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut array_root = 0usize;
+        let mut text_root = 0usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+            RootEntry {
+                address: &mut text_root as *mut usize as usize,
+                descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+            },
+        ];
+        // SAFETY: both entries point to live stack slots with pointer descriptors.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+        // SAFETY: the descriptor is valid and the root frame is active.
+        array_root = unsafe { scatto_rt_array_empty(descriptor_ptr) } as usize;
+
+        const COUNT: usize = 24;
+        for index in 0..COUNT {
+            let value = format!("managed-{index}-{}", "x".repeat(index));
+            // SAFETY: the input bytes are readable, and the returned handle is immediately rooted.
+            text_root = unsafe { scatto_rt_string_new(value.as_ptr(), value.len()) } as usize;
+            // SAFETY: the array and string are rooted; the descriptor describes Array<String>.
+            array_root = unsafe {
+                scatto_rt_array_push_unique(
+                    array_root as *const u8,
+                    descriptor_ptr,
+                    (&text_root as *const usize).cast(),
+                )
+            } as usize;
+            // Publish the new array root before forcing collection. The runtime
+            // publishes array length only after copying the pointer element.
+            scatto_rt_gc_collect();
+        }
+
+        scatto_rt_gc_stress(0);
+        let array = array_root as *const u8;
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, COUNT as i64);
+        for index in 0..COUNT {
+            let address = unsafe { scatto_rt_array_get(array, index as i64) };
+            assert!(!address.is_null(), "missing managed element {index}");
+            let text = unsafe { ptr::read_unaligned(address as *const usize) };
+            let expected = format!("managed-{index}-{}", "x".repeat(index));
+            assert_eq!(
+                unsafe { scatto_rt_text_char_count(text as *const u8) },
+                expected.chars().count() as i64,
+                "managed element {index} was lost or corrupted"
+            );
+        }
+
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);

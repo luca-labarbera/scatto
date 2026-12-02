@@ -116,7 +116,7 @@ options setter that the API contract does not define.
 | `scatto_rt_array_len_trusted` | H | N | read | pure | ABI 0.32.0: synchronous Release codegen only; exact descriptor and rooted base required |
 | `scatto_rt_array_get_trusted` | H | N | read | pure | ABI 0.32.0: synchronous Release codegen only; exact descriptor and rooted base required |
 | `scatto_rt_array_push` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
-| `scatto_rt_array_push_unique` | H | A | read/write/create | pure | ABI 0.31.0: Release codegen only after MIR proves one loop push site on a fresh scalar array local with no observable aliases; growth is geometric and roots remain live across allocation |
+| `scatto_rt_array_push_unique` | H | A | read/write/create | pure | ABI 0.31.0 symbol; Release MIR proof permits one fresh local push chain with no observable aliases. Copyable non-affine managed elements are published before length advances; roots cover array and source across growth allocation. Async/checkpoint/resource paths and `Array.set` managed elements stay immutable/checked |
 | `scatto_rt_array_set` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
 | `scatto_rt_array_set_unique` | H | A | write | pure | ABI 0.30.0: Release codegen only after MIR proves a fresh scalar array chain has no observable alias; preserves checked index behavior and returns the same array |
 | `scatto_rt_map_empty` | H | A | create | pure | P2: worker-safe allocation |
