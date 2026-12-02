@@ -5233,12 +5233,45 @@ exit 0
 
 ## Bounded CFG loop proofs (ADR 0116/D154)
 
-Status: LOCKED by owner approval on 2026-12-02; implementation in progress.
+Status: IMPLEMENTED in `4ead640` and verifier follow-up `bfb8ec7`.
 
-D154 extends O5 range facts across a narrow set of synchronous CFG edges and
-guarded loops. ADR 0116 amends the earlier same-block boundaries in D147/ADR
-0109 and D152/ADR 0114 only for its listed synchronous cases. Async/resume and
-all unsupported analyses remain checked.
+D154 extends O5 range facts through synchronous CFG edges and guarded loops.
+The MIR pass joins predecessor intervals, refines direct local comparisons on
+both branch edges (including reversed comparisons), and uses bounded widening
+at natural loop headers plus narrowing. It abandons oversized or
+non-convergent control flow and keeps async/checkpoint state, duplicate branch
+targets, stale comparison aliases, unknown seeds, and unsupported facts
+checked. The independent proof verifier reconstructs block-entry facts and
+walks candidate arithmetic sites separately from the producer's proof
+collection. Debug keeps checked arithmetic; Release removes overflow checks
+only at verified sites. No syntax, public API, runtime ABI or source-level
+integer semantics changed. No performance claim is made.
+
+Verification on macOS arm64 with Cargo target and caches on SSD:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-mir range::tests
+exit 0; 15 focused range tests passed, including positive/negative seeded
+loops, reversed comparison, false edge, joins, stale guards, duplicate branch
+targets, U32 fallback and non-convergent CFG fallback.
+
+./scripts/cargo test --locked --offline -p scatto-conformance --test native_range release_range_proofs_preserve_values_and_overflow_traps -- --exact
+exit 0; Debug and Release results match across the existing arithmetic cases
+and six `.sctt` CFG/loop fixtures, including U32 overflow trap preservation.
+
+./scripts/cargo clippy --locked --offline -p scatto-mir -p scatto-cranelift -p scatto-conformance --all-targets -- -D warnings
+exit 0
+
+./scripts/cargo fmt --all -- --check
+exit 0
+
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/scatto-spec/target/release/libscatto_http_server_adapter.a ./scripts/cargo test --locked --offline --workspace --all-targets
+exit 0; full workspace suite passed with D154 and D149 integrated; the
+optional HTTP server archive was supplied explicitly for its four native
+server tests.
+```
+
+Workspace Clippy is tracked separately from the targeted D154 Clippy result.
 
 ## Reuse validated UTF-8 slices in JSON parsing (ADR 0117/D155)
 
