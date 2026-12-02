@@ -1,0 +1,416 @@
+{
+  "adapter_artifact": {
+    "path": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/libscatto_sqlite_adapter.a",
+    "sha256": "f98ebb5c2ace76dcc90b492764d5fc19dca27219a88ef8628ce41609a50d4668",
+    "source_sha256": "d4b7de033b982a87703852a936ab8fa66446a14d655619c2bc8b2e32fb5fee85"
+  },
+  "cache": {
+    "handle_cache": "off",
+    "statement_cache": "one-entry query_int cache warmed before samples"
+  },
+  "host": {
+    "arch": "aarch64",
+    "cpu": "Apple M4 Pro",
+    "os": "macos",
+    "os_version": "27.3",
+    "power_source_observation": "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=36765795)\t50%; discharging; 0:38 remaining present: true",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)"
+  },
+  "method": {
+    "alternation": "borrow first on even rounds, copy-baseline first on odd rounds",
+    "bootstrap_resamples": 10000,
+    "bootstrap_seed": 3102,
+    "paired_ratio": "copy-baseline elapsed / borrow elapsed",
+    "timer": "Instant around each 2000-call block"
+  },
+  "raw_rounds_ns": [
+    {
+      "borrow_ns": 470875,
+      "copy_baseline_ns": 614834,
+      "order": "borrow,copy",
+      "round": 1
+    },
+    {
+      "borrow_ns": 462083,
+      "copy_baseline_ns": 691291,
+      "order": "copy,borrow",
+      "round": 2
+    },
+    {
+      "borrow_ns": 462042,
+      "copy_baseline_ns": 574834,
+      "order": "borrow,copy",
+      "round": 3
+    },
+    {
+      "borrow_ns": 456917,
+      "copy_baseline_ns": 574459,
+      "order": "copy,borrow",
+      "round": 4
+    },
+    {
+      "borrow_ns": 443500,
+      "copy_baseline_ns": 518709,
+      "order": "borrow,copy",
+      "round": 5
+    },
+    {
+      "borrow_ns": 411250,
+      "copy_baseline_ns": 533709,
+      "order": "copy,borrow",
+      "round": 6
+    },
+    {
+      "borrow_ns": 411208,
+      "copy_baseline_ns": 543083,
+      "order": "borrow,copy",
+      "round": 7
+    },
+    {
+      "borrow_ns": 484083,
+      "copy_baseline_ns": 517625,
+      "order": "copy,borrow",
+      "round": 8
+    },
+    {
+      "borrow_ns": 424709,
+      "copy_baseline_ns": 535625,
+      "order": "borrow,copy",
+      "round": 9
+    },
+    {
+      "borrow_ns": 412875,
+      "copy_baseline_ns": 606208,
+      "order": "copy,borrow",
+      "round": 10
+    },
+    {
+      "borrow_ns": 412750,
+      "copy_baseline_ns": 531208,
+      "order": "borrow,copy",
+      "round": 11
+    },
+    {
+      "borrow_ns": 410625,
+      "copy_baseline_ns": 522208,
+      "order": "copy,borrow",
+      "round": 12
+    },
+    {
+      "borrow_ns": 408209,
+      "copy_baseline_ns": 473042,
+      "order": "borrow,copy",
+      "round": 13
+    },
+    {
+      "borrow_ns": 378292,
+      "copy_baseline_ns": 517458,
+      "order": "copy,borrow",
+      "round": 14
+    },
+    {
+      "borrow_ns": 380708,
+      "copy_baseline_ns": 494625,
+      "order": "borrow,copy",
+      "round": 15
+    },
+    {
+      "borrow_ns": 386792,
+      "copy_baseline_ns": 511291,
+      "order": "copy,borrow",
+      "round": 16
+    },
+    {
+      "borrow_ns": 382750,
+      "copy_baseline_ns": 479125,
+      "order": "borrow,copy",
+      "round": 17
+    },
+    {
+      "borrow_ns": 402125,
+      "copy_baseline_ns": 480292,
+      "order": "copy,borrow",
+      "round": 18
+    },
+    {
+      "borrow_ns": 373209,
+      "copy_baseline_ns": 467584,
+      "order": "borrow,copy",
+      "round": 19
+    },
+    {
+      "borrow_ns": 419208,
+      "copy_baseline_ns": 467625,
+      "order": "copy,borrow",
+      "round": 20
+    },
+    {
+      "borrow_ns": 392875,
+      "copy_baseline_ns": 470375,
+      "order": "borrow,copy",
+      "round": 21
+    },
+    {
+      "borrow_ns": 345625,
+      "copy_baseline_ns": 467625,
+      "order": "copy,borrow",
+      "round": 22
+    },
+    {
+      "borrow_ns": 357125,
+      "copy_baseline_ns": 446834,
+      "order": "borrow,copy",
+      "round": 23
+    },
+    {
+      "borrow_ns": 331333,
+      "copy_baseline_ns": 525917,
+      "order": "copy,borrow",
+      "round": 24
+    },
+    {
+      "borrow_ns": 330541,
+      "copy_baseline_ns": 422125,
+      "order": "borrow,copy",
+      "round": 25
+    },
+    {
+      "borrow_ns": 331292,
+      "copy_baseline_ns": 420667,
+      "order": "copy,borrow",
+      "round": 26
+    },
+    {
+      "borrow_ns": 335750,
+      "copy_baseline_ns": 419875,
+      "order": "borrow,copy",
+      "round": 27
+    },
+    {
+      "borrow_ns": 331417,
+      "copy_baseline_ns": 420000,
+      "order": "copy,borrow",
+      "round": 28
+    },
+    {
+      "borrow_ns": 331333,
+      "copy_baseline_ns": 423125,
+      "order": "borrow,copy",
+      "round": 29
+    },
+    {
+      "borrow_ns": 330667,
+      "copy_baseline_ns": 421375,
+      "order": "copy,borrow",
+      "round": 30
+    },
+    {
+      "borrow_ns": 339125,
+      "copy_baseline_ns": 424417,
+      "order": "borrow,copy",
+      "round": 31
+    },
+    {
+      "borrow_ns": 324084,
+      "copy_baseline_ns": 426959,
+      "order": "copy,borrow",
+      "round": 32
+    },
+    {
+      "borrow_ns": 312667,
+      "copy_baseline_ns": 441166,
+      "order": "borrow,copy",
+      "round": 33
+    },
+    {
+      "borrow_ns": 328833,
+      "copy_baseline_ns": 423125,
+      "order": "copy,borrow",
+      "round": 34
+    },
+    {
+      "borrow_ns": 324084,
+      "copy_baseline_ns": 412041,
+      "order": "borrow,copy",
+      "round": 35
+    },
+    {
+      "borrow_ns": 316125,
+      "copy_baseline_ns": 395708,
+      "order": "copy,borrow",
+      "round": 36
+    },
+    {
+      "borrow_ns": 316250,
+      "copy_baseline_ns": 492166,
+      "order": "borrow,copy",
+      "round": 37
+    },
+    {
+      "borrow_ns": 332500,
+      "copy_baseline_ns": 407750,
+      "order": "copy,borrow",
+      "round": 38
+    },
+    {
+      "borrow_ns": 312916,
+      "copy_baseline_ns": 417209,
+      "order": "borrow,copy",
+      "round": 39
+    },
+    {
+      "borrow_ns": 309417,
+      "copy_baseline_ns": 397084,
+      "order": "copy,borrow",
+      "round": 40
+    },
+    {
+      "borrow_ns": 296792,
+      "copy_baseline_ns": 377709,
+      "order": "borrow,copy",
+      "round": 41
+    },
+    {
+      "borrow_ns": 341541,
+      "copy_baseline_ns": 390209,
+      "order": "copy,borrow",
+      "round": 42
+    },
+    {
+      "borrow_ns": 303583,
+      "copy_baseline_ns": 385333,
+      "order": "borrow,copy",
+      "round": 43
+    },
+    {
+      "borrow_ns": 312000,
+      "copy_baseline_ns": 384833,
+      "order": "copy,borrow",
+      "round": 44
+    },
+    {
+      "borrow_ns": 296458,
+      "copy_baseline_ns": 377208,
+      "order": "borrow,copy",
+      "round": 45
+    },
+    {
+      "borrow_ns": 296541,
+      "copy_baseline_ns": 378542,
+      "order": "copy,borrow",
+      "round": 46
+    },
+    {
+      "borrow_ns": 308459,
+      "copy_baseline_ns": 442417,
+      "order": "borrow,copy",
+      "round": 47
+    },
+    {
+      "borrow_ns": 297958,
+      "copy_baseline_ns": 404917,
+      "order": "copy,borrow",
+      "round": 48
+    },
+    {
+      "borrow_ns": 290958,
+      "copy_baseline_ns": 360917,
+      "order": "borrow,copy",
+      "round": 49
+    },
+    {
+      "borrow_ns": 300083,
+      "copy_baseline_ns": 358917,
+      "order": "copy,borrow",
+      "round": 50
+    },
+    {
+      "borrow_ns": 285958,
+      "copy_baseline_ns": 379458,
+      "order": "borrow,copy",
+      "round": 51
+    },
+    {
+      "borrow_ns": 303833,
+      "copy_baseline_ns": 419083,
+      "order": "copy,borrow",
+      "round": 52
+    },
+    {
+      "borrow_ns": 289542,
+      "copy_baseline_ns": 364375,
+      "order": "borrow,copy",
+      "round": 53
+    },
+    {
+      "borrow_ns": 284709,
+      "copy_baseline_ns": 364375,
+      "order": "copy,borrow",
+      "round": 54
+    },
+    {
+      "borrow_ns": 284625,
+      "copy_baseline_ns": 366000,
+      "order": "borrow,copy",
+      "round": 55
+    },
+    {
+      "borrow_ns": 284500,
+      "copy_baseline_ns": 361792,
+      "order": "copy,borrow",
+      "round": 56
+    },
+    {
+      "borrow_ns": 284333,
+      "copy_baseline_ns": 362625,
+      "order": "borrow,copy",
+      "round": 57
+    },
+    {
+      "borrow_ns": 284500,
+      "copy_baseline_ns": 375250,
+      "order": "copy,borrow",
+      "round": 58
+    },
+    {
+      "borrow_ns": 283917,
+      "copy_baseline_ns": 363167,
+      "order": "borrow,copy",
+      "round": 59
+    },
+    {
+      "borrow_ns": 285083,
+      "copy_baseline_ns": 363167,
+      "order": "copy,borrow",
+      "round": 60
+    }
+  ],
+  "runtime_abi": "0.32.0",
+  "schema": "scatto.sqlite.ffi.sql-borrow-ab.v1",
+  "scope": "single-process adapter-local microbenchmark; not cross-language or full SQL workload",
+  "source_checkout_head": "d5f638b",
+  "source_worktree_modified": true,
+  "sqlite": {
+    "rusqlite": "0.43.0",
+    "sqlite_version": "3.54.1",
+    "sqlite_version_number": 3054001
+  },
+  "sqlite_adapter_abi": 3,
+  "summary": {
+    "bootstrap_95_percent_interval": [
+      1.269284,
+      1.28333
+    ],
+    "borrow_median_ns_per_round": 331312,
+    "copy_baseline_median_ns_per_round": 423125,
+    "median_paired_copy_over_borrow_ratio": 1.274109
+  },
+  "workload": {
+    "calls_per_round": 2000,
+    "database": "temporary file; constant SELECT, zero seeded rows",
+    "expected_scalar": 42,
+    "measured_paired_rounds": 60,
+    "sql": "SELECT 42",
+    "warmup_rounds_per_mode": 5
+  }
+}

@@ -38,3 +38,26 @@ Run the local adapter suite with:
 The `bundled` feature includes SQLite source and avoids a system SQLite
 dependency. The archive is optional and is linked only when a checked program
 uses `std.sqlite`.
+
+## SQL input copy microbenchmark
+
+The adapter example compares the current borrowed SQL slice against a
+copy-baseline that reproduces the former byte-vector plus owned-String copies,
+while calling the same synchronous FFI `query_int` with the same warmed
+one-entry statement cache. It is an adapter microbenchmark, not a full query
+workload or cross-language result. Run it on the SSD checkout with the handle
+cache disabled:
+
+```sh
+SCATTO_SQLITE_HANDLE_CACHE=0 CARGO_TARGET_DIR="$PWD/target" \
+  ./scripts/cargo run --manifest-path crates/scatto-sqlite-adapter/Cargo.toml \
+  --example ffi_sql_borrow_ab --release --locked --offline -- \
+  target/sql-borrow-ab.json
+```
+
+The 2026-12-02 Apple M4 Pro run used 60 paired blocks of 2,000 calls after five
+warmup blocks per mode. Borrowed SQL took 331,312 ns per block median versus
+423,125 ns with the reproduced copies (1.274x, bootstrap 95% interval
+[1.269, 1.283]). The host was on battery; treat the result as local evidence
+for this constant-query microbenchmark only. Raw rounds and artifact hashes
+are in `benches/raw/sqlite-adapter-sql-borrow-ab-2026-12-02.json`.

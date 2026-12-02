@@ -5577,34 +5577,6 @@ native SSA test fixture differ; the latest fixture passed its focused native
 test. Raw logs are under that checkout's ignored
 `target/sprint-validation-6d9f010a0d36d453cc4dbf527a96604c6d49e5af/`.
 
-## SQLite adapter handle lookup and SQL input follow-up
-
-The optional adapter caches one exact generation-tagged connection handle per
-thread only when `SCATTO_SQLITE_HANDLE_CACHE=1`; it defaults off. Cache hits
-still acquire the per-connection mutex and validate the live `Database` option,
-so close and slot reuse remain fail-closed. The adapter's `query` and
-`query_int` FFI paths validate SQL UTF-8 directly over the caller's synchronous
-input slice rather than allocating an intermediate byte vector and `String`;
-parameter decoding/result ownership are unchanged. `query_int2` already
-borrowed the SQL slice.
-
-Adapter verification after these changes: 32 unit tests, 1 doctest and Clippy
-with `-D warnings` passed offline. The cache A/B on the cached scalar profile
-was 12.577 ms off vs 12.753 ms on over 20 paired samples; speedup median
-0.989x, 95% bootstrap interval [0.966, 1.004]. There is no demonstrated gain,
-so the cache remains disabled by default. Raw evidence:
-`benches/raw/sqlite-handle-cache-ab-2026-12-02.json`.
-
-The refreshed full cross-language profile used SQLite 3.54.1 and validated
-20 samples per variant against the same seed/checksum. Scatto `query_int2`
-measured 13.441 ms median; Rust `prepare_cached` measured 12.990 ms and Rust
-uncached `query_row` 14.961 ms. Scatto remains slightly behind prepared Rust
-in this one profile. The M4 Pro was on battery, so repeat on AC before treating
-small differences as a regression gate. Full manifest and per-sample records
-are in `benches/raw/sqlite-cached-scalar-final-2026-12-02.json` and `.jsonl`.
-The runner uses Go `-mod=readonly` and a disabled module proxy; it did not
-modify `go.mod`/`go.sum` or contact the proxy.
-
 ## SQLite adapter SQL borrowing and optional handle cache
 
 The adapter's `query` and `query_int` FFI entry points now validate UTF-8 over
@@ -5619,6 +5591,15 @@ three query entry points.
 Adapter verification after this slice: **32 unit tests, 1 doctest and offline
 Clippy with `-D warnings` passed**. The C boundary tests returned the expected
 invalid-argument/limit/invalid-UTF-8 status without changing output slots.
+
+A local adapter microbenchmark compares the new borrowed-slice `query_int`
+path with the former SQL byte-vector plus owned-String copies, using the same
+prepared query and handle-cache-off setting. Over 60 paired blocks of 2,000
+calls, borrowed SQL measured 331,312 ns per block versus 423,125 ns with the
+reproduced copies (1.274x, bootstrap 95% interval [1.269, 1.283]). This is a
+constant-query microbenchmark on an M4 Pro running on battery, not a
+cross-language or full database workload. Raw rounds and artifact hashes are
+in `benches/raw/sqlite-adapter-sql-borrow-ab-2026-12-02.json`.
 
 The per-thread single-handle lookup cache remains an explicit experiment at
 `SCATTO_SQLITE_HANDLE_CACHE=1`; default is off. Its paired 20-sample A/B on
