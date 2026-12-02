@@ -3375,7 +3375,6 @@ mod tests {
                         scatto_rt_task_cancel(fixture.cancel_handle.load(Ordering::SeqCst));
                     fixture.cancel_result.store(status, Ordering::SeqCst);
                     if status == 0 {
-                        *fixture.cancel_latency_ns.lock().unwrap() = Some(0);
                         fixture.cancel_completed.store(true, Ordering::SeqCst);
                     }
                 }
@@ -5511,32 +5510,43 @@ mod tests {
         let elapsed = started.elapsed();
         let helper_polls = stop_test_worker(&stop, helper);
 
-        assert!(fixture.cancel_started.load(Ordering::SeqCst));
         assert!(fixture.cancel_completed.load(Ordering::SeqCst));
-        assert!(matches!(
-            fixture.cancel_result.load(Ordering::SeqCst),
-            0 | 2
-        ));
         assert_eq!(fixture.timers_completed.load(Ordering::SeqCst), TIMERS);
         assert_eq!(fixture.cpu_completed.load(Ordering::SeqCst), CPU_TASKS);
         let mut latencies = fixture.timer_latency_ns.lock().unwrap().clone();
         let p50 = percentile(&mut latencies, 50);
         let p95 = percentile(&mut latencies, 95);
-        let cancel_latency = fixture
-            .cancel_latency_ns
-            .lock()
-            .unwrap()
-            .expect("cancellation latency");
+        let cancel_result = fixture.cancel_result.load(Ordering::SeqCst);
+        let (cancel_path, checkpoint_latency_ns) = match cancel_result {
+            0 => {
+                assert!(fixture.cancel_latency_ns.lock().unwrap().is_none());
+                ("not_running", "none".to_owned())
+            }
+            2 => {
+                assert!(fixture.cancel_started.load(Ordering::SeqCst));
+                (
+                    "active_checkpoint",
+                    fixture
+                        .cancel_latency_ns
+                        .lock()
+                        .unwrap()
+                        .expect("active cancellation checkpoint latency")
+                        .to_string(),
+                )
+            }
+            status => panic!("unexpected cancellation result {status}"),
+        };
         println!(
-            "p-b6,n=2,timers={},cpu_tasks={},cpu_steps={},elapsed_ns={},timer_p50_ns={},timer_p95_ns={},cancellation_ns={},cancel_result={},main_polls={},helper_polls={},cpu_polls={}",
+            "p-b6,n=2,timers={},cpu_tasks={},cpu_steps={},elapsed_ns={},timer_p50_ns={},timer_p95_ns={},cancel_path={},checkpoint_latency_ns={},cancel_result={},main_polls={},helper_polls={},cpu_polls={}",
             TIMERS,
             CPU_TASKS,
             CPU_STEPS,
             elapsed.as_nanos(),
             p50,
             p95,
-            cancel_latency,
-            fixture.cancel_result.load(Ordering::SeqCst),
+            cancel_path,
+            checkpoint_latency_ns,
+            cancel_result,
             main_polls,
             helper_polls,
             fixture.cpu_polls.load(Ordering::SeqCst)
