@@ -423,14 +423,19 @@ fn main() -> Int {
 }
 
 #[test]
-fn short_circuit_logic_has_a_join_with_a_stored_temporary() {
+fn short_circuit_condition_branches_directly_without_a_bool_temporary() {
     let program = lower_source(
         "\
 fn choose(flag: Bool) -> Int {
-    if flag && !false {
+    if flag && !false || false {
         return 1
     } else {
         return 2
+    }
+}
+fn repeat(flag: Bool) -> Unit {
+    while flag && !false {
+        break
     }
 }
 ",
@@ -438,7 +443,7 @@ fn choose(flag: Bool) -> Int {
     let choose = function(&program, "choose");
 
     assert!(
-        choose
+        !choose
             .locals
             .iter()
             .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
@@ -451,12 +456,143 @@ fn choose(flag: Bool) -> Int {
             .count()
             >= 2
     );
-    assert!(choose.blocks.iter().any(|block| {
-        block
-            .instructions
+    assert!(!choose.blocks.iter().flat_map(|block| &block.instructions).any(
+        |instruction| matches!(instruction, Inst::StoreLocal { local, .. }
+            if choose.locals.iter().any(|candidate| candidate.id == *local && candidate.ty == Type::Bool))
+    ));
+
+    let repeat = function(&program, "repeat");
+    assert!(
+        !repeat
+            .locals
             .iter()
-            .any(|instruction| matches!(instruction, Inst::StoreLocal { .. }))
-    }));
+            .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+    );
+}
+
+#[test]
+fn logical_expression_context_still_materializes_a_bool_value() {
+    let program = lower_source(
+        "\
+fn combine(left: Bool, right: Bool) -> Bool {
+    return left && right
+}
+",
+    );
+    let combine = function(&program, "combine");
+
+    assert!(
+        combine
+            .locals
+            .iter()
+            .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+    );
+    assert!(combine.blocks.iter().flat_map(|block| &block.instructions).any(
+        |instruction| matches!(instruction, Inst::StoreLocal { local, .. }
+            if combine.locals.iter().any(|candidate| candidate.id == *local && candidate.ty == Type::Bool))
+    ));
+}
+
+#[test]
+fn short_circuit_condition_keeps_rhs_effects_on_the_selected_path() {
+    let program = lower_source(
+        "\
+import std.io
+
+fn side_effect() -> Bool effects [Console] {
+    io.print_int(1)
+    return true
+}
+
+fn choose(flag: Bool) -> Int effects [Console] {
+    if flag && side_effect() {
+        return 1
+    } else {
+        return 0
+    }
+}
+",
+    );
+    let choose = function(&program, "choose");
+    let call_block = choose
+        .blocks
+        .iter()
+        .find(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction, Inst::Call { .. }))
+        })
+        .expect("RHS effect call block");
+    let entry = choose.blocks.first().expect("entry block");
+    let Terminator::Branch {
+        then_block,
+        else_block,
+        ..
+    } = entry.terminator
+    else {
+        panic!("condition starts with a branch")
+    };
+
+    assert_eq!(then_block, call_block.id);
+    assert_ne!(else_block, call_block.id);
+    assert!(
+        !choose
+            .locals
+            .iter()
+            .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+    );
+}
+
+#[test]
+fn short_circuit_condition_skips_rhs_trap_on_the_short_path() {
+    let program = lower_source(
+        "\
+fn choose(flag: Bool, divisor: Int) -> Int {
+    if flag || 1 / divisor == 1 {
+        return 1
+    } else {
+        return 0
+    }
+}
+",
+    );
+    let choose = function(&program, "choose");
+    let divide_block = choose
+        .blocks
+        .iter()
+        .find(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    Inst::Binary {
+                        operator: BinaryOp::Divide,
+                        ..
+                    }
+                )
+            })
+        })
+        .expect("division by zero trap source in RHS");
+    let entry = choose.blocks.first().expect("entry block");
+    let Terminator::Branch {
+        then_block,
+        else_block,
+        ..
+    } = entry.terminator
+    else {
+        panic!("condition starts with a branch")
+    };
+
+    // `flag == true` goes directly to the body, while only the false edge
+    // evaluates the RHS division that can trap for a zero divisor.
+    assert_ne!(then_block, divide_block.id);
+    assert_eq!(else_block, divide_block.id);
+    assert!(
+        !choose
+            .locals
+            .iter()
+            .any(|local| local.kind == LocalKind::Temporary && local.ty == Type::Bool)
+    );
 }
 
 #[test]

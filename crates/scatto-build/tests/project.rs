@@ -273,8 +273,9 @@ fn release_cache_separates_effective_optimization_switches() {
     if std::env::var_os(CHILD).is_some() {
         let root = PathBuf::from(std::env::var_os("SCATTO_INLINE_CACHE_PROJECT").unwrap());
         let expected_hit = std::env::var("SCATTO_INLINE_CACHE_EXPECT_HIT").unwrap() == "1";
+        let cache_root = root.join("cache");
         let mut options = BuildOptions::new(root.join("fake-linker"), root.join("dummy-runtime.a"))
-            .with_cache_root(root.join("cache"));
+            .with_cache_root(cache_root);
         options.profile = BuildProfile::Release;
         let output = Project::open(&root).unwrap().build(&options).unwrap();
         assert_eq!(output.cache_hit, expected_hit);
@@ -290,14 +291,30 @@ fn release_cache_separates_effective_optimization_switches() {
     write_exit_zero_linker(&project.root.join("fake-linker"));
 
     let test_binary = std::env::current_exe().unwrap();
-    for (inline, range, expected_hit) in [
-        ("1", "1", false),
-        ("0", "1", false),
-        ("1", "0", false),
-        ("1", "off", true),
-        ("1", "1", true),
+    assert!(
+        !project.root.join("cache").exists(),
+        "fresh cache root already exists: {}",
+        project.root.display()
+    );
+    for (inline, range, condition, local_ssa, expected_hit) in [
+        ("1", "1", "1", "1", false),
+        ("0", "1", "1", "1", false),
+        ("1", "0", "1", "1", false),
+        ("1", "off", "1", "1", true),
+        ("1", "1", "0", "1", false),
+        ("1", "1", "off", "1", true),
+        ("1", "1", "false", "1", true),
+        ("1", "1", "1", "1", true),
+        ("1", "1", "true", "1", true),
+        ("1", "1", "1", "0", false),
+        ("1", "1", "1", "off", true),
+        ("1", "1", "1", "false", true),
+        ("1", "1", "1", "1", true),
+        ("1", "1", "1", "true", true),
+        ("1", "1", "1", "0", true),
     ] {
-        let output = std::process::Command::new(&test_binary)
+        let mut command = std::process::Command::new(&test_binary);
+        command
             .args([
                 "--exact",
                 "release_cache_separates_effective_optimization_switches",
@@ -311,12 +328,14 @@ fn release_cache_separates_effective_optimization_switches() {
             )
             .env("SCATTO_OPT_INLINE", inline)
             .env("SCATTO_OPT_RANGE", range)
-            .env("SCATTO_OPT_MAP_UNIQUE", "0")
-            .output()
-            .unwrap();
+            .env("SCATTO_OPT_CONDITION", condition)
+            .env("SCATTO_OPT_LOCAL_SSA", local_ssa)
+            .env("SCATTO_OPT_MAP_UNIQUE", "0");
+        let child = command.spawn().unwrap();
+        let output = child.wait_with_output().unwrap();
         assert!(
             output.status.success(),
-            "child build with inline={inline} and range={range} failed\nstdout:\n{}\nstderr:\n{}",
+            "child build with inline={inline}, range={range}, condition={condition}, and local_ssa={local_ssa} failed\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );

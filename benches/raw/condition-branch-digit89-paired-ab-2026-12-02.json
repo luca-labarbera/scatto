@@ -1,0 +1,349 @@
+{
+  "schema": "scatto.codegen-switch.paired-ab.v1",
+  "compiler": {
+    "path": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/scatto",
+    "sha256": "a5976d6de69ad6780dcc1dae5a90373ba2bd2fa626d2d148390d798479e0ca02"
+  },
+  "workload": {
+    "name": "digit89_short_circuit_condition",
+    "project": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/opt/codegen_switch/scatto/digit89",
+    "source": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/opt/codegen_switch/scatto/digit89/src/main.sctt",
+    "source_sha256": "0d835f5f01bbcbe13e9e7904dfdb362406d53d1dac3480bebad4c2f9905f5ad1",
+    "expected_stdout": "856929\n"
+  },
+  "comparison": {
+    "switch": "SCATTO_OPT_CONDITION",
+    "off_value": "0",
+    "on_value": "1",
+    "off_commit": "06482a4-working-tree",
+    "on_commit": "06482a4-working-tree",
+    "off_executable_sha256": "488e739aaedae96eedf6c6a792aa8b3f111c638b6d4d43a83577a7d75ab6a6a8",
+    "on_executable_sha256": "4af5f274606de07598046e534d8abdbc49d12b71e0e3a77148361e3a84795669",
+    "fixed_switches": {
+      "SCATTO_OPT_INLINE": "1",
+      "SCATTO_OPT_MAP_UNIQUE": "1",
+      "SCATTO_OPT_ARRAY_UNIQUE": "1",
+      "SCATTO_OPT_RANGE": "1",
+      "SCATTO_OPT_TRUSTED_ACCESS": "1",
+      "SCATTO_OPT_TRUSTED_MAP_ACCESS": "0",
+      "SCATTO_OPT_LOCAL_SSA": "1",
+      "SCATTO_OPT_CONDITION": "1"
+    },
+    "rounds": 21,
+    "executions_per_round": 3,
+    "warmups": 3,
+    "resource_samples": 5,
+    "timing": "process wall time includes startup; paired order alternates"
+  },
+  "host": {
+    "platform": "macOS-27.3-arm64-arm-64bit",
+    "machine": "arm64"
+  },
+  "warmups": [
+    {
+      "round": 1,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.076208,
+      "on_median_ms": 45.115834,
+      "paired_speedup": 1.0434520173117048
+    },
+    {
+      "round": 2,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.306333,
+      "on_median_ms": 45.261333,
+      "paired_speedup": 1.0451820541829822
+    },
+    {
+      "round": 3,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.304625,
+      "on_median_ms": 44.802791,
+      "paired_speedup": 1.0558410300822554
+    }
+  ],
+  "samples_raw": [
+    {
+      "round": 4,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 46.976042,
+      "on_median_ms": 44.639917,
+      "paired_speedup": 1.0523326465862382
+    },
+    {
+      "round": 5,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 46.844959,
+      "on_median_ms": 44.835,
+      "paired_speedup": 1.0448301327088212
+    },
+    {
+      "round": 6,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 46.9025,
+      "on_median_ms": 44.963084,
+      "paired_speedup": 1.0431335181545822
+    },
+    {
+      "round": 7,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.026958,
+      "on_median_ms": 44.605,
+      "paired_speedup": 1.0542979038224416
+    },
+    {
+      "round": 8,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.341459,
+      "on_median_ms": 45.339083,
+      "paired_speedup": 1.044164457406428
+    },
+    {
+      "round": 9,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.487792,
+      "on_median_ms": 44.784625,
+      "paired_speedup": 1.060359263921491
+    },
+    {
+      "round": 10,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.01375,
+      "on_median_ms": 45.111958,
+      "paired_speedup": 1.0421571593057433
+    },
+    {
+      "round": 11,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.238958,
+      "on_median_ms": 44.758459,
+      "paired_speedup": 1.055419669385847
+    },
+    {
+      "round": 12,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.313834,
+      "on_median_ms": 45.680875,
+      "paired_speedup": 1.0357471042312565
+    },
+    {
+      "round": 13,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 46.901291,
+      "on_median_ms": 44.938833,
+      "paired_speedup": 1.04366953632285
+    },
+    {
+      "round": 14,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.554166,
+      "on_median_ms": 44.748916,
+      "paired_speedup": 1.062688669374695
+    },
+    {
+      "round": 15,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.401667,
+      "on_median_ms": 45.11125,
+      "paired_speedup": 1.0507726343207073
+    },
+    {
+      "round": 16,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 46.858125,
+      "on_median_ms": 44.832667,
+      "paired_speedup": 1.0451781733172376
+    },
+    {
+      "round": 17,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.689375,
+      "on_median_ms": 45.209458,
+      "paired_speedup": 1.0548539422879168
+    },
+    {
+      "round": 18,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.214708,
+      "on_median_ms": 45.157125,
+      "paired_speedup": 1.0455649689833
+    },
+    {
+      "round": 19,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.171709,
+      "on_median_ms": 44.523625,
+      "paired_speedup": 1.0594759299136132
+    },
+    {
+      "round": 20,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.035958,
+      "on_median_ms": 44.844625,
+      "paired_speedup": 1.0488650089057496
+    },
+    {
+      "round": 21,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.103542,
+      "on_median_ms": 44.981,
+      "paired_speedup": 1.0471875236210844
+    },
+    {
+      "round": 22,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.097833,
+      "on_median_ms": 44.821958,
+      "paired_speedup": 1.050775894261469
+    },
+    {
+      "round": 23,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 47.237042,
+      "on_median_ms": 44.943416,
+      "paired_speedup": 1.0510336374965357
+    },
+    {
+      "round": 24,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 47.169333,
+      "on_median_ms": 44.80875,
+      "paired_speedup": 1.0526812955059
+    }
+  ],
+  "summary": {
+    "off_median_ms": 47.169333,
+    "on_median_ms": 44.844625,
+    "paired_speedup_median": 1.0507726343207073,
+    "paired_speedup_bootstrap_95_percent_interval": [
+      1.0451781733172376,
+      1.0526812955059
+    ],
+    "resource_samples": {
+      "off": {
+        "median_peak_rss_bytes": 1654784,
+        "instructions_retired": 522592419,
+        "samples": [
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 522592419
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 522649471
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 522577496
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 522396897
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 522447148
+          }
+        ]
+      },
+      "on": {
+        "median_peak_rss_bytes": 1654784,
+        "instructions_retired": 506586926,
+        "samples": [
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 506586926
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 506610897
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 506262890
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 506524190
+          },
+          {
+            "peak_rss_bytes": 1654784,
+            "instructions_retired": 506417511
+          }
+        ]
+      }
+    }
+  }
+}

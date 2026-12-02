@@ -19,6 +19,17 @@ are specific to each workload and recorded host, toolchain, and build state,
 not general language rankings. See [`opt/realistic/README.md`](opt/realistic/README.md)
 for reproduction details.
 
+## Optimizer switch comparisons
+
+The managed Array push benchmark measures `Array<String>` growth with isolated
+`SCATTO_OPT_ARRAY_UNIQUE` variants and checks exact outputs, peak RSS and
+retired instructions. Reproduce it from
+[`opt/array_push_managed/README.md`](opt/array_push_managed/README.md). The
+generic [`opt/codegen_switch/run.py`](opt/codegen_switch/run.py) harness records
+paired A/B results for cache-keyed lowering/codegen switches; the condition
+branch and local-SSA raw reports identify their workload, compiler binary,
+switch values and host.
+
 ## M0.2 native spike
 
 Recorded 2026-11-27.
