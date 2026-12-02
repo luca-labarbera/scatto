@@ -60,6 +60,8 @@ jobs:
         run: cargo build -p scatto-net-adapter --features test-support --locked
       - name: Build HTTP server adapter
         run: cargo build -p scatto-http-server-adapter --locked
+      - name: Fetch dependencies for the standalone SQLite adapter
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
       - name: Runtime tests serial
         run: cargo test -p scatto-runtime --lib --locked -- --test-threads=1 --nocapture
       - name: Workspace tests
