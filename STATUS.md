@@ -4255,7 +4255,17 @@ go test -count=1 ./... && go vet ./...
 pass
 
 cargo test --locked --offline -p scatto-cli --test cli go002_closed_sentinel_errors_convert_to_a_tagged_result -- --exact
+1 passed; this run predates final message-comparison hardening
+
+After the final GO-002 message-comparison protocol update, the same exact CLI
+test passed again on macOS and OrbStack Linux x86_64. Linux command ran in the
+local `scatto/m43c-linux:rust-1.97.1` container with Go 1.26.1, Rust 1.97.1,
+SSD-mounted Cargo/Go caches and `CARGO_TARGET_DIR=/workspace/scatto/target-linux-go002`:
+
+```text
+cargo test --locked --offline -p scatto-cli --test cli go002_closed_sentinel_errors_convert_to_a_tagged_result -- --exact
 1 passed
+```
 ```
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
@@ -4530,9 +4540,9 @@ authorizes GO-002 conversion; its tagged-result differential slice is implemente
 with boundary inputs, exact sentinel identity/tag/message checks, and structured
 report values. The importer tests, `go vet`, schema parsing and formatting pass.
 The current macOS GO-002 integration test passes alongside the CLI all-targets
-suite and Clippy. Linux Go importer tests/vet pass in OrbStack; the latest Linux
-Rust GO-002 integration rerun remains pending. All differential results remain
-finite evidence only.
+suite and Clippy. Linux Go importer tests/vet and the exact Rust GO-002
+integration test pass in OrbStack. The broader Linux CLI all-targets suite is
+not rerun for this slice. All differential results remain finite evidence only.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full

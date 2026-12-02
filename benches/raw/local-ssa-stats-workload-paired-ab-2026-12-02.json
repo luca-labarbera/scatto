@@ -15,8 +15,8 @@
     "switch": "SCATTO_OPT_LOCAL_SSA",
     "off_value": "0",
     "on_value": "1",
-    "off_commit": "06482a4-working-tree",
-    "on_commit": "06482a4-working-tree",
+    "off_commit": "683e5f1-working-tree",
+    "on_commit": "683e5f1-working-tree",
     "off_executable_sha256": "19acddaeafd179197c2f00d8e3969f5de197169a47d506a8824ee3b584c01a60",
     "on_executable_sha256": "f3595dab0b7c46ab9b945b95015ab1fa6c6b55eb6c12ad43d775862c330d1e8b",
     "fixed_switches": {
