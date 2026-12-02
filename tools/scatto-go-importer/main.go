@@ -24,10 +24,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
-	importerVersion       = "0.10.0"
+	importerVersion       = "0.11.0"
 	protocolVersion       = 2
 	maxSourceFiles        = 50_000
 	maxSourceBytes        = int64(512 << 20)
@@ -839,8 +841,117 @@ func blockedSymbols(group *sourcePackage, filesByPath map[string]goFile, reasons
 	return symbols
 }
 
+type errorSentinel struct {
+	Name    string
+	Variant string
+	Message string
+	Uses    int
+	Written bool
+}
+
+func collectErrorSentinels(files []*ast.File, info *types.Info) map[types.Object]errorSentinel {
+	sentinels := make(map[types.Object]errorSentinel)
+	for _, file := range files {
+		for _, declaration := range file.Decls {
+			group, ok := declaration.(*ast.GenDecl)
+			if !ok || group.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range group.Specs {
+				valueSpec, ok := spec.(*ast.ValueSpec)
+				if !ok || len(valueSpec.Names) != 1 || len(valueSpec.Values) != 1 {
+					continue
+				}
+				name := valueSpec.Names[0]
+				object, ok := info.Defs[name].(*types.Var)
+				if !ok || ast.IsExported(name.Name) ||
+					!types.Identical(object.Type(), types.Universe.Lookup("error").Type()) {
+					continue
+				}
+				call, ok := valueSpec.Values[0].(*ast.CallExpr)
+				if !ok || len(call.Args) != 1 || !isErrorsNewCall(call.Fun, info) {
+					continue
+				}
+				literal, ok := call.Args[0].(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					continue
+				}
+				message, err := strconv.Unquote(literal.Value)
+				if err != nil || len(message) > 4096 || !utf8.ValidString(message) {
+					continue
+				}
+				variant := scattoVariantName(name.Name)
+				if !isASCIIGoIdentifier(variant) || scattoKeyword(variant) {
+					continue
+				}
+				sentinels[object] = errorSentinel{Name: name.Name, Variant: variant, Message: message}
+			}
+		}
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			identifier, ok := node.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			object := info.Uses[identifier]
+			if sentinel, exists := sentinels[object]; exists {
+				sentinel.Uses++
+				sentinels[object] = sentinel
+			}
+			return true
+		})
+		ast.Inspect(file, func(node ast.Node) bool {
+			var left []ast.Expr
+			switch statement := node.(type) {
+			case *ast.AssignStmt:
+				left = statement.Lhs
+			case *ast.IncDecStmt:
+				left = []ast.Expr{statement.X}
+			case *ast.RangeStmt:
+				if statement.Tok != token.DEFINE {
+					if statement.Key != nil {
+						left = append(left, statement.Key)
+					}
+					if statement.Value != nil {
+						left = append(left, statement.Value)
+					}
+				}
+			}
+			for _, expression := range left {
+				identifier, ok := expression.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				object := info.Uses[identifier]
+				if sentinel, exists := sentinels[object]; exists {
+					sentinel.Written = true
+					sentinels[object] = sentinel
+				}
+			}
+			return true
+		})
+	}
+	return sentinels
+}
+
+func isErrorsNewCall(expression ast.Expr, info *types.Info) bool {
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "New" {
+		return false
+	}
+	packageName, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	imported, ok := info.Uses[packageName].(*types.PkgName)
+	function, functionOK := info.Uses[selector.Sel].(*types.Func)
+	return ok && functionOK && imported.Imported().Path() == "errors" && function.Name() == "New"
+}
+
 func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files []*ast.File, fset *token.FileSet, info *types.Info, checked *types.Package) []irSymbol {
 	var symbols []irSymbol
+	sentinels := collectErrorSentinels(files, info)
 	qualifier := func(pkg *types.Package) string {
 		if pkg == nil || pkg == checked {
 			return ""
@@ -899,6 +1010,10 @@ func resolvedSymbols(group *sourcePackage, filesByPath map[string]goFile, files 
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
 				} else if candidate := int64ComparisonCandidate(file, fn, object, info); candidate != nil {
+					entry.Status = "rewrite_candidate"
+					entry.Reason = ""
+					entry.RewriteCandidate = candidate
+				} else if candidate := int64SentinelErrorCandidate(file, fn, object, info, sentinels); candidate != nil {
 					entry.Status = "rewrite_candidate"
 					entry.Reason = ""
 					entry.RewriteCandidate = candidate
@@ -1307,6 +1422,172 @@ func int64ComparisonCandidate(file *ast.File, fn *ast.FuncDecl, object types.Obj
 	target := fmt.Sprintf("%sfn %s(%s: Int, %s: Int) -> Bool {\n    return %s %s %s\n}",
 		visibility, targetName, parameters[0].Name(), parameters[1].Name(), left.Name, comparison.Op, right.Name)
 	return &rewriteCandidate{RuleID: "GO-010", TargetName: targetName, TargetSource: target}
+}
+
+func int64SentinelErrorCandidate(file *ast.File, fn *ast.FuncDecl, object types.Object, info *types.Info, sentinels map[types.Object]errorSentinel) *rewriteCandidate {
+	if fn.Recv != nil || fn.Type.TypeParams != nil || fn.Body == nil || fn.Doc != nil || len(fn.Body.List) != 2 ||
+		fn.Type.Params == nil || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) != 1 ||
+		fn.Type.Results == nil || len(fn.Type.Results.List) != 2 ||
+		len(fn.Type.Results.List[0].Names) != 0 || len(fn.Type.Results.List[1].Names) != 0 {
+		return nil
+	}
+	for _, comments := range file.Comments {
+		if comments.Pos() >= fn.Pos() && comments.End() <= fn.End() {
+			return nil
+		}
+	}
+	parameter := fn.Type.Params.List[0].Names[0]
+	parameterType, ok := fn.Type.Params.List[0].Type.(*ast.Ident)
+	if !ok || parameterType.Name != "int64" || parameter.Name == "_" || !isASCIIGoIdentifier(parameter.Name) {
+		return nil
+	}
+	resultType, ok := fn.Type.Results.List[0].Type.(*ast.Ident)
+	if !ok || resultType.Name != "int64" {
+		return nil
+	}
+	errorType, ok := fn.Type.Results.List[1].Type.(*ast.Ident)
+	if !ok || errorType.Name != "error" {
+		return nil
+	}
+	signature, ok := object.Type().(*types.Signature)
+	if !ok || signature.Variadic() || signature.Params().Len() != 1 || signature.Results().Len() != 2 ||
+		!types.Identical(signature.Params().At(0).Type(), types.Typ[types.Int64]) ||
+		!types.Identical(signature.Results().At(0).Type(), types.Typ[types.Int64]) ||
+		!types.Identical(signature.Results().At(1).Type(), types.Universe.Lookup("error").Type()) {
+		return nil
+	}
+	parameterObject := signature.Params().At(0)
+	if info.Defs[parameter] != parameterObject {
+		return nil
+	}
+	guard, ok := fn.Body.List[0].(*ast.IfStmt)
+	if !ok || guard.Init != nil || guard.Else != nil || len(guard.Body.List) != 1 {
+		return nil
+	}
+	comparison, ok := guard.Cond.(*ast.BinaryExpr)
+	if !ok || !isIntegerComparison(comparison.Op) {
+		return nil
+	}
+	left, ok := comparison.X.(*ast.Ident)
+	if !ok || info.Uses[left] != parameterObject || !decimalInt64Literal(comparison.Y) {
+		return nil
+	}
+	constantValue, ok := info.Types[comparison.Y]
+	if !ok || constantValue.Value == nil || constantValue.Value.Kind() != constant.Int {
+		return nil
+	}
+	threshold, exact := constant.Int64Val(constantValue.Value)
+	if !exact {
+		return nil
+	}
+	errorReturn, ok := guard.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(errorReturn.Results) != 2 || !isZeroInt64Literal(errorReturn.Results[0], info) {
+		return nil
+	}
+	errorIdentifier, ok := errorReturn.Results[1].(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	errorObject := info.Uses[errorIdentifier]
+	sentinel, ok := sentinels[errorObject]
+	if !ok || sentinel.Uses != 1 || sentinel.Written {
+		return nil
+	}
+	finalReturn, ok := fn.Body.List[1].(*ast.ReturnStmt)
+	if !ok || len(finalReturn.Results) != 2 {
+		return nil
+	}
+	returnedValue, ok := finalReturn.Results[0].(*ast.Ident)
+	if !ok || info.Uses[returnedValue] != parameterObject {
+		return nil
+	}
+	nilValue, ok := finalReturn.Results[1].(*ast.Ident)
+	if !ok || !info.Types[nilValue].IsNil() {
+		return nil
+	}
+	targetName, ok := goNameToSnakeCase(fn.Name.Name)
+	if !ok || targetName == "main" || scattoKeyword(targetName) {
+		return nil
+	}
+	errorTypeName := scattoErrorTypeName(targetName)
+	visibility := ""
+	if ast.IsExported(fn.Name.Name) {
+		visibility = "pub "
+	}
+	message, ok := scattoStringLiteral(sentinel.Message)
+	if !ok {
+		return nil
+	}
+	target := fmt.Sprintf("%sfn %s(%s: Int) -> Result<Int, %s> {\n    if %s %s %d {\n        return Err(%s.%s(%s))\n    }\n    return Ok(%s)\n}\n\n%senum %s { %s(String), }",
+		visibility, targetName, parameter.Name, errorTypeName,
+		parameter.Name, comparison.Op, threshold,
+		errorTypeName, sentinel.Variant, message, parameter.Name,
+		visibility, errorTypeName, sentinel.Variant)
+	return &rewriteCandidate{RuleID: "GO-002", TargetName: targetName, TargetSource: target}
+}
+
+func isIntegerComparison(operator token.Token) bool {
+	return operator == token.LSS || operator == token.LEQ || operator == token.GTR ||
+		operator == token.GEQ || operator == token.EQL || operator == token.NEQ
+}
+
+func isZeroInt64Literal(expression ast.Expr, info *types.Info) bool {
+	literal, ok := expression.(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT || literal.Value != "0" {
+		return false
+	}
+	value, ok := info.Types[expression]
+	return ok && value.Value != nil && value.Value.Kind() == constant.Int && constant.Sign(value.Value) == 0
+}
+
+func scattoErrorTypeName(functionName string) string {
+	var result strings.Builder
+	for _, part := range strings.Split(functionName, "_") {
+		if part == "" {
+			continue
+		}
+		result.WriteString(strings.ToUpper(part[:1]))
+		result.WriteString(part[1:])
+	}
+	result.WriteString("Error")
+	return result.String()
+}
+
+func scattoVariantName(name string) string {
+	if name == "" {
+		return ""
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+func scattoStringLiteral(value string) (string, bool) {
+	if !utf8.ValidString(value) {
+		return "", false
+	}
+	var result strings.Builder
+	result.WriteByte('"')
+	for _, character := range value {
+		switch character {
+		case '"':
+			result.WriteString(`\"`)
+		case '\\':
+			result.WriteString(`\\`)
+		case '\n':
+			result.WriteString(`\n`)
+		case '\r':
+			result.WriteString(`\r`)
+		case '\t':
+			result.WriteString(`\t`)
+		default:
+			if unicode.IsControl(character) {
+				fmt.Fprintf(&result, `\u{%x}`, character)
+			} else {
+				result.WriteRune(character)
+			}
+		}
+	}
+	result.WriteByte('"')
+	return result.String(), true
 }
 
 func resolveCandidateCollisions(symbols []irSymbol) {

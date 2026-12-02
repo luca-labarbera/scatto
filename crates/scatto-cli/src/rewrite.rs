@@ -705,6 +705,16 @@ pub(super) fn verify(
             return Ok(EXIT_DIAGNOSTIC);
         }
     };
+    if candidates
+        .iter()
+        .any(|candidate| candidate.rule_id == "GO-002")
+    {
+        writeln!(
+            stderr,
+            "scatto rewrite verify: GO-002 error-result fixtures are not implemented yet; conversion remains equivalence-unverified"
+        )?;
+        return Ok(EXIT_DIAGNOSTIC);
+    }
     if candidates.len() > MAX_VERIFY_CANDIDATES {
         writeln!(
             stderr,
@@ -2270,7 +2280,7 @@ fn collect_deterministic_candidates(package: &Value) -> Result<Vec<RewriteCandid
         let rule_id = string(candidate, "rule_id")?;
         if !matches!(
             rule_id.as_str(),
-            "GO-008" | "GO-009" | "GO-010" | "GO-011" | "GO-012" | "GO-013"
+            "GO-002" | "GO-008" | "GO-009" | "GO-010" | "GO-011" | "GO-012" | "GO-013"
         ) {
             return Err(format!(
                 "module {import_path} contains unsupported deterministic rule {rule_id}"
@@ -2506,7 +2516,7 @@ fn build_converted_library(
         "copied_license_files": copied_license_files,
         "converted_symbols": converted,
         "skipped_symbols": skipped_symbols,
-        "limitations": ["only exact deterministic GO-008, GO-009, GO-010, GO-011, GO-012 and GO-013 candidates converted", "Go source was not executed", "behavior equivalence was not tested"],
+        "limitations": ["only exact deterministic GO-002, GO-008, GO-009, GO-010, GO-011, GO-012 and GO-013 candidates converted", "GO-002 error conversion is limited to immutable package sentinels and remains unverified", "Go source was not executed", "behavior equivalence was not tested"],
     });
     fs::write(
         staging.join("migration-report.json"),
@@ -3044,10 +3054,11 @@ mod tests {
     }
 
     #[test]
-    fn deterministic_converter_accepts_go008_go009_and_go010_candidates() {
+    fn deterministic_converter_accepts_bounded_go_candidates() {
         let package = json!({
             "import_path": "example.test/app",
             "symbols": [
+                {"name":"Validate", "source_path":"validate.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-002", "target_name":"validate", "target_source":"pub fn validate(value: Int) -> Result<Int, ValidateError> { if value < 0 { return Err(ValidateError.ErrNegative(\"negative\")) } return Ok(value) } pub enum ValidateError { ErrNegative(String) }"}},
                 {"name":"A", "source_path":"a.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-008", "target_name":"a", "target_source":"pub fn a() -> Bool { return true }"}},
                 {"name":"B", "source_path":"b.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-009", "target_name":"b", "target_source":"pub fn b(value: Bool) -> Bool { return value }"}},
                 {"name":"C", "source_path":"c.go", "start_byte":0, "end_byte":1, "rewrite_candidate":{"rule_id":"GO-010", "target_name":"c", "target_source":"pub fn c(left: Int, right: Int) -> Bool { return left < right }"}},
@@ -3062,7 +3073,9 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.rule_id.as_str())
                 .collect::<Vec<_>>(),
-            ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"]
+            [
+                "GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013", "GO-002"
+            ]
         );
     }
 

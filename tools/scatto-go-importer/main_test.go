@@ -570,6 +570,18 @@ func TestParseGoReleaseRejectsNonDecimalComponents(t *testing.T) {
 	}
 }
 
+func TestScattoStringLiteralPreservesGoSentinelMessages(t *testing.T) {
+	input := "quote \" slash \\ newline\n tab\t null\x00 λ"
+	got, ok := scattoStringLiteral(input)
+	if !ok {
+		t.Fatal("valid UTF-8 sentinel message was rejected")
+	}
+	const want = `"quote \" slash \\ newline\n tab\t null\u{0} λ"`
+	if got != want {
+		t.Fatalf("quoted sentinel message = %q, want %q", got, want)
+	}
+}
+
 func TestMigrationIRBlocksLocalImportCycles(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/cycle\n\ngo 1.26\n")
@@ -773,6 +785,7 @@ func Changed(value int64) int64 { value++; return value }
 func WithComment(value int64) int64 { // comment
 	return value
 }
+
 // doc comment
 func WithDoc(value int64) int64 { return value }
 type Count = int64
@@ -821,6 +834,143 @@ func Literal() int64 { return 7 }
 	}
 }
 
+func TestMigrationIRProposesOnlyClosedInt64SentinelErrors(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/go002\n\ngo 1.26.1\n")
+	writeFixture(t, root, "validate.go", `package validate
+import "errors"
+var errUnderage = errors.New("underage: minimum is 18")
+func Validate(age int64) (int64, error) {
+	if age < 18 { return 0, errUnderage }
+	return age, nil
+}
+`)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ir.ResolvedPackages != 1 || result.ir.BlockedPackages != 0 || result.ir.RewriteCandidates != 1 {
+		t.Fatalf("unexpected GO-002 resolution: %+v", result.ir)
+	}
+	candidate := result.ir.Packages[0].Symbols[1].RewriteCandidate
+	if candidate == nil || candidate.RuleID != "GO-002" || candidate.TargetName != "validate" {
+		t.Fatalf("unexpected GO-002 candidate: %+v", result.ir.Packages[0].Symbols)
+	}
+	want := "pub fn validate(age: Int) -> Result<Int, ValidateError> {\n" +
+		"    if age < 18 {\n" +
+		"        return Err(ValidateError.ErrUnderage(\"underage: minimum is 18\"))\n" +
+		"    }\n" +
+		"    return Ok(age)\n" +
+		"}\n\n" +
+		"pub enum ValidateError { ErrUnderage(String), }"
+	if candidate.TargetSource != want {
+		t.Fatalf("GO-002 target source = %q, want %q", candidate.TargetSource, want)
+	}
+}
+
+func TestMigrationIRBlocksUnsafeInt64SentinelErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{
+			name: "exported sentinel",
+			source: `import "errors"
+var ErrInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 { return 0, ErrInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "sentinel reassigned",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 { return 0, errInvalid }; return value, nil }
+func reset() { errInvalid = errors.New("reset") }
+`,
+		},
+		{
+			name: "sentinel used by multiple declarations",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 { return 0, errInvalid }; return value, nil }
+func Other() error { return errInvalid }
+`,
+		},
+		{
+			name: "wrapped error",
+			source: `import "fmt"
+func Validate(value int64) (int64, error) { if value < 0 { return 0, fmt.Errorf("bad: %d", value) }; return value, nil }
+`,
+		},
+		{
+			name: "typed nil custom error",
+			source: `type invalid struct{}
+func (invalid) Error() string { return "invalid" }
+var errInvalid error = (*invalid)(nil)
+func Validate(value int64) (int64, error) { if value < 0 { return 0, errInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "else branch",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 { return 0, errInvalid } else { return value, nil } }
+`,
+		},
+		{
+			name: "partial error result",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 { return value, errInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "extra statement",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { _ = value; if value < 0 { return 0, errInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "comment in function",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { // comment
+if value < 0 { return 0, errInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "compound condition",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int64) (int64, error) { if value < 0 || value == 4 { return 0, errInvalid }; return value, nil }
+`,
+		},
+		{
+			name: "non-int64 result",
+			source: `import "errors"
+var errInvalid = errors.New("invalid")
+func Validate(value int32) (int32, error) { if value < 0 { return 0, errInvalid }; return value, nil }
+`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "go.mod", "module example.test/go002-nearmiss\n\ngo 1.26.1\n")
+			writeFixture(t, root, "validate.go", "package validate\n"+test.source)
+			result, err := scan(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, symbol := range result.ir.Packages[0].Symbols {
+				if symbol.Name == "Validate" && (symbol.RewriteCandidate != nil || symbol.Status != "manual") {
+					t.Fatalf("unsafe GO-002 near miss was proposed: %+v", symbol)
+				}
+			}
+		})
+	}
+}
 func TestMigrationIRProposesOnlyExactInt64ConstantFunctions(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.test/int64-constants\n\ngo 1.26\n")
@@ -881,6 +1031,22 @@ func Generic[T any]() int64 { return 42 }
 	} {
 		if symbols[name].Status != "manual" || symbols[name].RewriteCandidate != nil {
 			t.Fatalf("near-miss integer constant %s was proposed: %+v", name, symbols[name])
+		}
+	}
+}
+
+func TestMigrationIRBlocksOversizedSentinelMessage(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/go002-oversized\n\ngo 1.26.1\n")
+	source := "package validate\nimport \"errors\"\nvar errInvalid = errors.New(\"" + strings.Repeat("x", 4097) + "\")\nfunc Validate(value int64) (int64, error) { if value < 0 { return 0, errInvalid }; return value, nil }\n"
+	writeFixture(t, root, "validate.go", source)
+	result, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range result.ir.Packages[0].Symbols {
+		if symbol.Name == "Validate" && (symbol.RewriteCandidate != nil || symbol.Status != "manual") {
+			t.Fatalf("oversized GO-002 message was proposed: %+v", symbol)
 		}
 	}
 }

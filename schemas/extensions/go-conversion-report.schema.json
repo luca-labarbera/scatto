@@ -29,7 +29,7 @@
           "start_byte": { "type": "integer", "minimum": 0 },
           "end_byte": { "type": "integer", "minimum": 0 },
           "symbol": { "type": "string", "minLength": 1 },
-          "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
+          "rule_id": { "enum": ["GO-002", "GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
           "target_path": { "const": "src/converted.sctt" },
           "target_start_byte": { "type": "integer", "minimum": 0 },
           "target_end_byte": { "type": "integer", "minimum": 0 },

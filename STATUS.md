@@ -4158,14 +4158,14 @@ exit 0 in 56.00s
 
 ## M5.3 Go importer: inventory and partial typed IR
 
-Status: IN PROGRESS; the inventory and six narrow deterministic rewrite rules
-are implemented, but M5.3 conversion and equivalence gates remain open.
-Accepted ADR 0091/D127 records the no-execution inventory protocol; accepted
-ADR 0092/D128 locks only partial type facts and the bounded deterministic
-rules GO-008 through GO-013. Broader package resolution, IR, conversion and
-equivalence remain open. Importer version 0.10.0 adds GO-013. On 2026-12-01,
-offline `go test ./...` passed all 19 importer tests, including its boundary
-and near-miss cases.
+Status: IN PROGRESS; bounded inventory, partial type facts, and seven narrow
+deterministic rewrite rules are implemented; broader conversion and
+equivalence gates remain open. Accepted ADR 0091/D127 records the no-execution
+inventory protocol; ADR 0092/D128 bounds partial type facts and GO-008 through
+GO-013. D149/ADR 0111 enables selected local workspace imports. Owner-approved
+D156/ADR 0118 adds the bounded GO-002 sentinel subset; importer version
+0.11.0 keeps protocol 2 and existing artifact schema versions. Importer tests,
+`go vet`, the CLI all-targets suite and CLI Clippy pass on the current checkout.
 
 `scatto rewrite scan SOURCE --from go --out NEW_DIR` invokes the standalone
 `scatto-go-importer` through protocol 2 after checking helper identity and
@@ -4188,7 +4188,7 @@ Symlinks and common generated/build directories are not traversed. Output
 must be a new, non-overlapping directory and is published from staging.
 
 GO-008 emits the exact pure comparison of an `int64` parameter against a
-decimal integer literal. Importer version 0.10.0 adds GO-013 for zero-argument
+decimal integer literal. Importer version 0.10.0 added GO-013 for zero-argument
 functions returning one exact built-in `int64` decimal constant, GO-012 for pure `int64`
 identity functions and GO-011 for zero-argument functions returning
 predeclared Bool literals; GO-009 handles composed pure Bool predicates from
@@ -4216,6 +4216,41 @@ D142/GO-012 are also LOCKED on the same recorded M5.4 end-to-end evidence;
 D148/GO-013 amends D133 to add one zero-input Int fixture per constant helper.
 D148/GO-013 is owner-approved; implementation and M5.4 signed-boundary
 verification evidence are recorded below.
+
+D156/ADR 0118 implements GO-002 only for the single `int64` guard/sentinel
+shape: the non-nil error must be one immutable, unexported package-level
+`errors.New` sentinel used only by that branch. Conversion emits
+`Result<Int, FunctionError>` with a closed enum tag and preserved message;
+dynamic, wrapped, typed-nil, reassigned and multiply-used errors stay manual.
+Importer tests verify the candidate and keep unsafe near-misses manual. The
+CLI integration test validates scan/plan/report/conversion schemas, type-checks
+the generated target and asserts explicit `rewrite verify` rejection until the
+M5.4 tagged-error fixture harness is implemented. Importer version 0.11.0
+preserves protocol 2 and artifact schema versions. GO-002 conversion remains
+equivalence-unverified. The same importer suite and `go vet` pass on Linux
+x86_64, and the GO-002 focused CLI integration test passes there under OrbStack.
+The broad Linux CLI suite was not counted as passing because an all-targets run
+stalled in unrelated subprocess cleanup; the earlier full-workspace Linux
+evidence for D149 predates this GO-002 slice.
+
+Verified on macOS arm64 with Rust 1.97.1 and Go 1.26.1:
+
+```text
+cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 ./...
+pass
+
+cd tools/scatto-go-importer && GOCACHE=/Volumes/SSD/Codex/scatto/.go-cache GOMODCACHE=/Volumes/SSD/Codex/scatto/.go-mod-cache GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+pass
+
+./scripts/cargo fmt --all -- --check
+pass
+
+./scripts/cargo test --locked --offline -p scatto-cli --all-targets
+33 unit, 126 CLI, 1 LSP, 2 SQLite tests passed
+
+./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+pass
+```
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
 Calls, literals, comments, methods and other unmatched symbols remain
@@ -4237,10 +4272,10 @@ must be regenerated with `scatto rewrite convert`; source and scan snapshot
 remain unchanged. The finite fixture report still records
 `equivalence: unverified`.
 
-D148/ADR 0110 proposes GO-013 for zero-parameter functions returning one
+D148/ADR 0110 implements GO-013 for zero-parameter functions returning one
 built-in `int64` decimal literal, optionally negated, with a value inside the
-signed 64-bit range. It is not implemented pending owner approval; named
-constants, constant expressions, conversions and all calls remain manual.
+signed 64-bit range; named constants, constant expressions, conversions and
+all calls remain manual.
 
 D149/ADR 0111 is owner-approved. The implementation now parses a bounded root
 `go.work`, validates selected local module roots/toolchains, requires declared
@@ -4484,7 +4519,10 @@ of a mismatched snapshot.
 Status: IN PROGRESS; the deterministic fixture verifier is implemented.
 ADR 0095/D133 was owner-approved on 2026-12-01; D148/ADR 0110 amends its
 candidate set to include GO-013 zero-input Int constants. The verifier supports
-bounded custom input cases and typed Int-result comparisons.
+bounded custom input cases and typed Int-result comparisons. D156/ADR 0118
+authorizes GO-002 conversion but leaves sentinel-tag/message differential
+fixtures staged; the verifier returns an explicit diagnostic for GO-002 rather
+than claiming unsupported equivalence evidence.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full

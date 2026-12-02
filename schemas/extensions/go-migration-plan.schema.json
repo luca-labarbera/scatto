@@ -41,7 +41,7 @@
         "package": { "type": "string", "minLength": 1 },
         "source_path": { "type": "string", "minLength": 1 },
         "symbol": { "type": "string", "minLength": 1 },
-        "rule_id": { "enum": ["GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
+        "rule_id": { "enum": ["GO-002", "GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
         "target_name": { "type": "string", "minLength": 1 },
         "target_source": { "type": "string", "minLength": 1 }
       }

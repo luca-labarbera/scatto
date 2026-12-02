@@ -17,7 +17,7 @@ directory.
 
 `scatto rewrite convert MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --out NEW_DIR --mode deterministic [--json]` rechecks the Go source snapshot,
-converts GO-008 through GO-013 candidates from the selected resolved package
+converts GO-002 and GO-008 through GO-013 candidates from the selected resolved package
 into a new Scatto library, and type-checks it before publishing. The output
 directory must be new and outside both input trees. Manual/blocked symbols
 are listed in `migration-report.json`, which matches
@@ -110,7 +110,10 @@ Linux x86_64 at `b32c75c` when its HTTP server adapter archive is supplied. The
 updated GO-012 workspace `verify` integration test passes on both hosts at
 `c584517`.
 
-GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
+GO-002 emits the bounded sentinel-error candidate defined in ADR 0118. It maps
+only a direct, immutable package sentinel to a generated closed enum; the
+GO-002 M5.4 error-result verifier remains staged, so its conversion report
+keeps equivalence unverified. GO-008 through GO-013 emit candidates for the exact pure comparison, Bool
 expression, constant Bool/Int64 and integer identity patterns in
 `docs/18-rewrite-recipes.md`. GO-009 preserves
 the source AST grouping with parentheses and accepts one through four Bool
@@ -156,7 +159,7 @@ scatto rewrite convert ./migration --module internal/users --mode assisted
 scatto rewrite resume ./migration
 ```
 
-Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` converts only the exact GO-008 through GO-013 rules into a fresh type-checked library; `assisted` remains a future optional adapter that produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundaries and never secretly embeds the original runtime. `scan`, `plan` and `report` are read only. `convert` rechecks the supplied Go root against the scanned snapshot, writes a new staging tree, type-checks it and reports skipped symbols. Source, migration and target paths must not overlap. `verify` requires explicit `--approve-execution` and `--offline`, runs only generated candidate fixtures in a temporary directory, and reports compile outcomes separately from fixture matches. Output reports statuses per symbol, never fabricated progress.
+Optional `--from auto` detects manifest/extensions, asks for explicit language if ambiguous. Initial supported language Go; strict TypeScript second; Rust third; typed Python then C#. Mixed repositories use per-module importer with explicit boundaries. Modes: `deterministic` converts only the exact GO-002 and GO-008 through GO-013 rules into a fresh type-checked library; GO-002 remains equivalence-unverified until its error-result fixtures are implemented. `assisted` remains a future optional adapter that produces patch candidates using bounded IR and diagnostics; `bridge` proposes native/process boundaries and never secretly embeds the original runtime. `scan`, `plan` and `report` are read only. `convert` rechecks the supplied Go root against the scanned snapshot, writes a new staging tree, type-checks it and reports skipped symbols. Source, migration and target paths must not overlap. `verify` requires explicit `--approve-execution` and `--offline`, runs only generated candidate fixtures in a temporary directory, and reports compile outcomes separately from fixture matches. Output reports statuses per symbol, never fabricated progress.
 
 ## Pipeline
 
