@@ -183,9 +183,93 @@ pub fn verify_proofs(program: &Program, proofs: &RangeProofs) -> Result<(), Rang
 }
 
 fn recompute_expected(program: &Program) -> RangeProofs {
-    // The witness is deliberately not an input: recreate control-flow facts
-    // and every proof from the original MIR before comparing complete sets.
-    derive_proofs(program)
+    // The witness is deliberately not an input. Recreate block-entry facts,
+    // then enumerate and evaluate candidate sites with a separate MIR walk
+    // rather than using the producer's BlockTransfer proof collection.
+    let mut expected = RangeProofs::default();
+    for function in &program.functions {
+        let Some(analysis) = analyze_control_flow(program, function) else {
+            continue;
+        };
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let Some(incoming) = analysis.incoming[block_index].as_ref() else {
+                continue;
+            };
+            for (instruction_index, proof) in
+                recompute_block_proofs(program, block, incoming, &analysis.local_types)
+            {
+                expected.proofs.insert(
+                    (function.id.as_u32(), block.id.as_u32(), instruction_index),
+                    proof,
+                );
+            }
+        }
+    }
+    expected
+}
+
+fn recompute_block_proofs(
+    program: &Program,
+    block: &crate::Block,
+    incoming: &LocalRanges,
+    local_types: &BTreeMap<LocalId, Type>,
+) -> Vec<(usize, CheckedProof)> {
+    let mut state = incoming.clone();
+    let mut values = BTreeMap::<ValueId, Option<AbstractValue>>::new();
+    let mut expected = Vec::new();
+
+    for (index, instruction) in block.instructions.iter().enumerate() {
+        match instruction {
+            Inst::Const {
+                result,
+                value: Constant::Integer { value, ty },
+            } => {
+                values.insert(*result, abstract_constant(program, *value, *ty));
+            }
+            Inst::LoadLocal { result, local } => {
+                values.insert(*result, state.get(local).copied().flatten());
+            }
+            Inst::StoreLocal { local, value } => {
+                let stored = values.get(value).copied().flatten();
+                state.insert(
+                    *local,
+                    stored.filter(|value| local_types.get(local) == Some(&value.ty)),
+                );
+            }
+            Inst::Binary {
+                result,
+                operator,
+                left,
+                right,
+            } => {
+                let left = values.get(left).copied().flatten();
+                let right = values.get(right).copied().flatten();
+                let proof = left.zip(right).and_then(|(left, right)| {
+                    (left.ty == right.ty).then_some(left.ty).and_then(|ty| {
+                        arithmetic_proof(program, ty, *operator, left.interval, right.interval)
+                    })
+                });
+                values.insert(
+                    *result,
+                    proof
+                        .zip(left.map(|value| value.ty))
+                        .map(|(proof, ty)| AbstractValue {
+                            ty,
+                            interval: proof.result,
+                        }),
+                );
+                if let Some(proof) = proof {
+                    expected.push((index, proof));
+                }
+            }
+            _ => {
+                if let Some(result) = instruction_result(instruction) {
+                    values.insert(result, None);
+                }
+            }
+        }
+    }
+    expected
 }
 
 fn derive_proofs(program: &Program) -> RangeProofs {
@@ -1561,6 +1645,25 @@ mod tests {
         assert_eq!((negative.left.lo(), negative.left.hi()), (-10, -1));
         assert_eq!((negative.result.lo(), negative.result.hi()), (-9, 0));
         verify_proofs(&program, &proofs).expect("loop proofs reconstruct");
+
+        let loop_site = (0, 2, 2);
+        let mut tampered = proofs.clone();
+        tampered
+            .proofs
+            .get_mut(&loop_site)
+            .expect("loop body proof")
+            .result = Interval { lo: 1, hi: 11 };
+        assert_eq!(
+            verify_proofs(&program, &tampered),
+            Err(RangeProofError::InvalidProofSet)
+        );
+
+        let mut omitted = proofs;
+        omitted.proofs.remove(&loop_site);
+        assert_eq!(
+            verify_proofs(&program, &omitted),
+            Err(RangeProofError::InvalidProofSet)
+        );
     }
 
     #[test]
