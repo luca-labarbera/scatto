@@ -2963,6 +2963,69 @@ mod tests {
         }
     }
 
+    struct TestWorkerScope {
+        stop: Arc<AtomicBool>,
+        start: Option<mpsc::Sender<()>>,
+        worker: Option<std::thread::JoinHandle<usize>>,
+        tasks: Vec<i64>,
+    }
+
+    impl TestWorkerScope {
+        fn new(
+            stop: Arc<AtomicBool>,
+            start: mpsc::Sender<()>,
+            worker: std::thread::JoinHandle<usize>,
+        ) -> Self {
+            Self {
+                stop,
+                start: Some(start),
+                worker: Some(worker),
+                tasks: Vec::new(),
+            }
+        }
+
+        fn start(&mut self) {
+            self.start
+                .take()
+                .expect("test worker start sender")
+                .send(())
+                .expect("start helper worker");
+        }
+
+        fn stop_and_join(&mut self) -> usize {
+            if let Some(start) = self.start.take() {
+                let _ = start.send(());
+            }
+            self.stop.store(true, Ordering::Release);
+            PARK_GATE.notify();
+            self.worker
+                .take()
+                .expect("test worker join handle")
+                .join()
+                .expect("helper worker exits cleanly")
+        }
+    }
+
+    impl Drop for TestWorkerScope {
+        fn drop(&mut self) {
+            if let Some(start) = self.start.take() {
+                let _ = start.send(());
+            }
+            if let Some(worker) = self.worker.take() {
+                self.stop.store(true, Ordering::Release);
+                PARK_GATE.notify();
+                let _ = worker.join();
+            }
+            with_tasks(|tasks| {
+                for handle in &self.tasks {
+                    if tasks.record(*handle).is_some() {
+                        let _ = tasks.remove(*handle);
+                    }
+                }
+            });
+        }
+    }
+
     fn wait_for(condition: impl Fn() -> bool, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
@@ -3075,6 +3138,16 @@ mod tests {
         workers: Mutex<Vec<WorkerId>>,
     }
 
+    struct ContendedTaskPoll {
+        barrier: *const BarrierFixture,
+        polls: AtomicUsize,
+        worker: Mutex<Option<WorkerId>>,
+    }
+
+    struct ContendedTaskPayload {
+        fixture: *const ContendedTaskPoll,
+    }
+
     struct CountPayload {
         fixture: *const CountPoll,
     }
@@ -3090,6 +3163,20 @@ mod tests {
             .lock()
             .unwrap()
             .push(crate::worker::current_worker_id().expect("managed worker"));
+        TASK_STATUS_READY
+    }
+
+    unsafe extern "C" fn contended_task_poll(frame: *mut u8) -> i32 {
+        // SAFETY: the test keeps each boxed fixture alive until both worker
+        // threads have joined, and the barrier fixture outlives every task.
+        let payload = unsafe { &*frame.cast::<ContendedTaskPayload>() };
+        let fixture = unsafe { &*payload.fixture };
+        let worker = crate::worker::current_worker_id().expect("managed worker");
+        fixture.polls.fetch_add(1, Ordering::SeqCst);
+        *fixture.worker.lock().unwrap() = Some(worker);
+        // SAFETY: the pointer was created from the live barrier box owned by
+        // this test and remains valid through the worker join.
+        unsafe { &*fixture.barrier }.arrive();
         TASK_STATUS_READY
     }
 
@@ -4828,6 +4915,139 @@ mod tests {
         assert_eq!(task_state(first), None);
         assert_eq!(task_state(second), None);
         assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn two_os_workers_contend_for_one_local_stock_without_duplicate_polls() {
+        const TASK_COUNT: usize = 96;
+
+        let _guard = test_lock();
+        let _scheduler = WorkStealingTestGuard;
+        let main_worker = crate::worker::current_worker_id().expect("main managed worker");
+        let barrier = Box::new(BarrierFixture::new());
+        let fixtures = (0..TASK_COUNT)
+            .map(|_| {
+                Box::new(ContendedTaskPoll {
+                    barrier: (&*barrier) as *const BarrierFixture,
+                    polls: AtomicUsize::new(0),
+                    worker: Mutex::new(None),
+                })
+            })
+            .collect::<Vec<_>>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, helper, start) = spawn_test_worker(Arc::clone(&stop));
+        let mut helper_scope = TestWorkerScope::new(Arc::clone(&stop), start, helper);
+        let helper_worker = ready
+            .recv_timeout(Duration::from_secs(1))
+            .expect("helper worker identity");
+        install_test_work_stealing(&[main_worker, helper_worker], TASK_COUNT)
+            .expect("install work-stealing queues");
+
+        helper_scope.start();
+        assert!(
+            wait_for(|| PARK_GATE.parked_waiters() > 0, Duration::from_secs(1)),
+            "helper worker did not park before the stock was enqueued"
+        );
+
+        let mut handles = Vec::with_capacity(TASK_COUNT);
+        for fixture in &fixtures {
+            let handle = new_pointer_task(
+                contended_task_poll as *const () as usize,
+                (&**fixture as *const ContendedTaskPoll).cast(),
+            );
+            helper_scope.tasks.push(handle);
+            handles.push(handle);
+        }
+
+        with_tasks(|tasks| {
+            for handle in &handles {
+                assert_eq!(tasks.enqueue_first(*handle), ScheduleResult::Enqueued);
+            }
+            let queues = tasks.stealing.as_ref().expect("work-stealing queues");
+            assert_eq!(
+                queues
+                    .lengths(main_worker)
+                    .expect("main worker queues")
+                    .local,
+                TASK_COUNT,
+                "the complete stock must begin in the main worker's local deque"
+            );
+            assert_eq!(
+                queues
+                    .lengths(main_worker)
+                    .expect("main worker queues")
+                    .injector,
+                0,
+                "the injector must be empty before either worker starts polling"
+            );
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let timed_out = AtomicBool::new(false);
+        let main_polls = run_test_worker_loop(&stop, || {
+            if fixtures
+                .iter()
+                .all(|fixture| fixture.polls.load(Ordering::Acquire) == 1)
+            {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                timed_out.store(true, Ordering::Release);
+                return true;
+            }
+            false
+        });
+        let helper_polls = helper_scope.stop_and_join();
+
+        assert!(
+            !timed_out.load(Ordering::Acquire),
+            "worker contention timed out"
+        );
+        assert!(!barrier.timed_out.load(Ordering::SeqCst));
+        assert!(barrier.overlap.load(Ordering::SeqCst));
+        assert!(barrier.active_ownership_ok.load(Ordering::SeqCst));
+        assert_eq!(barrier.completed.load(Ordering::SeqCst), TASK_COUNT);
+        assert_eq!(main_polls + helper_polls, TASK_COUNT);
+
+        let mut main_worker_polls = 0;
+        let mut helper_worker_polls = 0;
+        for (handle, fixture) in handles.iter().zip(&fixtures) {
+            assert_eq!(fixture.polls.load(Ordering::SeqCst), 1, "{handle}");
+            let worker = fixture
+                .worker
+                .lock()
+                .unwrap()
+                .expect("task poll records its worker");
+            assert!(worker == main_worker || worker == helper_worker);
+            if worker == main_worker {
+                main_worker_polls += 1;
+            } else {
+                helper_worker_polls += 1;
+            }
+            assert_eq!(task_state(*handle), None, "task handle must be retired");
+        }
+
+        assert!(main_worker_polls > 0);
+        assert!(
+            helper_worker_polls > 0,
+            "all initial tasks were main-local with an empty injector, so a helper-owned task proves a real steal"
+        );
+        let workers = barrier.workers.lock().unwrap();
+        assert_eq!(workers.len(), TASK_COUNT);
+        assert!(workers.contains(&main_worker));
+        assert!(workers.contains(&helper_worker));
+        let threads = barrier.threads.lock().unwrap();
+        assert_eq!(threads.len(), TASK_COUNT);
+        assert_ne!(threads[0], threads[1]);
+
+        with_tasks(|tasks| {
+            assert_eq!(tasks.live, 0);
+            assert!(tasks.runnable_is_empty(), "all scheduler queues must drain");
+            assert!(tasks.active.is_empty());
+            let queues = tasks.stealing.as_ref().expect("work-stealing queues");
+            assert_eq!(queues.lengths(main_worker).unwrap().local, 0);
+            assert!(!queues.contains_worker(helper_worker));
+            assert_eq!(queues.total_len(), 0);
+        });
     }
 
     #[test]
