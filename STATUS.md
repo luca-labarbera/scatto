@@ -4227,11 +4227,11 @@ CLI integration test validates scan/plan/report/conversion schemas, type-checks
 the generated target and asserts explicit `rewrite verify` rejection until the
 M5.4 tagged-error fixture harness is implemented. Importer version 0.11.0
 preserves protocol 2 and artifact schema versions. GO-002 conversion remains
-equivalence-unverified. The same importer suite and `go vet` pass on Linux
-x86_64, and the GO-002 focused CLI integration test passes there under OrbStack.
-The broad Linux CLI suite was not counted as passing because an all-targets run
-stalled in unrelated subprocess cleanup; the earlier full-workspace Linux
-evidence for D149 predates this GO-002 slice.
+equivalence-unverified. The importer suite and `go vet` pass on macOS and Linux;
+the GO-002 focused CLI integration test passes on both. macOS CLI all-targets
+tests/Clippy pass. A broader Linux CLI all-targets attempt stalled in unrelated
+subprocess cleanup and is not counted as passing; the recorded full-workspace
+Linux evidence for D149 predates GO-002.
 
 Verified on macOS arm64 with Rust 1.97.1 and Go 1.26.1:
 
@@ -4250,6 +4250,13 @@ pass
 
 ./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
 pass
+
+Linux OrbStack, Go 1.26.1, Rust 1.97.1:
+go test -count=1 ./... && go vet ./...
+pass
+
+cargo test --locked --offline -p scatto-cli --test cli go002_closed_sentinel_errors_convert_to_a_tagged_result -- --exact
+1 passed
 ```
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
