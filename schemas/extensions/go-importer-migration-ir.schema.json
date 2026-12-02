@@ -61,8 +61,18 @@
       "properties": {
         "rule_id": { "enum": ["GO-002", "GO-008", "GO-009", "GO-010", "GO-011", "GO-012", "GO-013"] },
         "target_name": { "type": "string", "minLength": 1 },
-        "target_source": { "type": "string", "minLength": 1 }
-      }
+        "target_source": { "type": "string", "minLength": 1 },
+        "error_type": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "sentinel_name": { "type": "string", "pattern": "^[a-z_][A-Za-z0-9_]*$" },
+        "sentinel_tag": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "sentinel_message": { "type": "string", "maxLength": 4096 },
+        "error_operator": { "enum": ["<", "<=", ">", ">=", "==", "!="] },
+        "error_threshold": { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 }
+      },
+      "allOf": [{
+        "if": { "properties": { "rule_id": { "const": "GO-002" } } },
+        "then": { "required": ["error_type", "sentinel_name", "sentinel_tag", "sentinel_message", "error_operator", "error_threshold"] }
+      }]
     }
   }
 }

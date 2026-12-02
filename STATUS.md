@@ -4245,7 +4245,7 @@ pass
 pass
 
 ./scripts/cargo test --locked --offline -p scatto-cli --all-targets
-33 unit, 126 CLI, 1 LSP, 2 SQLite tests passed
+34 unit, 126 CLI, 1 LSP, 2 SQLite tests passed, including GO-002 automatic and custom fixtures
 
 ./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
 pass
@@ -4255,17 +4255,9 @@ go test -count=1 ./... && go vet ./...
 pass
 
 cargo test --locked --offline -p scatto-cli --test cli go002_closed_sentinel_errors_convert_to_a_tagged_result -- --exact
-1 passed; this run predates final message-comparison hardening
-
-After the final GO-002 message-comparison protocol update, the same exact CLI
-test passed again on macOS and OrbStack Linux x86_64. Linux command ran in the
-local `scatto/m43c-linux:rust-1.97.1` container with Go 1.26.1, Rust 1.97.1,
-SSD-mounted Cargo/Go caches and `CARGO_TARGET_DIR=/workspace/scatto/target-linux-go002`:
-
-```text
-cargo test --locked --offline -p scatto-cli --test cli go002_closed_sentinel_errors_convert_to_a_tagged_result -- --exact
-1 passed
-```
+1 passed after final message-comparison hardening. The test ran in the local
+`scatto/m43c-linux:rust-1.97.1` container with SSD-mounted Go/Cargo caches and
+`CARGO_TARGET_DIR=/workspace/scatto/target-linux-go002`.
 ```
 `scatto rewrite convert` stages these candidates into a new Scatto library
 after checking the scanned Go snapshot and type-checking the generated project.
