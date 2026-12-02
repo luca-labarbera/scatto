@@ -45,3 +45,27 @@ The backend portable-contract commits were replayed on current `main` (`350503f`
 ## Downstream tickets
 
 BE-16 requires BE-01 and BE-02. BE-03 and BE-06 require core ownership, with BE-06 also depending on the P1 frame and GC contracts. BE-19 requires a linker/release/CI lease and a D032 target-expansion ADR. BE-04 also needs coordination with the performance track on collection value semantics, lifetime and ABI. All other tickets inherit BE or external prerequisites listed in the graph.
+
+## Current-main acceptance evidence
+
+At `dbfeb4c73b6582b90ac3c009cb9e3c974db52a99`, `scripts/check-contracts` runs
+the pinned OpenAPI 3.1 schema test (SHA-256
+`da01ba28852cac0de53893797cb8d1942bc3b05084f526dcc216717dec314ed0`), strict
+TypeScript 5.9.3 SDK compilation and loopback tests, the portable-contract CLI
+regression, formatter and Clippy. `SCATTO_BIN` optionally runs the same
+contract operations against an extracted CLI release. The script runs offline
+and accepts an externally supplied schema, TypeScript compiler and package
+binary.
+
+On macOS arm64, the contract suite passed 11 tests, the targeted CLI test
+passed, formatter and targeted Clippy passed. The extracted
+`0.1.0-aarch64-apple-darwin` package smoke was built from source commit
+`dbfeb4c73b6582b90ac3c009cb9e3c974db52a99` with ABI `0.31.0`; its packaged
+binary passed validate, hash, strict diff, OpenAPI generation, SDK generation
+and freshness checking. The SDK test also compares additive and breaking
+reports and runs the previous generated client against the loopback service,
+accepting added response fields and rejecting an added error variant.
+
+This verifies the listed slices at that commit. BE-01 and BE-02 remain active
+until their remaining contract, release and integration criteria are recorded
+against the integrated change. Proposed ADRs and milestone state remain open.
