@@ -64,19 +64,27 @@ and Clippy passed.
 
 The additional breaking-change smoke exposed `SIGBUS` in the Release CLI.
 The same corruption reproduced inside a Release-only contract-library test
-while `Diff::wire` was inlined.
+with the default inline behavior and stopped with `#[inline(never)]` on
+`Diff::wire`. This correlation does not establish the compiler failure's
+root cause.
 
-Commit `fbfe66e` adds `#[inline(never)]` to that private method and removes
+Commit `a988ed8` adds `#[inline(never)]` to that private method and removes
 the package-specific `opt-level=1` override. This is a narrow empirical
-workaround for the pinned toolchain; the compiler failure's root cause remains
-unknown. The Release compatibility suite passed at the default optimization
-level and diagnostic levels 2 and 3. Additive, identity and breaking CLI cases
-passed, with the breaking strict diff returning schema-v1 JSON and exit 1.
+workaround for the pinned toolchain. The Release compatibility suite passed
+at the default optimization level and diagnostic levels 2 and 3. Additive,
+identity and breaking CLI cases passed, with the breaking strict diff
+returning schema-v1 JSON and exit 1.
 
-The official macOS arm64 archive built from `fbfe66e` passed extracted
-toolchain smoke. `scripts/check-contracts` passed against that packaged CLI,
-including the pinned OpenAPI schema, strict TypeScript compilation, HTTP
-loopback, CLI checks and the breaking strict-diff regression.
+After rebase onto `5d6b1b713597d6aba3b096e32e4090dd99fe0d09`, only the CLI
+rewrite source changed among packaged components; the CLI was rebuilt, while
+the already verified release tool and runtime were reused. The official
+macOS arm64 package (ABI `0.31.0`) records that exact source commit and has
+archive SHA-256
+`2d98cf08f16d0444058df4cf92d44c2458063126f7e3f1fa181b5598bc4bff2a`. Its
+extracted toolchain smoke passed. `scripts/check-contracts` passed against
+that packaged CLI, including 11 contract tests, the pinned OpenAPI schema,
+strict TypeScript compilation, HTTP loopback, the targeted CLI test,
+formatting, Clippy and the breaking strict-diff regression.
 
 BE-01 and BE-02 remain active pending ADR ratification and their integrated
 acceptance gates.
