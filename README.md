@@ -62,24 +62,47 @@ The exact boundary is changing as milestones land. Check [implementation status]
 - Broader network-adapter coverage and the first versioned release.
 - Performance work selected from reproducible measurements, with checked semantics and memory-safety guarantees preserved.
 
-## Performance snapshot
+## Performance snapshots
 
-These are recorded measurements for one small scalar program (W0) on an Apple M4 Pro running macOS 27.3. They are an implementation snapshot from commit `e399b55`, not a promise for every program, target or release.
+The latest end-to-end benchmark was captured on 2026-12-03 on macOS ARM64.
+It crawls the same 128-page local HTTPS fixture and SQLite database with exact
+output checks, batch-16 inserts, 18 combined samples from two source-identical
+captures, and four implementations. Results vary with host load; the close
+profile has especially wide tails, so these medians are workload evidence, not
+a general speed claim.
 
-| W0 measurement | Scatto | Rust | Go |
-|---|---:|---:|---:|
-| Cold program build, median | 56.231 ms (20 runs) | 75.253 ms (10 runs) | 97.706 ms (10 runs) |
-| Native executable size | 409,120 bytes | 431,432 bytes | 2,492,450 bytes |
-| Program run, median | 7.666 ms (20 runs) | 7.638 ms (20 runs) | 7.689 ms (20 runs) |
+| Profile | Scatto | Rust | Go | Python | TCP connections |
+|---|---:|---:|---:|---:|---:|
+| Close | 98.6 ms | 132.8 ms | 122.0 ms | 210.4 ms | 128 |
+| Keep-alive | 117.9 ms | 125.2 ms | 101.1 ms | 200.5 ms | 1 |
 
-On this sample, Scatto's median build time was about 25% shorter than Rust and 42% shorter than Go; runtime was effectively at parity. The Go build samples had high variance (p95: 1.42 s), so the medians should be read with that limitation in mind. The benchmark harness, commands and raw samples are in the [full report](benches/raw/m3.5-full-baseline.md) and [raw JSON](benches/raw/m3.5-full-baseline.json). See the [benchmark guide](benches/README.md) before comparing other workloads.
+P95 is wide in the close run (Scatto 906.4 ms; Python 3,061.5 ms). At 1,000
+pages, combined N=6 close captures put Scatto at 1,286 ms versus Rust at
+1,200 ms and Go at 960 ms. The 10,000-page results have only two samples and
+remain exploratory. The benchmark report explains the workload, insert-phase
+measurements and limitations; the [close raw capture](benches/raw/crawl-sqlite-2026-12-03-batch16-matrix-195420-scale-128-close.json)
+and [keep-alive raw capture](benches/raw/crawl-sqlite-2026-12-03-batch16-matrix-195420-scale-128-keep-alive.json)
+are available for inspection.
+
+A separate small scalar W0 snapshot from commit `e399b55` measured a 56.231 ms
+median cold Scatto build and a 7.666 ms median run, versus 75.253/7.638 ms for
+Rust and 97.706/7.689 ms for Go. That older workload is not directly comparable
+to the crawler. See the [W0 raw report](benches/raw/m3.5-full-baseline.md) and
+[benchmark guide](benches/README.md).
 
 ## Learn the language
+
+Browse the [documentation index](docs/README.md) for the full guide, architecture, status, and release docs.
+
 
 - [Getting started](docs/26-getting-started.md) — build Scatto and run a project.
 - [Language reference](docs/01-language.md) — normative language behavior.
 - [Grammar](docs/16-grammar.md) — syntax and parsing rules.
 - [Examples guide](docs/15-examples-guide.md) and [`examples/`](examples/) — example programs and fixtures.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks, CI, benchmark rules, and the maintainer release process.
 
 ## Orient an AI coding agent
 

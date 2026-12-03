@@ -30,7 +30,7 @@ escaping, but excludes parsing, managed allocation, and the public FFI wrapper.
 Host: Apple M4 Pro, arm64. Command:
 
 ```sh
-CARGO_TARGET_DIR=/Volumes/SSD/Codex/build-cache/scatto-json-opt \
+CARGO_TARGET_DIR=/tmp/scatto-json-opt \
   cargo test -p scatto-runtime --release \
   json::tests::benchmark_json_string_escaping_ab -- --ignored --exact --nocapture
 ```

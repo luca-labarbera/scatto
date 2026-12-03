@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ci.yml'
+      - '.gitignore'
+      - '**/*.md'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -56,12 +58,22 @@ jobs:
           rustc --version --verbose
           cargo --version
           cc --version
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check repository Markdown links
+        run: python3 scripts/check_markdown_links.py
+      - name: Test release asset staging
+        run: python3 scripts/test_prepare_release_assets.py
       - name: Build test network adapter
         run: cargo build -p scatto-net-adapter --features test-support --locked
       - name: Build HTTP server adapter
         run: cargo build -p scatto-http-server-adapter --locked
       - name: Fetch dependencies for the standalone SQLite adapter
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+      - name: Build standalone SQLite adapter for workspace tests
+        run: cargo build --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
       - name: Runtime tests serial
         run: cargo test -p scatto-runtime --lib --locked -- --test-threads=1 --nocapture
       - name: Workspace tests

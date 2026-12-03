@@ -185,11 +185,11 @@ New `scatto-mir` unit fixtures:
 The original 2026-11-28 checkpoint recorded these workspace commands:
 
 ```sh
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+SCATTO_CACHE_ROOT=./.cache \
   ./scripts/cargo fmt --all -- --check
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+SCATTO_CACHE_ROOT=./.cache \
   ./scripts/cargo clippy --workspace --all-targets -- -D warnings
-SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache \
+SCATTO_CACHE_ROOT=./.cache \
   ./scripts/cargo test --workspace --locked
 ```
 

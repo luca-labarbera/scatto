@@ -33,7 +33,7 @@ Un perimetro v1 è deliberatamente limitato: un contratto completo per un subset
 | `tickets.json` | Grafo machine-readable dei ticket |
 | `contracts/contract-v1.schema.json` | Schema JSON proposto del contratto portabile |
 | `contracts/example.service.json` | Esempio di contratto completo, non un'API oggi implementata |
-| [`BACKEND-STATUS.md`](../../BACKEND-STATUS.md) | Stato dei ticket, prerequisiti e verifiche effettive |
+| [status snapshot, 2026-11-29](STATUS-2026-11-29.md) | Stato dei ticket, prerequisiti e verifiche effettive |
 
 ### Come usarlo
 

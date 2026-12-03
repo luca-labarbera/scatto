@@ -336,7 +336,7 @@ was 0.959 for Scatto/Rust, with an exploratory 95% bootstrap interval of
 the separate read-only prepared profile remains close to Rust. Summary and raw
 samples:
 [`benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.json`](../raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.json),
-[`benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.jsonl`](../raw/sqlite-autocommit-v1-abi0.31-2026-12-01.jsonl).
+[`benches/raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.jsonl`](../raw/sqlite-autocommit-v1-queryrow-abi0.31-2026-12-01.jsonl).
 
 ## Transactional profile
 

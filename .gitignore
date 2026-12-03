@@ -1,7 +1,17 @@
 /target/
+**/target/
 /benches/tmp/
 /dist/
 /.cache/
 .DS_Store
 *.swp
 *.profraw
+
+# Local Cargo targets and generated Scatto fixture outputs
+/target-*/
+/crates/scatto-cli/tests/fixtures/*/.scatto/
+/crates/scatto-cli/tests/fixtures/*/dist/
+
+# Python test and utility caches
+__pycache__/
+*.py[cod]
