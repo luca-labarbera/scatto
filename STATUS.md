@@ -5158,11 +5158,11 @@ Verification on the local macOS arm64 host:
 
 ```text
 `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
-passed: 40 unit tests and 1 doctest.
+passed: 41 unit tests and 1 doctest.
 
-`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --workspace`
-passed with exit 0, including the 127 CLI integration tests and the D162
-Debug/Release fixture.
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/d162-workspace ./scripts/cargo test --locked --offline --workspace --all-targets`
+passed with exit 0, including 127 `cli.rs` tests, 2 `sql_row_kind` tests and
+the D162 CLI fixture in Debug and Release.
 
 `./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements`
 passed: 1 integration test covering repeated binds, SQL-error recovery,
