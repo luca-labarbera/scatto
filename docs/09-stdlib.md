@@ -181,9 +181,10 @@ cross-language profile completed 20 warmups and 20 measured samples per
 variant on AC power. Scatto was 12.8% slower than Rust `query_row` and 31.1%
 slower than Rust `prepare_cached`, but faster than Go/Python for that workload.
 See the benchmark README and raw artifacts; no general speed claim is made.
-The wider M6.2 milestone remains in progress. This slice does not add schema binding,
-stale-schema errors, transactions, migrations, reflection or generated row
-mapping.
+The wider M6.2 milestone remains in progress. This D162 slice does not add
+schema binding, an explicit stale-schema error, transactions, migrations,
+reflection or generated row mapping. D165/ADR 0127 separately defines cached
+statement reprepare after schema changes.
 
 ## SQLite source transactions (M6.2 / D163, implemented; milestone in progress)
 
@@ -223,6 +224,17 @@ measured parity with Rust `prepare_cached` and 13.9% lower wall time than Rust
 is not a general language-performance claim. Source and adapter tests pass
 under local OrbStack `linux/amd64` emulation; native x86_64 hardware remains
 untested.
+
+## Cached statement behavior after schema changes (M6.2 / D165)
+
+Owner-approved D165/ADR 0127 defines the behavior when a prepared `Statement`
+is reused after a database schema change. SQLite may transparently reprepare
+the cached SQL. If it remains valid, the query returns the current positional
+projection; callers use their explicit D144 decoder or D145
+`std.sql.validate_row` to detect width/tag changes. If the SQL is no longer
+valid, the existing `DbError.Sqlite` mapping is returned. There is no
+`StaleSchema` variant, new source operation, or ABI change. Declarative schema
+binding and migrations remain staged.
 
 ## JSON design
 

@@ -185,7 +185,60 @@ fn parent_close_reports_closed_statement() -> Result<Bool, DbError> effects [Dat
     }
 }
 
+fn schema_reprepare_is_transparent() -> Result<Bool, DbError> effects [Database, FileRead, FileWrite] {
+    let connection = sqlite.open_readwrite("./data/schema-change.sqlite")?
+    using database = connection
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE schema_records (id INTEGER NOT NULL)", empty)?
+    let row_value = array.push(empty, sql.int_value(42))
+    let _inserted = sqlite.execute(database, "INSERT INTO schema_records VALUES (?1)", row_value)?
+
+    let projection = sqlite.prepare(database, "SELECT * FROM schema_records")?
+    using query = projection
+    let before_rows = sqlite.statement_query(query, empty)?
+    let before = first_row(before_rows)?
+    let int_kinds: Array<SqlKind> = array.empty()
+    let old_schema = array.push(int_kinds, sql.int_kind())
+    let before_valid = match sql.validate_row(before, old_schema) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+
+    let scalar_projection = sqlite.prepare(database, "SELECT id FROM schema_records WHERE id = ?1 AND ?2 = ?2")?
+    using scalar_query = scalar_projection
+    let scalar_before = sqlite.statement_query_int2(scalar_query, 42, 42)?
+
+    let _altered = sqlite.execute(database, "ALTER TABLE schema_records ADD COLUMN label TEXT NOT NULL DEFAULT 'fresh'", empty)?
+    let after_rows = sqlite.statement_query(query, empty)?
+    let after = first_row(after_rows)?
+    let after_width = array.len(after)
+    let stale_schema = sql.validate_row(after, old_schema)
+    let width_mismatch = match stale_schema {
+        Err(DbError.TypeMismatch) => true,
+        _ => false,
+    }
+    let new_schema_first = array.push(int_kinds, sql.int_kind())
+    let new_schema = array.push(new_schema_first, sql.text_kind())
+    let new_schema_valid = match sql.validate_row(after, new_schema) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+    let scalar_after = sqlite.statement_query_int2(scalar_query, 42, 42)?
+
+    let invalidated_projection = sqlite.prepare(database, "SELECT id FROM schema_records")?
+    using invalidated_query = invalidated_projection
+    let _dropped = sqlite.execute(database, "DROP TABLE schema_records", empty)?
+    let invalidated = sqlite.statement_query(invalidated_query, empty)
+    let invalid_schema = match invalidated {
+        Err(DbError.Sqlite) => true,
+        _ => false,
+    }
+
+    return Ok(before_valid && after_width == 2 && width_mismatch && new_schema_valid && scalar_before == 42 && scalar_after == 42 && invalid_schema)
+}
+
 fn run() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+    if !schema_reprepare_is_transparent()? { return Err(DbError.TypeMismatch) }
     let connection = sqlite.open_readwrite("./data/statements.sqlite")?
     using database = connection
     let empty: Array<SqlValue> = array.empty()

@@ -4886,9 +4886,9 @@ resources are implemented and verified below. D163 source transactions are
 implemented and verified on macOS plus local `linux/amd64` emulation; native
 x86_64 hardware remains untested. Owner-approved D164 source and adapter gates
 pass on macOS and local `linux/amd64` emulation; native x86_64 hardware remains
-untested.
-Schema/query binding, stale-schema checks, migration tooling, broader native
-Linux coverage and target release packaging remain open.
+untested. D165/ADR 0127 now defines cached schema reprepare and the existing
+error mapping. Declarative schema/query binding, migration tooling, broader
+native Linux coverage and target release packaging remain open.
 The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
 or the process an OS sandbox.
 
@@ -5213,10 +5213,11 @@ exit 0; 41 unit tests and 1 doctest passed (3.24 s + 0.32 s).
 Adapter tests also cover bounded-handle reuse, C ABI arity and zero-token
 errors, single-statement validation, write rejection for statement
 queries, cache eviction, connection-close invalidation and cached schema
-reprepare (including empty results). This verifies D162 only; M6.2 remains
-open for schema binding, stale-schema errors, D163's native x86_64 host
-coverage, migration tooling, broader native Linux coverage and release
-packaging. The opt-in `statement-scalar-v1` profile completed 20 warmups and
+reprepare (including empty results). This verifies D162 only. D165 later adds
+source-level confirmation of the schema-change contract. M6.2 remains open
+for declarative schema binding, D163's native x86_64 host coverage, migration
+tooling, broader native Linux coverage and release packaging. The opt-in
+`statement-scalar-v1` profile completed 20 warmups and
 20 measured samples per variant on AC power. Scatto's median was 12.8% slower
 than Rust `query_row` and 31.1% slower than Rust `prepare_cached`, while
 faster than Go and Python in this workload. The manifest and raw samples are
@@ -5305,7 +5306,7 @@ Release static archive sizes from the same D163 working source snapshot are:
 These are raw Release static archives, not final linked program or bundle sizes.
 The copied-executable smoke passes, but the release distribution bundle and
 its complete size inventory remain open. M6.2 also remains in progress for a
-native x86_64 host, schema binding, stale-schema policy and migrations. No
+native x86_64 host, declarative schema binding and migrations. No
 transaction performance claim is made.
 
 ## M6.2 D164 prepared scalar statement query — owner-approved; local gates pass
@@ -5394,8 +5395,46 @@ and `--release --locked --offline`. Sizes and SHA-256:
 
 These are raw static archives, not the linked executable or a distributable
 bundle. Final package composition and size remain open. M6.2 remains in
-progress for native x86_64 coverage, schema binding, stale-schema policy and
-migrations.
+progress for native x86_64 coverage, declarative schema binding and migrations.
+
+## M6.2 D165 cached SQLite schema reprepare — owner-approved; source gates pass
+
+Owner-approved ADR 0127/D165 defines SQLite's behavior when a prepared handle
+is reused after schema changes. The test reuses `SELECT *` after `ALTER TABLE`,
+validates the new Int/Text width with D145 `std.sql.validate_row`, confirms the
+old one-column descriptor returns `TypeMismatch`, exercises
+`statement_query_int2` across the schema change, then drops the table and
+checks the invalidated query maps to `DbError.Sqlite`. No source operation,
+`StaleSchema` error or ABI change was added.
+
+Verification on macOS arm64:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements sqlite_reusable_statements_bind_query_close_and_cleanup -- --exact
+passed: 1 test; Debug and Release program runs under GC stress passed.
+
+./scripts/cargo fmt --all -- --check
+passed.
+
+./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -- -D warnings
+passed.
+```
+
+Linux emulation on the ARM Mac, OrbStack Docker, Rust 1.97.1, image
+`sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`:
+
+```text
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked -p scatto-cli --test sqlite_statements \
+    sqlite_reusable_statements_bind_query_close_and_cleanup -- --exact
+passed: 1 test; Debug and Release program runs under GC stress passed.
+```
+
+Native x86_64 hardware, declarative schema binding and migrations remain open.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 

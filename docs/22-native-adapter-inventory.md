@@ -200,12 +200,16 @@ out-of-range or future-generation tokens return `DbError.InvalidHandle`.
 `SqliteTransactionHandle` is a copied generation-checked token. One transaction
 may be active per connection; existing Connection and Statement operations on
 that connection participate. Commit/rollback consume the token, and parent
-close invalidates it. See `docs/04-runtime-abi.md`, ADR 0124, ADR 0125 and ADR
-0126 for the source contract. D162, D163 and D164 pass local macOS and
-`linux/amd64`-emulated gates, including the copied executable smoke; native
+close invalidates it. See `docs/04-runtime-abi.md`, ADR 0124, ADR 0125, ADR
+0126 and ADR 0127 for the source contract. D162, D163, D164 and D165 pass
+local macOS and `linux/amd64`-emulated gates, including the copied executable
+smoke; native
 x86_64 hardware remains untested. D164's source and adapter tests also pass
 under `linux/amd64` emulation. Its scalar profile is at parity with Rust
 `prepare_cached` and beats Rust `query_row` for this workload.
+For schema changes, D165 verifies transparent cached-statement reprepare,
+caller validation of the current projection, and `DbError.Sqlite` when SQL is
+invalidated.
 Adapter, CLI and archive-size evidence is recorded in [STATUS.md](../STATUS.md);
 raw samples are in `benches/raw`. No general performance claim is made. M6.2
 remains in progress.

@@ -270,8 +270,8 @@ tool evidence is recorded in [STATUS.md](../STATUS.md). Its opt-in
 `statement-scalar-v1` profile completed 20x20 samples on AC power; Scatto was
 12.8% slower than Rust `query_row` and 31.1% slower than Rust `prepare_cached`
 for that workload. M6.2 remains in progress. This is not a general language
-performance claim. Schema binding, stale-schema errors, transactions
-and migrations remain outside this D162 slice and do not complete the
+performance claim. Declarative schema binding, transactions and migrations
+remain outside this D162 slice and do not complete the
 milestone.
 
 ## Source transactions (M6.2 / D163, implemented; milestone in progress)
@@ -349,7 +349,7 @@ the compiler or set `SCATTO_SQLITE_ADAPTER_ARCHIVE`.
 | Package | First supported operation | Required result/ownership |
 |---|---|---|
 | html | parse(String) -> Result<Document, HtmlError>; select(Document, String) -> Result<Array<Node>, HtmlError> | Document/Node immutable snapshots or safe handle ADR, malformed selectors errors, bounded tree |
-| sqlite | See the implemented source slice and D162 prepared-statement API above; schema binding, transactions and migrations remain staged | Connection and Statement affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
+| sqlite | See the implemented source slice and D162 prepared-statement API above; D163 adds transactions and D165 defines cached schema reprepare; declarative schema binding and migrations remain staged | Connection, Statement and Transaction affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
 | config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
 | cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |
 | regex | compile(String) -> Result<Pattern, RegexError>; is_match(Pattern, String) -> Bool | finite bounded regex engine, invalid syntax typed error |
