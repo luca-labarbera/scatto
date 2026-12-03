@@ -4533,8 +4533,10 @@ with boundary inputs, exact sentinel identity/tag/message checks, and structured
 report values. The importer tests, `go vet`, schema parsing and formatting pass.
 The focused unit `go002_reports_sentinel_tag_and_message_mismatches` proves that
 a different sentinel tag or a message mismatch yields `fixture_failed`. The
-CLI integration validates the custom fixture schema and rejects a wrong
-expected sentinel tag before generated code executes.
+`go002_custom_expected_errors_require_the_exact_sentinel` unit rejects both a
+wrong custom expected tag and message. The CLI integration validates the
+custom fixture schema and rejects a wrong expected sentinel tag before
+generated code executes.
 The current macOS GO-002 integration test passes alongside the CLI all-targets
 suite and Clippy. Linux Go importer tests/vet and the exact Rust GO-002
 integration test pass in OrbStack. The broader Linux CLI all-targets suite is

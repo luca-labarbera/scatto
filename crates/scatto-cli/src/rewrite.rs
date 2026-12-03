@@ -3551,6 +3551,35 @@ mod tests {
     }
 
     #[test]
+    fn go002_custom_expected_errors_require_the_exact_sentinel() {
+        let candidate = RewriteCandidate {
+            source_path: "validate.go".to_owned(),
+            source_start: 0,
+            source_end: 1,
+            symbol: "Validate".to_owned(),
+            rule_id: "GO-002".to_owned(),
+            target_name: "validate".to_owned(),
+            target_source: String::new(),
+            error: Some(GoErrorMetadata {
+                error_type: "ValidateError".to_owned(),
+                sentinel_name: "errInvalid".to_owned(),
+                sentinel_tag: "ErrInvalid".to_owned(),
+                sentinel_message: "invalid input".to_owned(),
+                operator: "<".to_owned(),
+                threshold: 0,
+            }),
+        };
+
+        for expected in [
+            json!({"kind": "error", "tag": "ErrOther", "message": "invalid input"}),
+            json!({"kind": "error", "tag": "ErrInvalid", "message": "different message"}),
+        ] {
+            let error = parse_custom_go002_expected(&expected, &candidate).unwrap_err();
+            assert!(error.contains("must match the candidate sentinel tag and message"));
+        }
+    }
+
+    #[test]
     fn converted_source_is_formatted_before_utf8_ranges_are_recorded() {
         let candidates = [
             RewriteCandidate {
