@@ -270,8 +270,9 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
     let mut cleanup = StagingDirectory(Some(stage.clone()));
     let mut staged_options = options.clone();
     staged_options.output = stage.clone();
-    let outcome = package_into(&staged_options)?;
+    let mut outcome = package_into(&staged_options)?;
     publish_staged_directory(&stage, &options.output)?;
+    outcome.manifest = options.output.join("release-manifest.json");
     cleanup.0 = None;
     Ok(outcome)
 }
@@ -453,7 +454,6 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
             sbom::read_sqlite_metadata(&options.source_root, &target)?;
         sbom::merge_metadata(&mut cargo_metadata, sqlite_metadata)?;
         sbom::merge_lockfile(&mut cargo_lock, sqlite_lock)?;
-        sbom::require_declared_adapter_licenses(&cargo_metadata, "scatto-sqlite-adapter")?;
     }
     let generated_sbom = sbom::build(
         &cargo_metadata,
@@ -479,13 +479,6 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
         &version,
         &options.source_commit,
     )?;
-    if sqlite_adapter.is_some() {
-        notices::require_complete_for_roots(
-            &generated_notices,
-            &cargo_metadata,
-            "scatto-sqlite-adapter",
-        )?;
-    }
     let sbom_path = options.output.join(sbom::SBOM_FILE_NAME);
     write_atomic(&sbom_path, generated_sbom.bytes.clone())?;
     let notices_path = options.output.join(notices::NOTICES_FILE_NAME);
@@ -774,20 +767,32 @@ fn validate_sqlite_adapter_archive(
         let mut member = bytes
             .get(data_start..data_end)
             .ok_or_else(|| ReleaseError::new("SQLite adapter archive has a truncated member"))?;
-        let name = std::str::from_utf8(&header[..16])
+        let raw_name = std::str::from_utf8(&header[..16])
             .unwrap_or_default()
             .trim();
-        if let Some(length) = name.strip_prefix("#1/") {
+        let name = if let Some(length) = raw_name.strip_prefix("#1/") {
             let name_length: usize = length.trim().parse().map_err(|_| {
                 ReleaseError::new("SQLite adapter archive has an invalid BSD member name")
             })?;
+            let extended_name =
+                std::str::from_utf8(member.get(..name_length).ok_or_else(|| {
+                    ReleaseError::new("SQLite adapter archive has a truncated BSD member name")
+                })?)
+                .map_err(|_| {
+                    ReleaseError::new("SQLite adapter archive has an invalid BSD member name")
+                })?
+                .trim_end_matches('\0')
+                .trim();
             member = member.get(name_length..).ok_or_else(|| {
                 ReleaseError::new("SQLite adapter archive has a truncated BSD member name")
             })?;
-        }
-        let is_index = matches!(name, "/" | "/SYM64/" | "__.SYMDEF" | "__.SYMDEF SORTED")
-            || name == "//"
-            || name.starts_with("__.SYMDEF ");
+            extended_name
+        } else {
+            raw_name
+        };
+        let is_index = matches!(name, "/" | "/SYM64/" | "//")
+            || matches!(name.trim_end_matches('/'), "__.SYMDEF" | "__.SYMDEF SORTED")
+            || name.trim_end_matches('/').starts_with("__.SYMDEF ");
         if !is_index {
             objects += 1;
             if !object_matches_target(member, target) {
@@ -1892,7 +1897,7 @@ mod tests {
             .expect("SQLite fixture source");
         fs::write(
             sqlite_dep.join("Cargo.toml"),
-            "[package]\nname = \"sqlite-fixture-dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense = \"MIT\"\n\n[workspace]\n",
+            "[package]\nname = \"sqlite-fixture-dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
         ).expect("SQLite dependency manifest");
         fs::write(sqlite_dep.join("src/lib.rs"), "pub fn fixture() {}\n")
             .expect("SQLite dependency source");
@@ -1920,6 +1925,27 @@ mod tests {
             object.extend_from_slice(scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL.as_bytes());
         }
         let mut archive = b"!<arch>\n".to_vec();
+        // macOS `ar` writes its symbol table with a BSD extended member name
+        // (`#1/<length>`). Keep that member in the fixture so validation
+        // exercises the native archive layout used by real Apple toolchains.
+        let bsd_index_name = b"__.SYMDEF";
+        let mut bsd_index = bsd_index_name.to_vec();
+        bsd_index.extend_from_slice(&[0; 8]);
+        let index_header = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            format!("#1/{}", bsd_index_name.len()),
+            "0",
+            "0",
+            "0",
+            "100644",
+            bsd_index.len()
+        );
+        assert_eq!(index_header.len(), 60);
+        archive.extend_from_slice(index_header.as_bytes());
+        archive.extend_from_slice(&bsd_index);
+        if bsd_index.len() & 1 == 1 {
+            archive.push(b'\n');
+        }
         let header = format!(
             "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
             "adapter.o/",
@@ -2123,6 +2149,8 @@ mod tests {
         })
         .expect("package");
         assert_eq!(outcome.archives.len(), 2);
+        assert_eq!(outcome.manifest, output.join("release-manifest.json"));
+        assert!(outcome.manifest.is_file());
         assert_eq!(outcome.sbom.file, "SBOM.spdx.json");
         assert_eq!(outcome.sbom.format, "SPDX-2.3");
         assert_eq!(outcome.sbom.packages, 8);
@@ -2142,6 +2170,15 @@ mod tests {
                 .iter()
                 .any(|entry| entry.contains("scatto-net-adapter@0.1.0: MIT/Apache-2.0")),
             "{:?}",
+            outcome.sbom.license_noassertion
+        );
+        assert!(
+            outcome
+                .sbom
+                .license_noassertion
+                .iter()
+                .any(|entry| entry == "sqlite-fixture-dep@0.1.0: <missing>"),
+            "missing SPDX metadata must remain explicit in the SBOM: {:?}",
             outcome.sbom.license_noassertion
         );
         assert!(
@@ -2175,6 +2212,15 @@ mod tests {
                 .expect("SBOM packages")
                 .iter()
                 .any(|package| package["name"] == "sqlite-fixture-dep")
+        );
+        assert_eq!(
+            sbom["packages"]
+                .as_array()
+                .expect("SBOM packages")
+                .iter()
+                .find(|package| package["name"] == "sqlite-fixture-dep")
+                .expect("SQLite fixture dependency")["licenseDeclared"],
+            "NOASSERTION"
         );
         let sqlite_spdx_id = sbom["packages"]
             .as_array()
@@ -2248,8 +2294,10 @@ mod tests {
             manifest["sbom"]["license_noassertion"]
                 .as_array()
                 .expect("license_noassertion")
-                .len(),
-            2
+                .iter()
+                .filter(|entry| entry.as_str() == Some("sqlite-fixture-dep@0.1.0: <missing>"))
+                .count(),
+            1
         );
         let extract_root = directory.join("extract");
         fs::create_dir_all(&extract_root).expect("create extraction root");

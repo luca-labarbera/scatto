@@ -366,62 +366,6 @@ pub(crate) fn merge_lockfile(
     Ok(())
 }
 
-pub(crate) fn require_declared_adapter_licenses(
-    metadata: &CargoMetadata,
-    root: &str,
-) -> Result<(), ReleaseError> {
-    let root_ids = metadata
-        .packages
-        .iter()
-        .filter(|package| package.name == root && package.source.is_none())
-        .map(|package| package.id.as_str())
-        .collect::<Vec<_>>();
-    let [root_id] = root_ids.as_slice() else {
-        return Err(ReleaseError::new(format!(
-            "SQLite release root {root} is missing or ambiguous in Cargo metadata"
-        )));
-    };
-    let packages = metadata
-        .packages
-        .iter()
-        .map(|package| (package.id.as_str(), package))
-        .collect::<BTreeMap<_, _>>();
-    let nodes = metadata
-        .resolve
-        .nodes
-        .iter()
-        .map(|node| (node.id.as_str(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut pending = vec![*root_id];
-    let mut visited = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        if let Some(node) = nodes.get(id) {
-            pending.extend(node.deps.iter().map(|dep| dep.pkg.as_str()));
-        }
-    }
-    for id in visited {
-        let package = packages.get(id).ok_or_else(|| {
-            ReleaseError::new(format!(
-                "SQLite dependency {id} has no Cargo package record"
-            ))
-        })?;
-        if package
-            .license
-            .as_deref()
-            .is_none_or(|license| !is_spdx_expression(license))
-        {
-            return Err(ReleaseError::new(format!(
-                "SQLite adapter dependency {} {} has no supported SPDX license expression; refusing to package it",
-                package.name, package.version
-            )));
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
     let path = source_root.join("Cargo.lock");
     let contents = fs::read_to_string(&path)

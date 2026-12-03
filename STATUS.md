@@ -5455,10 +5455,9 @@ passed 1/1 on macOS arm64. The test performs source checking and
 extracted Release executable smoke with the SQLite/runtime archive environment
 variables removed at run time.
 `CARGO_BUILD_JOBS=1 ./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -- -D warnings`
-passed. The fixture was formatted individually with Rust 1.97.1 and
-`git diff --check` passes. After D166 integration, the full workspace
-all-targets suite, workspace `cargo fmt --all -- --check` and workspace Clippy
-with `-D warnings` also pass on macOS arm64.
+passed. The full workspace all-targets suite, workspace
+`cargo fmt --all -- --check` and workspace Clippy with `-D warnings` also pass
+on macOS arm64 with Go 1.26.1 selected for importer tests.
 
 Linux emulation on the ARM Mac, OrbStack Docker, Rust 1.97.1, image
 `sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`:
@@ -5503,16 +5502,23 @@ exit 0 for both
 ```
 
 The workspace run also passes D167's app-owned migration fixture (1/1) and
-`scatto-release` tests (25 passed, 2 ignored), including source-aware SBOM
-lockfile merging and SQLite adapter archive packaging.
+`scatto-release` tests (24 passed, 2 ignored), including source-aware SBOM
+lockfile merging, SQLite archive validation and deterministic package staging.
 
-`scatto-release package --sqlite-adapter` now validates the archive name,
-target/ABI/SHA-256 sidecar, bundles the archive in both package types, records
-its hash, and includes the adapter's nested Cargo dependency graph in the
-SPDX inventory. The release gate rejects missing declared license text for
-the SQLite adapter dependency graph; an absent optional NOTICE file alone is
-not treated as a blocker. Local fixture coverage passes on macOS arm64; actual
-cross-target publication remains open.
+`scatto-release package --sqlite-adapter` validates a real `ar` archive,
+object architecture, exported ABI marker, and adjacent target/ABI/SHA-256
+sidecar. It bundles the SQLite archive in host and target artifacts and merges
+its separately locked dependency graph into SPDX. Missing Cargo license fields
+remain `NOASSERTION`; optional notice gaps remain listed and keep
+`complete=false`, rather than fabricating a conclusion or preventing internal
+packaging. Failed package attempts stage privately and leave no partial output.
+
+A real Release archive build plus metadata sidecar was packaged on macOS arm64;
+the SQLite adapter appeared in both archives with SHA-256 verification. The
+extracted host toolchain smoke returned `status=ok`. Public release publication
+remains blocked while the manifest reports incomplete third-party notices.
+The SQLite archive metadata sidecar is an unsigned local attestation; a
+producer-integrated signed provenance chain is future work.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 

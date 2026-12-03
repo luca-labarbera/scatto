@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -29,71 +29,6 @@ pub(crate) struct GeneratedNotices {
     pub license_texts: Vec<BundledFile>,
     pub notice_files: Vec<BundledFile>,
     pub bundled_bytes: u64,
-}
-
-pub(crate) fn require_complete_for_roots(
-    generated: &GeneratedNotices,
-    metadata: &crate::sbom::CargoMetadata,
-    root: &str,
-) -> Result<(), ReleaseError> {
-    let roots = metadata
-        .packages
-        .iter()
-        .filter(|package| package.name == root && package.source.is_none())
-        .map(|package| package.id.as_str())
-        .collect::<Vec<_>>();
-    let [root_id] = roots.as_slice() else {
-        return Err(ReleaseError::new(format!(
-            "SQLite release root {root} is missing or ambiguous in Cargo metadata"
-        )));
-    };
-    let packages = metadata
-        .packages
-        .iter()
-        .map(|package| (package.id.as_str(), package))
-        .collect::<BTreeMap<_, _>>();
-    let nodes = metadata
-        .resolve
-        .nodes
-        .iter()
-        .map(|node| (node.id.as_str(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut pending = vec![*root_id];
-    let mut visited = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        if let Some(node) = nodes.get(id) {
-            pending.extend(node.deps.iter().map(|dep| dep.pkg.as_str()));
-        }
-    }
-    let required = visited
-        .into_iter()
-        .filter_map(|id| packages.get(id))
-        .filter(|package| package.source.is_some())
-        .map(|package| format!("{}@{}", package.name, package.version))
-        .collect::<BTreeSet<_>>();
-    let unresolved = generated
-        .unresolved
-        .iter()
-        .filter(|entry| required.contains(&entry.package))
-        .filter_map(|entry| {
-            let blocking = entry
-                .reason
-                .split("; ")
-                .filter(|reason| *reason != "missing-notice-file")
-                .collect::<Vec<_>>();
-            (!blocking.is_empty()).then(|| format!("{} ({})", entry.package, blocking.join("; ")))
-        })
-        .collect::<Vec<_>>();
-    if !unresolved.is_empty() {
-        return Err(ReleaseError::new(format!(
-            "SQLite adapter dependency notices are incomplete; refusing to package it: {}",
-            unresolved.join(", ")
-        )));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -910,57 +845,6 @@ mod tests {
             "# Third-party notices\n\nIntro.\n",
         )
         .expect("preamble");
-    }
-
-    #[test]
-    fn sqlite_release_gate_allows_absent_notice_but_requires_license_text() {
-        let directory = temporary_directory("sqlite-fail-closed");
-        let root_id = "path+file:///fixture/scatto-sqlite-adapter#0.1.0".to_owned();
-        let dependency = registry_package(&directory, "rusqlite", Some("MIT"), None);
-        let dependency_id = dependency.id.clone();
-        let metadata = CargoMetadata {
-            packages: vec![
-                CargoPackage {
-                    id: root_id.clone(),
-                    name: "scatto-sqlite-adapter".to_owned(),
-                    version: "0.1.0".to_owned(),
-                    license: Some("MIT OR Apache-2.0".to_owned()),
-                    license_file: None,
-                    source: None,
-                    manifest_path: "/fixture/scatto-sqlite-adapter/Cargo.toml".to_owned(),
-                },
-                dependency,
-            ],
-            resolve: crate::sbom::CargoResolve {
-                nodes: vec![crate::sbom::CargoNode {
-                    id: root_id,
-                    deps: vec![crate::sbom::CargoNodeDep { pkg: dependency_id }],
-                }],
-            },
-            workspace_root: directory.to_string_lossy().into_owned(),
-        };
-        let generated = GeneratedNotices {
-            bytes: Vec::new(),
-            packages: 1,
-            resolved: 0,
-            unresolved: vec![UnresolvedNotice {
-                package: "rusqlite@0.1.0".to_owned(),
-                reason: "missing-notice-file".to_owned(),
-            }],
-            license_texts: Vec::new(),
-            notice_files: Vec::new(),
-            bundled_bytes: 0,
-        };
-        require_complete_for_roots(&generated, &metadata, "scatto-sqlite-adapter")
-            .expect("an absent optional notice file is not itself a legal obligation");
-        let mut missing_license = generated;
-        missing_license.unresolved[0].reason =
-            "missing-license-text; missing-notice-file".to_owned();
-        let error =
-            require_complete_for_roots(&missing_license, &metadata, "scatto-sqlite-adapter")
-                .expect_err("missing declared license text must block packaging");
-        assert!(error.to_string().contains("missing-license-text"));
-        fs::remove_dir_all(directory).expect("cleanup");
     }
 
     fn copy_vendored_psl(root: &Path) {

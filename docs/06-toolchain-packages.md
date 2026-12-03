@@ -377,3 +377,10 @@ recorded in ADR 0012 and `STATUS.md`; no separate-compilation claim is made.
 ## Distribution
 
 Host-specific release tar/zip contains `scatto` executable, runtime archive, std modules/interfaces, manifests, license notices, checksums; no Cargo/Rust installation for users. System linker/SDK may be required until bundled linker kit is proven; doctor reports. `scatto toolchain install VERSION` explicit signed download later, offline install from file. Target kit separately versioned with ABI, linker, sysroot policy; do not redistribute proprietary SDK without permission. macOS arm64 then Linux x86_64; Linux arm64/Windows/Wasm later with CI. Release artifacts verify signing/checksum, no curl-pipe-shell requirement. Package registry protocol: index signed metadata, archive by hash, immutable published versions, yank (not deletion) and advisory metadata. Operator and domain OPEN. Start local directory registry for tests, not public service. Archive extraction rejects traversal, symlinks outside root, decompression bombs, duplicate paths/case collisions, executable scripts. See 13.
+
+Optional SQLite adapter archives must match the compiler target and adapter ABI
+and include a hash-linked metadata sidecar; package output places the archive
+in the host toolchain and target kit. Unknown Cargo license declarations remain
+`NOASSERTION`, and incomplete notice inventory keeps the release manifest
+incomplete/publication blocked. Local packaging does not sign the sidecar or
+establish upstream artifact provenance.
