@@ -36,7 +36,7 @@ Stages are dependency gates, not dates. Version proposals: 0.1 M0–M1, 0.2 M2, 
 | M5.4 | rewrite verification + optional model adapter | original untouched, differential fixtures, failure evidence, max repair count, opt-in transfer |
 | M5.5 | std.sql interface/codec and validate | typed values/parameters, explicit schema policy, no invented reflection |
 | M6.1 | official config/cli/testkit packages | locked offline sample and release gate |
-| M6.2 | IN PROGRESS | `std.sqlite` first source slice executes parameterized open/query/execute with affine close and optional native archive; persistent statement/schema binding, source transactions, migration tests and release archive/size data remain open |
+| M6.2 | IN PROGRESS | `std.sqlite` first source slice executes parameterized open/query/execute with affine close and optional native archive. D162/ADR 0124 proposes bounded reusable affine statement handles; owner approval is pending. Schema binding, stale-schema errors, source transactions, migration tests and release archive/size data remain open |
 | M6.3 | web/postgres/redis | local service fixtures, typed errors and concurrency limits |
 | M6.4 | crawl/jobs/ai/mcp | authorization, rate/cost/bounds, mock providers, no secret logs |
 | M6.5 | strict TS importer, then Rust importer | equivalent golden fixtures; unsupported dynamic/macro/ownership cases explicitly blocked |
