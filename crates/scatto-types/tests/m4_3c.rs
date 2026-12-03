@@ -670,3 +670,29 @@ async fn main() -> Result<Unit, FsError> effects [FileRead, Task] {
         result.diagnostics
     );
 }
+
+#[test]
+fn sqlite_transaction_cannot_cross_await() {
+    let source = r#"import std.sqlite
+
+async fn value() -> Int {
+    return 1
+}
+
+async fn main() -> Result<Unit, DbError> effects [Database, FileRead, FileWrite, Task] {
+    let connection = sqlite.open_readwrite("data.sqlite")?
+    using database = connection
+    let transaction = sqlite.begin(database)?
+    let task = value()
+    let _value = await task
+    sqlite.rollback(transaction)?
+    return Ok(())
+}
+"#;
+    let result = check_one(source);
+    assert!(
+        has_error_at(&result, source, DiagnosticCode::E4002, "await task"),
+        "{:?}",
+        result.diagnostics
+    );
+}

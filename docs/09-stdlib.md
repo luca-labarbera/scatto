@@ -176,11 +176,33 @@ generation reuse returns `DbError.Closed`. Malformed, foreign, out-of-range or
 future-generation tokens return `DbError.InvalidHandle`.
 
 D162 is implemented and locally verified; focused test and tool results are
-recorded in [STATUS.md](../STATUS.md). No dedicated cross-language profile
-measures statement reuse, so no performance claim is made. The wider M6.2
-milestone remains in progress. This slice does not add schema binding,
+recorded in [STATUS.md](../STATUS.md). The opt-in `statement-scalar-v1`
+cross-language profile is available; the controlled full run remains pending,
+so no speed claim is made. The wider M6.2 milestone remains in progress. This
+slice does not add schema binding,
 stale-schema errors, transactions, migrations, reflection or generated row
 mapping.
+
+## SQLite source transactions (M6.2 / D163, locally verified; Linux gate pending)
+
+ADR 0125 approves a connection-owned affine transaction resource:
+
+```text
+std.sqlite.begin(connection: Connection) -> Result<Transaction, DbError>
+std.sqlite.commit(transaction: Transaction) -> Result<Unit, DbError>
+std.sqlite.rollback(transaction: Transaction) -> Result<Unit, DbError>
+```
+
+The API permits one active transaction per connection. Query, execute and
+prepared-`Statement` operations on that connection participate in it. Commit
+and rollback consume an ordinary `let` transaction; `using` performs
+best-effort rollback on scope exit and is rollback-only. Parent connection
+close invalidates the transaction token. Transactions cannot cross an async
+checkpoint. The adapter ABI advances to v5; the runtime ABI remains unchanged.
+Debug and Release source execution, adapter error recovery and compiler
+diagnostics pass locally on macOS arm64. The required Linux x86_64 gate remains
+pending, so M6.2 stays in progress. See [STATUS.md](../STATUS.md) for the
+verification evidence.
 
 ## JSON design
 

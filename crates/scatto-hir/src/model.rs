@@ -895,6 +895,9 @@ pub enum BuiltinFunction {
     SqliteExecute,
     SqliteClose,
     SqlitePrepare,
+    SqliteBegin,
+    SqliteCommit,
+    SqliteRollback,
     SqliteStatementQuery,
     SqliteStatementExecute,
     SqliteCloseStatement,
@@ -1016,6 +1019,9 @@ impl BuiltinFunction {
         Self::SqliteExecute,
         Self::SqliteClose,
         Self::SqlitePrepare,
+        Self::SqliteBegin,
+        Self::SqliteCommit,
+        Self::SqliteRollback,
         Self::SqliteStatementQuery,
         Self::SqliteStatementExecute,
         Self::SqliteCloseStatement,
@@ -1131,6 +1137,9 @@ impl BuiltinFunction {
             Self::SqliteExecute => "execute",
             Self::SqliteClose => "close",
             Self::SqlitePrepare => "prepare",
+            Self::SqliteBegin => "begin",
+            Self::SqliteCommit => "commit",
+            Self::SqliteRollback => "rollback",
             Self::SqliteStatementQuery => "statement_query",
             Self::SqliteStatementExecute => "statement_execute",
             Self::SqliteCloseStatement => "close_statement",
@@ -1242,6 +1251,9 @@ impl BuiltinFunction {
             | Self::SqliteExecute
             | Self::SqliteClose
             | Self::SqlitePrepare
+            | Self::SqliteBegin
+            | Self::SqliteCommit
+            | Self::SqliteRollback
             | Self::SqliteStatementQuery
             | Self::SqliteStatementExecute
             | Self::SqliteCloseStatement => BuiltinModule::StdSqlite,
@@ -1379,6 +1391,8 @@ impl BuiltinFunction {
             Self::SqliteQueryInt2 => &[Type::SqliteConnection, Type::String, Type::Int, Type::Int],
             Self::SqliteClose => &[Type::SqliteConnection],
             Self::SqlitePrepare => &[Type::SqliteConnection, Type::String],
+            Self::SqliteBegin => &[Type::SqliteConnection],
+            Self::SqliteCommit | Self::SqliteRollback => &[Type::SqliteTransaction],
             Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
                 &[Type::SqliteStatement, Type::SqlValueArray]
             }
@@ -1477,6 +1491,8 @@ impl BuiltinFunction {
             Self::SqliteExecute => Type::SqliteIntDbResult,
             Self::SqliteClose => Type::SqliteUnitDbResult,
             Self::SqlitePrepare => Type::SqliteStatementDbResult,
+            Self::SqliteBegin => Type::SqliteTransactionDbResult,
+            Self::SqliteCommit | Self::SqliteRollback => Type::SqliteUnitDbResult,
             Self::SqliteStatementQuery => Type::SqliteRowsDbResult,
             Self::SqliteStatementExecute => Type::SqliteIntDbResult,
             Self::SqliteCloseStatement => Type::SqliteUnitDbResult,
@@ -1588,9 +1604,12 @@ impl BuiltinFunction {
             | Self::SqliteQueryInt2
             | Self::SqlitePrepare
             | Self::SqliteStatementQuery => EFFECTS_SQLITE_READ,
-            Self::SqliteOpenReadWrite | Self::SqliteExecute | Self::SqliteStatementExecute => {
-                EFFECTS_SQLITE_WRITE
-            }
+            Self::SqliteOpenReadWrite
+            | Self::SqliteExecute
+            | Self::SqliteStatementExecute
+            | Self::SqliteBegin
+            | Self::SqliteCommit
+            | Self::SqliteRollback => EFFECTS_SQLITE_WRITE,
             Self::SqliteClose | Self::SqliteCloseStatement => EFFECTS_SQLITE_CLOSE,
             Self::SqlValueNull
             | Self::SqlValueInt
@@ -1657,6 +1676,8 @@ impl BuiltinFunction {
             ],
             Self::SqliteClose => &[ParameterMode::Consume],
             Self::SqlitePrepare => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::SqliteBegin => &[ParameterMode::Borrow],
+            Self::SqliteCommit | Self::SqliteRollback => &[ParameterMode::Consume],
             Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
                 &[ParameterMode::Borrow, ParameterMode::Value]
             }
@@ -1760,6 +1781,9 @@ impl BuiltinFunction {
             (BuiltinModule::StdSqlite, "execute") => Some(Self::SqliteExecute),
             (BuiltinModule::StdSqlite, "close") => Some(Self::SqliteClose),
             (BuiltinModule::StdSqlite, "prepare") => Some(Self::SqlitePrepare),
+            (BuiltinModule::StdSqlite, "begin") => Some(Self::SqliteBegin),
+            (BuiltinModule::StdSqlite, "commit") => Some(Self::SqliteCommit),
+            (BuiltinModule::StdSqlite, "rollback") => Some(Self::SqliteRollback),
             (BuiltinModule::StdSqlite, "statement_query") => Some(Self::SqliteStatementQuery),
             (BuiltinModule::StdSqlite, "statement_execute") => Some(Self::SqliteStatementExecute),
             (BuiltinModule::StdSqlite, "close_statement") => Some(Self::SqliteCloseStatement),
@@ -2324,5 +2348,43 @@ mod db_error_variant_tests {
             DbErrorVariant::from_name("Closed"),
             Some(DbErrorVariant::Closed)
         );
+    }
+}
+
+#[cfg(test)]
+mod sqlite_transaction_builtin_tests {
+    use super::{BuiltinFunction, BuiltinModule, Effect, ParameterMode};
+    use crate::Type;
+
+    #[test]
+    fn begin_borrows_connection_and_returns_an_affine_transaction() {
+        let begin = BuiltinFunction::from_member(BuiltinModule::StdSqlite, "begin").unwrap();
+        assert_eq!(begin.parameter_types(), &[Type::SqliteConnection]);
+        assert_eq!(begin.parameter_modes(), &[ParameterMode::Borrow]);
+        assert_eq!(begin.return_type(), Type::SqliteTransactionDbResult);
+        assert_eq!(
+            begin.effects(),
+            &[Effect::Database, Effect::FileRead, Effect::FileWrite]
+        );
+        assert_eq!(begin.module(), BuiltinModule::StdSqlite);
+        assert_eq!(begin.name(), "begin");
+    }
+
+    #[test]
+    fn commit_and_rollback_consume_transaction_resources() {
+        for (name, expected) in [
+            ("commit", BuiltinFunction::SqliteCommit),
+            ("rollback", BuiltinFunction::SqliteRollback),
+        ] {
+            let builtin = BuiltinFunction::from_member(BuiltinModule::StdSqlite, name).unwrap();
+            assert_eq!(builtin, expected);
+            assert_eq!(builtin.parameter_types(), &[Type::SqliteTransaction]);
+            assert_eq!(builtin.parameter_modes(), &[ParameterMode::Consume]);
+            assert_eq!(builtin.return_type(), Type::SqliteUnitDbResult);
+            assert_eq!(
+                builtin.effects(),
+                &[Effect::Database, Effect::FileRead, Effect::FileWrite]
+            );
+        }
     }
 }

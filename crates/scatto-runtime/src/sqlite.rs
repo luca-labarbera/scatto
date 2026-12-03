@@ -79,6 +79,12 @@ unsafe extern "C" {
         buffer_out: *mut *mut u8,
         length_out: *mut usize,
     ) -> u32;
+    fn scatto_sqlite_adapter_transaction_begin(
+        handle: abi::SqliteHandle,
+        output: *mut abi::SqliteTransactionHandle,
+    ) -> u32;
+    fn scatto_sqlite_adapter_transaction_commit(handle: abi::SqliteTransactionHandle) -> u32;
+    fn scatto_sqlite_adapter_transaction_rollback(handle: abi::SqliteTransactionHandle) -> u32;
     fn scatto_sqlite_adapter_execute(
         handle: AdapterHandle,
         sql: *const u8,
@@ -176,6 +182,9 @@ fn dispatch(
         abi::SQLITE_OP_QUERY_INT => query_int(args),
         abi::SQLITE_OP_QUERY_INT2 => query_int2(args),
         abi::SQLITE_OP_PREPARE => prepare(args),
+        abi::SQLITE_OP_TRANSACTION_BEGIN => transaction_begin(args),
+        abi::SQLITE_OP_TRANSACTION_COMMIT => transaction_commit(args),
+        abi::SQLITE_OP_TRANSACTION_ROLLBACK => transaction_rollback(args),
         abi::SQLITE_OP_STATEMENT_QUERY => statement_query(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_STATEMENT_EXECUTE => statement_execute(args, array_descriptor),
         abi::SQLITE_OP_STATEMENT_CLOSE => statement_close(args),
@@ -450,6 +459,46 @@ fn prepare(args: &[u64]) -> SqliteResultWords {
         }
     };
     status_result(status, statement.0)
+}
+
+fn transaction_begin(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 1 || args[0] == 0 {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let mut transaction = abi::SqliteTransactionHandle::default();
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: the connection is an opaque adapter handle and the output
+        // slot is writable for this synchronous adapter call.
+        unsafe {
+            scatto_sqlite_adapter_transaction_begin(abi::SqliteHandle(args[0]), &mut transaction)
+        }
+    };
+    status_result(status, transaction.0)
+}
+
+fn transaction_commit(args: &[u64]) -> SqliteResultWords {
+    transaction_finish(args, scatto_sqlite_adapter_transaction_commit)
+}
+
+fn transaction_rollback(args: &[u64]) -> SqliteResultWords {
+    transaction_finish(args, scatto_sqlite_adapter_transaction_rollback)
+}
+
+fn transaction_finish(
+    args: &[u64],
+    finish: unsafe extern "C" fn(abi::SqliteTransactionHandle) -> u32,
+) -> SqliteResultWords {
+    if args.len() != 1 || args[0] == 0 {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: the token is a scalar copied value; the adapter validates
+        // its generation before accessing transaction state.
+        unsafe { finish(abi::SqliteTransactionHandle(args[0])) }
+    };
+    status_result(status, 0)
 }
 
 fn statement_query(

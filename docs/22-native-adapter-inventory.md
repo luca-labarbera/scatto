@@ -156,15 +156,15 @@ pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
 
-## Optional SQLite adapter (current ABI 4)
+## Optional SQLite adapter (current ABI 5)
 
 These are adapter-owned symbols, outside `ALL_RUNTIME_SYMBOLS`. The runtime
 calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact match to
-`SQLITE_ADAPTER_ABI_VERSION = 4` before dispatch. A mismatch fails closed and
-maps to `DbError.Sqlite`. ABIs 2 and 3 are historical: ABI 2 added `query_int`
-and `NOT_FOUND`; ABI 3 added `query_int2` and typed `SqlKind` row validation.
-ABI 4 retains those connection, query and row-validation operations and adds
-the four reusable-statement exports below. SQLite operations execute
+`SQLITE_ADAPTER_ABI_VERSION = 5` before dispatch. A mismatch fails closed and
+maps to `DbError.Sqlite`. ABIs 2, 3 and 4 are historical: ABI 2 added
+`query_int` and `NOT_FOUND`; ABI 3 added `query_int2` and typed `SqlKind` row
+validation; ABI 4 added reusable statements. ABI 5 retains those operations
+and adds source transaction lifecycle exports. SQLite operations execute
 synchronously on the managed owner thread behind `NativeBoundary`; no adapter
 thread calls generated Scatto code.
 
@@ -182,6 +182,9 @@ thread calls generated Scatto code.
 | `scatto_sqlite_adapter_statement_query` | 28 | P | O | none | Database | copied bounded result; buffer freed by caller |
 | `scatto_sqlite_adapter_statement_execute` | 29 | P | O | none | Database | copied parameters; affected-row output |
 | `scatto_sqlite_adapter_statement_close` | 30 | P | O | none | Database | consumes statement; invalidates token |
+| `scatto_sqlite_adapter_transaction_begin` | 31 | P | O | none | Database | one generation-checked child transaction per connection |
+| `scatto_sqlite_adapter_transaction_commit` | 32 | P | O | none | Database | consumes transaction; rollback or retires connection on failure |
+| `scatto_sqlite_adapter_transaction_rollback` | 33 | P | O | none | Database | consumes transaction; also backs implicit cleanup |
 
 `SqliteStatementHandle` is a copied opaque generation-checked token, never a
 SQLite or Rust pointer; SQL bytes are copied into adapter-owned storage at
@@ -193,12 +196,15 @@ status tags are `OK=0`, `INVALID_ARGUMENT=1`, `INVALID_HANDLE=2`, `LIMIT=3`,
 `CLOSED=9`. Previously issued handles used after explicit close, parent close
 or generation reuse return `DbError.Closed`; malformed, foreign,
 out-of-range or future-generation tokens return `DbError.InvalidHandle`.
-See `docs/04-runtime-abi.md`, ADR 0099 and ADR 0124 for operation, argument,
-type, row and resource-lifetime semantics.
-D162's ABI-v4 implementation and local verification are complete; the adapter
-and CLI evidence is recorded in [STATUS.md](../STATUS.md). No dedicated
-cross-language statement-reuse profile exists, so no performance claim is
-made. M6.2 remains in progress beyond D162.
+`SqliteTransactionHandle` is a copied generation-checked token. One transaction
+may be active per connection; existing Connection and Statement operations on
+that connection participate. Commit/rollback consume the token, and parent
+close invalidates it. See `docs/04-runtime-abi.md`, ADR 0124 and ADR 0125 for
+the source contract. D162 is verified; D163 passes local macOS adapter and CLI
+gates, while Linux x86_64 remains pending. Adapter and CLI evidence is
+recorded in [STATUS.md](../STATUS.md). A statement benchmark profile is
+available, but no controlled cross-language performance result has been
+recorded. M6.2 remains in progress.
 
 ## Optional HTTP server adapter (ABI 1)
 

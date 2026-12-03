@@ -836,6 +836,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "IndexError"
             | "ReadFile"
             | "Connection"
+            | "Statement"
+            | "Transaction"
             | "DbError"
             | "SqlValue"
             | "SqlKind"
@@ -1463,6 +1465,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "ReadFile" => Some(Type::ReadFile),
         "Connection" => Some(Type::SqliteConnection),
         "Statement" => Some(Type::SqliteStatement),
+        "Transaction" => Some(Type::SqliteTransaction),
         "DbError" => Some(Type::DbError),
         "SqlValue" => Some(Type::SqlValue),
         "SqlKind" => Some(Type::SqlKind),

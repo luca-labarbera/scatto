@@ -674,17 +674,18 @@ bindings and the runtime `VALIDATE_ROW` operation for the closed `SqlKind`
 descriptor set. The current ABI 4 retains these operations and adds reusable
 statement handles.
 
-## M6.2 SQLite reusable statements (current adapter ABI 4)
+## M6.2 SQLite statements and transactions (current adapter ABI 5)
 
-The current optional `libscatto_sqlite_adapter.a` contract is adapter ABI `4`.
+The current optional `libscatto_sqlite_adapter.a` contract is adapter ABI `5`.
 The runtime calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact
-match to `SQLITE_ADAPTER_ABI_VERSION = 4` before dispatch. A mismatch fails
+match to `SQLITE_ADAPTER_ABI_VERSION = 5` before dispatch. A mismatch fails
 closed and maps to `DbError.Sqlite`; the runtime entry point and runtime ABI
-version do not change. Adapter ABIs `2` and `3` above are historical; ABI `4`
-retains the connection, scalar-query and row-validation operations and adds
-reusable statement handles.
+version do not change. Adapter ABIs `2`, `3` and `4` are historical. ABI `4`
+added reusable statement handles; ABI `5` retains them and adds explicit
+source transaction lifecycle operations.
 
-The four new adapter exports and runtime operation tags are:
+The D162 statement exports and runtime operation tags, retained from ABI 4,
+are:
 
 | Source operation | Adapter export | Runtime op |
 |---|---|---:|
@@ -692,6 +693,14 @@ The four new adapter exports and runtime operation tags are:
 | `statement_query` | `scatto_sqlite_adapter_statement_query(statement, parameters, parameters_len, buffer_out, length_out)` | 28 |
 | `statement_execute` | `scatto_sqlite_adapter_statement_execute(statement, parameters, parameters_len, changes_out)` | 29 |
 | `close_statement` | `scatto_sqlite_adapter_statement_close(statement)` | 30 |
+
+D163 adds these transaction exports and operation tags:
+
+| Source operation | Adapter export | Runtime op |
+|---|---|---:|
+| `begin` | `scatto_sqlite_adapter_transaction_begin(connection, transaction_out)` | 31 |
+| `commit` | `scatto_sqlite_adapter_transaction_commit(transaction)` | 32 |
+| `rollback` / implicit cleanup | `scatto_sqlite_adapter_transaction_rollback(transaction)` | 33 |
 
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
@@ -711,11 +720,22 @@ used after explicit statement close, parent connection close or generation
 reuse returns `DbError.Closed`. Malformed, foreign, out-of-range or
 future-generation tokens return `DbError.InvalidHandle`.
 
-D162's adapter, runtime dispatcher and source resource lowering are implemented
-and locally verified; focused test and tool results are recorded in
-[STATUS.md](../STATUS.md). No dedicated cross-language profile measures the
-reusable-statement API, so this ABI description makes no performance claim.
-This closes D162 only; the wider M6.2 milestone remains in progress.
+`SqliteTransactionHandle` is a copied generation-checked `u64` token, never a
+native pointer. One transaction may be active per connection; operations on
+that connection and its prepared statements participate in it. Commit and
+rollback consume the token. If commit fails, the adapter confirms rollback or
+retires the parent connection; an untracked active transaction is never
+returned. `ResourceClose` performs best-effort rollback and ignores only
+`Closed` or `Sqlite` after the transaction ended or its connection was
+retired. The source transaction resource cannot cross `await`.
+
+D162's adapter, runtime dispatcher and source resource lowering are verified.
+D163's adapter, runtime and compiler implementation pass local macOS Debug and
+Release checks; the required Linux x86_64 gate remains pending. Focused test
+and tool results are recorded in [STATUS.md](../STATUS.md). An opt-in
+cross-language statement benchmark profile exists, but its controlled full
+run remains pending; this ABI description makes no performance claim. The
+wider M6.2 milestone remains in progress.
 
 ## Managed-thread affinity (P1)
 

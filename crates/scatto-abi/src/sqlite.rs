@@ -6,7 +6,7 @@
 //! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 /// SQLite adapter ABI version expected by `scatto_runtime`.
-pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 4;
+pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 5;
 
 pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
 pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
@@ -20,6 +20,11 @@ pub const SQLITE_ADAPTER_PREPARE_SYMBOL: &str = "scatto_sqlite_adapter_prepare";
 pub const SQLITE_ADAPTER_STATEMENT_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_statement_close";
 pub const SQLITE_ADAPTER_STATEMENT_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_statement_execute";
 pub const SQLITE_ADAPTER_STATEMENT_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_statement_query";
+pub const SQLITE_ADAPTER_TRANSACTION_BEGIN_SYMBOL: &str = "scatto_sqlite_adapter_transaction_begin";
+pub const SQLITE_ADAPTER_TRANSACTION_COMMIT_SYMBOL: &str =
+    "scatto_sqlite_adapter_transaction_commit";
+pub const SQLITE_ADAPTER_TRANSACTION_ROLLBACK_SYMBOL: &str =
+    "scatto_sqlite_adapter_transaction_rollback";
 pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
 pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
 
@@ -53,6 +58,9 @@ pub const SQLITE_OP_PREPARE: i32 = 27;
 pub const SQLITE_OP_STATEMENT_QUERY: i32 = 28;
 pub const SQLITE_OP_STATEMENT_EXECUTE: i32 = 29;
 pub const SQLITE_OP_STATEMENT_CLOSE: i32 = 30;
+pub const SQLITE_OP_TRANSACTION_BEGIN: i32 = 31;
+pub const SQLITE_OP_TRANSACTION_COMMIT: i32 = 32;
+pub const SQLITE_OP_TRANSACTION_ROLLBACK: i32 = 33;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;
@@ -107,6 +115,11 @@ pub struct SqliteHandle(pub u64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SqliteStatementHandle(pub u64);
 
+/// Opaque generation-checked token for one connection-owned transaction.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct SqliteTransactionHandle(pub u64);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +134,11 @@ mod tests {
     fn statement_handle_has_fixed_c_layout() {
         assert_eq!(std::mem::size_of::<SqliteStatementHandle>(), 8);
         assert_eq!(std::mem::align_of::<SqliteStatementHandle>(), 8);
+    }
+
+    #[test]
+    fn transaction_handle_has_fixed_c_layout() {
+        assert_eq!(std::mem::size_of::<SqliteTransactionHandle>(), 8);
+        assert_eq!(std::mem::align_of::<SqliteTransactionHandle>(), 8);
     }
 }

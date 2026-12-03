@@ -2,15 +2,17 @@
 
 This crate implements the optional native SQLite adapter linked by checked
 Scatto programs that use `std.sqlite`. It uses pinned `rusqlite` 0.43.0 and
-bundled SQLite source. The current adapter handshake is ABI v4. It retains
+bundled SQLite source. The current adapter handshake is ABI v5. It retains
 the connection API for opening, closing, executing, and querying with copied
 typed parameter records and adds the reusable-statement operations specified
-by owner-approved ADR 0124 (D162). This reference describes the ABI contract;
+by owner-approved ADR 0124 (D162) and source transactions specified by
+owner-approved ADR 0125 (D163). This reference describes the ABI contract;
 implementation and local verification evidence are recorded in
-[STATUS.md](../../STATUS.md). ABIs v2 and v3 are historical: v2 added
+[STATUS.md](../../STATUS.md). ABIs v2 through v4 are historical: v2 added
 `query_int` and `NOT_FOUND`; v3 added `query_int2` and typed `SqlKind` row
-validation. The current v4 surface retains those operations and adds reusable
-statements.
+validation; v4 added reusable statements. ABI v5 adds source-transaction
+handles and begin/commit/rollback operations without changing the runtime call
+signature.
 
 `query` returns an adapter-owned bounded result buffer released through the
 matching free function. `query_int` returns the first row's single SQLite
@@ -36,13 +38,32 @@ adapter authorizer and returns the affected-row count. Closing a connection
 invalidates its child statements. A previously issued token used after
 explicit close, parent close or generation reuse returns `DbError.Closed`;
 malformed, foreign, out-of-range or future-generation tokens return
-`DbError.InvalidHandle`. Schema binding, stale-schema errors, transactions
-and migrations remain out of scope. See ADR 0124 for the complete accepted
-contract. The adapter suite passes 41 unit tests and one doctest. The Scatto
-CLI `sqlite_statements` fixture passes in Debug and Release with GC stress
-enabled; see `STATUS.md` for the focused verification record. There is no
-dedicated cross-language profile for statement reuse, so no performance claim
-is made. The wider M6.2 milestone remains in progress.
+`DbError.InvalidHandle`. Schema binding, stale-schema errors and migrations
+remain out of scope. See ADR 0124 for the complete accepted contract. The D162
+baseline passed 41 unit tests and one doctest. The Scatto CLI
+`sqlite_statements` fixture passed in Debug and Release with GC stress enabled;
+see `STATUS.md` for the focused verification record. There is no dedicated
+cross-language speed claim for statement reuse.
+
+## Source transactions (ADR 0125 / D163, locally verified)
+
+The source API adds `begin(connection) -> Result<Transaction, DbError>`,
+`commit(transaction)` and `rollback(transaction)`. A connection may own only
+one active transaction. Existing connection and statement operations on that
+connection participate in it; other connections remain independent. Explicit
+completion consumes an ordinary affine binding on success and failure. A
+`using` transaction rolls back on scope exit and on early control flow
+including `?`, `return`, `break` and `continue`. Raw transaction, savepoint,
+attach/detach and pragma SQL remain denied by the adapter authorizer.
+
+Transactions are copied generation-checked tokens, not rusqlite pointers.
+Parent close invalidates the transaction and dropping the connection rolls it
+back. If commit fails, the adapter attempts rollback and retires the parent if
+it cannot establish that the transaction ended. An FFI panic also retires the
+parent, so an unreturned or uncompleted transaction cannot remain active
+without an owner. The macOS Debug/Release and adapter checks pass; the required
+Linux x86_64 gate remains open. See ADR 0125 and `STATUS.md` for the contract
+and evidence. No transaction performance claim is made.
 
 The process-wide handle registry uses opaque generation-checked tokens and a
 per-connection mutex. The runtime validates manifest filesystem roots before

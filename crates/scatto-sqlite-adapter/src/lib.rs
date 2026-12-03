@@ -29,6 +29,8 @@ pub const MAX_STATEMENTS_PER_CONNECTION: usize = 64;
 const STATEMENT_CACHE_CAPACITY: usize = MAX_STATEMENTS_PER_CONNECTION;
 /// Maximum number of tracked connection slots, including retired slots.
 pub const MAX_CONNECTIONS: usize = 1024;
+/// Maximum number of transaction token slots tracked by the adapter.
+pub const MAX_TRANSACTIONS: usize = MAX_CONNECTIONS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMode {
@@ -129,10 +131,27 @@ impl StatementHandle {
     }
 }
 
+/// Opaque identifier for one active, connection-owned transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TransactionHandle {
+    registry: u64,
+    slot: u32,
+    generation: u32,
+}
+
+impl TransactionHandle {
+    fn to_abi(self) -> scatto_abi::sqlite::SqliteTransactionHandle {
+        scatto_abi::sqlite::SqliteTransactionHandle(
+            (u64::from(self.generation) << 32) | (u64::from(self.slot) + 1),
+        )
+    }
+}
+
 #[derive(Default)]
 struct ConnectionSlot {
     generation: u32,
     database: Option<Arc<Mutex<Option<Database>>>>,
+    active_transaction: Option<TransactionHandle>,
     retired: bool,
 }
 
@@ -149,6 +168,13 @@ struct StatementEntry {
     sql: String,
 }
 
+#[derive(Default)]
+struct TransactionSlot {
+    generation: u32,
+    owner: Option<ConnectionHandle>,
+    retired: bool,
+}
+
 /// Bounded registry for opaque, generation-checked SQLite connection handles.
 ///
 /// A future runtime bridge can own this table and translate Scatto's affine
@@ -158,6 +184,7 @@ pub struct ConnectionRegistry {
     identity: u64,
     slots: Vec<ConnectionSlot>,
     statement_slots: Vec<StatementSlot>,
+    transaction_slots: Vec<TransactionSlot>,
     live: usize,
 }
 
@@ -175,6 +202,7 @@ impl ConnectionRegistry {
             identity,
             slots: Vec::new(),
             statement_slots: Vec::new(),
+            transaction_slots: Vec::new(),
             live: 0,
         })
     }
@@ -197,6 +225,7 @@ impl ConnectionRegistry {
             let slot_index = u32::try_from(index)
                 .map_err(|_| Error::new(ErrorKind::HandleLimit, "SQLite handle slot overflow"))?;
             slot.database = Some(Arc::new(Mutex::new(Some(database))));
+            slot.active_transaction = None;
             self.live += 1;
             return Ok(ConnectionHandle {
                 registry: self.identity,
@@ -216,6 +245,7 @@ impl ConnectionRegistry {
         self.slots.push(ConnectionSlot {
             generation: 1,
             database: Some(Arc::new(Mutex::new(Some(database)))),
+            active_transaction: None,
             retired: false,
         });
         self.live += 1;
@@ -252,6 +282,22 @@ impl ConnectionRegistry {
             return Err(invalid_handle());
         }
         Ok(StatementHandle {
+            registry: self.identity,
+            slot: index - 1,
+            generation,
+        })
+    }
+
+    fn decode_abi_transaction_handle(
+        &self,
+        handle: scatto_abi::sqlite::SqliteTransactionHandle,
+    ) -> Result<TransactionHandle, Error> {
+        let index = u32::try_from(handle.0 & u64::from(u32::MAX)).map_err(|_| invalid_handle())?;
+        let generation = u32::try_from(handle.0 >> 32).map_err(|_| invalid_handle())?;
+        if index == 0 || generation == 0 {
+            return Err(invalid_handle());
+        }
+        Ok(TransactionHandle {
             registry: self.identity,
             slot: index - 1,
             generation,
@@ -382,6 +428,316 @@ impl ConnectionRegistry {
         Ok(())
     }
 
+    /// Begins the single active source transaction allowed for a connection.
+    pub fn begin_transaction(
+        &mut self,
+        connection: ConnectionHandle,
+    ) -> Result<TransactionHandle, Error> {
+        let database = self.database_shared(connection)?;
+        if self.slot(connection)?.active_transaction.is_some() {
+            return Err(transaction_already_active());
+        }
+
+        let reusable_slot = self
+            .transaction_slots
+            .iter()
+            .position(|slot| slot.owner.is_none() && !slot.retired);
+        let (index, generation) = if let Some(index) = reusable_slot {
+            let slot = &self.transaction_slots[index];
+            let index = u32::try_from(index).map_err(|_| {
+                Error::new(ErrorKind::HandleLimit, "SQLite transaction slot overflow")
+            })?;
+            (index, slot.generation)
+        } else {
+            if self.transaction_slots.len() >= MAX_TRANSACTIONS {
+                return Err(Error::new(
+                    ErrorKind::HandleLimit,
+                    "SQLite transaction handle limit reached",
+                ));
+            }
+            let index = u32::try_from(self.transaction_slots.len()).map_err(|_| {
+                Error::new(ErrorKind::HandleLimit, "SQLite transaction slot overflow")
+            })?;
+            self.transaction_slots.push(TransactionSlot {
+                generation: 1,
+                owner: None,
+                retired: false,
+            });
+            (index, 1)
+        };
+
+        let handle = TransactionHandle {
+            registry: self.identity,
+            slot: index,
+            generation,
+        };
+        let result = {
+            let mut database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            database
+                .as_mut()
+                .ok_or_else(closed_handle)?
+                .begin_source_transaction()
+        };
+        if let Err(error) = result {
+            let rollback_confirmed = {
+                let mut database = database
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                database.as_mut().is_some_and(|database| {
+                    database.connection.is_autocommit()
+                        || (database.rollback_source_transaction().is_ok()
+                            && database.connection.is_autocommit())
+                })
+            };
+            if !rollback_confirmed {
+                self.retire_connection(connection, database)?;
+            }
+            return Err(error);
+        }
+
+        self.transaction_slots[index as usize].owner = Some(connection);
+        self.slot_mut(connection)?.active_transaction = Some(handle);
+        Ok(handle)
+    }
+
+    /// Commits and consumes a transaction handle, even when finalization fails.
+    pub fn commit_transaction(&mut self, handle: TransactionHandle) -> Result<(), Error> {
+        let (connection, database) = self.transaction_database(handle)?;
+        let commit_result = {
+            let mut database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            database
+                .as_mut()
+                .ok_or_else(closed_handle)?
+                .commit_source_transaction()
+        };
+
+        match commit_result {
+            Ok(()) => match self.consume_transaction(handle, connection) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let _ = self.retire_connection(connection, database);
+                    Err(error)
+                }
+            },
+            Err(commit_error) => {
+                let rollback_confirmed = {
+                    let mut database = database
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    database.as_mut().is_some_and(|database| {
+                        database.connection.is_autocommit()
+                            || (database.rollback_source_transaction().is_ok()
+                                && database.connection.is_autocommit())
+                    })
+                };
+                if !rollback_confirmed {
+                    self.retire_connection(connection, database)?;
+                } else if self.consume_transaction(handle, connection).is_err() {
+                    let _ = self.retire_connection(connection, database);
+                }
+                Err(commit_error)
+            }
+        }
+    }
+
+    /// Rolls back and consumes a transaction handle exactly once.
+    pub fn rollback_transaction(&mut self, handle: TransactionHandle) -> Result<(), Error> {
+        let (connection, database) = self.transaction_database(handle)?;
+        let rollback_result = {
+            let mut database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            database
+                .as_mut()
+                .ok_or_else(closed_handle)?
+                .rollback_source_transaction()
+        };
+        if let Err(error) = rollback_result {
+            let rollback_confirmed = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .is_some_and(|database| database.connection.is_autocommit());
+            if !rollback_confirmed {
+                self.retire_connection(connection, database)?;
+            } else if self.consume_transaction(handle, connection).is_err() {
+                let _ = self.retire_connection(connection, database);
+            }
+            return Err(error);
+        }
+        match self.consume_transaction(handle, connection) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = self.retire_connection(connection, database);
+                Err(error)
+            }
+        }
+    }
+
+    fn transaction_database(
+        &self,
+        handle: TransactionHandle,
+    ) -> Result<(ConnectionHandle, SharedDatabase), Error> {
+        let slot = self.transaction_slot(handle)?;
+        let connection = slot.owner.ok_or_else(closed_transaction_handle)?;
+        let parent = self.slot(connection)?;
+        if parent.active_transaction != Some(handle) {
+            return Err(closed_transaction_handle());
+        }
+        Ok((
+            connection,
+            parent
+                .database
+                .as_ref()
+                .cloned()
+                .ok_or_else(closed_handle)?,
+        ))
+    }
+
+    fn consume_transaction(
+        &mut self,
+        handle: TransactionHandle,
+        connection: ConnectionHandle,
+    ) -> Result<(), Error> {
+        if self.slot(connection)?.active_transaction != Some(handle) {
+            return Err(closed_transaction_handle());
+        }
+        let slot = self.transaction_slot_mut(handle)?;
+        if slot.owner != Some(connection) {
+            return Err(closed_transaction_handle());
+        }
+        slot.owner = None;
+        retire_transaction_slot(slot);
+        let parent = self.slot_mut(connection)?;
+        parent.active_transaction = None;
+        Ok(())
+    }
+
+    fn invalidate_transaction_child(&mut self, connection: ConnectionHandle) {
+        let active = self
+            .slots
+            .get(connection.slot as usize)
+            .and_then(|slot| slot.active_transaction);
+        if let Some(handle) = active
+            && let Ok(slot) = self.transaction_slot_mut(handle)
+        {
+            slot.owner = None;
+            retire_transaction_slot(slot);
+        }
+        if let Ok(slot) = self.slot_mut(connection) {
+            slot.active_transaction = None;
+        }
+    }
+
+    fn retire_connection(
+        &mut self,
+        connection: ConnectionHandle,
+        database: Arc<Mutex<Option<Database>>>,
+    ) -> Result<(), Error> {
+        self.invalidate_statement_children(connection);
+        self.invalidate_transaction_child(connection);
+        let slot = self.slot_mut(connection)?;
+        if !slot
+            .database
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &database))
+        {
+            return Err(invalid_handle());
+        }
+        slot.database.take();
+        retire_connection_slot(slot);
+        self.live -= 1;
+        let mut database = database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(database.take());
+        Ok(())
+    }
+
+    /// Retires a transaction's parent after an FFI panic. Dropping the database
+    /// forces SQLite to end any transaction whose completion state is unknown.
+    fn retire_transaction_parent_after_panic(&mut self, handle: TransactionHandle) {
+        let connection = self
+            .transaction_slots
+            .get(handle.slot as usize)
+            .filter(|slot| slot.generation == handle.generation)
+            .and_then(|slot| slot.owner)
+            .or_else(|| {
+                self.slots.iter().enumerate().find_map(|(index, slot)| {
+                    if slot.active_transaction != Some(handle) {
+                        return None;
+                    }
+                    Some(ConnectionHandle {
+                        registry: self.identity,
+                        slot: u32::try_from(index).ok()?,
+                        generation: slot.generation,
+                    })
+                })
+            });
+        if let Some(connection) = connection
+            && let Ok(database) = self.database_shared(connection)
+        {
+            let _ = self.retire_connection(connection, database);
+        }
+    }
+
+    /// Retires a connection after `begin` panics, even if SQLite began before
+    /// the affine token could be returned to the caller.
+    fn retire_connection_after_panic(&mut self, connection: ConnectionHandle) {
+        if let Ok(database) = self.database_shared(connection) {
+            let _ = self.retire_connection(connection, database);
+        }
+    }
+
+    fn transaction_slot(&self, handle: TransactionHandle) -> Result<&TransactionSlot, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
+        let slot = self
+            .transaction_slots
+            .get(handle.slot as usize)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(if handle.generation < slot.generation {
+                closed_transaction_handle()
+            } else {
+                invalid_handle()
+            });
+        }
+        if slot.owner.is_none() {
+            return Err(closed_transaction_handle());
+        }
+        Ok(slot)
+    }
+
+    fn transaction_slot_mut(
+        &mut self,
+        handle: TransactionHandle,
+    ) -> Result<&mut TransactionSlot, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
+        let slot = self
+            .transaction_slots
+            .get_mut(handle.slot as usize)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(if handle.generation < slot.generation {
+                closed_transaction_handle()
+            } else {
+                invalid_handle()
+            });
+        }
+        if slot.owner.is_none() {
+            return Err(closed_transaction_handle());
+        }
+        Ok(slot)
+    }
+
     fn statement(
         &self,
         handle: StatementHandle,
@@ -454,7 +810,18 @@ impl ConnectionRegistry {
 
     fn detach(&mut self, handle: ConnectionHandle) -> Result<Arc<Mutex<Option<Database>>>, Error> {
         let database = self.database_shared(handle)?;
+        if self.slot(handle)?.active_transaction.is_some() {
+            let mut connection = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(database) = connection.as_mut()
+                && !database.connection.is_autocommit()
+            {
+                let _ = database.rollback_source_transaction();
+            }
+        }
         self.invalidate_statement_children(handle);
+        self.invalidate_transaction_child(handle);
         let slot = self.slot_mut(handle)?;
         if !slot
             .database
@@ -464,11 +831,7 @@ impl ConnectionRegistry {
             return Err(invalid_handle());
         }
         slot.database.take();
-        if slot.generation == u32::MAX {
-            slot.retired = true;
-        } else {
-            slot.generation += 1;
-        }
+        retire_connection_slot(slot);
         self.live -= 1;
         Ok(database)
     }
@@ -572,7 +935,34 @@ fn closed_handle() -> Error {
     Error::new(ErrorKind::Closed, "SQLite statement has been closed")
 }
 
+fn closed_transaction_handle() -> Error {
+    Error::new(ErrorKind::Closed, "SQLite transaction has been closed")
+}
+
+fn transaction_already_active() -> Error {
+    Error::new(
+        ErrorKind::Sqlite,
+        "SQLite connection already has an active transaction",
+    )
+}
+
+fn retire_connection_slot(slot: &mut ConnectionSlot) {
+    if slot.generation == u32::MAX {
+        slot.retired = true;
+    } else {
+        slot.generation += 1;
+    }
+}
+
 fn retire_statement_slot(slot: &mut StatementSlot) {
+    if slot.generation == u32::MAX {
+        slot.retired = true;
+    } else {
+        slot.generation += 1;
+    }
+}
+
+fn retire_transaction_slot(slot: &mut TransactionSlot) {
     if slot.generation == u32::MAX {
         slot.retired = true;
     } else {
@@ -590,6 +980,23 @@ thread_local! {
     /// a connection still takes the slot mutex and sets its database to None.
     static FFI_HANDLE_CACHE: RefCell<Option<CachedFfiHandle>> = const { RefCell::new(None) };
 }
+
+#[cfg(test)]
+thread_local! {
+    static FFI_TRANSACTION_PANIC_STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn maybe_panic_at_transaction_test_stage(stage: u8) {
+    FFI_TRANSACTION_PANIC_STAGE.with(|configured| {
+        if configured.replace(0) == stage {
+            panic!("injected SQLite transaction FFI panic");
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn maybe_panic_at_transaction_test_stage(_: u8) {}
 
 fn ffi_handle_cache_enabled() -> bool {
     *FFI_HANDLE_CACHE_ENABLED.get_or_init(|| {
@@ -617,6 +1024,26 @@ fn with_ffi_registry<T>(
         *guard = Some(ConnectionRegistry::new()?);
     }
     operation(guard.as_mut().expect("registry initialized"))
+}
+
+fn retire_ffi_connection_after_panic(handle: scatto_abi::sqlite::SqliteHandle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = with_ffi_registry(|registry| {
+            let connection = registry.decode_abi_handle(handle)?;
+            registry.retire_connection_after_panic(connection);
+            Ok(())
+        });
+    }));
+}
+
+fn retire_ffi_transaction_parent_after_panic(handle: scatto_abi::sqlite::SqliteTransactionHandle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = with_ffi_registry(|registry| {
+            let transaction = registry.decode_abi_transaction_handle(handle)?;
+            registry.retire_transaction_parent_after_panic(transaction);
+            Ok(())
+        });
+    }));
 }
 
 fn ffi_connection(
@@ -792,6 +1219,84 @@ pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::Sqlite
     match result {
         Ok(result) => ffi_status(result),
         Err(_) => scatto_abi::sqlite::SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Begins a transaction owned by `connection` and writes its token on success.
+///
+/// # Safety
+///
+/// `output` must be non-null and point to one writable
+/// [`scatto_abi::sqlite::SqliteTransactionHandle`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_transaction_begin(
+    connection: scatto_abi::sqlite::SqliteHandle,
+    output: *mut scatto_abi::sqlite::SqliteTransactionHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if output.is_null() {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| {
+            let connection = registry.decode_abi_handle(connection)?;
+            let transaction = registry.begin_transaction(connection)?;
+            maybe_panic_at_transaction_test_stage(1);
+            // SAFETY: required by this function's ABI contract.
+            unsafe { output.write(transaction.to_abi()) };
+            Ok(())
+        })
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => {
+            retire_ffi_connection_after_panic(connection);
+            SQLITE_STATUS_PANIC
+        }
+    }
+}
+
+/// Commits and consumes a transaction token. Repeated/stale tokens fail closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_sqlite_adapter_transaction_commit(
+    handle: scatto_abi::sqlite::SqliteTransactionHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| {
+            let transaction = registry.decode_abi_transaction_handle(handle)?;
+            maybe_panic_at_transaction_test_stage(2);
+            registry.commit_transaction(transaction)
+        })
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => {
+            retire_ffi_transaction_parent_after_panic(handle);
+            SQLITE_STATUS_PANIC
+        }
+    }
+}
+
+/// Rolls back and consumes a transaction token. Repeated/stale tokens fail closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_sqlite_adapter_transaction_rollback(
+    handle: scatto_abi::sqlite::SqliteTransactionHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| {
+            let transaction = registry.decode_abi_transaction_handle(handle)?;
+            maybe_panic_at_transaction_test_stage(3);
+            registry.rollback_transaction(transaction)
+        })
+    }));
+    match result {
+        Ok(result) => ffi_status(result),
+        Err(_) => {
+            retire_ffi_transaction_parent_after_panic(handle);
+            SQLITE_STATUS_PANIC
+        }
     }
 }
 
@@ -1526,6 +2031,51 @@ impl Database {
                 Err(error)
             }
         }
+    }
+
+    fn begin_source_transaction(&mut self) -> Result<(), Error> {
+        if !self.connection.is_autocommit() {
+            return Err(transaction_already_active());
+        }
+        let _permit = TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+        self.connection.execute_batch("BEGIN DEFERRED")?;
+        if self.connection.is_autocommit() {
+            return Err(Error::new(
+                ErrorKind::Sqlite,
+                "SQLite did not enter transaction mode",
+            ));
+        }
+        Ok(())
+    }
+
+    fn commit_source_transaction(&mut self) -> Result<(), Error> {
+        if self.connection.is_autocommit() {
+            return Err(transaction_finished());
+        }
+        let _permit = TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+        self.connection.execute_batch("COMMIT")?;
+        if !self.connection.is_autocommit() {
+            return Err(Error::new(
+                ErrorKind::Sqlite,
+                "SQLite commit left the transaction active",
+            ));
+        }
+        Ok(())
+    }
+
+    fn rollback_source_transaction(&mut self) -> Result<(), Error> {
+        if self.connection.is_autocommit() {
+            return Err(transaction_finished());
+        }
+        let _permit = TransactionControlPermit::new(Arc::clone(&self.transaction_control_allowed));
+        self.connection.execute_batch("ROLLBACK")?;
+        if !self.connection.is_autocommit() {
+            return Err(Error::new(
+                ErrorKind::Sqlite,
+                "SQLite rollback left the transaction active",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -2778,6 +3328,7 @@ mod tests {
             .map(|_| ConnectionSlot {
                 generation: u32::MAX,
                 database: None,
+                active_transaction: None,
                 retired: true,
             })
             .collect();
@@ -3426,6 +3977,412 @@ mod tests {
             .query("SELECT value FROM records", &[])
             .expect("read committed state");
         assert_eq!(rows.rows, [[Value::Int(1)]]);
+    }
+
+    #[test]
+    fn source_transaction_commit_and_rollback_are_connection_scoped() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (value INTEGER NOT NULL)",
+                &[],
+            )
+            .expect("create table");
+        let insert = registry
+            .prepare(connection, "INSERT INTO records VALUES (?1)")
+            .expect("prepare insert");
+
+        let committed = registry
+            .begin_transaction(connection)
+            .expect("begin source transaction");
+        assert_eq!(
+            registry
+                .begin_transaction(connection)
+                .expect_err("only one transaction per connection")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        registry
+            .statement_execute(insert, &[Value::Int(1)])
+            .expect("statement participates in transaction");
+        assert_eq!(
+            registry
+                .query(connection, "SELECT value FROM records", &[])
+                .expect("connection query sees transaction writes")
+                .rows,
+            [[Value::Int(1)]]
+        );
+        registry
+            .commit_transaction(committed)
+            .expect("commit source transaction");
+        assert_eq!(
+            registry
+                .commit_transaction(committed)
+                .expect_err("commit consumes token exactly once")
+                .kind(),
+            ErrorKind::Closed
+        );
+
+        let rolled_back = registry
+            .begin_transaction(connection)
+            .expect("begin second source transaction");
+        registry
+            .execute(connection, "INSERT INTO records VALUES (2)", &[])
+            .expect("connection execute participates in transaction");
+        registry
+            .rollback_transaction(rolled_back)
+            .expect("rollback source transaction");
+        assert_eq!(
+            registry
+                .query(connection, "SELECT value FROM records ORDER BY value", &[])
+                .expect("read committed state")
+                .rows,
+            [[Value::Int(1)]]
+        );
+        registry.close_statement(insert).expect("close statement");
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn source_transaction_commit_failure_rolls_back_and_consumes_handle() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        let database = registry
+            .database_shared(connection)
+            .expect("lookup fixture connection");
+        database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .expect("live fixture connection")
+            .connection
+            .set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_FKEY,
+                true,
+            )
+            .expect("enable deferred foreign keys for commit-failure test");
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE parents (id INTEGER PRIMARY KEY)",
+                &[],
+            )
+            .expect("create parents table");
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE children (parent_id INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)",
+                &[],
+            )
+            .expect("create deferred foreign key");
+        let transaction = registry
+            .begin_transaction(connection)
+            .expect("begin source transaction");
+        registry
+            .execute(connection, "INSERT INTO children VALUES (99)", &[])
+            .expect("deferred foreign key permits insert until commit");
+
+        assert_eq!(
+            registry
+                .commit_transaction(transaction)
+                .expect_err("deferred constraint rejects commit")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("failed commit consumes transaction handle")
+                .kind(),
+            ErrorKind::Closed
+        );
+        assert_eq!(
+            registry
+                .query(connection, "SELECT count(*) FROM children", &[])
+                .expect("connection remains usable after rollback")
+                .rows,
+            [[Value::Int(0)]]
+        );
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn source_transaction_rollback_error_consumes_token_and_keeps_autocommit_connection_usable() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        let transaction = registry
+            .begin_transaction(connection)
+            .expect("begin source transaction");
+        let database = registry
+            .database_shared(connection)
+            .expect("lookup fixture connection");
+        {
+            let mut database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let database = database.as_mut().expect("live fixture connection");
+            // SAFETY: this test simulates SQLite ending a transaction outside
+            // the registry, so the rollback-failure cleanup path is exercised.
+            let _permit =
+                TransactionControlPermit::new(Arc::clone(&database.transaction_control_allowed));
+            database
+                .connection
+                .execute_batch("COMMIT")
+                .expect("end SQLite transaction behind the registry");
+        }
+
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("rollback reports an already-ended transaction")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("rollback error still consumes its token")
+                .kind(),
+            ErrorKind::Closed
+        );
+        assert_eq!(
+            registry
+                .query(connection, "SELECT 1", &[])
+                .expect("autocommit connection remains usable")
+                .rows,
+            [[Value::Int(1)]]
+        );
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn parent_close_invalidates_transaction_and_rolls_back() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (value INTEGER NOT NULL)",
+                &[],
+            )
+            .expect("create table");
+        let path = fixture.path.clone();
+        let transaction = registry
+            .begin_transaction(connection)
+            .expect("begin source transaction");
+        registry
+            .execute(connection, "INSERT INTO records VALUES (7)", &[])
+            .expect("write inside source transaction");
+        registry.close(connection).expect("close parent");
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("parent close invalidates transaction token")
+                .kind(),
+            ErrorKind::Closed
+        );
+
+        let reopened = Database::open(path, OpenMode::ReadWrite, Duration::ZERO)
+            .expect("reopen after parent close");
+        let connection = registry.insert(reopened).expect("register reopened DB");
+        assert_eq!(
+            registry
+                .query(connection, "SELECT value FROM records", &[])
+                .expect("read after rollback-on-close")
+                .rows,
+            Vec::<Vec<Value>>::new()
+        );
+        registry.close(connection).expect("close reopened DB");
+    }
+
+    #[test]
+    fn independent_connections_can_each_own_a_transaction() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_first_fixture, first) = insert_test_connection(&mut registry);
+        let (_second_fixture, second) = insert_test_connection(&mut registry);
+        let first_transaction = registry
+            .begin_transaction(first)
+            .expect("begin first connection transaction");
+        let second_transaction = registry
+            .begin_transaction(second)
+            .expect("begin second connection transaction");
+        assert_ne!(first_transaction, second_transaction);
+        registry
+            .rollback_transaction(first_transaction)
+            .expect("rollback first connection");
+        registry
+            .rollback_transaction(second_transaction)
+            .expect("rollback second connection");
+        registry.close(first).expect("close first connection");
+        registry.close(second).expect("close second connection");
+    }
+
+    #[test]
+    fn c_abi_transaction_tokens_are_generation_checked_and_consumed() {
+        use scatto_abi::sqlite::*;
+
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_transaction_begin(
+                    SqliteHandle::default(),
+                    std::ptr::null_mut(),
+                )
+            },
+            SQLITE_STATUS_INVALID_ARGUMENT
+        );
+
+        let fixture = TestDatabase::new();
+        let path = fixture.path.to_str().expect("UTF-8 path").as_bytes();
+        let mut connection = SqliteHandle::default();
+        // SAFETY: path is readable and the output has the ABI layout.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    path.as_ptr(),
+                    path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut connection,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        let mut transaction = SqliteTransactionHandle::default();
+        // SAFETY: transaction points to writable output storage.
+        assert_eq!(
+            unsafe { scatto_sqlite_adapter_transaction_begin(connection, &mut transaction) },
+            SQLITE_STATUS_OK
+        );
+        assert_ne!(transaction.0, 0);
+        assert_ne!(transaction.0 >> 32, 0);
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_commit(transaction),
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_commit(transaction),
+            SQLITE_STATUS_CLOSED
+        );
+        let mut next = SqliteTransactionHandle::default();
+        // SAFETY: next points to writable output storage.
+        assert_eq!(
+            unsafe { scatto_sqlite_adapter_transaction_begin(connection, &mut next) },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(next.0 as u32, transaction.0 as u32);
+        assert_ne!(next.0 >> 32, transaction.0 >> 32);
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_commit(transaction),
+            SQLITE_STATUS_CLOSED
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_rollback(next),
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_rollback(SqliteTransactionHandle::default()),
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+        let mut parent_closed = SqliteTransactionHandle::default();
+        // SAFETY: parent_closed points to writable output storage.
+        assert_eq!(
+            unsafe { scatto_sqlite_adapter_transaction_begin(connection, &mut parent_closed) },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(scatto_sqlite_adapter_close(connection), SQLITE_STATUS_OK);
+        assert_eq!(
+            scatto_sqlite_adapter_transaction_rollback(parent_closed),
+            SQLITE_STATUS_CLOSED
+        );
+    }
+
+    #[test]
+    fn transaction_ffi_panics_retire_parent_and_roll_back() {
+        use scatto_abi::sqlite::*;
+
+        for panic_stage in [1_u8, 2, 3] {
+            let fixture = TestDatabase::new();
+            fixture
+                .database()
+                .execute("CREATE TABLE records (value INTEGER NOT NULL)", &[])
+                .expect("create records table");
+            let path = fixture.path.to_str().expect("UTF-8 path").as_bytes();
+            let mut connection = SqliteHandle::default();
+            // SAFETY: path is a live byte slice and connection is writable.
+            assert_eq!(
+                unsafe {
+                    scatto_sqlite_adapter_open(
+                        path.as_ptr(),
+                        path.len(),
+                        SQLITE_OPEN_READ_WRITE,
+                        0,
+                        &mut connection,
+                    )
+                },
+                SQLITE_STATUS_OK
+            );
+
+            let mut transaction = SqliteTransactionHandle::default();
+            if panic_stage != 1 {
+                // SAFETY: transaction is writable output storage.
+                assert_eq!(
+                    unsafe {
+                        scatto_sqlite_adapter_transaction_begin(connection, &mut transaction)
+                    },
+                    SQLITE_STATUS_OK
+                );
+                let mut parameters = Vec::new();
+                parameters.extend_from_slice(&SQLITE_VALUE_INT.to_le_bytes());
+                parameters.extend_from_slice(&8_u32.to_le_bytes());
+                parameters.extend_from_slice(&99_i64.to_le_bytes());
+                let sql = b"INSERT INTO records VALUES (?1)";
+                let mut changes = 0_u64;
+                // SAFETY: SQL, parameters and changes output remain valid for
+                // the synchronous copied-buffer ABI call.
+                assert_eq!(
+                    unsafe {
+                        scatto_sqlite_adapter_execute(
+                            connection,
+                            sql.as_ptr(),
+                            sql.len(),
+                            parameters.as_ptr(),
+                            parameters.len(),
+                            &mut changes,
+                        )
+                    },
+                    SQLITE_STATUS_OK
+                );
+                assert_eq!(changes, 1);
+            }
+
+            FFI_TRANSACTION_PANIC_STAGE.with(|configured| configured.set(panic_stage));
+            let status = match panic_stage {
+                1 => {
+                    // SAFETY: transaction is writable output storage.
+                    unsafe { scatto_sqlite_adapter_transaction_begin(connection, &mut transaction) }
+                }
+                2 => scatto_sqlite_adapter_transaction_commit(transaction),
+                3 => scatto_sqlite_adapter_transaction_rollback(transaction),
+                _ => unreachable!(),
+            };
+            assert_eq!(status, SQLITE_STATUS_PANIC);
+            assert_eq!(
+                scatto_sqlite_adapter_close(connection),
+                SQLITE_STATUS_INVALID_HANDLE,
+                "panic stage {panic_stage} must retire the parent connection"
+            );
+            assert_eq!(
+                fixture
+                    .database()
+                    .query("SELECT value FROM records", &[])
+                    .expect("read after panic recovery")
+                    .rows,
+                Vec::<Vec<Value>>::new(),
+                "panic stage {panic_stage} must not leave uncommitted writes"
+            );
+        }
     }
 
     #[test]

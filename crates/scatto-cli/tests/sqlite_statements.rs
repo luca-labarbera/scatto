@@ -110,6 +110,10 @@ struct TempProject(PathBuf);
 
 impl TempProject {
     fn new() -> Self {
+        Self::with_source(SOURCE)
+    }
+
+    fn with_source(source: &str) -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after Unix epoch")
@@ -125,7 +129,7 @@ impl TempProject {
             "[package]\nname = \"sqlite_statements\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./data\"]\n",
         )
         .expect("project manifest is written");
-        fs::write(root.join("src/main.sctt"), SOURCE).expect("project source is written");
+        fs::write(root.join("src/main.sctt"), source).expect("project source is written");
         Self(root)
     }
 }
@@ -327,7 +331,12 @@ fn sqlite_reusable_statements_bind_query_close_and_cleanup() {
     );
     let release_data_root = fs::canonicalize(release_project.0.join("data"))
         .expect("Release project data directory is canonicalized");
-    let release_run = Command::new(release_project.0.join("dist/program"))
+    let extracted_dir = release_project.0.join("extracted");
+    fs::create_dir_all(&extracted_dir).expect("extracted executable directory is created");
+    let extracted_program = extracted_dir.join("transaction-program");
+    fs::copy(release_project.0.join("dist/program"), &extracted_program)
+        .expect("Release executable is copied to an extraction directory");
+    let release_run = Command::new(&extracted_program)
         .current_dir(&release_project.0)
         .env("SCATTO_GC_STRESS", "1")
         .env("SCATTO_FS_READ_ROOT_COUNT", "1")
@@ -383,6 +392,268 @@ fn sqlite_reusable_statements_bind_query_close_and_cleanup() {
     );
 }
 
+#[test]
+fn sqlite_transactions_commit_rollback_and_using_cleanup() {
+    let project = TempProject::with_source(TRANSACTION_SOURCE);
+    let check = scatto(&["check", "--locked"], &project.0, false);
+    assert!(
+        check.status.success(),
+        "SQLite transaction API should type-check:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let run = scatto(
+        &[
+            "run",
+            "--allow",
+            "filesystem_read",
+            "--allow",
+            "filesystem_write",
+        ],
+        &project.0,
+        false,
+    );
+    assert!(
+        run.status.success(),
+        "SQLite transactions should run:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "sqlite-transactions-ok\nsqlite-transactions-main-ok\n"
+    );
+    assert!(run.stderr.is_empty());
+
+    let release_project = TempProject::with_source(TRANSACTION_SOURCE);
+    let release_build = scatto(
+        &["build", "--release", "--locked"],
+        &release_project.0,
+        true,
+    );
+    assert!(
+        release_build.status.success(),
+        "SQLite transactions should build in Release:\n{}",
+        String::from_utf8_lossy(&release_build.stderr)
+    );
+    let release_data_root = fs::canonicalize(release_project.0.join("data"))
+        .expect("Release project data directory is canonicalized");
+    let extracted_dir = release_project.0.join("extracted");
+    fs::create_dir_all(&extracted_dir).expect("extracted executable directory is created");
+    let extracted_program = extracted_dir.join("transaction-program");
+    fs::copy(release_project.0.join("dist/program"), &extracted_program)
+        .expect("Release transaction executable is copied to an extraction directory");
+    let release_run = Command::new(&extracted_program)
+        .current_dir(&release_project.0)
+        .env("SCATTO_GC_STRESS", "1")
+        .env("SCATTO_FS_READ_ROOT_COUNT", "1")
+        .env("SCATTO_FS_READ_ROOT_0", &release_data_root)
+        .env("SCATTO_FS_WRITE_ROOT_COUNT", "1")
+        .env("SCATTO_FS_WRITE_ROOT_0", &release_data_root)
+        .output()
+        .expect("Release program must start");
+    assert!(
+        release_run.status.success(),
+        "SQLite transactions should run in Release:\n{}",
+        String::from_utf8_lossy(&release_run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&release_run.stdout),
+        "sqlite-transactions-ok\nsqlite-transactions-main-ok\n"
+    );
+    assert!(release_run.stderr.is_empty());
+
+    fs::write(project.0.join("src/main.sctt"), STALE_TRANSACTION_SOURCE)
+        .expect("stale transaction source is written");
+    let stale_use = scatto(&["check", "--json", "--locked"], &project.0, false);
+    assert!(!stale_use.status.success());
+    assert!(stale_use.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&stale_use.stdout)
+        .expect("stale transaction check returns diagnostic JSON");
+    assert_eq!(report["success"], false);
+    let diagnostics = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics is an array");
+    for (call, variable) in [
+        ("sqlite.rollback(after_commit)", "after_commit"),
+        ("sqlite.commit(after_rollback)", "after_rollback"),
+    ] {
+        let use_start = STALE_TRANSACTION_SOURCE
+            .find(call)
+            .expect("stale transaction call exists")
+            + call
+                .find(variable)
+                .expect("stale transaction argument exists");
+        let use_end = use_start + variable.len();
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic["code"] == "E4001"
+                    && diagnostic["primary"]["start_byte"].as_u64() == Some(use_start as u64)
+            })
+            .expect("use-after-consume reports E4001 at the stale argument");
+        assert_eq!(diagnostic["primary"]["path"], "src/main.sctt");
+        assert_eq!(
+            diagnostic["primary"]["end_byte"].as_u64(),
+            Some(use_end as u64)
+        );
+    }
+}
+
+const TRANSACTION_SOURCE: &str = r#"import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+fn rollback_explicit(transaction: Transaction) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    return sqlite.rollback(transaction)
+}
+
+fn return_error() -> Result<Unit, DbError> {
+    return Err(DbError.NotFound)
+}
+
+fn insert_then_leave_transaction(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    using _transaction = sqlite.begin(database)?
+    let empty: Array<SqlValue> = array.empty()
+    let id_parameters = array.push(empty, sql.int_value(3))
+    let row_parameters = array.push(id_parameters, sql.text_value("tre"))
+    let _changes = sqlite.execute(database, "INSERT INTO records (id, label) VALUES (?1, ?2)", row_parameters)?
+    return Ok(())
+}
+
+fn insert_then_scope_exit(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    if true {
+        using _transaction = sqlite.begin(database)?
+        let empty: Array<SqlValue> = array.empty()
+        let id_parameters = array.push(empty, sql.int_value(4))
+        let row_parameters = array.push(id_parameters, sql.text_value("quattro"))
+        let _changes = sqlite.execute(database, "INSERT INTO records (id, label) VALUES (?1, ?2)", row_parameters)?
+    }
+    return Ok(())
+}
+
+fn insert_then_propagate(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    using _transaction = sqlite.begin(database)?
+    let empty: Array<SqlValue> = array.empty()
+    let id_parameters = array.push(empty, sql.int_value(5))
+    let row_parameters = array.push(id_parameters, sql.text_value("cinque"))
+    let _changes = sqlite.execute(database, "INSERT INTO records (id, label) VALUES (?1, ?2)", row_parameters)?
+    let _unreachable = return_error()?
+    return Ok(())
+}
+
+fn insert_then_break(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let mut index = 0
+    while index < 1 {
+        using _transaction = sqlite.begin(database)?
+        let empty: Array<SqlValue> = array.empty()
+        let id_parameters = array.push(empty, sql.int_value(6))
+        let row_parameters = array.push(id_parameters, sql.text_value("sei"))
+        let _changes = sqlite.execute(database, "INSERT INTO records (id, label) VALUES (?1, ?2)", row_parameters)?
+        index = index + 1
+        break
+    }
+    return Ok(())
+}
+
+fn insert_then_continue(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let mut index = 0
+    while index < 1 {
+        using _transaction = sqlite.begin(database)?
+        let empty: Array<SqlValue> = array.empty()
+        let id_parameters = array.push(empty, sql.int_value(7))
+        let row_parameters = array.push(id_parameters, sql.text_value("sette"))
+        let _changes = sqlite.execute(database, "INSERT INTO records (id, label) VALUES (?1, ?2)", row_parameters)?
+        index = index + 1
+        continue
+    }
+    return Ok(())
+}
+
+fn count_for(connection: Connection, id: Int) -> Result<Int, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array<SqlValue> = array.empty()
+    let parameters = array.push(empty, sql.int_value(id))
+    return sqlite.query_int(database, "SELECT count(*) FROM records WHERE id = ?1", parameters)
+}
+
+fn run() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+    let connection = sqlite.open_readwrite("./data/transactions.sqlite")?
+    using database = connection
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE records (id INTEGER PRIMARY KEY, label TEXT NOT NULL)", empty)?
+
+    let active = sqlite.begin(database)?
+    let _active_rolled_back = rollback_explicit(active)?
+
+    let insert = sqlite.prepare(database, "INSERT INTO records (id, label) VALUES (?1, ?2)")?
+    using statement = insert
+
+    let committed = sqlite.begin(database)?
+    let first_id = array.push(empty, sql.int_value(1))
+    let first_parameters = array.push(first_id, sql.text_value("uno"))
+    let first_result = sqlite.statement_execute(statement, first_parameters)
+    let first_changes = match first_result {
+        Ok(changes) => changes,
+        Err(_) => 0,
+    }
+    if first_changes != 1 {
+        let _rolled_back = sqlite.rollback(committed)?
+        return Err(DbError.TypeMismatch)
+    }
+    let _committed = sqlite.commit(committed)?
+
+    let rolled_back = sqlite.begin(database)?
+    let second_id = array.push(empty, sql.int_value(2))
+    let second_parameters = array.push(second_id, sql.text_value("due"))
+    let second_result = sqlite.statement_execute(statement, second_parameters)
+    let second_changes = match second_result {
+        Ok(changes) => changes,
+        Err(_) => 0,
+    }
+    if second_changes != 1 {
+        let _rolled_back = sqlite.rollback(rolled_back)?
+        return Err(DbError.TypeMismatch)
+    }
+    let _rolled_back = sqlite.rollback(rolled_back)?
+
+    let _rollback_scope = insert_then_leave_transaction(sqlite.open_readwrite("./data/transactions.sqlite")?)?
+    let _normal_scope = insert_then_scope_exit(sqlite.open_readwrite("./data/transactions.sqlite")?)?
+    let propagated = match insert_then_propagate(sqlite.open_readwrite("./data/transactions.sqlite")?) {
+        Err(DbError.NotFound) => true,
+        _ => false,
+    }
+    if !propagated { return Err(DbError.TypeMismatch) }
+    let _break_scope = insert_then_break(sqlite.open_readwrite("./data/transactions.sqlite")?)?
+    let _continue_scope = insert_then_continue(sqlite.open_readwrite("./data/transactions.sqlite")?)?
+    let committed_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 1)?
+    let explicit_rollback_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 2)?
+    let scope_rollback_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 3)?
+    let normal_exit_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 4)?
+    let propagated_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 5)?
+    let break_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 6)?
+    let continue_count = count_for(sqlite.open_readwrite("./data/transactions.sqlite")?, 7)?
+    if committed_count != 1 || explicit_rollback_count != 0 || scope_rollback_count != 0 || normal_exit_count != 0 || propagated_count != 0 || break_count != 0 || continue_count != 0 {
+        return Err(DbError.TypeMismatch)
+    }
+    io.print("sqlite-transactions-ok")
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let outcome = run()
+    let _reported = match outcome {
+        Ok(_) => io.print("sqlite-transactions-main-ok"),
+        Err(_) => io.print("sqlite-transactions-failed"),
+    }
+}
+"#;
+
 const STALE_SOURCE: &str = r#"import std.array
 import std.sql
 import std.sqlite
@@ -400,4 +671,25 @@ fn run() -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
 fn main() -> Unit effects [Database, FileRead, FileWrite] {
     let _outcome = run()
 }
+"#;
+
+const STALE_TRANSACTION_SOURCE: &str = r#"import std.sqlite
+
+fn after_commit(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let after_commit = sqlite.begin(database)?
+    sqlite.commit(after_commit)?
+    sqlite.rollback(after_commit)?
+    return Ok(())
+}
+
+fn after_rollback(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let after_rollback = sqlite.begin(database)?
+    sqlite.rollback(after_rollback)?
+    sqlite.commit(after_rollback)?
+    return Ok(())
+}
+
+fn main() -> Unit {}
 "#;

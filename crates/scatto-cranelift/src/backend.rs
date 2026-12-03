@@ -4913,7 +4913,7 @@ impl FunctionEmitter<'_, '_> {
                 let resource = self.scalar(*resource)?;
                 if matches!(
                     resource_type,
-                    Type::SqliteConnection | Type::SqliteStatement
+                    Type::SqliteConnection | Type::SqliteStatement | Type::SqliteTransaction
                 ) {
                     let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
                         StackSlotKind::ExplicitSlot,
@@ -4932,6 +4932,8 @@ impl FunctionEmitter<'_, '_> {
                     let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
                     let operation = if resource_type == Type::SqliteStatement {
                         scatto_abi::sqlite::SQLITE_OP_STATEMENT_CLOSE
+                    } else if resource_type == Type::SqliteTransaction {
+                        scatto_abi::sqlite::SQLITE_OP_TRANSACTION_ROLLBACK
                     } else {
                         scatto_abi::sqlite::SQLITE_OP_CLOSE
                     };
@@ -4953,7 +4955,10 @@ impl FunctionEmitter<'_, '_> {
                             .ins()
                             .load(types::I64, MemFlagsData::trusted(), output, 0);
                     let tag_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 1);
-                    let cleanup_ok = if resource_type == Type::SqliteStatement {
+                    let cleanup_ok = if matches!(
+                        resource_type,
+                        Type::SqliteConnection | Type::SqliteStatement | Type::SqliteTransaction
+                    ) {
                         let error_payload =
                             self.builder
                                 .ins()
@@ -4965,7 +4970,21 @@ impl FunctionEmitter<'_, '_> {
                             i64::from(scatto_mir::DbErrorVariant::Closed.index()),
                         );
                         let error_is_closed = self.builder.ins().band(tag_error, error_closed);
-                        self.builder.ins().bor(tag_ok, error_is_closed)
+                        let error_is_ignored = if resource_type == Type::SqliteTransaction {
+                            // The adapter returns Sqlite only after confirming
+                            // autocommit or retiring the parent connection.
+                            let error_sqlite = self.builder.ins().icmp_imm_u(
+                                IntCC::Equal,
+                                error_payload,
+                                i64::from(scatto_mir::DbErrorVariant::Sqlite.index()),
+                            );
+                            let error_acceptable =
+                                self.builder.ins().bor(error_closed, error_sqlite);
+                            self.builder.ins().band(tag_error, error_acceptable)
+                        } else {
+                            error_is_closed
+                        };
+                        self.builder.ins().bor(tag_ok, error_is_ignored)
                     } else {
                         tag_ok
                     };
@@ -8129,6 +8148,9 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqliteExecute => SQLITE_OP_EXECUTE,
         BuiltinFunction::SqliteClose => SQLITE_OP_CLOSE,
         BuiltinFunction::SqlitePrepare => SQLITE_OP_PREPARE,
+        BuiltinFunction::SqliteBegin => SQLITE_OP_TRANSACTION_BEGIN,
+        BuiltinFunction::SqliteCommit => SQLITE_OP_TRANSACTION_COMMIT,
+        BuiltinFunction::SqliteRollback => SQLITE_OP_TRANSACTION_ROLLBACK,
         BuiltinFunction::SqliteStatementQuery => SQLITE_OP_STATEMENT_QUERY,
         BuiltinFunction::SqliteStatementExecute => SQLITE_OP_STATEMENT_EXECUTE,
         BuiltinFunction::SqliteCloseStatement => SQLITE_OP_STATEMENT_CLOSE,

@@ -4882,9 +4882,10 @@ focused SQLite tests, GC stress and Clippy `-D warnings` passed. The adapter
 reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 
 This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
-resources are implemented and verified below. Schema/query binding and
-stale-schema checks, transactions exposed to Scatto source, migration tooling,
-broader Linux e2e coverage and native target release packaging remain open.
+resources are implemented and verified below. D163 source transactions are
+implemented and locally verified on macOS; the required Linux x86_64 gate is
+still open. Schema/query binding, stale-schema checks, migration tooling,
+broader native Linux coverage and target release packaging remain open.
 The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
 or the process an OS sandbox.
 
@@ -5210,9 +5211,55 @@ Adapter tests also cover bounded-handle reuse, C ABI arity and zero-token
 errors, single-statement validation, write rejection for statement
 queries, cache eviction, connection-close invalidation and cached schema
 reprepare (including empty results). This verifies D162 only; M6.2 remains
-open for schema binding, stale-schema errors, source transactions, migration
-tooling, broader native Linux coverage and release packaging. No D162-specific
-cross-language performance claim is made.
+open for schema binding, stale-schema errors, D163's Linux x86_64 gate,
+migration tooling, broader native Linux coverage and release packaging. The opt-in
+`statement-scalar-v1` cross-language profile is available; its single-sample
+all-language smoke passed for correctness on battery power and is not
+performance evidence. The controlled full run remains pending, so no D162
+speed claim is made.
+
+## M6.2 D163 source SQLite transactions — macOS verified; Linux gate pending
+
+Owner-approved ADR 0125 adds `std.sqlite.begin`, `commit` and `rollback` over
+one affine `Transaction` resource. A connection permits one active
+transaction; existing connection and statement operations on it participate.
+Explicit completion consumes the handle on success or failure. A `using`
+transaction rolls back on normal scope exit, return, `?`, `break` and
+`continue`. Raw transaction, savepoint, attach/detach and pragma SQL remain
+denied. Failed commit attempts rollback; an uncertain completion or FFI panic
+retires the parent connection so an active transaction cannot remain without
+an owner. ABI v5 adds transaction tokens and three opcodes; runtime call ABI is
+unchanged.
+
+Local verification on macOS arm64:
+
+```text
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/sqlite-d163-adapter-test ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
+passed: 48 adapter unit tests and 1 doctest. Coverage includes deferred
+commit failure and rollback, completion-error consumption, parent close,
+independent connections, generation-checked C ABI handles, raw SQL control
+denial, and injected FFI panics during begin/commit/rollback.
+
+`./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements sqlite_transactions_commit_rollback_and_using_cleanup`
+passed: Debug and Release source execution with GC stress, explicit commit and
+rollback, transaction participation by a prepared statement, nested-begin
+rejection, rollback after normal scope exit, return, `?`, `break` and
+`continue`, and E4001 spans for use after commit and rollback. The Release
+executable was copied to an extraction directory before execution.
+
+`./scripts/cargo test --locked --offline -p scatto-types --test m4_3c sqlite_transaction_cannot_cross_await`
+passed: a live source transaction is rejected across `await` with E4002.
+
+`./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -p scatto-hir -p scatto-mir -p scatto-cranelift -p scatto-runtime -- -D warnings`
+and the adapter's standalone `clippy --all-targets -- -D warnings` both passed.
+Root and adapter `cargo fmt --check` plus `git diff --check` passed.
+```
+
+The ADR's Linux x86_64 gate remains pending. It was not run because Scatto
+container/home-server execution is outside the authorized boundary for this
+work. This is local implementation evidence, not native Linux verification.
+M6.2 remains in progress for that gate, schema binding, stale-schema policy,
+migrations and release packaging. No transaction performance claim is made.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 
