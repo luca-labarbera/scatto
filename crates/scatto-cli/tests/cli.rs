@@ -5776,7 +5776,7 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     .unwrap();
     fs::write(
         source_root.join("validate.go"),
-        "package validate\nimport \"errors\"\nvar errUnderage = errors.New(\"underage:\\nminimum é\")\nfunc Validate(age int64) (int64, error) { if age < 18 { return 0, errUnderage }; return age, nil }\nfunc Wrapped(age int64) (int64, error) { if age < 18 { return 0, errors.New(\"wrapped\") }; return age, nil }\n",
+        "package validate\nimport \"errors\"\nvar errUnderage = errors.New(\"underage:\\nminimum é\")\nvar errAtMost = errors.New(\"at most\")\nvar errOver = errors.New(\"over\")\nvar errAtLeast = errors.New(\"at least\")\nvar errExactly = errors.New(\"exactly\")\nvar errNotExactly = errors.New(\"not exactly\")\nfunc ValidateLt(age int64) (int64, error) { if age < 18 { return 0, errUnderage }; return age, nil }\nfunc ValidateLe(age int64) (int64, error) { if age <= 18 { return 0, errAtMost }; return age, nil }\nfunc ValidateGt(age int64) (int64, error) { if age > 18 { return 0, errOver }; return age, nil }\nfunc ValidateGe(age int64) (int64, error) { if age >= 18 { return 0, errAtLeast }; return age, nil }\nfunc ValidateEq(age int64) (int64, error) { if age == 18 { return 0, errExactly }; return age, nil }\nfunc ValidateNe(age int64) (int64, error) { if age != 18 { return 0, errNotExactly }; return age, nil }\nfunc Wrapped(age int64) (int64, error) { if age < 18 { return 0, errors.New(\"wrapped\") }; return age, nil }\n",
     )
     .unwrap();
 
@@ -5842,12 +5842,22 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     let ir: Value =
         serde_json::from_slice(&fs::read(migration.join("migration-ir.json")).unwrap()).unwrap();
     let symbols = ir["packages"][0]["symbols"].as_array().unwrap();
-    assert!(
-        symbols.iter().any(|symbol| {
-            symbol["name"] == "Validate" && symbol["rewrite_candidate"]["rule_id"] == "GO-002"
-        }),
-        "workspace scan omitted GO-002 candidate: {ir}"
-    );
+    let go002_symbols = [
+        "ValidateLt",
+        "ValidateLe",
+        "ValidateGt",
+        "ValidateGe",
+        "ValidateEq",
+        "ValidateNe",
+    ];
+    for symbol in go002_symbols {
+        assert!(
+            symbols.iter().any(|entry| {
+                entry["name"] == symbol && entry["rewrite_candidate"]["rule_id"] == "GO-002"
+            }),
+            "workspace scan omitted GO-002 candidate {symbol}: {ir}"
+        );
+    }
     assert!(
         symbols
             .iter()
@@ -5867,7 +5877,7 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
         &plan,
         "GO-002 migration plan",
     );
-    assert_eq!(plan["rewrite_candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["rewrite_candidates"].as_array().unwrap().len(), 6);
 
     let readiness = project.command(&["rewrite", "report", migration_path, "--json"]);
     assert_eq!(
@@ -5914,29 +5924,43 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
         "GO-002 conversion report",
     );
     assert_eq!(report["equivalence"], "unverified");
-    assert_eq!(report["converted_symbols"][0]["rule_id"], "GO-002");
+    assert_eq!(report["converted_symbols"].as_array().unwrap().len(), 6);
+    assert!(
+        report["converted_symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|symbol| symbol["rule_id"] == "GO-002")
+    );
     assert_eq!(report["skipped_symbols"][0]["symbol"], "Wrapped");
     let target = fs::read_to_string(converted.join("src/converted.sctt")).unwrap();
-    assert!(target.contains("Result < Int, ValidateError >"), "{target}");
     assert!(
-        target.contains("ValidateError.ErrUnderage(\"underage:\\nminimum é\")"),
+        target.contains("Result < Int, ValidateLtError >"),
         "{target}"
     );
     assert!(
-        target.contains("pub enum ValidateError {ErrUnderage(String),}"),
+        target.contains("ValidateLtError.ErrUnderage(\"underage:\\nminimum é\")"),
+        "{target}"
+    );
+    assert!(
+        target.contains("pub enum ValidateLtError {ErrUnderage(String),}"),
         "{target}"
     );
 
     let fixtures_path = project.root.join("go002-fixtures.json");
     let fixtures_document = serde_json::json!({
         "schema": 1,
-        "fixtures": [{
-            "symbol": "Validate",
-            "cases": [
-                {"id": "negative", "inputs": [-1], "expected": {"kind": "error", "tag": "ErrUnderage", "message": "underage:\nminimum é"}},
+        "fixtures": [
+            {"symbol": "ValidateLt", "cases": [
+                {"id": "negative", "inputs": [17], "expected": {"kind": "error", "tag": "ErrUnderage", "message": "underage:\nminimum é"}},
                 {"id": "valid", "inputs": [22], "expected": {"kind": "ok", "value": 22}}
-            ]
-        }]
+            ]},
+            {"symbol": "ValidateLe", "cases": [{"id": "at-threshold", "inputs": [18], "expected": {"kind": "error", "tag": "ErrAtMost", "message": "at most"}}]},
+            {"symbol": "ValidateGt", "cases": [{"id": "above", "inputs": [19], "expected": {"kind": "error", "tag": "ErrOver", "message": "over"}}]},
+            {"symbol": "ValidateGe", "cases": [{"id": "equal", "inputs": [18], "expected": {"kind": "error", "tag": "ErrAtLeast", "message": "at least"}}]},
+            {"symbol": "ValidateEq", "cases": [{"id": "equal", "inputs": [18], "expected": {"kind": "error", "tag": "ErrExactly", "message": "exactly"}}]},
+            {"symbol": "ValidateNe", "cases": [{"id": "different", "inputs": [17], "expected": {"kind": "error", "tag": "ErrNotExactly", "message": "not exactly"}}]}
+        ]
     });
     validate_schema(
         "../../schemas/extensions/go-verification-fixtures.schema.json",
@@ -5982,6 +6006,7 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     );
     assert_eq!(verification["status"], "fixture_passed");
     let cases = verification["symbols"][0]["cases"].as_array().unwrap();
+    assert_eq!(verification["symbols"].as_array().unwrap().len(), 6);
     assert_eq!(cases.len(), 7);
     assert!(cases.iter().all(|case| case["matched"] == true));
     assert!(cases.iter().any(|case| {
@@ -5991,6 +6016,30 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
         case["source_result"] == serde_json::json!({"kind":"ok", "value":22})
             && case["kind"] == "custom"
     }));
+    for (symbol, tag) in [
+        ("ValidateLt", "ErrUnderage"),
+        ("ValidateLe", "ErrAtMost"),
+        ("ValidateGt", "ErrOver"),
+        ("ValidateGe", "ErrAtLeast"),
+        ("ValidateEq", "ErrExactly"),
+        ("ValidateNe", "ErrNotExactly"),
+    ] {
+        assert!(
+            verification["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| {
+                    entry["symbol"] == symbol
+                        && entry["cases"].as_array().unwrap().iter().any(|case| {
+                            case["source_result"]["kind"] == "error"
+                                && case["source_result"]["tag"] == tag
+                                && case["matched"] == true
+                        })
+                }),
+            "missing verified error fixture for {symbol} / {tag}"
+        );
+    }
 
     let mut invalid_fixtures = fixtures_document.clone();
     invalid_fixtures["fixtures"][0]["cases"][0]["expected"]["tag"] =

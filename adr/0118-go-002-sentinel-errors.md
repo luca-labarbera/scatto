@@ -81,7 +81,9 @@ does not assert universal equivalence. Unit coverage verifies that a different
 Go sentinel tag or mismatched message produces `fixture_failed` and rejects
 custom expected errors with a different tag or message; the CLI rejects a
 custom expected tag outside the closed sentinel before running generated
-harnesses.
+harnesses. End-to-end fixtures cover all six accepted comparison operators;
+30 automatic boundary cases and 7 custom cases pass on macOS arm64 and OrbStack
+Linux x86_64.
 
 ## Impacted specifications
 

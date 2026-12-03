@@ -4540,7 +4540,9 @@ a different sentinel tag or a message mismatch yields `fixture_failed`. The
 `go002_custom_expected_errors_require_the_exact_sentinel` unit rejects both a
 wrong custom expected tag and message. The CLI integration validates the
 custom fixture schema and rejects a wrong expected sentinel tag before
-generated code executes.
+generated code executes. The Go package contains one candidate for each of the
+six supported comparison operators; all 30 automatic boundary fixtures and 7
+custom fixtures match on macOS and OrbStack Linux x86_64.
 The current macOS GO-002 integration test passes alongside the CLI all-targets
 suite and Clippy. Linux Go importer tests/vet and the exact Rust GO-002
 integration test pass in OrbStack. The broader Linux CLI all-targets suite is
