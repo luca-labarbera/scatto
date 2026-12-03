@@ -2,20 +2,18 @@
 
 This crate implements the optional native SQLite adapter linked by checked
 Scatto programs that use `std.sqlite`. It uses pinned `rusqlite` 0.43.0 and
-bundled SQLite source. The accepted adapter handshake is ABI v5; ABI v6 is
-present only in the local D164 candidate, pending owner approval. It retains
+bundled SQLite source. The current adapter handshake is ABI v6. It retains
 the connection API for opening, closing, executing, and querying with copied
 typed parameter records and adds the reusable-statement operations specified
 by owner-approved ADR 0124 (D162) and source transactions specified by
-owner-approved ADR 0125 (D163), plus the proposed prepared scalar query in
-ADR 0126 (D164). This reference describes the accepted ABI and identifies the
-local candidate below;
+owner-approved ADR 0125 (D163), plus the prepared scalar query in owner-approved
+ADR 0126 (D164). This reference describes the accepted ABI contract;
 implementation and local verification evidence are recorded in
 [STATUS.md](../../STATUS.md). ABIs v2 through v4 are historical: v2 added
 `query_int` and `NOT_FOUND`; v3 added `query_int2` and typed `SqlKind` row
-validation; v4 added reusable statements. Accepted ABI v5 adds source
-transactions. The local ABI-v6 D164 candidate adds a prepared scalar-statement
-query without changing the runtime call signature.
+validation; v4 added reusable statements; v5 added source transactions. ABI v6
+adds a prepared scalar-statement query without changing the runtime call
+signature.
 
 `query` returns an adapter-owned bounded result buffer released through the
 matching free function. `query_int` returns the first row's single SQLite
@@ -72,10 +70,7 @@ without an owner. The macOS Debug/Release and adapter checks pass. D163's
 native x86_64 remains untested. See ADR 0125 and `STATUS.md` for the accepted
 transaction contract and evidence. No transaction performance claim is made.
 
-## Proposed prepared scalar statement query (ADR 0126 / D164, local candidate)
-
-This operation and adapter ABI v6 are not an accepted release contract until
-the owner approves D164.
+## Prepared scalar statement query (ADR 0126 / D164, owner-approved)
 
 `statement_query_int2(statement, first, second)` borrows a prepared
 `Statement`, binds exactly two `i64` values and returns the first row's single

@@ -295,10 +295,9 @@ local `linux/amd64` emulation on ARM. Native x86_64 hardware remains untested,
 so M6.2 is still in progress. See [STATUS.md](../STATUS.md) for focused
 evidence.
 
-## Proposed prepared scalar statement query (M6.2 / D164, local candidate)
+## Prepared scalar statement query (M6.2 / D164, owner-approved)
 
-This operation is implemented locally but is not part of the accepted source
-contract until D164 receives owner approval.
+Owner approval for this source API was recorded on 2026-12-03.
 
 `std.sqlite.statement_query_int2` borrows a prepared `Statement`, binds exactly
 two `Int` values and returns the first row's single SQLite INTEGER value as

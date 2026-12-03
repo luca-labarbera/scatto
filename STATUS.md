@@ -4884,8 +4884,9 @@ reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
 resources are implemented and verified below. D163 source transactions are
 implemented and verified on macOS plus local `linux/amd64` emulation; native
-x86_64 hardware remains untested. D164 is a local candidate pending owner
-approval; macOS and local `linux/amd64` emulation gates now pass.
+x86_64 hardware remains untested. Owner-approved D164 source and adapter gates
+pass on macOS and local `linux/amd64` emulation; native x86_64 hardware remains
+untested.
 Schema/query binding, stale-schema checks, migration tooling, broader native
 Linux coverage and target release packaging remain open.
 The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
@@ -5307,12 +5308,13 @@ its complete size inventory remain open. M6.2 also remains in progress for a
 native x86_64 host, schema binding, stale-schema policy and migrations. No
 transaction performance claim is made.
 
-## M6.2 D164 prepared scalar statement query — local candidate; owner approval pending
+## M6.2 D164 prepared scalar statement query — owner-approved; local gates pass
 
-ADR 0126 is a proposed API contract. The implementation and local gates pass;
-this candidate is not yet accepted as a supported source API.
+ADR 0126/D164 was owner-approved on 2026-12-03. The operation is accepted in
+the source API; M6.2 remains in progress for broader distribution and schema
+work.
 
-ADR 0126 proposes
+Owner-approved ADR 0126 defines
 `std.sqlite.statement_query_int2(statement, first, second) -> Result<Int, DbError>`.
 It borrows the D162 affine `Statement`, binds two integers directly and returns
 the first single-column INTEGER without constructing `SqlValue` arrays or a
@@ -5380,8 +5382,8 @@ source execution under GC stress and extracted Release executable smoke. The
 standalone adapter suite passed 51 tests plus one doctest. Native x86_64
 hardware remains untested; no home server or CI was used.
 
-M6.2 remains in progress for D164 owner approval, native x86_64 coverage,
-schema binding, stale-schema policy, migrations and final release packaging.
+M6.2 remains in progress for native x86_64 coverage, schema binding,
+stale-schema policy, migrations and final release packaging.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 
