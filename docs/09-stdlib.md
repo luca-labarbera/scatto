@@ -206,7 +206,7 @@ diagnostics and a copied Release executable smoke pass on macOS arm64 and
 local `linux/amd64` emulation on ARM. Native x86_64 hardware remains untested;
 M6.2 stays in progress. See [STATUS.md](../STATUS.md) for verification details.
 
-## Prepared scalar SQLite statement query (M6.2 / D164)
+## Proposed prepared scalar SQLite statement query (M6.2 / D164)
 
 `std.sqlite.statement_query_int2(statement, first, second)` borrows a prepared
 `Statement`, binds exactly two `Int` values and returns a scalar `Int` in a
@@ -215,12 +215,14 @@ M6.2 stays in progress. See [STATUS.md](../STATUS.md) for verification details.
 `SqlValue` arrays. Its effects remain `[Database, FileRead, FileWrite]` to
 preserve the WAL/SHM sidecar policy.
 
-D164 advances the optional adapter ABI to v6, operation 34; the runtime ABI
-and affine Statement ownership remain unchanged. The 20x20 AC benchmark
+D164 proposes advancing the optional adapter ABI to v6, operation 34; the
+runtime ABI and affine Statement ownership remain unchanged. This source API
+is a local candidate pending owner approval. Its 20x20 AC benchmark
 measured parity with Rust `prepare_cached` and 13.9% lower wall time than Rust
 `query_row` for this workload. See the benchmark README and raw records; this
-is not a general language-performance claim. Linux x86_64 verification is
-still pending.
+is not a general language-performance claim. Source and adapter tests pass
+under local OrbStack `linux/amd64` emulation; native x86_64 hardware remains
+untested.
 
 ## JSON design
 

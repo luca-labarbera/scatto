@@ -2,18 +2,20 @@
 
 This crate implements the optional native SQLite adapter linked by checked
 Scatto programs that use `std.sqlite`. It uses pinned `rusqlite` 0.43.0 and
-bundled SQLite source. The current adapter handshake is ABI v6. It retains
+bundled SQLite source. The accepted adapter handshake is ABI v5; ABI v6 is
+present only in the local D164 candidate, pending owner approval. It retains
 the connection API for opening, closing, executing, and querying with copied
 typed parameter records and adds the reusable-statement operations specified
 by owner-approved ADR 0124 (D162) and source transactions specified by
-owner-approved ADR 0125 (D163), plus the prepared scalar query specified by
-ADR 0126 (D164). This reference describes the ABI contract;
+owner-approved ADR 0125 (D163), plus the proposed prepared scalar query in
+ADR 0126 (D164). This reference describes the accepted ABI and identifies the
+local candidate below;
 implementation and local verification evidence are recorded in
-[STATUS.md](../../STATUS.md). ABIs v2 through v5 are historical: v2 added
+[STATUS.md](../../STATUS.md). ABIs v2 through v4 are historical: v2 added
 `query_int` and `NOT_FOUND`; v3 added `query_int2` and typed `SqlKind` row
-validation; v4 added reusable statements; v5 added source transactions. ABI v6
-adds a prepared scalar-statement query without changing the runtime call
-signature.
+validation; v4 added reusable statements. Accepted ABI v5 adds source
+transactions. The local ABI-v6 D164 candidate adds a prepared scalar-statement
+query without changing the runtime call signature.
 
 `query` returns an adapter-owned bounded result buffer released through the
 matching free function. `query_int` returns the first row's single SQLite
@@ -67,11 +69,13 @@ it cannot establish that the transaction ended. An FFI panic also retires the
 parent, so an unreturned or uncompleted transaction cannot remain active
 without an owner. The macOS Debug/Release and adapter checks pass. D163's
 `linux/amd64` emulation and copied executable smoke are recorded in `STATUS.md`;
-native x86_64 remains untested. D164's ABI-v6 Linux gate is pending. See ADR
-0125 and `STATUS.md` for the contract and evidence. No transaction performance
-claim is made.
+native x86_64 remains untested. See ADR 0125 and `STATUS.md` for the accepted
+transaction contract and evidence. No transaction performance claim is made.
 
-## Prepared scalar statement query (ADR 0126 / D164, locally verified)
+## Proposed prepared scalar statement query (ADR 0126 / D164, local candidate)
+
+This operation and adapter ABI v6 are not an accepted release contract until
+the owner approves D164.
 
 `statement_query_int2(statement, first, second)` borrows a prepared
 `Statement`, binds exactly two `i64` values and returns the first row's single
@@ -92,9 +96,10 @@ The 20x20 AC run on macOS arm64 measured 12.019 ms median, at statistical
 parity with Rust `prepare_cached` and 13.9% faster than Rust `query_row` for
 the tested workload. The adapter passed 51 unit tests and one doctest; the
 source fixture passed Debug/Release under GC stress. Full benchmark manifest
-and raw samples are linked from `benches/sqlite/README.md`. The required
-ABI-v6 Linux x86_64 gate remains pending; no general language-performance
-claim is made.
+and raw samples are linked from `benches/sqlite/README.md`. The source and
+adapter suites pass under local OrbStack `linux/amd64` emulation; native
+x86_64 hardware remains untested. No general language-performance claim is
+made.
 
 The process-wide handle registry uses opaque generation-checked tokens and a
 per-connection mutex. The runtime validates manifest filesystem roots before

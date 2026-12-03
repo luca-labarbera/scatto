@@ -295,7 +295,10 @@ local `linux/amd64` emulation on ARM. Native x86_64 hardware remains untested,
 so M6.2 is still in progress. See [STATUS.md](../STATUS.md) for focused
 evidence.
 
-## Prepared scalar statement query (M6.2 / D164, locally verified)
+## Proposed prepared scalar statement query (M6.2 / D164, local candidate)
+
+This operation is implemented locally but is not part of the accepted source
+contract until D164 receives owner approval.
 
 `std.sqlite.statement_query_int2` borrows a prepared `Statement`, binds exactly
 two `Int` values and returns the first row's single SQLite INTEGER value as
@@ -315,8 +318,9 @@ The 2026-12-03 20x20 profile on AC measured 12.019 ms median on Scatto, at
 statistical parity with Rust `prepare_cached` (paired ratio 1.000, 95% interval
 0.986..1.014) and 13.9% below Rust `query_row`. It was faster than Go and
 Python for this workload. See the benchmark README and raw records; these
-results make no general language-performance claim. The Linux x86_64 gate
-remains pending.
+results make no general language-performance claim. The source and adapter
+tests pass under local OrbStack `linux/amd64` emulation; native x86_64 hardware
+remains untested.
 
 For `query`, callers define a typed row decoder explicitly in Scatto: check
 the projected width with `array.len`, use `array.get` at selected column

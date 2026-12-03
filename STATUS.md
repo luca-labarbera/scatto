@@ -4884,7 +4884,8 @@ reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
 resources are implemented and verified below. D163 source transactions are
 implemented and verified on macOS plus local `linux/amd64` emulation; native
-x86_64 hardware remains untested. D164's ABI-v6 Linux gate is still open.
+x86_64 hardware remains untested. D164 is a local candidate pending owner
+approval; macOS and local `linux/amd64` emulation gates now pass.
 Schema/query binding, stale-schema checks, migration tooling, broader native
 Linux coverage and target release packaging remain open.
 The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
@@ -5306,9 +5307,12 @@ its complete size inventory remain open. M6.2 also remains in progress for a
 native x86_64 host, schema binding, stale-schema policy and migrations. No
 transaction performance claim is made.
 
-## M6.2 D164 prepared scalar statement query — macOS verified; ABI-v6 Linux pending
+## M6.2 D164 prepared scalar statement query — local candidate; owner approval pending
 
-ADR 0126 adds
+ADR 0126 is a proposed API contract. The implementation and local gates pass;
+this candidate is not yet accepted as a supported source API.
+
+ADR 0126 proposes
 `std.sqlite.statement_query_int2(statement, first, second) -> Result<Int, DbError>`.
 It borrows the D162 affine `Statement`, binds two integers directly and returns
 the first single-column INTEGER without constructing `SqlValue` arrays or a
@@ -5336,6 +5340,27 @@ and the adapter's standalone Clippy command passed. Root and adapter
 `cargo fmt --check` passed.
 ```
 
+Linux emulation on the same local OrbStack image passed:
+
+```text
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked -p scatto-cli --test sqlite_statements
+exit 0; 2 passed. The test built and ran Debug and Release programs under GC
+stress and copied the Release executable into an extracted package directory.
+
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+exit 0; 51 adapter tests and 1 doctest passed.
+```
+
 The new `statement-int2-v1` profile completed 20 warmups and 20 measured
 samples per variant on an Apple M4 Pro under AC power. All 280 rows passed the
 checksum, SQLite identity and read-only hash checks. Scatto's median was
@@ -5347,9 +5372,16 @@ manifest and samples are in
 `benches/raw/sqlite-statement-int2-v1-2026-12-03.{json,jsonl}`; this result is
 not a general language-performance claim.
 
-The ABI-v6 Linux x86_64 gate remains pending. No container or home server was
-used for D164. M6.2 remains in progress for this gate, schema binding,
-stale-schema policy, migrations and final release packaging.
+Local Linux verification used the owner-approved OrbStack Docker engine on the
+ARM Mac with `linux/amd64` emulation, rustc 1.97.1 and image digest
+`sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`.
+The `sqlite_statements` integration suite passed 2/2, including Debug/Release
+source execution under GC stress and extracted Release executable smoke. The
+standalone adapter suite passed 51 tests plus one doctest. Native x86_64
+hardware remains untested; no home server or CI was used.
+
+M6.2 remains in progress for D164 owner approval, native x86_64 coverage,
+schema binding, stale-schema policy, migrations and final release packaging.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 

@@ -156,21 +156,22 @@ pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
 
-## Optional SQLite adapter (current ABI 6)
+## Optional SQLite adapter (accepted ABI 5; local D164 candidate ABI 6)
 
 These are adapter-owned symbols, outside `ALL_RUNTIME_SYMBOLS`. The runtime
-calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact match to
-`SQLITE_ADAPTER_ABI_VERSION = 6` before dispatch. A mismatch fails closed and
-maps to `DbError.Sqlite`. ABIs 2 through 5 are historical: ABI 2 added
+calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact match to the
+adapter bundled with the executable. Accepted ABI 5 adds source transactions;
+the local, unapproved D164 candidate advances to ABI 6. A mismatch fails
+closed and maps to `DbError.Sqlite`. ABIs 2 through 4 are historical: ABI 2 added
 `query_int` and `NOT_FOUND`; ABI 3 added `query_int2` and typed `SqlKind` row
-validation; ABI 4 added reusable statements; ABI 5 added source transactions.
-ABI 6 retains those operations and adds a prepared scalar query. SQLite
-operations execute synchronously on the managed owner thread behind
+validation; ABI 4 added reusable statements. The D164 candidate retains those
+operations and adds a prepared scalar query. SQLite operations execute
+synchronously on the managed owner thread behind
 `NativeBoundary`; no adapter thread calls generated Scatto code.
 
 | Entry point | Runtime op | Affinity | Blocking | Managed | Effect | N>1 gate |
 |---|---:|---|---|---|---|---|
-| `scatto_sqlite_adapter_abi` | — | I | N | none | internal | exact ABI-v6 handshake |
+| `scatto_sqlite_adapter_abi` | — | I | N | none | internal | exact bundled ABI handshake; accepted v5 or local D164 candidate v6 |
 | `scatto_sqlite_adapter_open` | 1/2 | P | O | none | Database | P7: bounded native I/O ownership |
 | `scatto_sqlite_adapter_close` | 5 | P | O | none | Database | P7: bounded native I/O ownership |
 | `scatto_sqlite_adapter_execute` | 4 | P | O | none | Database | P7: bounded native I/O ownership |
@@ -201,13 +202,14 @@ out-of-range or future-generation tokens return `DbError.InvalidHandle`.
 may be active per connection; existing Connection and Statement operations on
 that connection participate. Commit/rollback consume the token, and parent
 close invalidates it. See `docs/04-runtime-abi.md`, ADR 0124, ADR 0125 and ADR
-0126 for the source contract. D162 and D163 pass local macOS and
+0126 for the D164 candidate contract. D162 and D163 pass local macOS and
 `linux/amd64`-emulated gates, including the copied executable smoke; native
-x86_64 hardware remains untested. D164 passes local macOS Debug/Release gates;
-its scalar profile is at parity with Rust `prepare_cached` and beats Rust
-`query_row` for this workload. The ABI-v6 Linux gate remains pending. Adapter,
-CLI and archive-size evidence is recorded in [STATUS.md](../STATUS.md); raw
-samples are in `benches/raw`. No general performance claim is made. M6.2
+x86_64 hardware remains untested. D164 is a local candidate pending owner
+approval; its source and adapter tests pass on macOS and under `linux/amd64`
+emulation. Native x86_64 hardware remains untested. Its scalar profile is at
+parity with Rust `prepare_cached` and beats Rust `query_row` for this workload.
+Adapter, CLI and archive-size evidence is recorded in [STATUS.md](../STATUS.md);
+raw samples are in `benches/raw`. No general performance claim is made. M6.2
 remains in progress.
 
 ## Optional HTTP server adapter (ABI 1)

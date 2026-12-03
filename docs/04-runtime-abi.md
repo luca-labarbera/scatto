@@ -702,7 +702,8 @@ D163 adds these transaction exports and operation tags:
 | `commit` | `scatto_sqlite_adapter_transaction_commit(transaction)` | 32 |
 | `rollback` / implicit cleanup | `scatto_sqlite_adapter_transaction_rollback(transaction)` | 33 |
 
-D164 adds one prepared scalar operation:
+D164 proposes one prepared scalar operation; the ABI-v6 implementation is a
+local candidate pending owner approval:
 
 | Source operation | Adapter export | Runtime op |
 |---|---|---:|
@@ -744,9 +745,10 @@ approved authorizer and WAL/SHM sidecar policy.
 D162's adapter, runtime dispatcher and source resource lowering are verified.
 D163's adapter, runtime and compiler implementation pass local macOS Debug and
 Release plus local `linux/amd64` emulation; native x86_64 hardware remains
-untested. D164's scalar statement path passes local macOS Debug/Release and a
-controlled 20x20 cross-language run, but its ABI-v6 Linux gate remains
-pending. The generic `statement_query` path trails Rust; the scalar
+untested. D164's scalar statement candidate passes local macOS Debug/Release,
+the 20x20 cross-language run, and the source/adapter suites under OrbStack
+`linux/amd64` emulation; native x86_64 hardware remains untested and owner
+approval is pending. The generic `statement_query` path trails Rust; the scalar
 `statement_query_int2` path is at parity with Rust `prepare_cached` and faster
 than Rust `query_row` in this workload. Focused test and tool results are in
 [STATUS.md](../STATUS.md); raw benchmark artifacts are in `benches/raw`. No
