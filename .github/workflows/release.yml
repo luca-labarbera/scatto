@@ -58,12 +58,24 @@ jobs:
           rustc --version --verbose
           cargo --version
           cc --version
+      - name: Fetch pinned SQLite adapter dependencies
+        run: cargo fetch --locked --target "${{ matrix.target }}" --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
       - name: Release tests
         run: |
           cargo test -p scatto-release --locked
           cargo test -p scatto-conformance --test native_mir --release --locked
       - name: Build release toolchain
         run: cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked
+      - name: Build optional SQLite adapter
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release --locked --offline \
+            --target "$TARGET" \
+            --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+          python3 scripts/write_sqlite_adapter_metadata.py \
+            --archive "$CARGO_TARGET_DIR/$TARGET/release/libscatto_sqlite_adapter.a" \
+            --target "$TARGET"
       - name: Package archives
         env:
           SOURCE_COMMIT: ${{ github.sha }}
@@ -71,6 +83,7 @@ jobs:
           "$CARGO_TARGET_DIR/release/scatto-release" package \
             --compiler "$CARGO_TARGET_DIR/release/scatto" \
             --runtime "$CARGO_TARGET_DIR/release/libscatto_runtime.a" \
+            --sqlite-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_sqlite_adapter.a" \
             --source-root . \
             --output dist/release \
             --source-commit "$SOURCE_COMMIT"

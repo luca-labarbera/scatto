@@ -197,10 +197,15 @@ archive basename and an adjacent `.metadata.json` sidecar with schema version,
 target triple, SQLite adapter ABI and archive SHA-256; the package manifests
 record the hash. The SPDX inventory merges the adapter's separate Cargo
 metadata and lockfile, matching package identity by name, version and source.
-Missing declared license text in the adapter dependency graph blocks
-packaging; an absent optional NOTICE file alone is not treated as a legal
-obligation. Cross-target release publication and native x86_64 gates remain
-open.
+The release workflow builds the adapter for its Linux x86_64 and macOS arm64
+matrix, creates this sidecar and passes the archive to both package formats.
+The extracted-toolchain smoke test also links and runs a SQLite program when
+the adapter is present. A local macOS arm64 package and SQLite smoke pass;
+the hosted Linux run and native x86_64 verification remain open. Missing
+license text is recorded as `NOASSERTION`, and unresolved NOTICE files remain
+visible in the inventory; local packaging can succeed with an incomplete
+inventory, but public release remains blocked. The sidecar is unsigned and
+does not establish upstream artifact provenance.
 
 `SqliteStatementHandle` is a copied opaque generation-checked token, never a
 SQLite or Rust pointer; SQL bytes are copied into adapter-owned storage at

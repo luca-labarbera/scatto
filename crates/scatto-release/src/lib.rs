@@ -656,6 +656,13 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
         smoke_http_server(&compiler, work_dir)?;
     }
 
+    let sqlite_adapter = root
+        .join("bin")
+        .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME);
+    if sqlite_adapter.is_file() {
+        smoke_sqlite(&compiler, &root.join("bin"), work_dir)?;
+    }
+
     let doctor = run_clean(&compiler, &project, work_dir, &["doctor", "--json"])?;
     require_success(&doctor, "packaged doctor")?;
     let _: serde_json::Value = serde_json::from_slice(&doctor.stdout).map_err(|error| {
@@ -684,6 +691,125 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
         version: metadata,
     })
 }
+
+fn smoke_sqlite(compiler: &Path, bin_dir: &Path, work_dir: &Path) -> Result<(), ReleaseError> {
+    let runtime_archive = bin_dir.join(scatto_abi::RUNTIME_ARCHIVE_BASENAME);
+    let sqlite_adapter = bin_dir.join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME);
+    require_regular_file(&runtime_archive, "packaged runtime archive")?;
+    require_regular_file(&sqlite_adapter, "packaged SQLite adapter archive")?;
+
+    let project = work_dir.join("sqlite-project");
+    let data = project.join("data");
+    create_directory(&project.join("src"))?;
+    create_directory(&data)?;
+    fs::write(
+        project.join("scatto.toml"),
+        "[package]\nname = \"sqlite_smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./data\"]\nfilesystem_write = [\"./data\"]\n",
+    )
+    .map_err(|error| ReleaseError::io("write SQLite smoke manifest", &project, error))?;
+    fs::write(project.join("src/main.sctt"), SQLITE_SMOKE_SOURCE)
+        .map_err(|error| ReleaseError::io("write SQLite smoke source", &project, error))?;
+
+    let build = clean_command(compiler, &project, work_dir, &["build"])
+        .env("SCATTO_RUNTIME_ARCHIVE", &runtime_archive)
+        .env("SCATTO_SQLITE_ADAPTER_ARCHIVE", &sqlite_adapter)
+        .output()
+        .map_err(|error| ReleaseError::io("execute packaged SQLite build", compiler, error))?;
+    require_success(&build, "packaged SQLite build")?;
+
+    let executable = project.join("dist/program");
+    require_regular_file(&executable, "packaged SQLite smoke executable")?;
+    let data_root = fs::canonicalize(&data)
+        .map_err(|error| ReleaseError::io("resolve SQLite smoke data directory", &data, error))?;
+    let output = Command::new(&executable)
+        .current_dir(&project)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", work_dir.join("home"))
+        .env("TMPDIR", work_dir.join("tmp"))
+        .env("LC_ALL", "C")
+        .env("SCATTO_GC_STRESS", "1")
+        .env("SCATTO_FS_READ_ROOT_COUNT", "1")
+        .env("SCATTO_FS_READ_ROOT_0", &data_root)
+        .env("SCATTO_FS_WRITE_ROOT_COUNT", "1")
+        .env("SCATTO_FS_WRITE_ROOT_0", &data_root)
+        .output()
+        .map_err(|error| ReleaseError::io("execute packaged SQLite smoke", &executable, error))?;
+    require_success(&output, "packaged SQLite run")?;
+    if output.stdout != b"42\n42\nscatto-sqlite-ok\n" {
+        return Err(ReleaseError::new(format!(
+            "packaged SQLite run produced {:?}, expected 42, 42, and scatto-sqlite-ok",
+            String::from_utf8_lossy(&output.stdout)
+        )));
+    }
+    if !output.stderr.is_empty() {
+        return Err(ReleaseError::new(format!(
+            "packaged SQLite run wrote stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+const SQLITE_SMOKE_SOURCE: &str = r#"import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+fn first_row(rows: Array<Array<SqlValue>>) -> Result<Array<SqlValue>, DbError> {
+    return match array.get(rows, 0) {
+        Some(row) => Ok(row),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn run_database() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+    let connection = sqlite.open_readwrite("./data/smoke.sqlite")?
+    using database = connection
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE records (id INTEGER, label TEXT NOT NULL)", empty)?
+    let id = array.push(empty, sql.int_value(42))
+    let values = array.push(id, sql.text_value("scatto-sqlite-ok"))
+    let _inserted = sqlite.execute(database, "INSERT INTO records VALUES (?1, ?2)", values)?
+
+    let scalar_statement = sqlite.prepare(database, "SELECT ?1 + ?2")?
+    using scalar_query = scalar_statement
+    let scalar = sqlite.statement_query_int2(scalar_query, 40, 2)?
+    if scalar != 42 { return Err(DbError.TypeMismatch) }
+
+    let row_statement = sqlite.prepare(database, "SELECT id, label FROM records")?
+    using row_query = row_statement
+    let rows = sqlite.statement_query(row_query, empty)?
+    let row = first_row(rows)?
+    let empty_schema: Array<SqlKind> = array.empty()
+    let integer_kind = array.push(empty_schema, sql.int_kind())
+    let schema = array.push(integer_kind, sql.text_kind())
+    let _validated = sql.validate_row(row, schema)?
+    let id_result = match array.get(row, 0) {
+        Some(value) => sql.as_int(value),
+        None => Err(DbError.NotFound),
+    }
+    let actual_id = id_result?
+    let label_result = match array.get(row, 1) {
+        Some(value) => sql.as_text(value),
+        None => Err(DbError.NotFound),
+    }
+    let label = label_result?
+    if actual_id != 42 || label != "scatto-sqlite-ok" { return Err(DbError.TypeMismatch) }
+    io.print_int(scalar)
+    io.print_int(actual_id)
+    io.print(label)
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let outcome = run_database()
+    let _reported = match outcome {
+        Ok(_) => (),
+        Err(_) => io.print("sqlite: operation failed"),
+    }
+}
+"#;
 
 fn validate_source_commit(commit: &str) -> Result<(), ReleaseError> {
     if commit.len() != 40
