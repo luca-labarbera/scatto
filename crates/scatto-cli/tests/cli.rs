@@ -5789,18 +5789,24 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
     );
 
     let fixtures_path = project.root.join("go002-fixtures.json");
+    let fixtures_document = serde_json::json!({
+        "schema": 1,
+        "fixtures": [{
+            "symbol": "Validate",
+            "cases": [
+                {"id": "negative", "inputs": [-1], "expected": {"kind": "error", "tag": "ErrUnderage", "message": "underage:\nminimum é"}},
+                {"id": "valid", "inputs": [22], "expected": {"kind": "ok", "value": 22}}
+            ]
+        }]
+    });
+    validate_schema(
+        "../../schemas/extensions/go-verification-fixtures.schema.json",
+        &fixtures_document,
+        "GO-002 verification fixtures",
+    );
     fs::write(
         &fixtures_path,
-        serde_json::to_vec(&serde_json::json!({
-            "schema": 1,
-            "fixtures": [{
-                "symbol": "Validate",
-                "cases": [
-                    {"id": "negative", "inputs": [-1], "expected": {"kind": "error", "tag": "ErrUnderage", "message": "underage:\nminimum é"}},
-                    {"id": "valid", "inputs": [22], "expected": {"kind": "ok", "value": 22}}
-                ]
-            }]
-        })).unwrap(),
+        serde_json::to_vec(&fixtures_document).unwrap(),
     )
     .unwrap();
     let verify = project.command_with_env(
@@ -5846,6 +5852,45 @@ fn go002_closed_sentinel_errors_convert_to_a_tagged_result() {
         case["source_result"] == serde_json::json!({"kind":"ok", "value":22})
             && case["kind"] == "custom"
     }));
+
+    let mut invalid_fixtures = fixtures_document.clone();
+    invalid_fixtures["fixtures"][0]["cases"][0]["expected"]["tag"] =
+        serde_json::json!("ErrDifferent");
+    let invalid_fixtures_path = project.root.join("go002-invalid-fixtures.json");
+    fs::write(
+        &invalid_fixtures_path,
+        serde_json::to_vec(&invalid_fixtures).unwrap(),
+    )
+    .unwrap();
+    let invalid_verify = project.command_with_env(
+        &[
+            "rewrite",
+            "verify",
+            migration_path,
+            "--module",
+            "example.test/go002",
+            "--source",
+            source,
+            "--converted",
+            converted.to_str().unwrap(),
+            "--approve-execution",
+            "--offline",
+            "--fixtures",
+            invalid_fixtures_path.to_str().unwrap(),
+        ],
+        &importer_env,
+    );
+    assert_eq!(
+        invalid_verify.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&invalid_verify.stdout),
+        String::from_utf8_lossy(&invalid_verify.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&invalid_verify.stderr)
+            .contains("custom expected error must match the candidate sentinel tag and message")
+    );
 }
 
 #[test]
