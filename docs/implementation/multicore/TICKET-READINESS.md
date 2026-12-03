@@ -62,7 +62,7 @@ P3-P4, but runtime enablement remains gated by worker safety and permissions.
 ## P2 - Worker registry, synchronized heap, STW
 
 The state table, lock order, STW sequence and root-transfer matrix are in
-[`docs/26-p2-p3-scheduler-state-contract.md`](docs/26-p2-p3-scheduler-state-contract.md).
+[`docs/26-p2-p3-scheduler-state-contract.md`](../../26-p2-p3-scheduler-state-contract.md).
 
 Entry criteria:
 
@@ -129,7 +129,7 @@ Exit gate:
 ## P3 - Managed M:N scheduler and work stealing
 
 The task transition table, wake/queue rules and failure matrix are in
-[`docs/26-p2-p3-scheduler-state-contract.md`](docs/26-p2-p3-scheduler-state-contract.md).
+[`docs/26-p2-p3-scheduler-state-contract.md`](../../26-p2-p3-scheduler-state-contract.md).
 
 Entry criteria:
 
@@ -195,7 +195,7 @@ Exit gate:
 ## P4 - Transfer/Share, task groups and channels
 
 The capability derivation, group shape and channel ownership proposals are in
-[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md). They require an ADR and
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md). They require an ADR and
 are not enabled API.
 
 Entry criteria:
@@ -250,7 +250,7 @@ Exit gate:
 ## P5 - Named CPU mappers and `std.parallel`
 
 The function-value grammar and callback ABI proposals are in
-[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
@@ -294,7 +294,7 @@ Exit gate:
 ## P6 - Capturing closures, allocation and SIMD readiness
 
 The closure, allocator and SIMD-readiness proposals are in
-[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
@@ -341,9 +341,9 @@ Exit gate:
 ## P7 - Adapters, configuration, diagnostics and platforms
 
 The configuration precedence, stats schema and adapter classification proposals
-are in [`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
+are in [`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 The complete 54-symbol classification is in
-[`docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`](docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md).
+[`docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`](P7-ADAPTER-CLASSIFICATION.md).
 
 Entry criteria:
 
@@ -385,9 +385,9 @@ Exit gate:
 ## P8 - Go bridge and database integration
 
 The bridge and database ownership proposals are in
-[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
 The proposed process/database ownership matrix is in
-[`docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`](docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md).
+[`docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md).
 
 Entry criteria:
 

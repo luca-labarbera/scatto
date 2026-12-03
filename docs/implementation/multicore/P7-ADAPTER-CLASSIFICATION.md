@@ -2,7 +2,7 @@
 
 Status: proposed P7 classification for runtime ABI `0.34.0`. It classifies all
 97 `scatto_rt_*` entry points currently listed in
-[`docs/22-native-adapter-inventory.md`](docs/22-native-adapter-inventory.md).
+[`docs/22-native-adapter-inventory.md`](../../22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
 
 The classification uses the categories required by extension 31 and the

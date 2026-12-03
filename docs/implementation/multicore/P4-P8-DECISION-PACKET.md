@@ -12,9 +12,9 @@ the owner can reject a choice explicitly.
 Executable contract models for P4-P6 are in
 `crates/scatto-runtime/tests/parallel_contract_model.rs`. The complete P7
 adapter classification is in
-[`docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`](docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md), and the P8
+[`docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`](P7-ADAPTER-CLASSIFICATION.md), and the P8
 process/database ownership matrix is in
-[`docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`](docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md). These artifacts
+[`docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md). These artifacts
 reduce implementation ambiguity but do not ratify syntax, APIs or runtime
 behavior. The P5 model additionally pins ordered-only output and
 first-observed error selection without partial publication; the P4 model pins
