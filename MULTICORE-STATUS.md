@@ -880,6 +880,34 @@ This covers the filesystem full-read plus GC portion of T-P05. Channel
 suspension, worker registration/exit during a native call, worker limits and
 process-level failure handling remain open. T-P05 as a whole remains open.
 
+## T-P06 nested Array roots across workers
+
+`p2_stw_preserves_nested_string_arrays_from_a_second_worker` adds a source-
+level root-graph case. A second registered worker builds `Array<Array<String>>`
+under allocation stress, clears the intermediate String and inner-Array root
+slots, and publishes only the outer Array before entering `IdleQuiescent`. The
+main worker completes a real collection, then the helper resumes and reads the
+original String through both Array objects. This exercises the descriptor
+chain, worker-root snapshot and GC-stress allocation path together. The test
+runs in a child with an eight-second hard deadline so a failed rendezvous
+cannot leave the runtime test process or worker registry stuck.
+
+Verification on the local macOS arm64 host:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-runtime --lib -j1 -- --test-threads=1
+exit 0; 220 passed, 26 ignored, including the nested second-worker case.
+
+./scripts/cargo clippy --locked --offline -p scatto-runtime --all-targets -j1 -- -D warnings
+exit 0
+
+./scripts/cargo fmt --all -- --check
+exit 0
+```
+
+This is one nested-root fixture, not the retained task-result or channel-root
+coverage required by T-P06; the ticket remains open and production remains N=1.
+
 ## P3a bounded work-stealing queue core
 
 Status: integrated queue module at `81c2612`, above the integrated P2a/P2b

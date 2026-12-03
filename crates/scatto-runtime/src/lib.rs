@@ -4619,6 +4619,166 @@ mod tests {
     }
 
     #[test]
+    fn p2_stw_preserves_nested_string_arrays_from_a_second_worker() {
+        const CHILD_ENV: &str = "SCATTO_P06_NESTED_ROOT_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            p2_nested_string_array_root_gc_body();
+            return;
+        }
+
+        let mut child = std::process::Command::new(
+            std::env::current_exe().expect("runtime test executable path"),
+        )
+        .args([
+            "--exact",
+            "tests::p2_stw_preserves_nested_string_arrays_from_a_second_worker",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hard-deadline child");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if let Some(status) = child.try_wait().expect("poll child test") {
+                let output = child.wait_with_output().expect("collect child test output");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    stdout.contains("p2_stw_preserves_nested_string_arrays_from_a_second_worker"),
+                    "child did not run the selected test: {stdout}"
+                );
+                assert!(
+                    status.success(),
+                    "nested-root child failed: stdout={} stderr={}",
+                    stdout,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("nested-root child exceeded its 8s hard deadline");
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    #[expect(
+        unused_assignments,
+        reason = "the collector observes root updates through the published RootEntry"
+    )]
+    fn p2_nested_string_array_root_gc_body() {
+        let _guard = test_lock();
+        worker::claim_managed_thread();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+
+        // Each Array object uses its own Array -> Pointer descriptor. The outer
+        // Array keeps the inner Array handle alive; the inner descriptor then
+        // traces its String elements.
+        let inner_descriptor = shared_string_array_object_descriptor();
+        let outer_descriptor = inner_descriptor;
+
+        scatto_rt_gc_stress(1);
+        worker::enter_test_idle_quiescent();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let (value_tx, value_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _worker_guard = worker::begin_test_worker_thread().expect("second worker");
+            let mut string_root = 0usize;
+            let mut inner_root = 0usize;
+            let mut outer_root = 0usize;
+            let mut entries = [
+                RootEntry {
+                    address: &mut string_root as *mut usize as usize,
+                    descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+                },
+                RootEntry {
+                    address: &mut inner_root as *mut usize as usize,
+                    descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+                },
+                RootEntry {
+                    address: &mut outer_root as *mut usize as usize,
+                    descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+                },
+            ];
+            // SAFETY: all entries point to live stack slots and use the static pointer descriptor.
+            unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
+
+            string_root = managed_string(b"nested-worker-root") as usize;
+            // SAFETY: both descriptors point into the static Array -> Pointer root blob.
+            inner_root = unsafe {
+                scatto_rt_array_empty(
+                    inner_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                )
+            } as usize;
+            // SAFETY: the inner array and String are rooted and match their descriptors.
+            inner_root = unsafe {
+                scatto_rt_array_push(
+                    inner_root as *const u8,
+                    inner_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                    &string_root as *const usize as *const u8,
+                )
+            } as usize;
+            string_root = 0;
+
+            // SAFETY: the outer descriptor points to the static Array -> Pointer root blob.
+            outer_root = unsafe {
+                scatto_rt_array_empty(
+                    outer_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                )
+            } as usize;
+            // SAFETY: both arrays are rooted; the outer element is one managed Array pointer.
+            outer_root = unsafe {
+                scatto_rt_array_push(
+                    outer_root as *const u8,
+                    outer_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+                    &inner_root as *const usize as *const u8,
+                )
+            } as usize;
+            inner_root = 0;
+            scatto_rt_gc_stress(0);
+            worker::enter_test_idle_quiescent();
+            ready_tx.send(()).expect("publish nested root");
+            resume_rx.recv().expect("wait for collection");
+            worker::exit_test_idle_quiescent();
+
+            // SAFETY: the live outer root traces through both Array descriptors to the String.
+            let nested = unsafe { scatto_rt_array_get(outer_root as *const u8, 0) };
+            // SAFETY: the outer array has exactly one pointer element.
+            let inner = unsafe { ptr::read_unaligned(nested.cast::<usize>()) };
+            // SAFETY: the inner Array remains reachable through the rooted outer Array.
+            let nested_text = unsafe { scatto_rt_array_get(inner as *const u8, 0) };
+            // SAFETY: the inner array has exactly one pointer element.
+            let text = unsafe { ptr::read_unaligned(nested_text.cast::<usize>()) };
+            let value = object_bytes(text).to_vec();
+            scatto_rt_roots_pop();
+            value_tx.send(value).expect("return nested managed value");
+        });
+
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("worker builds and publishes the nested root");
+        worker::exit_test_idle_quiescent();
+        scatto_rt_gc_stress(0);
+        collect_garbage_with_timeout(std::time::Duration::from_millis(500))
+            .expect("nested worker root must survive the collection rendezvous");
+
+        resume_tx.send(()).expect("resume nested root owner");
+        let value = value_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("read nested value after collection");
+        assert_eq!(value.as_slice(), b"nested-worker-root");
+        handle.join().expect("nested-root worker exits cleanly");
+        scatto_rt_gc_collect();
+        assert_eq!(worker::registered_worker_count(), 1);
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
     fn p2_stw_watchdog_aborts_without_sweeping() {
         let _guard = test_lock();
         worker::claim_managed_thread();
@@ -6712,6 +6872,11 @@ mod tests {
             root_offset: 0,
             reserved: 0,
         }
+    }
+
+    fn shared_string_array_object_descriptor() -> &'static TestObjectDescriptor {
+        static DESCRIPTOR: OnceLock<TestObjectDescriptor> = OnceLock::new();
+        DESCRIPTOR.get_or_init(|| container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB))
     }
 
     #[test]

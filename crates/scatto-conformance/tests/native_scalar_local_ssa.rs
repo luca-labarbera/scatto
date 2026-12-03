@@ -116,16 +116,23 @@ fn main() -> Int {
         String::from_utf8_lossy(&compilation.stderr)
     );
 
+    // The parent launches this test binary with the switch set before any
+    // codegen, avoiding mutation of process-wide environment state in Rust.
+    let ssa_name = match env::var("SCATTO_OPT_LOCAL_SSA").as_deref() {
+        Ok("1") => "enabled",
+        Ok("0") => "disabled",
+        other => panic!("parent must set SCATTO_OPT_LOCAL_SSA to 0 or 1: {other:?}"),
+    };
     for (profile_name, profile) in [
         ("debug", CodegenProfile::Debug),
         ("release", CodegenProfile::Release),
     ] {
         let object = emit_program_object_with_profile(&program, Some(&export), profile)
             .expect("native object");
-        let object_path = directory.join(format!("main-{profile_name}.o"));
+        let object_path = directory.join(format!("main-{ssa_name}-{profile_name}.o"));
         fs::write(&object_path, object).expect("write Scatto object");
 
-        let executable = directory.join(format!("scalar-local-ssa-{profile_name}"));
+        let executable = directory.join(format!("scalar-local-ssa-{ssa_name}-{profile_name}"));
         SystemLinker::new(&linker)
             .link_objects(
                 &[harness_object.as_path(), object_path.as_path()],
@@ -136,10 +143,14 @@ fn main() -> Int {
         let output = Command::new(executable)
             .output()
             .expect("execute native case");
-        assert_eq!(output.status.code(), Some(42), "{profile_name} profile");
+        assert_eq!(
+            output.status.code(),
+            Some(42),
+            "{profile_name} profile with SSA {ssa_name}"
+        );
         assert!(
             output.stderr.is_empty(),
-            "{profile_name} profile emitted stderr: {}",
+            "{profile_name} profile with SSA {ssa_name} emitted stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
