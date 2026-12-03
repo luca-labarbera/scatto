@@ -5676,6 +5676,29 @@ The container used image `rust:1.97.1-bookworm`, `--platform linux/amd64`,
 `/Volumes/SSD`.
 Native Linux hardware and hosted Linux CI remain open.
 
+#### Extracted SQLite release smoke with task-owned connection
+
+The release packager was rebuilt after commit `8b2edd8` and generated the
+macOS arm64 toolchain and target-kit archives with the optional SQLite adapter
+ABI v6. The extracted SQLite smoke now opens a connection, writes a row,
+awaits a lazy child task, then reuses that connection for prepared scalar and
+row queries under GC stress. `scatto-release smoke` returned `status=ok` with
+compiler ABI `0.32.0`. This is a package smoke only; no version tag or GitHub
+Release was created.
+
+```text
+./scripts/cargo build --release --locked --offline -p scatto-cli -p scatto-runtime -p scatto-release
+exit 0.
+
+target/release/scatto-release package --compiler target/release/scatto --runtime target/release/libscatto_runtime.a --sqlite-adapter target/release/libscatto_sqlite_adapter.a --source-root . --output target/m62-d168-package-committed --source-commit 8b2edd8d1801b726707b494b0e415d845e55af46 --sbom-created 2026-12-03T00:00:00Z
+exit 0; optional SQLite adapter bundled.
+
+target/release/scatto-release smoke --archive /Volumes/SSD/Codex/scatto/scatto-spec/target/m62-d168-package-committed/scatto-0.1.0-aarch64-apple-darwin.tar.gz --work-dir /Volumes/SSD/Codex/scatto/scatto-spec/target/m62-d168-release-smoke-committed
+status=ok; extracted version/ABI/target matched; SQLite smoke passed with connection reuse after await.
+```
+
+Toolchain archive SHA-256: `53cb64f2834f83adf658f95d427ce0408dda2a4934d250d60d5aa02de6038557` (14,014,671 bytes). Target kit SHA-256: `853878194319313344a08abe62a6254e23d33bf8d2fd10168c37906941a6c41e` (6,440,133 bytes). `notices.complete=false` remains disclosed in the package. No tag or release was created.
+
 ## M5.5 D166 nullable SQL codecs — workspace verified
 
 Owner-approved ADR 0128/D166 adds `nullable_kind(SqlKind)` and exact typed
