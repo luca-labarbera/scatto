@@ -234,6 +234,14 @@ listed here. The current native codec dispatcher still requires the optional
 SQLite adapter archive at link time, even when source imports only `std.sql`
 and performs no database operation.
 
+D166 adds the pure `std.sql.nullable_kind(SqlKind)` constructor and five
+`as_optional_*` decoders listed in `docs/09-stdlib.md`. They return `None` for
+the Null tag and `Some(T)` only for the exact matching tag; `validate_row`
+allows Null only in a position whose descriptor was wrapped as nullable.
+Existing exact decoders and the Bool-versus-SQLite-INTEGER rule are unchanged.
+The positional decoder contract remains explicit and does not infer a record
+schema or generate field mapping.
+
 `Connection` is affine. `using` closes it on scope exit; explicit `close`
 consumes it. `SqlValue` supports `null_value`, `int_value`, `float_value`,
 `text_value`, `blob_value` and `bool_value`, with matching `as_*` conversions
@@ -343,6 +351,16 @@ checks, not an OS sandbox, and retain a check/open TOCTOU window. Limits are
 cell/transfer. The native adapter is an optional pinned archive linked only
 when checked source reaches `std.sqlite`; consumers must distribute it beside
 the compiler or set `SCATTO_SQLITE_ADAPTER_ARCHIVE`.
+
+## App-owned SQLite migrations (M6.2 / D167)
+
+Migrations are ordinary application code built from `std.sqlite` statements
+and affine transactions. The application owns the ordered version ledger and
+invokes migrations explicitly; each schema step and its ledger update share a
+transaction. The current migration step rolls back on failure, while earlier
+committed steps remain applied. There is no built-in discovery or runner,
+automatic execution, checksum policy or migration API. D167 adds only a
+verified source example; runtime and adapter ABI remain unchanged.
 
 ## Initial package contracts
 

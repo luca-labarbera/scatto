@@ -187,6 +187,21 @@ operations execute synchronously on the managed owner thread behind
 | `scatto_sqlite_adapter_transaction_rollback` | 33 | P | O | none | Database | consumes transaction; also backs implicit cleanup |
 | `scatto_sqlite_adapter_statement_query_int2` | 34 | P | O | none | Database | two direct integer bindings; scalar INTEGER output |
 
+D166 adds `std.sql` nullable-kind and optional-value operations at runtime
+dispatcher tags 35..40. These tags have no `scatto_sqlite_adapter_*` export
+and do not change adapter ABI v6 or the runtime call ABI.
+
+`scatto-release package --sqlite-adapter PATH` can include the optional static
+archive in both the host toolchain and target kit. It requires the pinned
+archive basename and an adjacent `.metadata.json` sidecar with schema version,
+target triple, SQLite adapter ABI and archive SHA-256; the package manifests
+record the hash. The SPDX inventory merges the adapter's separate Cargo
+metadata and lockfile, matching package identity by name, version and source.
+Missing declared license text in the adapter dependency graph blocks
+packaging; an absent optional NOTICE file alone is not treated as a legal
+obligation. Cross-target release publication and native x86_64 gates remain
+open.
+
 `SqliteStatementHandle` is a copied opaque generation-checked token, never a
 SQLite or Rust pointer; SQL bytes are copied into adapter-owned storage at
 prepare time. The adapter resolves each statement through its parent
@@ -210,6 +225,8 @@ under `linux/amd64` emulation. Its scalar profile is at parity with Rust
 For schema changes, D165 verifies transparent cached-statement reprepare,
 caller validation of the current projection, and `DbError.Sqlite` when SQL is
 invalidated.
+Application-owned migrations under D167 use existing transaction and
+statement operations; this adds no native adapter entry point or ABI change.
 Adapter, CLI and archive-size evidence is recorded in [STATUS.md](../STATUS.md);
 raw samples are in `benches/raw`. No general performance claim is made. M6.2
 remains in progress.

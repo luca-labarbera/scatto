@@ -46,11 +46,11 @@ pub(crate) struct VendoredPsl {
 #[derive(Debug, Deserialize)]
 pub(crate) struct CargoMetadata {
     pub(crate) packages: Vec<CargoPackage>,
-    resolve: CargoResolve,
-    workspace_root: String,
+    pub(crate) resolve: CargoResolve,
+    pub(crate) workspace_root: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub(crate) struct CargoPackage {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -62,19 +62,19 @@ pub(crate) struct CargoPackage {
 }
 
 #[derive(Debug, Deserialize)]
-struct CargoResolve {
-    nodes: Vec<CargoNode>,
+pub(crate) struct CargoResolve {
+    pub(crate) nodes: Vec<CargoNode>,
 }
 
-#[derive(Debug, Deserialize)]
-struct CargoNode {
-    id: String,
-    deps: Vec<CargoNodeDep>,
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct CargoNode {
+    pub(crate) id: String,
+    pub(crate) deps: Vec<CargoNodeDep>,
 }
 
-#[derive(Debug, Deserialize)]
-struct CargoNodeDep {
-    pkg: String,
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct CargoNodeDep {
+    pub(crate) pkg: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +87,8 @@ pub(crate) struct CargoLock {
 struct CargoLockPackage {
     name: String,
     version: String,
+    #[serde(default)]
+    source: Option<String>,
     checksum: Option<String>,
 }
 
@@ -231,6 +233,193 @@ pub(crate) fn read_metadata(
     serde_json::from_slice(&output.stdout).map_err(|error| {
         ReleaseError::new(format!("cargo metadata returned invalid JSON: {error}"))
     })
+}
+
+pub(crate) fn read_sqlite_metadata(
+    source_root: &Path,
+    target: &str,
+) -> Result<(CargoMetadata, CargoLock), ReleaseError> {
+    let manifest = source_root.join("crates/scatto-sqlite-adapter/Cargo.toml");
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--filter-platform",
+            target,
+            "--manifest-path",
+        ])
+        .arg(&manifest)
+        .current_dir(source_root)
+        .output()
+        .map_err(|error| {
+            ReleaseError::io("execute SQLite adapter cargo metadata", &manifest, error)
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let excerpt = stderr.trim().chars().take(2_000).collect::<String>();
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter cargo metadata failed with {}: {excerpt}",
+            output.status
+        )));
+    }
+    if output.stdout.len() as u64 > MAX_METADATA_BYTES {
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter cargo metadata output exceeds {MAX_METADATA_BYTES} bytes"
+        )));
+    }
+    let metadata = serde_json::from_slice(&output.stdout).map_err(|error| {
+        ReleaseError::new(format!(
+            "SQLite adapter cargo metadata returned invalid JSON: {error}"
+        ))
+    })?;
+    let lock_path = manifest.with_file_name("Cargo.lock");
+    let contents = fs::read_to_string(&lock_path).map_err(|error| {
+        ReleaseError::io("read SQLite adapter Cargo lockfile", &lock_path, error)
+    })?;
+    let lock = toml::from_str(&contents).map_err(|error| {
+        ReleaseError::new(format!(
+            "parse SQLite adapter Cargo.lock {}: {error}",
+            lock_path.display()
+        ))
+    })?;
+    Ok((metadata, lock))
+}
+
+pub(crate) fn merge_metadata(
+    destination: &mut CargoMetadata,
+    addition: CargoMetadata,
+) -> Result<(), ReleaseError> {
+    for package in addition.packages {
+        if let Some(previous) = destination
+            .packages
+            .iter()
+            .find(|item| item.id == package.id)
+        {
+            if previous.name != package.name || previous.version != package.version {
+                return Err(ReleaseError::new(format!(
+                    "Cargo metadata package ID {} has conflicting identity",
+                    package.id
+                )));
+            }
+        } else {
+            destination.packages.push(package);
+        }
+    }
+    for mut node in addition.resolve.nodes {
+        if let Some(previous) = destination
+            .resolve
+            .nodes
+            .iter_mut()
+            .find(|item| item.id == node.id)
+        {
+            for dependency in node.deps.drain(..) {
+                if !previous.deps.iter().any(|item| item.pkg == dependency.pkg) {
+                    previous.deps.push(dependency);
+                }
+            }
+            previous
+                .deps
+                .sort_by(|left, right| left.pkg.cmp(&right.pkg));
+        } else {
+            node.deps.sort_by(|left, right| left.pkg.cmp(&right.pkg));
+            destination.resolve.nodes.push(node);
+        }
+    }
+    destination
+        .packages
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    destination
+        .resolve
+        .nodes
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(())
+}
+
+pub(crate) fn merge_lockfile(
+    destination: &mut CargoLock,
+    addition: CargoLock,
+) -> Result<(), ReleaseError> {
+    for package in addition.package {
+        if let Some(previous) = destination.package.iter().find(|item| {
+            item.name == package.name
+                && item.version == package.version
+                && item.source == package.source
+        }) {
+            if previous.checksum != package.checksum {
+                return Err(ReleaseError::new(format!(
+                    "Cargo lockfiles disagree on checksum for {} {} from {}",
+                    package.name,
+                    package.version,
+                    package.source.as_deref().unwrap_or("a local source")
+                )));
+            }
+        } else {
+            destination.package.push(package);
+        }
+    }
+    destination.package.sort_by(|left, right| {
+        (&left.name, &left.version, &left.source).cmp(&(&right.name, &right.version, &right.source))
+    });
+    Ok(())
+}
+
+pub(crate) fn require_declared_adapter_licenses(
+    metadata: &CargoMetadata,
+    root: &str,
+) -> Result<(), ReleaseError> {
+    let root_ids = metadata
+        .packages
+        .iter()
+        .filter(|package| package.name == root && package.source.is_none())
+        .map(|package| package.id.as_str())
+        .collect::<Vec<_>>();
+    let [root_id] = root_ids.as_slice() else {
+        return Err(ReleaseError::new(format!(
+            "SQLite release root {root} is missing or ambiguous in Cargo metadata"
+        )));
+    };
+    let packages = metadata
+        .packages
+        .iter()
+        .map(|package| (package.id.as_str(), package))
+        .collect::<BTreeMap<_, _>>();
+    let nodes = metadata
+        .resolve
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect::<BTreeMap<_, _>>();
+    let mut pending = vec![*root_id];
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if let Some(node) = nodes.get(id) {
+            pending.extend(node.deps.iter().map(|dep| dep.pkg.as_str()));
+        }
+    }
+    for id in visited {
+        let package = packages.get(id).ok_or_else(|| {
+            ReleaseError::new(format!(
+                "SQLite dependency {id} has no Cargo package record"
+            ))
+        })?;
+        if package
+            .license
+            .as_deref()
+            .is_none_or(|license| !is_spdx_expression(license))
+        {
+            return Err(ReleaseError::new(format!(
+                "SQLite adapter dependency {} {} has no supported SPDX license expression; refusing to package it",
+                package.name, package.version
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn read_lockfile(source_root: &Path) -> Result<CargoLock, ReleaseError> {
@@ -399,7 +588,11 @@ pub(crate) fn build(
         let (license_declared, comment) = declared_license(package, &mut license_noassertion);
         let (download_location, source_info) = download_location(package, metadata);
         let mut package_checksums = Vec::new();
-        if let Some(value) = checksums.get(&(package.name.clone(), package.version.clone())) {
+        if let Some(value) = checksums.get(&(
+            package.name.clone(),
+            package.version.clone(),
+            package.source.clone(),
+        )) {
             package_checksums.push(SpdxChecksum {
                 algorithm: "SHA256",
                 checksum_value: value.clone(),
@@ -602,13 +795,19 @@ fn vendored_package(asset: &VendoredPsl, spdxid: String) -> SpdxPackage {
     }
 }
 
-fn lock_checksums(lock: &CargoLock) -> Result<BTreeMap<(String, String), String>, ReleaseError> {
+type LockChecksumKey = (String, String, Option<String>);
+
+fn lock_checksums(lock: &CargoLock) -> Result<BTreeMap<LockChecksumKey, String>, ReleaseError> {
     let mut checksums = BTreeMap::new();
     for package in &lock.package {
         let Some(checksum) = &package.checksum else {
             continue;
         };
-        let key = (package.name.clone(), package.version.clone());
+        let key = (
+            package.name.clone(),
+            package.version.clone(),
+            package.source.clone(),
+        );
         use std::collections::btree_map::Entry;
         match checksums.entry(key) {
             Entry::Vacant(entry) => {
@@ -617,9 +816,10 @@ fn lock_checksums(lock: &CargoLock) -> Result<BTreeMap<(String, String), String>
             Entry::Occupied(entry) if entry.get() == checksum => {}
             Entry::Occupied(entry) => {
                 return Err(ReleaseError::new(format!(
-                    "Cargo.lock has conflicting checksums for {}@{}: {} and {}",
+                    "Cargo.lock has conflicting checksums for {}@{} from {}: {} and {}",
                     package.name,
                     package.version,
+                    package.source.as_deref().unwrap_or("a local source"),
                     entry.get(),
                     checksum
                 )));
@@ -1070,6 +1270,74 @@ mod tests {
         assert_eq!(utc_from_unix_seconds(1_767_225_600), "2026-01-01T00:00:00Z");
     }
 
+    #[test]
+    fn lockfile_merge_keeps_same_name_version_from_distinct_sources() {
+        let registry_a = "registry+https://registry-a.example/index";
+        let registry_b = "registry+https://registry-b.example/index";
+        let mut destination = CargoLock {
+            package: vec![CargoLockPackage {
+                name: "shared-crate".to_owned(),
+                version: "1.2.3".to_owned(),
+                source: Some(registry_a.to_owned()),
+                checksum: Some("a".repeat(64)),
+            }],
+        };
+        let addition = CargoLock {
+            package: vec![CargoLockPackage {
+                name: "shared-crate".to_owned(),
+                version: "1.2.3".to_owned(),
+                source: Some(registry_b.to_owned()),
+                checksum: Some("b".repeat(64)),
+            }],
+        };
+
+        merge_lockfile(&mut destination, addition).expect("distinct package sources are retained");
+
+        assert_eq!(destination.package.len(), 2);
+        let checksums = lock_checksums(&destination).expect("source-specific checksums");
+        assert_eq!(checksums.len(), 2);
+        assert_eq!(
+            checksums.get(&(
+                "shared-crate".to_owned(),
+                "1.2.3".to_owned(),
+                Some(registry_a.to_owned()),
+            )),
+            Some(&"a".repeat(64))
+        );
+        assert_eq!(
+            checksums.get(&(
+                "shared-crate".to_owned(),
+                "1.2.3".to_owned(),
+                Some(registry_b.to_owned()),
+            )),
+            Some(&"b".repeat(64))
+        );
+    }
+
+    #[test]
+    fn lockfile_merge_rejects_conflicting_checksum_for_same_source_identity() {
+        let source = Some("registry+https://registry.example/index".to_owned());
+        let mut destination = CargoLock {
+            package: vec![CargoLockPackage {
+                name: "shared-crate".to_owned(),
+                version: "1.2.3".to_owned(),
+                source: source.clone(),
+                checksum: Some("a".repeat(64)),
+            }],
+        };
+        let addition = CargoLock {
+            package: vec![CargoLockPackage {
+                name: "shared-crate".to_owned(),
+                version: "1.2.3".to_owned(),
+                source,
+                checksum: Some("b".repeat(64)),
+            }],
+        };
+
+        assert!(merge_lockfile(&mut destination, addition).is_err());
+        assert_eq!(destination.package.len(), 1);
+    }
+
     fn fixture_metadata() -> CargoMetadata {
         CargoMetadata {
             packages: vec![
@@ -1133,6 +1401,7 @@ mod tests {
             package: vec![CargoLockPackage {
                 name: "bitflags".to_owned(),
                 version: "1.3.2".to_owned(),
+                source: Some("registry+https://github.com/rust-lang/crates.io-index".to_owned()),
                 checksum: Some("a".repeat(64)),
             }],
         }

@@ -1984,6 +1984,11 @@ impl<'a> FunctionLowerer<'a> {
                         | BuiltinFunction::SqlValueAsText
                         | BuiltinFunction::SqlValueAsBlob
                         | BuiltinFunction::SqlValueAsBool
+                        | BuiltinFunction::SqlValueAsOptionalInt
+                        | BuiltinFunction::SqlValueAsOptionalFloat
+                        | BuiltinFunction::SqlValueAsOptionalText
+                        | BuiltinFunction::SqlValueAsOptionalBlob
+                        | BuiltinFunction::SqlValueAsOptionalBool
                         | BuiltinFunction::SqlValueIsNull
                         | BuiltinFunction::SqlKindNull
                         | BuiltinFunction::SqlKindInt
@@ -1991,6 +1996,7 @@ impl<'a> FunctionLowerer<'a> {
                         | BuiltinFunction::SqlKindText
                         | BuiltinFunction::SqlKindBlob
                         | BuiltinFunction::SqlKindBool
+                        | BuiltinFunction::SqlKindNullable
                         | BuiltinFunction::SqlValidateRow),
                     ) => {
                         let result = self.new_value();

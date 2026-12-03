@@ -83,6 +83,11 @@ std.sql.as_float(value: SqlValue) -> Result<Float, DbError>
 std.sql.as_text(value: SqlValue) -> Result<String, DbError>
 std.sql.as_blob(value: SqlValue) -> Result<Bytes, DbError>
 std.sql.as_bool(value: SqlValue) -> Result<Bool, DbError>
+std.sql.as_optional_int(value: SqlValue) -> Result<Option<Int>, DbError>
+std.sql.as_optional_float(value: SqlValue) -> Result<Option<Float>, DbError>
+std.sql.as_optional_text(value: SqlValue) -> Result<Option<String>, DbError>
+std.sql.as_optional_blob(value: SqlValue) -> Result<Option<Bytes>, DbError>
+std.sql.as_optional_bool(value: SqlValue) -> Result<Option<Bool>, DbError>
 std.sql.is_null(value: SqlValue) -> Bool
 std.sql.null_kind() -> SqlKind
 std.sql.int_kind() -> SqlKind
@@ -90,15 +95,23 @@ std.sql.float_kind() -> SqlKind
 std.sql.text_kind() -> SqlKind
 std.sql.blob_kind() -> SqlKind
 std.sql.bool_kind() -> SqlKind
+std.sql.nullable_kind(kind: SqlKind) -> SqlKind
 std.sql.validate_row(row: Array<SqlValue>, schema: Array<SqlKind>) -> Result<Unit, DbError>
 ```
 
-Constructors are pure and produce the opaque value they return. The `as_*`
-operations decode only their matching tag and return `DbError.TypeMismatch`
-for any other tag; no numeric, text, Bool or NULL coercions are implicit.
+Constructors are pure and produce the opaque value they return. The original
+exact `as_*` operations decode only their matching tag and return
+`DbError.TypeMismatch` for any other tag; no numeric, text, Bool or NULL
+coercions are implicit.
 `is_null` returns true only for the Null tag and false for each other
 well-formed `SqlValue`. Float values must be finite; text and blobs preserve
 their UTF-8 string and byte contents respectively.
+
+D166 adds exact optional decoders. Each `as_optional_T` returns `Ok(None)` for
+the Null tag, `Ok(Some(value))` for exactly the matching `T` tag, and
+`DbError.TypeMismatch` for any other tag. Existing `as_*` decoders stay exact
+and continue to reject Null. In particular, `as_optional_bool` accepts the
+closed SqlValue Bool tag only; a SQLite INTEGER 0 or 1 remains `SqlValue.Int`.
 
 `std.sqlite` retains these same twelve names as compatibility exports during
 the SQLite transition. Both namespaces use the exact same `SqlValue` type
@@ -132,17 +145,23 @@ positions return `DbError.NotFound`; wrong arity or storage tags return
 generated automatically. ADR 0106/D144 records this explicit decoding
 contract; the CLI SQL fixture exercises a two-column Int/Text projection.
 
+`SqlKind` is a closed opaque descriptor; only its constructors above can
+create one, and it cannot be converted to an integer. `nullable_kind(kind)`
+marks the given tag as accepting either that exact tag or Null in one column.
+It is idempotent; `nullable_kind(null_kind())` remains Null-only. It performs
+no coercion and does not change `SqlValue` representations. `validate_row`
+requires exact width and matching per-position tags, except that a nullable
+descriptor also permits Null. Every other mismatch returns
+`DbError.TypeMismatch`; validation performs no allocation. These descriptors
+do not infer SQL schemas or generate record decoders.
+
+ADR 0128/D166 records the nullable codec contract. Declarative record mapping,
+reflection, query binding and migrations remain separate features.
+
 This slice does not define a driver trait, generic query API, schema inference,
 reflection, transactions or migrations. Reusable SQLite statements are a
 separate approved `std.sqlite` resource contract under ADR 0124; they do not
-change this driver-independent codec or row-decoding contract.
-`SqlKind` is a closed opaque descriptor; only the six constructors above can
-create one, and it cannot be converted to an integer. `validate_row` requires
-exact width and matching per-position tags, returns `DbError.TypeMismatch` on
-either mismatch and performs no coercion or allocation. Null is one exact kind;
-nullability policy is left to the caller's projection/decoder. A later
-source-level contract must define how drivers and declarative record schemas
-are represented before those features enter M5.5.
+change this driver-independent codec or positional row-decoding contract.
 
 ## Reusable SQLite statements (M6.2 / D162, implemented; milestone in progress)
 
@@ -235,6 +254,18 @@ projection; callers use their explicit D144 decoder or D145
 valid, the existing `DbError.Sqlite` mapping is returned. There is no
 `StaleSchema` variant, new source operation, or ABI change. Declarative schema
 binding and migrations remain staged.
+
+## App-owned SQLite migrations (M6.2 / D167)
+
+Owner-approved D167/ADR 0129 keeps migration sequencing and version history in
+application source. Applications can use `std.sqlite.execute/query` and
+`std.sqlite.Transaction` to run each versioned schema change and its ledger
+update in one explicit transaction. A failure rolls back only that step;
+earlier committed migrations remain applied. The application invokes its
+migration functions explicitly. Scatto provides no migration resource,
+discovery, automatic startup execution, checksum guarantee or down migration.
+See the `.sctt` integration example and [STATUS.md](../STATUS.md) for the
+verified application-owned pattern.
 
 ## JSON design
 

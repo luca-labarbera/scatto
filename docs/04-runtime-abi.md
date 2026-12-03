@@ -708,6 +708,24 @@ D164 adds one prepared scalar operation in adapter ABI v6:
 |---|---|---:|
 | `statement_query_int2` | `scatto_sqlite_adapter_statement_query_int2(statement, first, second, result_out)` | 34 |
 
+D166 adds runtime-only codec dispatcher operations for `std.sql`; these are
+not adapter C exports and do not change the SQLite adapter or runtime ABI:
+
+| Source operation | Runtime op |
+|---|---:|
+| `nullable_kind` | 35 |
+| `as_optional_int` | 36 |
+| `as_optional_float` | 37 |
+| `as_optional_text` | 38 |
+| `as_optional_blob` | 39 |
+| `as_optional_bool` | 40 |
+
+The optional decoders return `Result<Option<T>, DbError>` in a three-word
+internal result slot: outer Result tag, inner Option tag, and scalar or
+managed-handle payload. `nullable_kind` retains the existing scalar `SqlKind`
+representation with an internal nullable bit; `validate_row` accepts the
+declared kind or Null when that bit is set.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.

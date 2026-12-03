@@ -7,6 +7,7 @@ use std::io::{self, Cursor, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
@@ -69,10 +70,20 @@ pub struct PackageOptions {
     pub runtime: PathBuf,
     pub net_adapter: Option<PathBuf>,
     pub http_server_adapter: Option<PathBuf>,
+    pub sqlite_adapter: Option<PathBuf>,
     pub source_root: PathBuf,
     pub output: PathBuf,
     pub source_commit: String,
     pub sbom_created: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SqliteAdapterMetadata {
+    schema: u32,
+    target: String,
+    sqlite_abi: u64,
+    archive_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -202,6 +213,7 @@ struct ArchivePayloads<'a> {
     runtime: &'a [u8],
     net_adapter: Option<&'a [u8]>,
     http_server_adapter: Option<&'a [u8]>,
+    sqlite_adapter: Option<&'a [u8]>,
     sbom: &'a [u8],
     notices: &'a notices::GeneratedNotices,
 }
@@ -237,6 +249,130 @@ pub fn host_target() -> &'static str {
 }
 
 pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError> {
+    let output_parent = options
+        .output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    create_directory(output_parent)?;
+    static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let stage = output_parent.join(format!(
+        ".scatto-release-stage-{}-{}",
+        std::process::id(),
+        STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&stage).map_err(|error| {
+        ReleaseError::new(format!(
+            "create release staging directory {}: {error}",
+            stage.display()
+        ))
+    })?;
+    let mut cleanup = StagingDirectory(Some(stage.clone()));
+    let mut staged_options = options.clone();
+    staged_options.output = stage.clone();
+    let outcome = package_into(&staged_options)?;
+    publish_staged_directory(&stage, &options.output)?;
+    cleanup.0 = None;
+    Ok(outcome)
+}
+
+struct StagingDirectory(Option<PathBuf>);
+
+impl Drop for StagingDirectory {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn publish_staged_directory(stage: &Path, output: &Path) -> Result<(), ReleaseError> {
+    let mut files = Vec::new();
+    collect_staged_files(stage, stage, &mut files)?;
+    if files.is_empty() {
+        return Err(ReleaseError::new("release staging directory is empty"));
+    }
+    let output_existed = output.exists();
+    create_directory(output)?;
+    for (relative, _) in &files {
+        let destination = output.join(relative);
+        if destination.exists() {
+            if !output_existed {
+                let _ = fs::remove_dir(output);
+            }
+            return Err(ReleaseError::new(format!(
+                "release output already contains {}; choose an empty output directory",
+                destination.display()
+            )));
+        }
+    }
+    let mut published = Vec::new();
+    for (relative, source) in files {
+        let destination = output.join(&relative);
+        if let Some(parent) = destination.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            cleanup_published(&published, output, !output_existed);
+            return Err(ReleaseError::io(
+                "create release output directory",
+                parent,
+                error,
+            ));
+        }
+        if let Err(error) = fs::rename(&source, &destination) {
+            cleanup_published(&published, output, !output_existed);
+            return Err(ReleaseError::io(
+                "publish release file",
+                &destination,
+                error,
+            ));
+        }
+        published.push(destination);
+    }
+    Ok(())
+}
+
+fn collect_staged_files(
+    root: &Path,
+    directory: &Path,
+    output: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), ReleaseError> {
+    let entries = fs::read_dir(directory)
+        .map_err(|error| ReleaseError::io("read release staging directory", directory, error))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| ReleaseError::new(format!("read staging entry: {error}")))?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| ReleaseError::io("inspect staged release entry", &path, error))?;
+        if metadata.file_type().is_dir() {
+            collect_staged_files(root, &path, output)?;
+        } else if metadata.file_type().is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| ReleaseError::new(format!("invalid staged path: {error}")))?
+                .to_path_buf();
+            output.push((relative, path));
+        } else {
+            return Err(ReleaseError::new(format!(
+                "staging output contains a non-file entry: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn cleanup_published(paths: &[PathBuf], output: &Path, remove_output: bool) {
+    for path in paths.iter().rev() {
+        let _ = fs::remove_file(path);
+    }
+    if remove_output {
+        let _ = fs::remove_dir_all(output);
+    }
+}
+
+fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError> {
     validate_source_commit(&options.source_commit)?;
     if host_target() == "unsupported" {
         return Err(ReleaseError::new(
@@ -273,6 +409,21 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME,
         "HTTP server adapter archive",
     )?;
+    let sqlite_adapter = read_optional_adapter(
+        options.sqlite_adapter.as_deref(),
+        scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME,
+        "SQLite adapter archive",
+    )?;
+    if let Some(adapter) = sqlite_adapter.as_deref() {
+        validate_sqlite_adapter_archive(
+            options
+                .sqlite_adapter
+                .as_deref()
+                .expect("adapter path is present"),
+            adapter,
+            &target,
+        )?;
+    }
 
     create_directory(&options.output)?;
     let toolchain_name = format!("scatto-{version}-{target}");
@@ -292,8 +443,18 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
     if http_server_adapter.is_some() {
         adapter_packages.push("scatto-http-server-adapter");
     }
-    let cargo_metadata = sbom::read_metadata(&options.source_root, &target)?;
-    let cargo_lock = sbom::read_lockfile(&options.source_root)?;
+    if sqlite_adapter.is_some() {
+        adapter_packages.push("scatto-sqlite-adapter");
+    }
+    let mut cargo_metadata = sbom::read_metadata(&options.source_root, &target)?;
+    let mut cargo_lock = sbom::read_lockfile(&options.source_root)?;
+    if sqlite_adapter.is_some() {
+        let (sqlite_metadata, sqlite_lock) =
+            sbom::read_sqlite_metadata(&options.source_root, &target)?;
+        sbom::merge_metadata(&mut cargo_metadata, sqlite_metadata)?;
+        sbom::merge_lockfile(&mut cargo_lock, sqlite_lock)?;
+        sbom::require_declared_adapter_licenses(&cargo_metadata, "scatto-sqlite-adapter")?;
+    }
     let generated_sbom = sbom::build(
         &cargo_metadata,
         &cargo_lock,
@@ -303,8 +464,6 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         &created,
         &adapter_packages,
     )?;
-    let sbom_path = options.output.join(sbom::SBOM_FILE_NAME);
-    write_atomic(&sbom_path, generated_sbom.bytes.clone())?;
     let sbom = SbomRecord {
         file: sbom::SBOM_FILE_NAME.to_owned(),
         format: sbom::SBOM_FORMAT.to_owned(),
@@ -320,6 +479,15 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         &version,
         &options.source_commit,
     )?;
+    if sqlite_adapter.is_some() {
+        notices::require_complete_for_roots(
+            &generated_notices,
+            &cargo_metadata,
+            "scatto-sqlite-adapter",
+        )?;
+    }
+    let sbom_path = options.output.join(sbom::SBOM_FILE_NAME);
+    write_atomic(&sbom_path, generated_sbom.bytes.clone())?;
     let notices_path = options.output.join(notices::NOTICES_FILE_NAME);
     write_atomic(&notices_path, generated_notices.bytes.clone())?;
     for text in &generated_notices.license_texts {
@@ -361,6 +529,7 @@ pub fn package(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError>
         runtime: &runtime_bytes,
         net_adapter: net_adapter.as_deref(),
         http_server_adapter: http_server_adapter.as_deref(),
+        sqlite_adapter: sqlite_adapter.as_deref(),
         sbom: &generated_sbom.bytes,
         notices: &generated_notices,
     };
@@ -564,6 +733,160 @@ fn read_optional_adapter(
     }
     require_regular_file(path, role)?;
     Ok(Some(read_component(path)?))
+}
+
+fn validate_sqlite_adapter_archive(
+    archive_path: &Path,
+    bytes: &[u8],
+    target: &str,
+) -> Result<(), ReleaseError> {
+    const AR_MAGIC: &[u8; 8] = b"!<arch>\n";
+    if bytes.get(..8) != Some(AR_MAGIC.as_slice()) {
+        return Err(ReleaseError::new(
+            "SQLite adapter must be a System V ar static archive (expected !<arch> header)",
+        ));
+    }
+    let mut offset = 8usize;
+    let mut objects = 0usize;
+    let mut has_abi_symbol = false;
+    while offset < bytes.len() {
+        let header_end = offset
+            .checked_add(60)
+            .ok_or_else(|| ReleaseError::new("SQLite adapter archive size overflow"))?;
+        let header = bytes.get(offset..header_end).ok_or_else(|| {
+            ReleaseError::new("SQLite adapter archive has a truncated member header")
+        })?;
+        if &header[58..60] != b"`\n" {
+            return Err(ReleaseError::new(
+                "SQLite adapter archive has an invalid ar member header",
+            ));
+        }
+        let size_text = std::str::from_utf8(&header[48..58])
+            .map_err(|_| ReleaseError::new("SQLite adapter archive has an invalid member size"))?
+            .trim();
+        let member_size: usize = size_text
+            .parse()
+            .map_err(|_| ReleaseError::new("SQLite adapter archive has an invalid member size"))?;
+        let data_start = header_end;
+        let data_end = data_start
+            .checked_add(member_size)
+            .ok_or_else(|| ReleaseError::new("SQLite adapter archive size overflow"))?;
+        let mut member = bytes
+            .get(data_start..data_end)
+            .ok_or_else(|| ReleaseError::new("SQLite adapter archive has a truncated member"))?;
+        let name = std::str::from_utf8(&header[..16])
+            .unwrap_or_default()
+            .trim();
+        if let Some(length) = name.strip_prefix("#1/") {
+            let name_length: usize = length.trim().parse().map_err(|_| {
+                ReleaseError::new("SQLite adapter archive has an invalid BSD member name")
+            })?;
+            member = member.get(name_length..).ok_or_else(|| {
+                ReleaseError::new("SQLite adapter archive has a truncated BSD member name")
+            })?;
+        }
+        let is_index = matches!(name, "/" | "/SYM64/" | "__.SYMDEF" | "__.SYMDEF SORTED")
+            || name == "//"
+            || name.starts_with("__.SYMDEF ");
+        if !is_index {
+            objects += 1;
+            if !object_matches_target(member, target) {
+                return Err(ReleaseError::new(format!(
+                    "SQLite adapter archive contains an object incompatible with target {target}; rebuild the adapter for that target"
+                )));
+            }
+            has_abi_symbol |= member
+                .windows(scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL.len())
+                .any(|window| window == scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL.as_bytes())
+                || member
+                    .windows(scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL.len() + 1)
+                    .any(|window| {
+                        window
+                            == format!("_{}", scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL)
+                                .as_bytes()
+                    });
+        }
+        offset = data_end + (member_size & 1);
+    }
+    if objects == 0 {
+        return Err(ReleaseError::new(
+            "SQLite adapter archive contains no object files",
+        ));
+    }
+    if !has_abi_symbol {
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter archive does not export ABI marker {}; rebuild with SQLite adapter ABI v{}",
+            scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL,
+            scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION
+        )));
+    }
+    let metadata_path = PathBuf::from(format!("{}.metadata.json", archive_path.display()));
+    require_regular_file(&metadata_path, "SQLite adapter metadata")?;
+    let metadata_bytes = read_component(&metadata_path)?;
+    let metadata: SqliteAdapterMetadata =
+        serde_json::from_slice(&metadata_bytes).map_err(|error| {
+            ReleaseError::new(format!(
+                "invalid SQLite adapter metadata {}: {error}",
+                metadata_path.display()
+            ))
+        })?;
+    if metadata.schema != 1 {
+        return Err(ReleaseError::new(format!(
+            "unsupported SQLite adapter metadata schema {}; expected 1",
+            metadata.schema
+        )));
+    }
+    if metadata.target != target {
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter metadata target {} does not match compiler target {target}; rebuild the adapter for {target}",
+            metadata.target
+        )));
+    }
+    if metadata.sqlite_abi != scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION {
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter metadata declares ABI {}; expected ABI {}",
+            metadata.sqlite_abi,
+            scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION
+        )));
+    }
+    let actual_hash = sha256(bytes);
+    if metadata.archive_sha256 != actual_hash {
+        return Err(ReleaseError::new(format!(
+            "SQLite adapter metadata checksum does not match archive {}",
+            archive_path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn object_matches_target(bytes: &[u8], target: &str) -> bool {
+    match target {
+        "aarch64-apple-darwin" => {
+            let Some(header) = bytes.get(..8) else {
+                return false;
+            };
+            let (magic, cpu) = if header[..4] == [0xcf, 0xfa, 0xed, 0xfe] {
+                (
+                    u32::from_le_bytes(header[..4].try_into().unwrap()),
+                    u32::from_le_bytes(header[4..8].try_into().unwrap()),
+                )
+            } else if header[..4] == [0xfe, 0xed, 0xfa, 0xcf] {
+                (
+                    u32::from_be_bytes(header[..4].try_into().unwrap()),
+                    u32::from_be_bytes(header[4..8].try_into().unwrap()),
+                )
+            } else {
+                return false;
+            };
+            magic == 0xfeed_facf && cpu == 0x0100_000c
+        }
+        "x86_64-unknown-linux-gnu" => {
+            bytes.get(..6).is_some_and(|header| {
+                header[..4] == [0x7f, b'E', b'L', b'F'] && header[4] == 2 && header[5] == 1
+            }) && bytes.get(18..20).is_some_and(|machine| machine == [62, 0])
+        }
+        _ => false,
+    }
 }
 
 fn compiler_metadata(compiler: &Path) -> Result<CompilerMetadata, ReleaseError> {
@@ -836,6 +1159,18 @@ fn toolchain_entries(
             0o644,
         );
     }
+    if let Some(adapter) = payloads.sqlite_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!(
+                "bin/{}",
+                scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
+            ),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
     add_source_file(
         &mut entries,
         options,
@@ -946,6 +1281,18 @@ fn target_kit_entries(
             &format!(
                 "lib/{}",
                 scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME
+            ),
+            adapter.to_vec(),
+            0o644,
+        );
+    }
+    if let Some(adapter) = payloads.sqlite_adapter {
+        add_bytes(
+            &mut entries,
+            root,
+            &format!(
+                "lib/{}",
+                scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
             ),
             adapter.to_vec(),
             0o644,
@@ -1533,7 +1880,80 @@ mod tests {
             .status()
             .expect("run cargo generate-lockfile");
         assert!(status.success(), "fixture lockfile generation");
+        let sqlite = root.join("crates/scatto-sqlite-adapter");
+        let sqlite_dep = root.join("crates/sqlite-fixture-dep");
+        fs::create_dir_all(sqlite.join("src")).expect("SQLite fixture crate");
+        fs::create_dir_all(sqlite_dep.join("src")).expect("SQLite fixture dependency");
+        fs::write(
+            sqlite.join("Cargo.toml"),
+            "[package]\nname = \"scatto-sqlite-adapter\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense = \"MIT OR Apache-2.0\"\n\n[workspace]\n\n[dependencies]\nsqlite-fixture-dep = { path = \"../sqlite-fixture-dep\" }\n",
+        ).expect("SQLite fixture manifest");
+        fs::write(sqlite.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("SQLite fixture source");
+        fs::write(
+            sqlite_dep.join("Cargo.toml"),
+            "[package]\nname = \"sqlite-fixture-dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense = \"MIT\"\n\n[workspace]\n",
+        ).expect("SQLite dependency manifest");
+        fs::write(sqlite_dep.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("SQLite dependency source");
+        let status = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&sqlite)
+            .status()
+            .expect("run SQLite fixture cargo generate-lockfile");
+        assert!(status.success(), "SQLite fixture lockfile generation");
         root
+    }
+
+    fn static_archive_for_target(target: &str, abi_marker: bool) -> Vec<u8> {
+        let mut object = if target == "aarch64-apple-darwin" {
+            let mut object = vec![0u8; 16];
+            object[..8].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1]);
+            object
+        } else {
+            let mut object = vec![0u8; 20];
+            object[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
+            object[18..20].copy_from_slice(&[62, 0]);
+            object
+        };
+        if abi_marker {
+            object.extend_from_slice(scatto_abi::sqlite::SQLITE_ADAPTER_ABI_SYMBOL.as_bytes());
+        }
+        let mut archive = b"!<arch>\n".to_vec();
+        let header = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "adapter.o/",
+            "0",
+            "0",
+            "0",
+            "100644",
+            object.len()
+        );
+        assert_eq!(header.len(), 60);
+        archive.extend_from_slice(header.as_bytes());
+        archive.extend_from_slice(&object);
+        if object.len() & 1 == 1 {
+            archive.push(b'\n');
+        }
+        archive
+    }
+
+    fn write_sqlite_adapter(directory: &Path, target: &str, abi_marker: bool) -> PathBuf {
+        let archive_path = directory.join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME);
+        let bytes = static_archive_for_target(target, abi_marker);
+        fs::write(&archive_path, &bytes).expect("write SQLite adapter archive");
+        let metadata = serde_json::json!({
+            "schema": 1,
+            "target": target,
+            "sqlite_abi": scatto_abi::sqlite::SQLITE_ADAPTER_ABI_VERSION,
+            "archive_sha256": sha256(&bytes),
+        });
+        fs::write(
+            format!("{}.metadata.json", archive_path.display()),
+            serde_json::to_vec(&metadata).expect("serialize SQLite adapter metadata"),
+        )
+        .expect("write SQLite adapter metadata");
+        archive_path
     }
 
     #[test]
@@ -1544,6 +1964,62 @@ mod tests {
         assert!(validate_archive_path(Path::new("root/bin/scatto")).is_ok());
         assert!(validate_archive_path(Path::new("../scatto")).is_err());
         assert!(validate_archive_path(Path::new("/scatto")).is_err());
+    }
+
+    #[test]
+    fn optional_sqlite_adapter_requires_the_pinned_archive_name() {
+        let directory = temporary_directory("sqlite-path");
+        let wrong_name = directory.join("sqlite.a");
+        fs::write(&wrong_name, b"archive").expect("fixture adapter");
+        assert!(
+            read_optional_adapter(
+                Some(&wrong_name),
+                scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME,
+                "SQLite adapter archive",
+            )
+            .is_err()
+        );
+        assert!(
+            read_optional_adapter(
+                None,
+                scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME,
+                "SQLite adapter archive",
+            )
+            .expect("adapter omitted")
+            .is_none()
+        );
+        let archive_path = write_sqlite_adapter(&directory, host_target(), true);
+        let archive = fs::read(&archive_path).expect("adapter bytes");
+        validate_sqlite_adapter_archive(&archive_path, &archive, host_target())
+            .expect("valid target archive");
+        assert!(
+            validate_sqlite_adapter_archive(&archive_path, b"not an archive", host_target())
+                .is_err()
+        );
+        assert!(
+            validate_sqlite_adapter_archive(
+                &archive_path,
+                &static_archive_for_target(host_target(), false),
+                host_target()
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("ABI marker")
+        );
+        let other_target = if host_target() == "aarch64-apple-darwin" {
+            "x86_64-unknown-linux-gnu"
+        } else {
+            "aarch64-apple-darwin"
+        };
+        assert!(
+            validate_sqlite_adapter_archive(
+                &archive_path,
+                &static_archive_for_target(other_target, true),
+                host_target()
+            )
+            .is_err()
+        );
+        fs::remove_dir_all(directory).expect("cleanup");
     }
 
     #[test]
@@ -1601,13 +2077,46 @@ mod tests {
         let http_server_adapter =
             directory.join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME);
         fs::write(&http_server_adapter, b"server adapter archive\n").expect("server adapter");
+        let sqlite_adapter = write_sqlite_adapter(&directory, host_target(), true);
         let output = directory.join("dist");
+        let sqlite_bytes = fs::read(&sqlite_adapter).expect("SQLite archive bytes");
+        let metadata_path = PathBuf::from(format!("{}.metadata.json", sqlite_adapter.display()));
+        let mut bad_metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(&metadata_path).expect("adapter metadata"))
+                .expect("parse adapter metadata");
+        bad_metadata["archive_sha256"] = serde_json::Value::String("0".repeat(64));
+        fs::write(
+            &metadata_path,
+            serde_json::to_vec(&bad_metadata).expect("serialize bad metadata"),
+        )
+        .expect("write bad metadata");
+        let failed = package(&PackageOptions {
+            compiler: compiler.clone(),
+            runtime: runtime.clone(),
+            net_adapter: Some(net_adapter.clone()),
+            http_server_adapter: Some(http_server_adapter.clone()),
+            sqlite_adapter: Some(sqlite_adapter.clone()),
+            source_root: source_root.clone(),
+            output: output.clone(),
+            source_commit: "a".repeat(40),
+            sbom_created: Some("2026-11-29T00:00:00Z".to_owned()),
+        });
+        assert!(failed.unwrap_err().to_string().contains("checksum"));
+        assert!(!output.exists(), "failed packaging must leave no output");
+        let mut good_metadata: serde_json::Value = bad_metadata;
+        good_metadata["archive_sha256"] = serde_json::Value::String(sha256(&sqlite_bytes));
+        fs::write(
+            &metadata_path,
+            serde_json::to_vec(&good_metadata).expect("serialize corrected metadata"),
+        )
+        .expect("restore valid metadata");
         let outcome = package(&PackageOptions {
-            compiler,
-            runtime,
-            net_adapter: Some(net_adapter),
-            http_server_adapter: Some(http_server_adapter),
-            source_root,
+            compiler: compiler.clone(),
+            runtime: runtime.clone(),
+            net_adapter: Some(net_adapter.clone()),
+            http_server_adapter: Some(http_server_adapter.clone()),
+            sqlite_adapter: Some(sqlite_adapter),
+            source_root: source_root.clone(),
             output: output.clone(),
             source_commit: "a".repeat(40),
             sbom_created: Some("2026-11-29T00:00:00Z".to_owned()),
@@ -1616,7 +2125,7 @@ mod tests {
         assert_eq!(outcome.archives.len(), 2);
         assert_eq!(outcome.sbom.file, "SBOM.spdx.json");
         assert_eq!(outcome.sbom.format, "SPDX-2.3");
-        assert_eq!(outcome.sbom.packages, 6);
+        assert_eq!(outcome.sbom.packages, 8);
         assert!(
             outcome
                 .sbom
@@ -1652,6 +2161,47 @@ mod tests {
                 .expect("SBOM packages")
                 .iter()
                 .all(|package| package["licenseConcluded"] == "NOASSERTION")
+        );
+        assert!(
+            sbom["packages"]
+                .as_array()
+                .expect("SBOM packages")
+                .iter()
+                .any(|package| package["name"] == "scatto-sqlite-adapter")
+        );
+        assert!(
+            sbom["packages"]
+                .as_array()
+                .expect("SBOM packages")
+                .iter()
+                .any(|package| package["name"] == "sqlite-fixture-dep")
+        );
+        let sqlite_spdx_id = sbom["packages"]
+            .as_array()
+            .expect("SBOM packages")
+            .iter()
+            .find(|package| package["name"] == "scatto-sqlite-adapter")
+            .expect("SQLite SBOM package")["SPDXID"]
+            .as_str()
+            .expect("SQLite SPDX identity");
+        let fixture_dependency_spdx_id = sbom["packages"]
+            .as_array()
+            .expect("SBOM packages")
+            .iter()
+            .find(|package| package["name"] == "sqlite-fixture-dep")
+            .expect("SQLite dependency SBOM package")["SPDXID"]
+            .as_str()
+            .expect("SQLite dependency SPDX identity");
+        assert!(
+            sbom["relationships"]
+                .as_array()
+                .expect("SBOM relationships")
+                .iter()
+                .any(
+                    |relationship| relationship["spdxElementId"] == sqlite_spdx_id
+                        && relationship["relationshipType"] == "DEPENDS_ON"
+                        && relationship["relatedSpdxElement"] == fixture_dependency_spdx_id
+                )
         );
         assert!(
             sbom["comment"]
@@ -1714,6 +2264,12 @@ mod tests {
         assert!(
             extracted
                 .join("bin")
+                .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME)
+                .is_file()
+        );
+        assert!(
+            extracted
+                .join("bin")
                 .join(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME)
                 .is_file()
         );
@@ -1734,6 +2290,34 @@ mod tests {
         assert!(release.contains("THIRD_PARTY_NOTICES.md"));
         assert!(release.contains(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME));
         assert!(release.contains(scatto_abi::http_server::HTTP_SERVER_ADAPTER_ARCHIVE_BASENAME));
+        assert!(release.contains(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME));
+        let release: serde_json::Value = serde_json::from_str(&release).expect("release JSON");
+        let sqlite_component = release["components"]
+            .as_array()
+            .expect("components")
+            .iter()
+            .find(|component| {
+                component["path"]
+                    == format!(
+                        "bin/{}",
+                        scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
+                    )
+            })
+            .expect("SQLite component record");
+        assert_eq!(
+            sqlite_component["sha256"],
+            sha256(&static_archive_for_target(host_target(), true))
+        );
+        let extracted_sqlite = fs::read(
+            extracted
+                .join("bin")
+                .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME),
+        )
+        .expect("extracted SQLite adapter");
+        assert_eq!(
+            extracted_sqlite,
+            static_archive_for_target(host_target(), true)
+        );
         let target_root = directory.join("extract-target");
         fs::create_dir_all(&target_root).expect("create target extraction root");
         let target_extracted =
@@ -1741,6 +2325,35 @@ mod tests {
                 .expect("extract target kit");
         assert!(target_extracted.join("SBOM.spdx.json").is_file());
         assert!(target_extracted.join("THIRD_PARTY_NOTICES.md").is_file());
+        assert_eq!(
+            fs::read(
+                target_extracted
+                    .join("lib")
+                    .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME)
+            )
+            .expect("target SQLite adapter"),
+            static_archive_for_target(host_target(), true)
+        );
+        let target_release: serde_json::Value = serde_json::from_slice(
+            &fs::read(target_extracted.join("release-target.json")).expect("target manifest bytes"),
+        )
+        .expect("target manifest JSON");
+        let target_sqlite_component = target_release["components"]
+            .as_array()
+            .expect("target components")
+            .iter()
+            .find(|component| {
+                component["path"]
+                    == format!(
+                        "lib/{}",
+                        scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
+                    )
+            })
+            .expect("target SQLite component record");
+        assert_eq!(
+            target_sqlite_component["sha256"],
+            sha256(&static_archive_for_target(host_target(), true))
+        );
         let extracted_target_licenses = fs::read_dir(target_extracted.join("L"))
             .expect("target kit license directory")
             .map(|entry| entry.expect("target license entry").path())
@@ -1751,6 +2364,34 @@ mod tests {
                 .expect("target kit MPL license")
                 .starts_with(b"Mozilla Public License Version 2.0\n")
         );
+
+        let without_sqlite = directory.join("dist-without-sqlite");
+        let no_sqlite_outcome = package(&PackageOptions {
+            compiler,
+            runtime,
+            net_adapter: Some(net_adapter),
+            http_server_adapter: Some(http_server_adapter),
+            sqlite_adapter: None,
+            source_root,
+            output: without_sqlite.clone(),
+            source_commit: "a".repeat(40),
+            sbom_created: Some("2026-11-29T00:00:00Z".to_owned()),
+        })
+        .expect("package without SQLite adapter");
+        let no_sqlite_root = directory.join("extract-without-sqlite");
+        fs::create_dir_all(&no_sqlite_root).expect("create no-SQLite extraction root");
+        let no_sqlite_toolchain = extract_archive(
+            &without_sqlite.join(&no_sqlite_outcome.archives[0].file),
+            &no_sqlite_root,
+        )
+        .expect("extract no-SQLite toolchain");
+        assert!(
+            !no_sqlite_toolchain
+                .join("bin")
+                .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME)
+                .exists()
+        );
+        assert_eq!(no_sqlite_outcome.sbom.packages, 6);
         fs::remove_dir_all(directory).expect("cleanup");
     }
 

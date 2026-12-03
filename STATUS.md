@@ -5434,7 +5434,85 @@ docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
 passed: 1 test; Debug and Release program runs under GC stress passed.
 ```
 
-Native x86_64 hardware, declarative schema binding and migrations remain open.
+Native x86_64 hardware and declarative schema binding remain open. No native
+migration runner was added; app-owned source migrations are verified on both
+macOS arm64 and local Linux emulation.
+
+## M6.2 D167 app-owned SQLite migrations — source example verified
+
+Owner-approved ADR 0129/D167 keeps migration policy in application source and
+uses the existing affine `Transaction`, parameterized `execute/query` and
+`std.sql.validate_row` APIs. The new `.sctt` fixture creates its own version
+ledger, applies two ordered migrations atomically, reruns the migration
+function idempotently, and proves a failed migration step rolls back its
+schema change without advancing the version. It reads and validates the
+resulting Int/Int/Text row. No migration API, runtime symbol or ABI change was
+added.
+
+`CARGO_BUILD_JOBS=1 ./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_app_migrations`
+passed 1/1 on macOS arm64. The test performs source checking and
+`scatto fmt --check`, Debug execution under GC stress, Release build and an
+extracted Release executable smoke with the SQLite/runtime archive environment
+variables removed at run time.
+`CARGO_BUILD_JOBS=1 ./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -- -D warnings`
+passed. The fixture was formatted individually with Rust 1.97.1 and
+`git diff --check` passes. After D166 integration, the full workspace
+all-targets suite, workspace `cargo fmt --all -- --check` and workspace Clippy
+with `-D warnings` also pass on macOS arm64.
+
+Linux emulation on the ARM Mac, OrbStack Docker, Rust 1.97.1, image
+`sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`:
+
+```text
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked -p scatto-cli --test sqlite_app_migrations
+passed 1/1; the extracted Release executable ran without archive variables.
+```
+
+## M5.5 D166 nullable SQL codecs — workspace verified
+
+Owner-approved ADR 0128/D166 adds `nullable_kind(SqlKind)` and exact typed
+`as_optional_int/float/text/blob/bool` decoders. Null becomes `None`; only the
+matching value tag becomes `Some(T)`. Existing exact decoders, positional row
+width checks, SQLite INTEGER-versus-Bool behavior and adapter C ABI remain
+unchanged. Reflection and declarative schema/query binding remain open.
+
+The new `.sctt` CLI fixture covers all five decoders, wrong tags, nullable and
+Null-only row descriptors, idempotence, non-nullable rejection and SQLite
+INTEGER 0/1 decoding as Int rather than Bool. The CLI helper runs with
+`SCATTO_GC_STRESS=1` and checks exact output and the wrong-argument diagnostic.
+
+macOS arm64, target and caches on SSD:
+
+```text
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/d166-workspace \
+  ./scripts/cargo test --locked --offline --workspace --all-targets --quiet
+exit 0
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/d166-workspace \
+  ./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+exit 0
+
+./scripts/cargo fmt --all -- --check
+git diff --check
+exit 0 for both
+```
+
+The workspace run also passes D167's app-owned migration fixture (1/1) and
+`scatto-release` tests (25 passed, 2 ignored), including source-aware SBOM
+lockfile merging and SQLite adapter archive packaging.
+
+`scatto-release package --sqlite-adapter` now validates the archive name,
+target/ABI/SHA-256 sidecar, bundles the archive in both package types, records
+its hash, and includes the adapter's nested Cargo dependency graph in the
+SPDX inventory. The release gate rejects missing declared license text for
+the SQLite adapter dependency graph; an absent optional NOTICE file alone is
+not treated as a blocker. Local fixture coverage passes on macOS arm64; actual
+cross-target publication remains open.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 

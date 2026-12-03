@@ -39,6 +39,13 @@ fn main() -> ExitCode {
                         .value_parser(value_parser!(PathBuf)),
                 )
                 .arg(
+                    Arg::new("sqlite-adapter")
+                        .long("sqlite-adapter")
+                        .value_name("PATH")
+                        .help("Optional SQLite static archive (libscatto_sqlite_adapter.a) with adjacent .metadata.json sidecar (target, ABI v6, SHA-256)")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
                     Arg::new("source-root")
                         .long("source-root")
                         .value_name("DIR")
@@ -100,6 +107,7 @@ fn main() -> ExitCode {
                 .clone(),
             net_adapter: values.get_one::<PathBuf>("net-adapter").cloned(),
             http_server_adapter: values.get_one::<PathBuf>("http-server-adapter").cloned(),
+            sqlite_adapter: values.get_one::<PathBuf>("sqlite-adapter").cloned(),
             source_root: values
                 .get_one::<PathBuf>("source-root")
                 .expect("required source root")

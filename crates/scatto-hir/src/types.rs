@@ -108,6 +108,14 @@ impl Type {
     pub const SqliteStatementDbResult: Self = Self(94);
     pub const SqliteTransaction: Self = Self(95);
     pub const SqliteTransactionDbResult: Self = Self(96);
+    pub const OptionInt: Self = Self(97);
+    pub const OptionFloat: Self = Self(98);
+    pub const OptionBool: Self = Self(99);
+    pub const SqliteOptionalIntDbResult: Self = Self(100);
+    pub const SqliteOptionalFloatDbResult: Self = Self(101);
+    pub const SqliteOptionalStringDbResult: Self = Self(102);
+    pub const SqliteOptionalBytesDbResult: Self = Self(103);
+    pub const SqliteOptionalBoolDbResult: Self = Self(104);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -612,6 +620,29 @@ impl Default for TypeTable {
                 Type::SqliteTransactionDbResult,
                 TypeKind::Result(Type::SqliteTransaction, Type::DbError),
             ),
+            (Type::OptionInt, TypeKind::Option(Type::Int)),
+            (Type::OptionFloat, TypeKind::Option(Type::Float)),
+            (Type::OptionBool, TypeKind::Option(Type::Bool)),
+            (
+                Type::SqliteOptionalIntDbResult,
+                TypeKind::Result(Type::OptionInt, Type::DbError),
+            ),
+            (
+                Type::SqliteOptionalFloatDbResult,
+                TypeKind::Result(Type::OptionFloat, Type::DbError),
+            ),
+            (
+                Type::SqliteOptionalStringDbResult,
+                TypeKind::Result(Type::OptionString, Type::DbError),
+            ),
+            (
+                Type::SqliteOptionalBytesDbResult,
+                TypeKind::Result(Type::OptionBytes, Type::DbError),
+            ),
+            (
+                Type::SqliteOptionalBoolDbResult,
+                TypeKind::Result(Type::OptionBool, Type::DbError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -1080,6 +1111,37 @@ mod tests {
         );
         assert_eq!(table.option(Type::I32), table.option(Type::I32));
         assert_eq!(table.name(Type::Int), "I64");
+    }
+
+    #[test]
+    fn sqlite_nullable_decoder_result_types_are_fixed_options() {
+        let table = TypeTable::default();
+        assert_eq!(table.kind(Type::OptionInt), &TypeKind::Option(Type::Int));
+        assert_eq!(
+            table.kind(Type::OptionFloat),
+            &TypeKind::Option(Type::Float)
+        );
+        assert_eq!(table.kind(Type::OptionBool), &TypeKind::Option(Type::Bool));
+        assert_eq!(
+            table.kind(Type::SqliteOptionalIntDbResult),
+            &TypeKind::Result(Type::OptionInt, Type::DbError)
+        );
+        assert_eq!(
+            table.kind(Type::SqliteOptionalFloatDbResult),
+            &TypeKind::Result(Type::OptionFloat, Type::DbError)
+        );
+        assert_eq!(
+            table.kind(Type::SqliteOptionalStringDbResult),
+            &TypeKind::Result(Type::OptionString, Type::DbError)
+        );
+        assert_eq!(
+            table.kind(Type::SqliteOptionalBytesDbResult),
+            &TypeKind::Result(Type::OptionBytes, Type::DbError)
+        );
+        assert_eq!(
+            table.kind(Type::SqliteOptionalBoolDbResult),
+            &TypeKind::Result(Type::OptionBool, Type::DbError)
+        );
     }
 
     #[test]

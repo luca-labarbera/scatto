@@ -3184,6 +3184,101 @@ struct FunctionEmitter<'a, 'b> {
 }
 
 impl FunctionEmitter<'_, '_> {
+    fn define_sqlite_optional_result(
+        &mut self,
+        result: ValueId,
+        result_type: Type,
+        output: cranelift_codegen::ir::Value,
+    ) -> Result<(), CodegenError> {
+        let TypeKind::Result(ok_type, _) = self.program.types.kind(result_type) else {
+            return Err(CodegenError::Internal(
+                "optional SQL decoder result is not Result<Option<T>, DbError>".to_owned(),
+            ));
+        };
+        let TypeKind::Option(payload_type) = self.program.types.kind(*ok_type) else {
+            return Err(CodegenError::Internal(
+                "optional SQL decoder success type is not Option<T>".to_owned(),
+            ));
+        };
+        let layout = self.layouts.layout(result_type).ok_or_else(|| {
+            CodegenError::Internal("optional SQL decoder result has no layout".to_owned())
+        })?;
+        let slot = create_stack_slot(self.builder, layout);
+        let address = self.builder.ins().stack_addr(types::I64, slot, 0);
+        let result_tag = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), output, 0);
+        let option_or_error_tag =
+            self.builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), output, 8);
+        let payload = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), output, 16);
+        let result_tag32 = self.builder.ins().ireduce(types::I32, result_tag);
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), result_tag32, address, 0);
+        let union_offset = self
+            .layouts
+            .variant_field_offset(result_type, 0, 0)
+            .ok_or_else(|| {
+                CodegenError::Internal(
+                    "optional SQL decoder result payload has no offset".to_owned(),
+                )
+            })?;
+        self.builder.ins().store(
+            MemFlagsData::trusted(),
+            option_or_error_tag,
+            address,
+            i32::try_from(union_offset).map_err(|_| {
+                CodegenError::Internal("result payload offset exceeds i32".to_owned())
+            })?,
+        );
+
+        let write_option_payload = self.builder.create_block();
+        let done = self.builder.create_block();
+        let is_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, result_tag, 1);
+        self.builder
+            .ins()
+            .brif(is_ok, write_option_payload, &[], done, &[]);
+        self.builder.switch_to_block(write_option_payload);
+        let option_union_offset = self
+            .layouts
+            .variant_field_offset(*ok_type, 1, 0)
+            .ok_or_else(|| {
+                CodegenError::Internal("optional SQL decoder payload has no offset".to_owned())
+            })?;
+        let payload_offset = union_offset
+            .checked_add(option_union_offset)
+            .ok_or_else(|| CodegenError::Internal("optional payload offset overflow".to_owned()))?;
+        let payload_machine_type = machine_type(self.program, *payload_type).ok_or_else(|| {
+            CodegenError::Internal("optional SQL decoder payload has no machine type".to_owned())
+        })?;
+        let value = if payload_machine_type == types::F64 {
+            self.builder
+                .ins()
+                .bitcast(types::F64, MemFlagsData::new(), payload)
+        } else if payload_machine_type == types::I64 {
+            payload
+        } else {
+            self.builder.ins().ireduce(payload_machine_type, payload)
+        };
+        self.builder.ins().store(
+            MemFlagsData::trusted(),
+            value,
+            address,
+            i32::try_from(payload_offset).map_err(|_| {
+                CodegenError::Internal("optional payload offset exceeds i32".to_owned())
+            })?,
+        );
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+        self.define(result, MachineValue::Aggregate(address), result_type)
+    }
+
     fn emit_block(&mut self, block: &scatto_mir::Block) -> Result<(), CodegenError> {
         let target = map_block(block.id, self.blocks)?;
         self.builder.switch_to_block(target);
@@ -4187,7 +4282,11 @@ impl FunctionEmitter<'_, '_> {
                 }
                 let output_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
-                    16,
+                    if sqlite_optional_codec(*builtin) {
+                        24
+                    } else {
+                        16
+                    },
                     3,
                 ));
                 let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
@@ -4233,7 +4332,9 @@ impl FunctionEmitter<'_, '_> {
                 self.builder.switch_to_block(fail);
                 self.emit_unconditional_trap(TrapCode::InternalUnreachable);
                 self.builder.switch_to_block(ok);
-                if *result_type == Type::Unit {
+                if sqlite_optional_codec(*builtin) {
+                    self.define_sqlite_optional_result(*result, *result_type, output)
+                } else if *result_type == Type::Unit {
                     self.define(*result, MachineValue::Unit, Type::Unit)
                 } else {
                     let tag =
@@ -4290,6 +4391,19 @@ impl FunctionEmitter<'_, '_> {
                         let _ = error_type;
                         self.define(*result, MachineValue::Aggregate(address), *result_type)
                     } else {
+                        if *builtin == BuiltinFunction::SqlKindNullable {
+                            // `nullable_kind` is total for every source-created
+                            // SqlKind. If runtime validation fails, do not
+                            // reinterpret its DbError payload as a descriptor.
+                            let valid = self.builder.create_block();
+                            let invalid = self.builder.create_block();
+                            let success_tag = self.builder.ins().iconst(types::I64, 1);
+                            let succeeded = self.builder.ins().icmp(IntCC::Equal, tag, success_tag);
+                            self.builder.ins().brif(succeeded, valid, &[], invalid, &[]);
+                            self.builder.switch_to_block(invalid);
+                            self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                            self.builder.switch_to_block(valid);
+                        }
                         let value_type =
                             machine_type(self.program, *result_type).ok_or_else(|| {
                                 CodegenError::Internal(
@@ -8166,6 +8280,11 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqlValueAsText => SQLITE_OP_VALUE_AS_TEXT,
         BuiltinFunction::SqlValueAsBlob => SQLITE_OP_VALUE_AS_BLOB,
         BuiltinFunction::SqlValueAsBool => SQLITE_OP_VALUE_AS_BOOL,
+        BuiltinFunction::SqlValueAsOptionalInt => SQLITE_OP_VALUE_AS_OPTIONAL_INT,
+        BuiltinFunction::SqlValueAsOptionalFloat => SQLITE_OP_VALUE_AS_OPTIONAL_FLOAT,
+        BuiltinFunction::SqlValueAsOptionalText => SQLITE_OP_VALUE_AS_OPTIONAL_TEXT,
+        BuiltinFunction::SqlValueAsOptionalBlob => SQLITE_OP_VALUE_AS_OPTIONAL_BLOB,
+        BuiltinFunction::SqlValueAsOptionalBool => SQLITE_OP_VALUE_AS_OPTIONAL_BOOL,
         BuiltinFunction::SqlValueIsNull => SQLITE_OP_VALUE_IS_NULL,
         BuiltinFunction::SqlKindNull => SQLITE_OP_KIND_NULL,
         BuiltinFunction::SqlKindInt => SQLITE_OP_KIND_INT,
@@ -8173,9 +8292,21 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqlKindText => SQLITE_OP_KIND_TEXT,
         BuiltinFunction::SqlKindBlob => SQLITE_OP_KIND_BLOB,
         BuiltinFunction::SqlKindBool => SQLITE_OP_KIND_BOOL,
+        BuiltinFunction::SqlKindNullable => SQLITE_OP_KIND_NULLABLE,
         BuiltinFunction::SqlValidateRow => SQLITE_OP_VALIDATE_ROW,
         _ => return None,
     })
+}
+
+fn sqlite_optional_codec(builtin: BuiltinFunction) -> bool {
+    matches!(
+        builtin,
+        BuiltinFunction::SqlValueAsOptionalInt
+            | BuiltinFunction::SqlValueAsOptionalFloat
+            | BuiltinFunction::SqlValueAsOptionalText
+            | BuiltinFunction::SqlValueAsOptionalBlob
+            | BuiltinFunction::SqlValueAsOptionalBool
+    )
 }
 
 fn usize_to_i64(value: usize) -> Result<i64, CodegenError> {

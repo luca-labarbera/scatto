@@ -913,6 +913,11 @@ pub enum BuiltinFunction {
     SqlValueAsText,
     SqlValueAsBlob,
     SqlValueAsBool,
+    SqlValueAsOptionalInt,
+    SqlValueAsOptionalFloat,
+    SqlValueAsOptionalText,
+    SqlValueAsOptionalBlob,
+    SqlValueAsOptionalBool,
     SqlValueIsNull,
     SqlKindNull,
     SqlKindInt,
@@ -920,6 +925,7 @@ pub enum BuiltinFunction {
     SqlKindText,
     SqlKindBlob,
     SqlKindBool,
+    SqlKindNullable,
     SqlValidateRow,
 }
 
@@ -1038,6 +1044,11 @@ impl BuiltinFunction {
         Self::SqlValueAsText,
         Self::SqlValueAsBlob,
         Self::SqlValueAsBool,
+        Self::SqlValueAsOptionalInt,
+        Self::SqlValueAsOptionalFloat,
+        Self::SqlValueAsOptionalText,
+        Self::SqlValueAsOptionalBlob,
+        Self::SqlValueAsOptionalBool,
         Self::SqlValueIsNull,
         Self::SqlKindNull,
         Self::SqlKindInt,
@@ -1045,6 +1056,7 @@ impl BuiltinFunction {
         Self::SqlKindText,
         Self::SqlKindBlob,
         Self::SqlKindBool,
+        Self::SqlKindNullable,
         Self::SqlValidateRow,
     ];
 
@@ -1157,6 +1169,11 @@ impl BuiltinFunction {
             Self::SqlValueAsText => "as_text",
             Self::SqlValueAsBlob => "as_blob",
             Self::SqlValueAsBool => "as_bool",
+            Self::SqlValueAsOptionalInt => "as_optional_int",
+            Self::SqlValueAsOptionalFloat => "as_optional_float",
+            Self::SqlValueAsOptionalText => "as_optional_text",
+            Self::SqlValueAsOptionalBlob => "as_optional_blob",
+            Self::SqlValueAsOptionalBool => "as_optional_bool",
             Self::SqlValueIsNull => "is_null",
             Self::SqlKindNull => "null_kind",
             Self::SqlKindInt => "int_kind",
@@ -1164,6 +1181,7 @@ impl BuiltinFunction {
             Self::SqlKindText => "text_kind",
             Self::SqlKindBlob => "blob_kind",
             Self::SqlKindBool => "bool_kind",
+            Self::SqlKindNullable => "nullable_kind",
             Self::SqlValidateRow => "validate_row",
         }
     }
@@ -1272,6 +1290,11 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
+            | Self::SqlValueAsOptionalInt
+            | Self::SqlValueAsOptionalFloat
+            | Self::SqlValueAsOptionalText
+            | Self::SqlValueAsOptionalBlob
+            | Self::SqlValueAsOptionalBool
             | Self::SqlValueIsNull
             | Self::SqlKindNull
             | Self::SqlKindInt
@@ -1279,6 +1302,7 @@ impl BuiltinFunction {
             | Self::SqlKindText
             | Self::SqlKindBlob
             | Self::SqlKindBool
+            | Self::SqlKindNullable
             | Self::SqlValidateRow => BuiltinModule::StdSql,
         }
     }
@@ -1297,6 +1321,11 @@ impl BuiltinFunction {
                 | Self::SqlValueAsText
                 | Self::SqlValueAsBlob
                 | Self::SqlValueAsBool
+                | Self::SqlValueAsOptionalInt
+                | Self::SqlValueAsOptionalFloat
+                | Self::SqlValueAsOptionalText
+                | Self::SqlValueAsOptionalBlob
+                | Self::SqlValueAsOptionalBool
                 | Self::SqlValueIsNull
         )
     }
@@ -1413,6 +1442,11 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
+            | Self::SqlValueAsOptionalInt
+            | Self::SqlValueAsOptionalFloat
+            | Self::SqlValueAsOptionalText
+            | Self::SqlValueAsOptionalBlob
+            | Self::SqlValueAsOptionalBool
             | Self::SqlValueIsNull => &[Type::SqlValue],
             Self::SqlKindNull
             | Self::SqlKindInt
@@ -1420,6 +1454,7 @@ impl BuiltinFunction {
             | Self::SqlKindText
             | Self::SqlKindBlob
             | Self::SqlKindBool => &[],
+            Self::SqlKindNullable => &[Type::SqlKind],
             Self::SqlValidateRow => &[Type::SqlValueArray, Type::SqlKindArray],
         }
     }
@@ -1513,13 +1548,19 @@ impl BuiltinFunction {
             Self::SqlValueAsText => Type::SqliteStringDbResult,
             Self::SqlValueAsBlob => Type::SqliteBytesDbResult,
             Self::SqlValueAsBool => Type::SqliteBoolDbResult,
+            Self::SqlValueAsOptionalInt => Type::SqliteOptionalIntDbResult,
+            Self::SqlValueAsOptionalFloat => Type::SqliteOptionalFloatDbResult,
+            Self::SqlValueAsOptionalText => Type::SqliteOptionalStringDbResult,
+            Self::SqlValueAsOptionalBlob => Type::SqliteOptionalBytesDbResult,
+            Self::SqlValueAsOptionalBool => Type::SqliteOptionalBoolDbResult,
             Self::SqlValueIsNull => Type::Bool,
             Self::SqlKindNull
             | Self::SqlKindInt
             | Self::SqlKindFloat
             | Self::SqlKindText
             | Self::SqlKindBlob
-            | Self::SqlKindBool => Type::SqlKind,
+            | Self::SqlKindBool
+            | Self::SqlKindNullable => Type::SqlKind,
             Self::SqlValidateRow => Type::SqliteUnitDbResult,
         }
     }
@@ -1629,6 +1670,11 @@ impl BuiltinFunction {
             | Self::SqlValueAsText
             | Self::SqlValueAsBlob
             | Self::SqlValueAsBool
+            | Self::SqlValueAsOptionalInt
+            | Self::SqlValueAsOptionalFloat
+            | Self::SqlValueAsOptionalText
+            | Self::SqlValueAsOptionalBlob
+            | Self::SqlValueAsOptionalBool
             | Self::SqlValueIsNull
             | Self::SqlKindNull
             | Self::SqlKindInt
@@ -1636,6 +1682,7 @@ impl BuiltinFunction {
             | Self::SqlKindText
             | Self::SqlKindBlob
             | Self::SqlKindBool
+            | Self::SqlKindNullable
             | Self::SqlValidateRow => &[],
         }
     }
@@ -1825,6 +1872,11 @@ impl BuiltinFunction {
             (BuiltinModule::StdSql, "as_text") => Some(Self::SqlValueAsText),
             (BuiltinModule::StdSql, "as_blob") => Some(Self::SqlValueAsBlob),
             (BuiltinModule::StdSql, "as_bool") => Some(Self::SqlValueAsBool),
+            (BuiltinModule::StdSql, "as_optional_int") => Some(Self::SqlValueAsOptionalInt),
+            (BuiltinModule::StdSql, "as_optional_float") => Some(Self::SqlValueAsOptionalFloat),
+            (BuiltinModule::StdSql, "as_optional_text") => Some(Self::SqlValueAsOptionalText),
+            (BuiltinModule::StdSql, "as_optional_blob") => Some(Self::SqlValueAsOptionalBlob),
+            (BuiltinModule::StdSql, "as_optional_bool") => Some(Self::SqlValueAsOptionalBool),
             (BuiltinModule::StdSql, "is_null") => Some(Self::SqlValueIsNull),
             (BuiltinModule::StdSql, "null_kind") => Some(Self::SqlKindNull),
             (BuiltinModule::StdSql, "int_kind") => Some(Self::SqlKindInt),
@@ -1832,6 +1884,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdSql, "text_kind") => Some(Self::SqlKindText),
             (BuiltinModule::StdSql, "blob_kind") => Some(Self::SqlKindBlob),
             (BuiltinModule::StdSql, "bool_kind") => Some(Self::SqlKindBool),
+            (BuiltinModule::StdSql, "nullable_kind") => Some(Self::SqlKindNullable),
             (BuiltinModule::StdSql, "validate_row") => Some(Self::SqlValidateRow),
             _ => None,
         }
@@ -2432,6 +2485,64 @@ mod sqlite_transaction_builtin_tests {
                 builtin.effects(),
                 &[Effect::Database, Effect::FileRead, Effect::FileWrite]
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod sql_nullable_builtin_tests {
+    use super::{BuiltinFunction, BuiltinModule};
+    use crate::Type;
+
+    #[test]
+    fn nullable_kind_is_a_pure_unary_sql_builtin() {
+        let builtin = BuiltinFunction::from_member(BuiltinModule::StdSql, "nullable_kind").unwrap();
+        assert_eq!(builtin, BuiltinFunction::SqlKindNullable);
+        assert_eq!(builtin.parameter_types(), &[Type::SqlKind]);
+        assert!(builtin.parameter_modes().is_empty());
+        assert_eq!(builtin.return_type(), Type::SqlKind);
+        assert!(builtin.effects().is_empty());
+        assert_eq!(builtin.module(), BuiltinModule::StdSql);
+        assert_eq!(builtin.name(), "nullable_kind");
+    }
+
+    #[test]
+    fn nullable_sql_decoders_return_typed_options_without_effects() {
+        for (name, expected, option) in [
+            (
+                "as_optional_int",
+                BuiltinFunction::SqlValueAsOptionalInt,
+                Type::SqliteOptionalIntDbResult,
+            ),
+            (
+                "as_optional_float",
+                BuiltinFunction::SqlValueAsOptionalFloat,
+                Type::SqliteOptionalFloatDbResult,
+            ),
+            (
+                "as_optional_text",
+                BuiltinFunction::SqlValueAsOptionalText,
+                Type::SqliteOptionalStringDbResult,
+            ),
+            (
+                "as_optional_blob",
+                BuiltinFunction::SqlValueAsOptionalBlob,
+                Type::SqliteOptionalBytesDbResult,
+            ),
+            (
+                "as_optional_bool",
+                BuiltinFunction::SqlValueAsOptionalBool,
+                Type::SqliteOptionalBoolDbResult,
+            ),
+        ] {
+            let builtin = BuiltinFunction::from_member(BuiltinModule::StdSql, name).unwrap();
+            assert_eq!(builtin, expected);
+            assert_eq!(builtin.parameter_types(), &[Type::SqlValue]);
+            assert!(builtin.parameter_modes().is_empty());
+            assert_eq!(builtin.return_type(), option);
+            assert!(builtin.effects().is_empty());
+            assert_eq!(builtin.module(), BuiltinModule::StdSql);
+            assert_eq!(builtin.name(), name);
         }
     }
 }

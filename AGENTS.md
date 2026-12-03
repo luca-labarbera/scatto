@@ -27,6 +27,8 @@ execution available before the P0-P3 gates pass.
 - Every unsafe Rust block in runtime/FFI needs a `SAFETY:` rationale, invariant and tests. Compiler frontend remains safe Rust. Never treat a GC handle as a stable raw pointer across allocation without rooting/pinning.
 - Do not claim memory safety, race freedom, sandbox strength, compatibility, security, or compilation speed beyond supported features and measured tests.
 
+- Run Scatto builds and keep their caches on the Mac SSD. When a task needs the home server, transfer only the files needed for that task. Save results worth keeping on the SSD, remove temporary checkouts, archives, build outputs and caches from the server at the end, and verify the cleanup.
+
 ## Documentation and change control
 
 Create `adr/NNNN-title.md` with status, context, decision, alternatives, consequences, tests, migration and impacted spec sections. Update the decisions register, grammar, examples and diagnostic registry together for a language change. A spec clarification can be accepted by the owner; an agent must not silently approve an architectural change. Record implementation evidence in `STATUS.md` (ticket, commit, test output, known gaps). A completed ticket requires a reviewable diff and no known unmet acceptance criterion. Do not edit the initial design baseline to conceal missing behavior.

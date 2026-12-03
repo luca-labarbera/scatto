@@ -1,0 +1,148 @@
+import std.io
+import std.array
+import std.sql
+import std.sqlite
+
+fn first_row(rows: Array < Array < SqlValue > >) -> Result < Array < SqlValue >, DbError > {
+    return match array.get(rows, 0) {
+        Some(row) => Ok(row),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn finish_migration_step(transaction: Transaction, first_error: Option < DbError >, second_error: Option < DbError >) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    let migration_error = match first_error {
+        Some(error) => Some(error),
+        None => second_error,
+    }
+    return match migration_error {
+        Some(error) => rollback_migration_error(transaction, error),
+        None => sqlite.commit(transaction),
+    }
+}
+
+fn rollback_migration_error(transaction: Transaction, original: DbError) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    let rollback_result = sqlite.rollback(transaction)
+    return match rollback_result {
+        Ok(_) => Err(original),
+        Err(rollback_error) => Err(rollback_error),
+    }
+}
+
+fn apply_app_migrations(connection: Connection) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let _ledger = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS app_schema_migrations (version INTEGER PRIMARY KEY)", empty)?
+    let current = sqlite.query_int(database, "SELECT COALESCE(MAX(version), 0) FROM app_schema_migrations", empty)?
+
+    if current < 1 {
+        let transaction = sqlite.begin(database)?
+        let create_result = sqlite.execute(database, "CREATE TABLE customers (id INTEGER PRIMARY KEY, score INTEGER NOT NULL)", empty)
+        let version_one = array.push(empty, sql.int_value(1))
+        let record_result = sqlite.execute(database, "INSERT INTO app_schema_migrations(version) VALUES (?1)", version_one)
+        let create_error: Option < DbError > = match create_result {
+            Ok(_) => None,
+            Err(error) => Some(error),
+        }
+        let record_error: Option < DbError > = match record_result {
+            Ok(_) => None,
+            Err(error) => Some(error),
+        }
+        let _completed = finish_migration_step(transaction, create_error, record_error)?
+    }
+
+    let version_after_first = sqlite.query_int(database, "SELECT COALESCE(MAX(version), 0) FROM app_schema_migrations", empty)?
+    if version_after_first < 2 {
+        let transaction = sqlite.begin(database)?
+        let alter_result = sqlite.execute(database, "ALTER TABLE customers ADD COLUMN note TEXT NOT NULL DEFAULT 'created by migration 2'", empty)
+        let version_two = array.push(empty, sql.int_value(2))
+        let record_result = sqlite.execute(database, "INSERT INTO app_schema_migrations(version) VALUES (?1)", version_two)
+        let alter_error: Option < DbError > = match alter_result {
+            Ok(_) => None,
+            Err(error) => Some(error),
+        }
+        let record_error: Option < DbError > = match record_result {
+            Ok(_) => None,
+            Err(error) => Some(error),
+        }
+        let _completed = finish_migration_step(transaction, alter_error, record_error)?
+    }
+    return Ok(())
+}
+
+fn failed_app_migration_rolls_back(connection: Connection) -> Result < Bool, DbError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let transaction = sqlite.begin(database)?
+    let first_step = sqlite.execute(database, "ALTER TABLE customers ADD COLUMN probe TEXT", empty)
+    let repeated_step = sqlite.execute(database, "ALTER TABLE customers ADD COLUMN probe TEXT", empty)
+    let first_step_succeeded = match first_step {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+    let duplicate_column_rejected = match repeated_step {
+        Err(DbError.Sqlite) => true,
+        _ => false,
+    }
+    let rollback_result = sqlite.rollback(transaction)
+    let rollback_succeeded = match rollback_result {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+    let probe_query = sqlite.query(database, "SELECT probe FROM customers", empty)
+    let first_step_was_rolled_back = match probe_query {
+        Err(DbError.Sqlite) => true,
+        _ => false,
+    }
+    let version = sqlite.query_int(database, "SELECT COALESCE(MAX(version), 0) FROM app_schema_migrations", empty)?
+    return Ok(first_step_succeeded && duplicate_column_rejected && rollback_succeeded && first_step_was_rolled_back && version == 2)
+}
+
+fn run() -> Result < Unit, DbError > effects [Console, Database, FileRead, FileWrite] {
+    let _first_run = apply_app_migrations(sqlite.open_readwrite("./data/app-migrations.sqlite")?)?
+    let _idempotent_run = apply_app_migrations(sqlite.open_readwrite("./data/app-migrations.sqlite")?)?
+    if !failed_app_migration_rolls_back(sqlite.open_readwrite("./data/app-migrations.sqlite")?)? {
+        return Err(DbError.TypeMismatch)
+    }
+
+    let connection = sqlite.open_readwrite("./data/app-migrations.sqlite")?
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let _inserted = sqlite.execute(database, "INSERT INTO customers (id, score) VALUES (7, 42)", empty)?
+    let rows = sqlite.query(database, "SELECT id, score, note FROM customers WHERE id = 7", empty)?
+    let row = first_row(rows)?
+    let kinds_empty: Array < SqlKind > = array.empty()
+    let kinds_id = array.push(kinds_empty, sql.int_kind())
+    let kinds_score = array.push(kinds_id, sql.int_kind())
+    let kinds = array.push(kinds_score, sql.text_kind())
+    let _validated = sql.validate_row(row, kinds)?
+    let id_result = match array.get(row, 0) {
+        Some(value) => sql.as_int(value),
+        None => Err(DbError.NotFound),
+    }
+    let id = id_result?
+    let score_result = match array.get(row, 1) {
+        Some(value) => sql.as_int(value),
+        None => Err(DbError.NotFound),
+    }
+    let score = score_result?
+    let note_result = match array.get(row, 2) {
+        Some(value) => sql.as_text(value),
+        None => Err(DbError.NotFound),
+    }
+    let note = note_result?
+    let migration_count = sqlite.query_int(database, "SELECT COUNT(*) FROM app_schema_migrations", empty)?
+    if id != 7 || score != 42 || note != "created by migration 2" || migration_count != 2 {
+        return Err(DbError.TypeMismatch)
+    }
+    io.print("sqlite-app-migrations-ok")
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let outcome = run()
+    let _reported = match outcome {
+        Ok(_) => io.print("sqlite-app-migrations-main-ok"),
+        Err(_) => io.print("sqlite-app-migrations-failed"),
+    }
+}
