@@ -125,10 +125,11 @@ cross-language variants as `cached-scalar-v1`. Its Scatto row comes from the
 separate `scatto_statement` fixture and uses the D162 source API:
 `std.sqlite.prepare` once before the loop, `statement_query` and `SqlValue`
 integer decoding for each lookup, then automatic handle close at scope exit.
-The current adapter resolves that handle through its 64-entry per-connection
-rusqlite statement cache on each query. `prepare` validates the SQL and primes
-that cache before the loop; the Scatto handle itself stores the connection
-reference and SQL text rather than a rusqlite statement object.
+Each call resolves the generation-checked handle through the adapter registry
+to its parent connection and SQL text; execution then uses the 64-entry
+per-connection rusqlite statement cache. `prepare` validates the SQL and primes
+that cache before the loop. The Scatto handle stores the connection reference
+and SQL text, not a rusqlite statement object.
 The named Rust and Go variants retain their existing query and cache behavior;
 Python uses the existing uncached and one-entry cache modes. The profile
 compares these concrete APIs and policies, rather than treating statement
@@ -403,9 +404,10 @@ native variants, but gives Scatto a dedicated fixture that calls
 prepares one affine `Statement` for the same point-read SQL, binds both integer
 parameters directly on every iteration, and consumes the scalar integer result
 without constructing a row or `SqlValue` array. The adapter resolves the
-handle through its 64-entry per-connection rusqlite statement cache on each
-call; the handle itself stores the parent connection and SQL, not a rusqlite
-statement pointer. The seed database, 2,000
+handle through its registry to the parent connection and SQL text, then
+executes using the 64-entry per-connection rusqlite statement cache. The
+handle stores the parent connection and SQL, not a rusqlite statement pointer.
+The seed database, 2,000
 deterministic point reads, checksum oracle, SQLite 3.54.1 build, engine identity
 checks, read-only hash checks and native comparison variants are shared with
 `statement-scalar-v1`. This is a separate profile; it does not replace or alter

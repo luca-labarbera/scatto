@@ -561,21 +561,21 @@ def main() -> None:
                 if args.workload == "cached-scalar-v1" else
                 {
                     "cache_capacity": "64-entry rusqlite per-connection statement cache; one affine D162 Statement handle per process",
-                    "scatto": "std.sqlite.prepare validates and primes the query before the loop, then statement_query resolves the handle through the 64-entry rusqlite cache and decodes SqlValue for each lookup; using closes the handle at scope exit",
+                    "scatto": "std.sqlite.prepare validates and primes the SQL cache before the loop; each call resolves the generation-checked handle through the registry to its parent/SQL, executes via the 64-entry rusqlite SQL cache, and decodes SqlValue; using closes the handle at scope exit",
                     "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
                     "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
                     "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
-                    "prepare_cost": "Scatto's handle creation, SQL validation and initial cache preparation are timed before the point-read loop; each statement_query resolves through the per-connection cache. Rust/Go/Python prepare or resolve the query according to each named idiomatic variant. No statement is warmed across processes or samples",
+                    "prepare_cost": "Scatto's handle creation, SQL validation and initial SQL-cache preparation are timed before the point-read loop; each statement_query resolves the handle via the registry, then looks up SQL in the per-connection cache. Rust/Go/Python prepare or resolve the query according to each named idiomatic variant. No statement is warmed across processes or samples",
                     "lookup_differences": "This measures source-level explicit Scatto Statement reuse against the existing native driver variants, whose preparation and cache policies differ",
                 }
                 if args.workload == "statement-scalar-v1" else
                 {
                     "cache_capacity": "64-entry rusqlite per-connection statement cache; one affine Statement handle per process",
-                    "scatto": "std.sqlite.prepare validates and primes the query before the loop; each statement_query_int2 resolves the handle through the 64-entry rusqlite cache, binds two Int values directly, and returns the scalar Int without building a row or SqlValue array",
+                    "scatto": "std.sqlite.prepare validates and primes the SQL cache before the loop; statement_query_int2 resolves the generation-checked handle through the registry to its parent/SQL, binds two Int values directly, then executes via the 64-entry rusqlite SQL cache and returns a scalar without a row or SqlValue array",
                     "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
                     "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
                     "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
-                    "prepare_cost": "Scatto's handle creation, SQL validation, and initial cache preparation are timed before the point-read loop; each call resolves through the per-connection cache. Rust/Go/Python prepare or resolve the query according to each named idiomatic variant. No statement is warmed across processes or samples",
+                    "prepare_cost": "Scatto's handle creation, SQL validation, and initial SQL-cache preparation are timed before the point-read loop; each call resolves the handle via the registry, then looks up SQL in the per-connection cache. Rust/Go/Python prepare or resolve the query according to each named idiomatic variant. No statement is warmed across processes or samples",
                     "lookup_differences": "This measures source-level explicit Scatto Statement reuse with direct integer bindings and scalar output against the existing native driver variants, whose preparation and cache policies differ",
                 }
                 if args.workload == "statement-int2-v1" else None
