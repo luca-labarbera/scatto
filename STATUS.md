@@ -4769,10 +4769,32 @@ integration test. It scans, converts and verifies three zero-parameter
 functions returning `0`, `i64::MIN` and `i64::MAX`; the generated report has
 three GO-013 candidates and three passing typed Int fixtures. Named constants,
 arithmetic, hex literals, unary plus and a parameterized constant function
-remain manual. `cargo test -p scatto-cli --all-targets --locked --offline`
-passed 33 CLI library tests and 124 CLI integration tests; workspace Clippy
-with `-D warnings` and formatter check passed. The full workspace test suite
-was not rerun after GO-013; the prior full-suite run predates this rule.
+remain manual.
+
+Refreshed macOS arm64 verification from clean source snapshot `b29e858`:
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/m54-go013 ./scripts/cargo test --offline --locked -p scatto-cli --all-targets
+exit 0; CLI unit 38, CLI integration 127, LSP 1 and every CLI SQL/Map target passed, including GO-013 and GO-002.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/m54-go013 ./scripts/cargo clippy --offline --locked -p scatto-cli --all-targets -- -D warnings
+exit 0.
+
+./scripts/cargo fmt --all -- --check
+exit 0.
+
+GOCACHE=/Volumes/SSD/Codex/scatto/.cache/go-build GOMODCACHE=/Volumes/SSD/Codex/scatto/.cache/go-mod GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -count=1 ./...
+exit 0.
+
+GOCACHE=/Volumes/SSD/Codex/scatto/.cache/go-build GOMODCACHE=/Volumes/SSD/Codex/scatto/.cache/go-mod GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go vet ./...
+exit 0.
+```
+
+The D170 workspace all-targets and workspace Clippy gate was run after GO-013
+landed and passed; its exact output is recorded in the M5.5 D170 evidence
+above. Linux x86_64 hardware is not claimed; the GO-002 matrix has passed in
+OrbStack `linux/amd64` emulation. `fixture_passed` remains finite evidence, not
+universal equivalence.
 
 ## M5.5 SQL typed values and validation
 
@@ -4781,11 +4803,10 @@ change. ADR 0105/D143 defines driver-independent `std.sql` names over the
 existing closed `SqlValue` representation and preserves `std.sqlite` aliases.
 The API documents exact tag conversions and SQLite Bool-as-INTEGER behavior;
 schema inference and reflection remain excluded. A generic driver interface
-and explicit row-schema validation remain open design work. The native codec
-dispatcher still requires the optional SQLite adapter archive despite no
-database/file effects or `std.sqlite` source import; splitting that dispatcher
-is a follow-up packaging improvement. The SQLite fixture now has a manual
-two-column `ValueRow` decoder that checks width, decodes Int/Text by position,
+and explicit row-schema validation remain open design work. D170/ADR 0132
+routes pure `std.sql` codecs through the base runtime under ABI `0.33.0`, so
+they no longer require the optional SQLite adapter. Database operations remain on the SQLite dispatcher and retain their adapter
+requirement. The SQLite fixture now has a manual two-column `ValueRow` decoder that checks width, decodes Int/Text by position,
 and rejects short and wrong-tag projections without reflection or generated
 mapping. ADR 0106/D144 records this explicit contract; declarative schemas and
 generic drivers remain open.
