@@ -5699,15 +5699,16 @@ status=ok; extracted version/ABI/target matched; task-owned SQLite await-resume 
 
 Linux toolchain archive SHA-256: `6d0900e23092cda0593525b69112a2603bb5138c5acd6fd875c7c918f482e781` (22,764,095 bytes). Target kit SHA-256: `e41988b2761d82a973e95c68064c180efb8ba497d4df4c50b90686d075f38c5c` (13,761,083 bytes). The package manifest reports 314 SBOM entries, 16 `NOASSERTION`, and 281 unresolved notices of 286 (`complete=false`). This is emulated x86_64 on an ARM Mac, not native Linux hardware. No tag or GitHub Actions run was started.
 
-#### Extracted SQLite release smoke with task-owned connection
+#### Historical extracted SQLite release smoke with task-owned connection (ABI 0.32.0)
 
-The release packager was rebuilt after commit `8b2edd8` and generated the
-macOS arm64 toolchain and target-kit archives with the optional SQLite adapter
-ABI v6. The extracted SQLite smoke now opens a connection, writes a row,
-awaits a lazy child task, then reuses that connection for prepared scalar and
-row queries under GC stress. `scatto-release smoke` returned `status=ok` with
-compiler ABI `0.32.0`. This is a package smoke only; no version tag or GitHub
-Release was created.
+Before D170's runtime ABI `0.33.0` bump, the release packager was rebuilt after
+commit `8b2edd8` and generated the macOS arm64 toolchain and target-kit archives
+with the optional SQLite adapter ABI v6. The extracted SQLite smoke opened a
+connection, wrote a row, awaited a lazy child task, then reused that connection
+for prepared scalar and row queries under GC stress. `scatto-release smoke`
+returned `status=ok` with compiler ABI `0.32.0`. This is historical evidence
+for D168 only; D170 release verification is recorded below. No version tag or
+GitHub Release was created.
 
 ```text
 ./scripts/cargo build --release --locked --offline -p scatto-cli -p scatto-runtime -p scatto-release
@@ -5721,6 +5722,38 @@ status=ok; extracted version/ABI/target matched; SQLite smoke passed with connec
 ```
 
 Toolchain archive SHA-256: `53cb64f2834f83adf658f95d427ce0408dda2a4934d250d60d5aa02de6038557` (14,014,671 bytes). Target kit SHA-256: `853878194319313344a08abe62a6254e23d33bf8d2fd10168c37906941a6c41e` (6,440,133 bytes). `notices.complete=false` remains disclosed in the package. No tag or release was created.
+
+## M5.5 D170 pure SQL codecs in the base runtime
+
+D170/ADR 0132 separates pure `SqlValue`, optional decoder, `SqlKind` and
+`validate_row` calls into `scatto_rt_sql_value_call`; database operations
+remain behind `scatto_rt_sqlite_call` and optional SQLite adapter ABI v6.
+Runtime/compiler ABI is now `0.33.0`. The CLI fixture builds and runs without
+`SCATTO_SQLITE_ADAPTER_ARCHIVE`, including both `std.sql` and the legacy
+`std.sqlite.int_value` alias. A separate fixture still rejects a real database
+operation when the SQLite adapter is absent.
+
+Focused macOS arm64 verification:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-cli --test cli sql_value_codecs_build_and_run_without_sqlite_adapter -- --exact
+1 passed; pure codecs built and ran without the adapter.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli sqlite_source_fixture_checks_and_requires_optional_adapter -- --exact
+1 passed; database source still requires the adapter.
+
+./scripts/cargo test --locked --offline -p scatto-runtime sqlite_value::tests --lib
+2 passed.
+
+./scripts/cargo clippy --locked --offline -p scatto-abi -p scatto-runtime -p scatto-cranelift -p scatto-build -p scatto-cli --all-targets -- -D warnings
+exit 0.
+
+./scripts/cargo fmt --all -- --check
+exit 0.
+
+python3 scripts/test_prepare_release_assets.py
+3 passed.
+```
 
 ## M5.5 D166 nullable SQL codecs — workspace verified
 

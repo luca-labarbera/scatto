@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.32.0";
+pub const ABI_VERSION: &str = "0.33.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -34,6 +34,8 @@ pub const RUNTIME_INT_NEG_SYMBOL: &str = "scatto_rt_int_neg";
 pub const RUNTIME_COPY_BYTES_SYMBOL: &str = "scatto_rt_copy_bytes";
 pub const RUNTIME_ROOTS_PUSH_SYMBOL: &str = "scatto_rt_roots_push";
 pub const RUNTIME_ROOTS_POP_SYMBOL: &str = "scatto_rt_roots_pop";
+pub const RUNTIME_SQLITE_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
+pub const RUNTIME_SQL_VALUE_CALL_SYMBOL: &str = "scatto_rt_sql_value_call";
 pub const RUNTIME_ALLOC_SYMBOL: &str = "scatto_rt_alloc";
 pub const RUNTIME_STRING_NEW_SYMBOL: &str = "scatto_rt_string_new";
 pub const RUNTIME_BYTES_NEW_SYMBOL: &str = "scatto_rt_bytes_new";
@@ -321,7 +323,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.32.0`.
+/// Complete native runtime entry-point inventory for ABI `0.33.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -403,6 +405,8 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_REACTOR_POST_SYMBOL,
     RUNTIME_ROOTS_POP_SYMBOL,
     RUNTIME_ROOTS_PUSH_SYMBOL,
+    RUNTIME_SQL_VALUE_CALL_SYMBOL,
+    RUNTIME_SQLITE_CALL_SYMBOL,
     RUNTIME_STRING_LEN_SYMBOL,
     RUNTIME_STRING_NEW_SYMBOL,
     RUNTIME_TASK_AWAIT_SYMBOL,

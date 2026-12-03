@@ -1,14 +1,28 @@
 import std.io
+import std.array
 import std.sql
+import std.sqlite
 import std.text
+
+fn append_value(row: Array<SqlValue>, value: SqlValue) -> Array<SqlValue> {
+    return array.push(row, value)
+}
+
+fn append_kind(schema: Array<SqlKind>, kind: SqlKind) -> Array<SqlKind> {
+    return array.push(schema, kind)
+}
 
 fn check_codecs() -> Result<Unit, DbError> effects [Console] {
     let integer = sql.as_int(sql.int_value(42))?
     let floating = sql.as_float(sql.float_value(1.5))?
     let text_value = sql.as_text(sql.text_value("text"))?
+    let legacy_value = sql.as_int(sqlite.int_value(41))?
     let blob = text.to_utf8("blob")
     let blob_value = sql.as_blob(sql.blob_value(blob))?
     let boolean = sql.as_bool(sql.bool_value(true))?
+    if legacy_value != 41 {
+        return Err(DbError.TypeMismatch)
+    }
     if integer != 42 || floating != 1.5 || text_value != "text" || boolean != true {
         return Err(DbError.TypeMismatch)
     }
@@ -18,6 +32,27 @@ fn check_codecs() -> Result<Unit, DbError> effects [Console] {
     if !sql.is_null(sql.null_value()) {
         return Err(DbError.TypeMismatch)
     }
+    let optional_null = sql.as_optional_int(sql.null_value())?
+    let optional_null_ok = match optional_null {
+        None => true,
+        Some(_) => false,
+    }
+    if !optional_null_ok {
+        return Err(DbError.TypeMismatch)
+    }
+    let optional_bool = sql.as_optional_bool(sql.bool_value(true))?
+    let optional_bool_ok = match optional_bool {
+        Some(value) => value,
+        None => false,
+    }
+    if !optional_bool_ok {
+        return Err(DbError.TypeMismatch)
+    }
+    let empty_row: Array<SqlValue> = array.empty()
+    let row = append_value(empty_row, sql.null_value())
+    let empty_schema: Array<SqlKind> = array.empty()
+    let schema = append_kind(empty_schema, sql.nullable_kind(sql.int_kind()))
+    let _validated_nullable_row = sql.validate_row(row, schema)?
     let wrong_tag = sql.as_bool(sql.int_value(1))
     let tag_mismatch = match wrong_tag {
         Err(_) => true,

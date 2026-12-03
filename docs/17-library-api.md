@@ -238,9 +238,11 @@ The twelve pure value constructors and checked conversions shown in
 signatures and the same opaque `SqlValue` identity as their retained
 `std.sqlite.*` compatibility names. Codec construction and conversion are
 effect-free; database operations remain under the signatures and effects
-listed here. The current native codec dispatcher still requires the optional
-SQLite adapter archive at link time, even when source imports only `std.sql`
-and performs no database operation.
+listed here. Runtime ABI `0.33.0` routes these pure codec operations through
+`scatto_rt_sql_value_call`, which has no SQLite adapter references. A program
+that only imports `std.sql` can build and run with the base runtime archive;
+the optional SQLite adapter is selected only when the checked program calls a
+database operation from `std.sqlite`.
 
 D166 adds the pure `std.sql.nullable_kind(SqlKind)` constructor and five
 `as_optional_*` decoders listed in `docs/09-stdlib.md`. They return `None` for

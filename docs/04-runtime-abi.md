@@ -726,6 +726,18 @@ managed-handle payload. `nullable_kind` retains the existing scalar `SqlKind`
 representation with an internal nullable bit; `validate_row` accepts the
 declared kind or Null when that bit is set.
 
+## Pure SQL codec runtime entry (ABI 0.33.0)
+
+Runtime ABI `0.33.0` adds `scatto_rt_sql_value_call` for the pure value,
+nullable decoder, `SqlKind` and row-validation operations. It accepts only the
+codec operation tags and returns failure for database operation tags. The
+entry has no SQLite adapter references, so programs using only `std.sql` link
+with the base runtime archive. Cranelift routes these pure builtins to this
+entry; actual `std.sqlite` database calls continue through
+`scatto_rt_sqlite_call` and require the optional adapter archive. Source
+signatures, value encoding and SQLite adapter ABI v6 are unchanged. The new
+runtime symbol is listed in `docs/22-native-adapter-inventory.md`.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.

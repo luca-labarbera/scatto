@@ -26,6 +26,7 @@ mod json;
 mod path;
 pub mod reactor;
 mod sqlite;
+mod sqlite_value;
 
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
 // stable symbol and code contract end to end.

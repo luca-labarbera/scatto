@@ -333,6 +333,7 @@ struct RuntimeIds {
     http_adapter_stream_close: FuncId,
     http_server_adapter_submit: FuncId,
     sqlite_call: FuncId,
+    sql_value_call: FuncId,
 }
 
 struct RuntimeRefs {
@@ -422,6 +423,7 @@ struct RuntimeRefs {
     http_adapter_stream_close: FuncRef,
     http_server_adapter_submit: FuncRef,
     sqlite_call: FuncRef,
+    sql_value_call: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -858,6 +860,7 @@ fn define_async_poll(
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
+            sql_value_call: module.declare_func_in_func(runtime_ids.sql_value_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -2857,6 +2860,7 @@ fn define_mir_function(
             http_server_adapter_submit: module
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
+            sql_value_call: module.declare_func_in_func(runtime_ids.sql_value_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -4319,8 +4323,13 @@ impl FunctionEmitter<'_, '_> {
                     }
                     _ => self.builder.ins().iconst(types::I64, 0),
                 };
+                let dispatcher = if sqlite_value_builtin(*builtin) {
+                    self.runtime_refs.sql_value_call
+                } else {
+                    self.runtime_refs.sqlite_call
+                };
                 let call = self.builder.ins().call(
-                    self.runtime_refs.sqlite_call,
+                    dispatcher,
                     &[op, arg_address, count, value_array_desc, rows_desc, output],
                 );
                 let status = self.call_result(call)?;
@@ -8151,6 +8160,20 @@ fn declare_runtime_imports(
             ],
             Some(types::I32),
         )?,
+        sql_value_call: import(
+            module,
+            scatto_abi::sqlite::SQL_VALUE_RUNTIME_CALL_SYMBOL,
+            call_conv,
+            &[
+                types::I32,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I32),
+        )?,
     })
 }
 
@@ -8383,6 +8406,21 @@ fn sqlite_optional_codec(builtin: BuiltinFunction) -> bool {
             | BuiltinFunction::SqlValueAsOptionalBlob
             | BuiltinFunction::SqlValueAsOptionalBool
     )
+}
+
+fn sqlite_value_builtin(builtin: BuiltinFunction) -> bool {
+    builtin.is_sql_value_codec()
+        || matches!(
+            builtin,
+            BuiltinFunction::SqlKindNull
+                | BuiltinFunction::SqlKindInt
+                | BuiltinFunction::SqlKindFloat
+                | BuiltinFunction::SqlKindText
+                | BuiltinFunction::SqlKindBlob
+                | BuiltinFunction::SqlKindBool
+                | BuiltinFunction::SqlKindNullable
+                | BuiltinFunction::SqlValidateRow
+        )
 }
 
 fn usize_to_i64(value: usize) -> Result<i64, CodegenError> {

@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.32.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.33.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -42,6 +42,8 @@ options setter that the API contract does not define.
 | `scatto_rt_alloc` | H | A | create | internal | P2: registered worker allocation and safepoint |
 | `scatto_rt_roots_push` | H | N | root | internal | P1/P2: per-worker root stack |
 | `scatto_rt_roots_pop` | H | N | root | internal | P1/P2: per-worker root stack |
+| `scatto_rt_sql_value_call` | H | A | create/read | pure | ABI 0.33.0: rooted managed values and descriptor validation; worker-safe allocation under P2 |
+| `scatto_rt_sqlite_call` | H/P | O+A | create/read | Database/internal | P7: adapter-bound I/O and worker-owned database state |
 | `scatto_rt_string_new` | H | A | create | pure | P2: worker-safe allocation |
 | `scatto_rt_bytes_new` | H | A | create | pure | P2: worker-safe allocation |
 | `scatto_rt_string_len` | H | N | read | pure | P2: frozen-object validation |
@@ -189,7 +191,10 @@ operations execute synchronously on the managed owner thread behind
 
 D166 adds `std.sql` nullable-kind and optional-value operations at runtime
 dispatcher tags 35..40. These tags have no `scatto_sqlite_adapter_*` export
-and do not change adapter ABI v6 or the runtime call ABI.
+and do not change adapter ABI v6. D170/ADR 0132 routes pure codec operations
+through `scatto_rt_sql_value_call` under runtime ABI 0.33.0; only actual
+`std.sqlite` database operations use `scatto_rt_sqlite_call` and require the
+optional adapter archive.
 
 `scatto-release package --sqlite-adapter PATH` can include the optional static
 archive in both the host toolchain and target kit. It requires the pinned

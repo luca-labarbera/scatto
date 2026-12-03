@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -114,13 +115,15 @@ impl TempProject {
     }
 
     fn with_source(source: &str) -> Self {
+        static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(1);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after Unix epoch")
             .as_nanos();
+        let project_id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
         let root = target_root().join("tmp").join(format!(
-            "cli-sqlite-statements-{}-{nonce}",
-            std::process::id()
+            "cli-sqlite-statements-{}-{nonce}-{project_id}",
+            std::process::id(),
         ));
         fs::create_dir_all(root.join("src")).expect("project source directory is created");
         fs::create_dir_all(root.join("data")).expect("project data directory is created");

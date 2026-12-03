@@ -43,8 +43,10 @@ fn program_requires_http_server(program: &CheckedProgram) -> bool {
 }
 
 fn program_requires_sqlite(program: &CheckedProgram) -> bool {
+    // `std.sql` values and kind descriptors are pure codecs implemented by
+    // the base runtime. Only database operations in `std.sqlite` need the
+    // optional adapter archive.
     program_uses_builtin_module(program, BuiltinModule::StdSqlite)
-        || program_uses_builtin_module(program, BuiltinModule::StdSql)
 }
 
 fn program_uses_builtin_module(program: &CheckedProgram, module: BuiltinModule) -> bool {

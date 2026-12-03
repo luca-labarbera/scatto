@@ -17,10 +17,18 @@ use std::sync::Mutex;
 
 use scatto_abi::sqlite as abi;
 
+#[cfg(test)]
+use crate::sqlite_value::{
+    SqliteOptionalResultWords, nullable_kind, optional_from_result, optional_none, optional_some,
+    value_record,
+};
+use crate::sqlite_value::{
+    dispatch_optional_value, is_optional_value_operation, optional_err, read_u32, take,
+    validate_value_record, write_optional_result,
+};
 use crate::{
-    GC_MAX_ALLOCATION, OBJECT_KIND_BYTES, OBJECT_KIND_STRING, ObjectDescriptor, RootEntry,
-    alloc_text, array_header, configured_read_roots, configured_write_roots, object_header,
-    validate_text_object, worker,
+    OBJECT_KIND_BYTES, OBJECT_KIND_STRING, ObjectDescriptor, RootEntry, alloc_text, array_header,
+    configured_read_roots, configured_write_roots, object_header, validate_text_object, worker,
 };
 
 const DB_ERROR_DENIED: u64 = 0;
@@ -33,11 +41,6 @@ const DB_ERROR_INVALID_UTF8: u64 = 6;
 const DB_ERROR_INVALID_HANDLE: u64 = 7;
 const DB_ERROR_CLOSED: u64 = 8;
 const BUSY_TIMEOUT_MS: u64 = 5_000;
-const SQL_VALUE_HEADER_SIZE: usize = abi::SQLITE_VALUE_RECORD_HEADER_SIZE;
-// Bytes and String payload allocations have an additional usize length prefix;
-// SqlValue adds its own wire header inside that managed payload.
-const SQLITE_VALUE_MAX_PAYLOAD: usize =
-    GC_MAX_ALLOCATION - std::mem::size_of::<usize>() - SQL_VALUE_HEADER_SIZE;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,16 +49,6 @@ pub struct SqliteResultWords {
     pub tag: u64,
     /// On Ok, the return value's scalar/pointer bits; on Err, a `DbError` tag.
     pub payload: u64,
-}
-
-/// Internal output shape for `Result<Option<T>, DbError>` SQL codecs. The
-/// optional payload is inline: `[result_tag, option_tag, value_bits]`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct SqliteOptionalResultWords {
-    result_tag: u64,
-    option_tag: u64,
-    value_bits: u64,
 }
 
 #[repr(C)]
@@ -356,46 +349,6 @@ pub unsafe extern "C" fn scatto_rt_sqlite_call(
     0
 }
 
-fn is_optional_value_operation(op: i32) -> bool {
-    matches!(
-        op,
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_INT
-            | abi::SQLITE_OP_VALUE_AS_OPTIONAL_FLOAT
-            | abi::SQLITE_OP_VALUE_AS_OPTIONAL_TEXT
-            | abi::SQLITE_OP_VALUE_AS_OPTIONAL_BLOB
-            | abi::SQLITE_OP_VALUE_AS_OPTIONAL_BOOL
-    )
-}
-
-fn dispatch_optional_value(op: i32, args: &[u64]) -> SqliteOptionalResultWords {
-    let (tag, text_kind) = match op {
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_INT => (abi::SQLITE_VALUE_INT, None),
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_FLOAT => (abi::SQLITE_VALUE_FLOAT, None),
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_TEXT => (abi::SQLITE_VALUE_TEXT, Some(OBJECT_KIND_STRING)),
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_BLOB => (abi::SQLITE_VALUE_BLOB, Some(OBJECT_KIND_BYTES)),
-        abi::SQLITE_OP_VALUE_AS_OPTIONAL_BOOL => (abi::SQLITE_VALUE_BOOL, None),
-        _ => return optional_err(DB_ERROR_TYPE_MISMATCH),
-    };
-    if args.len() != 1 {
-        return optional_err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let Ok((actual_tag, _)) = value_record(args[0]) else {
-        return optional_err(DB_ERROR_TYPE_MISMATCH);
-    };
-    if actual_tag == abi::SQLITE_VALUE_NULL {
-        return optional_none();
-    }
-    if actual_tag != tag {
-        return optional_err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let decoded = if let Some(output_kind) = text_kind {
-        as_text(args, tag, output_kind)
-    } else {
-        as_scalar(args, tag, DB_ERROR_TYPE_MISMATCH)
-    };
-    optional_from_result(decoded)
-}
-
 fn adapter_abi_matches(version: u64) -> bool {
     version == abi::SQLITE_ADAPTER_ABI_VERSION
 }
@@ -406,6 +359,9 @@ fn dispatch(
     array_descriptor: *const ObjectDescriptor,
     rows_descriptor: *const ObjectDescriptor,
 ) -> SqliteResultWords {
+    if crate::sqlite_value::supports_operation(op) {
+        return crate::sqlite_value::dispatch(op, args, array_descriptor, rows_descriptor);
+    }
     match op {
         abi::SQLITE_OP_OPEN_READ_ONLY => open(args, false),
         abi::SQLITE_OP_OPEN_READ_WRITE => open(args, true),
@@ -420,38 +376,8 @@ fn dispatch(
         abi::SQLITE_OP_STATEMENT_QUERY_INT2 => statement_query_int2(args),
         abi::SQLITE_OP_STATEMENT_EXECUTE => statement_execute(args, array_descriptor),
         abi::SQLITE_OP_STATEMENT_CLOSE => statement_close(args),
-        abi::SQLITE_OP_KIND_NULL => kind_value(args, abi::SQLITE_VALUE_NULL),
-        abi::SQLITE_OP_KIND_INT => kind_value(args, abi::SQLITE_VALUE_INT),
-        abi::SQLITE_OP_KIND_FLOAT => kind_value(args, abi::SQLITE_VALUE_FLOAT),
-        abi::SQLITE_OP_KIND_TEXT => kind_value(args, abi::SQLITE_VALUE_TEXT),
-        abi::SQLITE_OP_KIND_BLOB => kind_value(args, abi::SQLITE_VALUE_BLOB),
-        abi::SQLITE_OP_KIND_BOOL => kind_value(args, abi::SQLITE_VALUE_BOOL),
-        abi::SQLITE_OP_KIND_NULLABLE => nullable_kind(args),
-        abi::SQLITE_OP_VALIDATE_ROW => validate_row(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_EXECUTE => execute(args),
         abi::SQLITE_OP_CLOSE => close(args),
-        abi::SQLITE_OP_VALUE_NULL => make_value(args, abi::SQLITE_VALUE_NULL, &[]),
-        abi::SQLITE_OP_VALUE_INT => make_scalar_value(args, abi::SQLITE_VALUE_INT, true),
-        abi::SQLITE_OP_VALUE_FLOAT => make_scalar_value(args, abi::SQLITE_VALUE_FLOAT, true),
-        abi::SQLITE_OP_VALUE_TEXT => {
-            make_text_value(args, abi::SQLITE_VALUE_TEXT, OBJECT_KIND_STRING)
-        }
-        abi::SQLITE_OP_VALUE_BLOB => {
-            make_text_value(args, abi::SQLITE_VALUE_BLOB, OBJECT_KIND_BYTES)
-        }
-        abi::SQLITE_OP_VALUE_BOOL => make_scalar_value(args, abi::SQLITE_VALUE_BOOL, false),
-        abi::SQLITE_OP_VALUE_AS_INT => {
-            as_scalar(args, abi::SQLITE_VALUE_INT, DB_ERROR_TYPE_MISMATCH)
-        }
-        abi::SQLITE_OP_VALUE_AS_FLOAT => {
-            as_scalar(args, abi::SQLITE_VALUE_FLOAT, DB_ERROR_TYPE_MISMATCH)
-        }
-        abi::SQLITE_OP_VALUE_AS_TEXT => as_text(args, abi::SQLITE_VALUE_TEXT, OBJECT_KIND_STRING),
-        abi::SQLITE_OP_VALUE_AS_BLOB => as_text(args, abi::SQLITE_VALUE_BLOB, OBJECT_KIND_BYTES),
-        abi::SQLITE_OP_VALUE_AS_BOOL => {
-            as_scalar(args, abi::SQLITE_VALUE_BOOL, DB_ERROR_TYPE_MISMATCH)
-        }
-        abi::SQLITE_OP_VALUE_IS_NULL => is_null(args),
         _ => err(DB_ERROR_TYPE_MISMATCH),
     }
 }
@@ -1046,25 +972,6 @@ impl Drop for RootGuard {
     }
 }
 
-fn validate_value_record(tag: u32, payload: &[u8]) -> Result<(), u64> {
-    if payload.len() > SQLITE_VALUE_MAX_PAYLOAD {
-        return Err(DB_ERROR_LIMIT);
-    }
-    match tag {
-        abi::SQLITE_VALUE_NULL if payload.is_empty() => Ok(()),
-        abi::SQLITE_VALUE_INT | abi::SQLITE_VALUE_FLOAT if payload.len() == 8 => Ok(()),
-        abi::SQLITE_VALUE_TEXT if str::from_utf8(payload).is_ok() => Ok(()),
-        abi::SQLITE_VALUE_BLOB => Ok(()),
-        abi::SQLITE_VALUE_BOOL if payload.len() == 1 && payload[0] <= 1 => Ok(()),
-        abi::SQLITE_VALUE_NULL
-        | abi::SQLITE_VALUE_INT
-        | abi::SQLITE_VALUE_FLOAT
-        | abi::SQLITE_VALUE_TEXT
-        | abi::SQLITE_VALUE_BOOL => Err(DB_ERROR_TYPE_MISMATCH),
-        _ => Err(DB_ERROR_TYPE_MISMATCH),
-    }
-}
-
 fn encode_parameters(array: usize) -> Result<Vec<u8>, u64> {
     if array == 0 {
         return Err(DB_ERROR_TYPE_MISMATCH);
@@ -1141,221 +1048,6 @@ fn close(args: &[u64]) -> SqliteResultWords {
     status_result(status, 0)
 }
 
-fn make_value(args: &[u64], tag: u32, payload: &[u8]) -> SqliteResultWords {
-    if !args.is_empty() {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    encode_value(tag, payload)
-}
-
-fn make_scalar_value(args: &[u64], tag: u32, eight_bytes: bool) -> SqliteResultWords {
-    if args.len() != 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let word = args[0];
-    if tag == abi::SQLITE_VALUE_BOOL && word > 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let payload = if eight_bytes {
-        word.to_le_bytes().to_vec()
-    } else {
-        vec![u8::from(word != 0)]
-    };
-    encode_value(tag, &payload)
-}
-
-fn make_text_value(args: &[u64], tag: u32, kind: u16) -> SqliteResultWords {
-    if args.len() != 1 || args[0] == 0 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let payload = validate_text_object(args[0] as usize, kind);
-    if payload.len() > SQLITE_VALUE_MAX_PAYLOAD {
-        return err(DB_ERROR_LIMIT);
-    }
-    if tag == abi::SQLITE_VALUE_TEXT && str::from_utf8(payload).is_err() {
-        return err(DB_ERROR_INVALID_UTF8);
-    }
-    encode_value(tag, payload)
-}
-
-fn encode_value(tag: u32, payload: &[u8]) -> SqliteResultWords {
-    if payload.len() > SQLITE_VALUE_MAX_PAYLOAD {
-        return err(DB_ERROR_LIMIT);
-    }
-    let Ok(length) = u32::try_from(payload.len()) else {
-        return err(DB_ERROR_LIMIT);
-    };
-    let mut value = Vec::with_capacity(SQL_VALUE_HEADER_SIZE + payload.len());
-    value.extend_from_slice(&tag.to_le_bytes());
-    value.extend_from_slice(&length.to_le_bytes());
-    value.extend_from_slice(payload);
-    ok(alloc_text(OBJECT_KIND_BYTES, &value) as u64)
-}
-
-fn value_record(pointer: u64) -> Result<(u32, &'static [u8]), u64> {
-    if pointer == 0 {
-        return Err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let record = validate_text_object(pointer as usize, OBJECT_KIND_BYTES);
-    let mut cursor = 0;
-    let tag = read_u32(record, &mut cursor).ok_or(DB_ERROR_TYPE_MISMATCH)?;
-    let length = read_u32(record, &mut cursor).ok_or(DB_ERROR_TYPE_MISMATCH)? as usize;
-    let payload = take(record, &mut cursor, length).ok_or(DB_ERROR_TYPE_MISMATCH)?;
-    if cursor != record.len() {
-        return Err(DB_ERROR_TYPE_MISMATCH);
-    }
-    validate_value_record(tag, payload)?;
-    Ok((tag, payload))
-}
-
-fn as_scalar(args: &[u64], expected_tag: u32, failure: u64) -> SqliteResultWords {
-    if args.len() != 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let Ok((tag, payload)) = value_record(args[0]) else {
-        return err(failure);
-    };
-    if tag != expected_tag {
-        return err(failure);
-    }
-    let bits = if expected_tag == abi::SQLITE_VALUE_BOOL {
-        u64::from(payload[0])
-    } else {
-        u64::from_le_bytes(payload.try_into().map_err(|_| failure).unwrap_or([0; 8]))
-    };
-    ok(bits)
-}
-
-fn as_text(args: &[u64], expected_tag: u32, output_kind: u16) -> SqliteResultWords {
-    if args.len() != 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let Ok((tag, payload)) = value_record(args[0]) else {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    };
-    if tag != expected_tag {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    if output_kind == OBJECT_KIND_STRING && str::from_utf8(payload).is_err() {
-        return err(DB_ERROR_INVALID_UTF8);
-    }
-    ok(alloc_text(output_kind, payload) as u64)
-}
-
-fn is_null(args: &[u64]) -> SqliteResultWords {
-    if args.len() != 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let is_null = value_record(args[0]).is_ok_and(|(tag, _)| tag == abi::SQLITE_VALUE_NULL);
-    ok(u64::from(is_null))
-}
-
-fn kind_value(args: &[u64], kind: u32) -> SqliteResultWords {
-    if !args.is_empty() {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    ok(u64::from(kind))
-}
-
-fn nullable_kind(args: &[u64]) -> SqliteResultWords {
-    if args.len() != 1 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let kind = args[0];
-    let allowed_bits = abi::SQLITE_KIND_NULLABLE_FLAG | 0xff;
-    if kind & !allowed_bits != 0 {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    let base_kind = kind & 0xff;
-    if base_kind > u64::from(abi::SQLITE_VALUE_BOOL) {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    if base_kind == u64::from(abi::SQLITE_VALUE_NULL) {
-        return ok(base_kind);
-    }
-    ok(kind | abi::SQLITE_KIND_NULLABLE_FLAG)
-}
-
-fn validate_row(
-    args: &[u64],
-    row_descriptor: *const ObjectDescriptor,
-    schema_descriptor: *const ObjectDescriptor,
-) -> SqliteResultWords {
-    if args.len() != 2 || args.contains(&0) {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-    if row_descriptor.is_null() || schema_descriptor.is_null() {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-
-    let row_descriptor = unsafe { &*row_descriptor };
-    let schema_descriptor = unsafe { &*schema_descriptor };
-    let (row_header, row_data_offset, row_element_size, row_stride) =
-        array_header(args[0] as usize, row_descriptor);
-    let (schema_header, schema_data_offset, schema_element_size, schema_stride) =
-        array_header(args[1] as usize, schema_descriptor);
-    if row_header.length > abi::SQLITE_MAX_COLUMNS || schema_header.length > abi::SQLITE_MAX_COLUMNS
-    {
-        return err(DB_ERROR_LIMIT);
-    }
-    if row_header.length != schema_header.length
-        || row_element_size != std::mem::size_of::<usize>()
-        || schema_element_size != std::mem::size_of::<u64>()
-    {
-        return err(DB_ERROR_TYPE_MISMATCH);
-    }
-
-    for index in 0..row_header.length {
-        let Some(row_offset) = (args[0] as usize)
-            .checked_add(row_data_offset)
-            .and_then(|base| {
-                index
-                    .checked_mul(row_stride)
-                    .and_then(|offset| base.checked_add(offset))
-            })
-        else {
-            return err(DB_ERROR_LIMIT);
-        };
-        let Some(schema_offset) =
-            (args[1] as usize)
-                .checked_add(schema_data_offset)
-                .and_then(|base| {
-                    index
-                        .checked_mul(schema_stride)
-                        .and_then(|offset| base.checked_add(offset))
-                })
-        else {
-            return err(DB_ERROR_LIMIT);
-        };
-        // SAFETY: `array_header` validated each object extent and element
-        // layout; indices are bounded by the validated array lengths.
-        let (row_value, kind) = unsafe {
-            (
-                ptr::read_unaligned(row_offset as *const usize),
-                ptr::read_unaligned(schema_offset as *const u64),
-            )
-        };
-        let allowed_bits = abi::SQLITE_KIND_NULLABLE_FLAG | 0xff;
-        if row_value == 0 || kind & !allowed_bits != 0 {
-            return err(DB_ERROR_TYPE_MISMATCH);
-        }
-        let nullable = kind & abi::SQLITE_KIND_NULLABLE_FLAG != 0;
-        let expected_kind = kind & 0xff;
-        if expected_kind > u64::from(abi::SQLITE_VALUE_BOOL) {
-            return err(DB_ERROR_TYPE_MISMATCH);
-        }
-        let Ok((actual_kind, _)) = value_record(row_value as u64) else {
-            return err(DB_ERROR_TYPE_MISMATCH);
-        };
-        let expected_matches = expected_kind == u64::from(actual_kind);
-        let nullable_null_matches = nullable && actual_kind == abi::SQLITE_VALUE_NULL;
-        if !expected_matches && !nullable_null_matches {
-            return err(DB_ERROR_TYPE_MISMATCH);
-        }
-    }
-    ok(0)
-}
-
 fn status_result(status: u32, payload: u64) -> SqliteResultWords {
     if status == abi::SQLITE_STATUS_OK {
         ok(payload)
@@ -1385,63 +1077,9 @@ fn err(payload: u64) -> SqliteResultWords {
     SqliteResultWords { tag: 0, payload }
 }
 
-fn optional_none() -> SqliteOptionalResultWords {
-    SqliteOptionalResultWords {
-        result_tag: 1,
-        option_tag: 0,
-        value_bits: 0,
-    }
-}
-
-fn optional_some(value_bits: u64) -> SqliteOptionalResultWords {
-    SqliteOptionalResultWords {
-        result_tag: 1,
-        option_tag: 1,
-        value_bits,
-    }
-}
-
-fn optional_err(error_tag: u64) -> SqliteOptionalResultWords {
-    SqliteOptionalResultWords {
-        result_tag: 0,
-        option_tag: error_tag,
-        value_bits: 0,
-    }
-}
-
-fn optional_from_result(result: SqliteResultWords) -> SqliteOptionalResultWords {
-    if result.tag == 0 {
-        optional_err(result.payload)
-    } else {
-        optional_some(result.payload)
-    }
-}
-
 unsafe fn write_result(output: *mut SqliteResultWords, result: SqliteResultWords) {
     // SAFETY: caller provides two writable u64 words; write is unaligned-safe.
     unsafe { ptr::write_unaligned(output, result) };
-}
-
-unsafe fn write_optional_result(
-    output: *mut SqliteOptionalResultWords,
-    result: SqliteOptionalResultWords,
-) {
-    // SAFETY: caller provides three writable u64 words; write is unaligned-safe.
-    unsafe { ptr::write_unaligned(output, result) };
-}
-
-fn read_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
-    let end = cursor.checked_add(4)?;
-    let value = u32::from_le_bytes(bytes.get(*cursor..end)?.try_into().ok()?);
-    *cursor = end;
-    Some(value)
-}
-
-fn take<'a>(bytes: &'a [u8], cursor: &mut usize, length: usize) -> Option<&'a [u8]> {
-    let end = cursor.checked_add(length)?;
-    let value = bytes.get(*cursor..end)?;
-    *cursor = end;
-    Some(value)
 }
 
 #[cfg(test)]

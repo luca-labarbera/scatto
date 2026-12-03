@@ -1,7 +1,7 @@
 # P7 adapter classification
 
-Status: proposed P7 classification for runtime ABI `0.32.0`. It classifies all
-94 `scatto_rt_*` entry points currently listed in
+Status: proposed P7 classification for runtime ABI `0.33.0`. It classifies all
+96 `scatto_rt_*` entry points currently listed in
 [`docs/22-native-adapter-inventory.md`](docs/22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
 
@@ -33,9 +33,11 @@ P7 decision packet:
 | bounded-managed | `scatto_rt_http_session`, `scatto_rt_http_session_get_task` | M4.3c validates options and creates a task-owned affine session or lazy task from copied data. It stores the adapter close callback with the generation-checked handle and defers cleanup outside the task-table lock; session GET requires the active owner and passes no managed pointers to the adapter. |
 | bounded-managed | `scatto_rt_http_response_header_values` | M4.3c reads a live generation-checked response and allocates a bounded, rooted string array using the compiler's exact `Array<String>` descriptor. |
 | bounded-managed | `scatto_rt_http_session_stream_task`, `scatto_rt_http_stream_next_task`, `scatto_rt_http_stream_status`, `scatto_rt_http_stream_header_values` | M4.3c ABI 0.29.0 creates and reads generation-checked task-owned streams; request data is copied, one bounded pull is admitted at a time, and returned managed bytes/header arrays are rooted. Stream-cap overflow completes as `HttpError.Protocol`. |
+| bounded-managed | `scatto_rt_sql_value_call` | ABI 0.33.0 pure `std.sql` codecs, `SqlKind`, and row validation; roots managed operands and validates static descriptors, with no adapter reference. P2 still gates worker-safe heap access. |
 | native-quiescent | `scatto_rt_fs_open`, `scatto_rt_fs_read`, `scatto_rt_fs_read_chunk`, `scatto_rt_fs_write_atomic`, `scatto_rt_random_secure_bytes` | Copy data before the native wait, bound the request, release table locks during I/O and allocate/root only after re-entry through the epoch gate. |
 | affinity-required | `scatto_rt_console_print_i64`, `scatto_rt_console_print_string`, `scatto_rt_test_assert_eq_i64`, `scatto_rt_test_assert_bool`, `scatto_rt_trap`, `scatto_rt_fs_close_read`, `scatto_rt_http_close` | Serialize process output/fatal paths and handle-close ownership through one reviewed owner. A worker must not hold managed/root/task locks while waiting for that owner. |
 | affinity-required | `scatto_rt_http_session_close`, `scatto_rt_http_stream_close` | Closes generation-checked session/stream handles exactly once on their owner. Stream close enters the native-quiescent boundary, shuts down only its isolated transport agent and joins its worker outside runtime locks; N>1 still requires the P7 owner queue. |
+| affinity-required | `scatto_rt_sqlite_call` | Database dispatcher uses generation-checked task-owned handles and serialized SQLite adapter access. Adapter calls cross the native boundary with copied values; P7 requires worker-owned handles and owner routing. |
 | unsupported-under-n>1 | `scatto_rt_gc_collect`, `scatto_rt_gc_stress`, `scatto_rt_gc_live_bytes`, `scatto_rt_task_await`, `scatto_rt_task_join`, `scatto_rt_http_server_run_task` | Fail closed for managed workers until the collector coordinator and scheduler-owned await/join protocol replace the current single-worker/test-only paths. The HTTP server `run` driver remains a sequential structured driver. |
 | cross-thread-ingress | `scatto_rt_reactor_post`, `scatto_rt_http_complete`, `scatto_rt_http_server_complete` | Callable from any thread without claiming the managed worker; never touches the task table; bounded inbox with full (1) and invalid-target (2) return codes. `http_complete` and `http_server_complete` copy adapter data before posting. |
 

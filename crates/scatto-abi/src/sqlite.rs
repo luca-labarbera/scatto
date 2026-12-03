@@ -27,7 +27,10 @@ pub const SQLITE_ADAPTER_TRANSACTION_COMMIT_SYMBOL: &str =
     "scatto_sqlite_adapter_transaction_commit";
 pub const SQLITE_ADAPTER_TRANSACTION_ROLLBACK_SYMBOL: &str =
     "scatto_sqlite_adapter_transaction_rollback";
-pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
+pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = crate::RUNTIME_SQLITE_CALL_SYMBOL;
+/// Base-runtime entry for pure `std.sql` codecs; does not reference the
+/// optional SQLite adapter.
+pub const SQL_VALUE_RUNTIME_CALL_SYMBOL: &str = crate::RUNTIME_SQL_VALUE_CALL_SYMBOL;
 pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
 
 pub const SQLITE_OP_OPEN_READ_ONLY: i32 = 1;
