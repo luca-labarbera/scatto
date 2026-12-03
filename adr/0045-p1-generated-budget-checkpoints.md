@@ -125,6 +125,6 @@ edge before the full resource/quiescence policy exists.
 - `docs/22-native-adapter-inventory.md`
 - `docs/24-p1-runnable-queue-contract.md`
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/STATUS.md`
 - `STATUS.md`

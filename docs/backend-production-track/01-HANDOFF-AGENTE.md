@@ -2,7 +2,7 @@
 
 ## Prompt consegnabile all'agente
 
-> Sei il secondo agente del progetto Scatto. Il primo agente continua a implementare il compilatore, runtime, milestone M/P/X e specifiche esistenti. Il tuo obiettivo è il Backend & Web Production Track definito in questo archivio. Leggi tutti i documenti, AGENTS.md, AGENTS-ADDENDUM.md e, per interazioni con runtime/concorrenza, AGENTS-MULTICORE.md e il documento di precedenza 39. Prendi come binding soltanto le decisioni LOCKED e gli ADR approvati. Verifica l'effettivo HEAD e i test esistenti: la baseline del pacchetto è una fotografia, non uno stato immutabile.
+> Sei il secondo agente del progetto Scatto. Il primo agente continua a implementare il compilatore, runtime, milestone M/P/X e specifiche esistenti. Il tuo obiettivo è il Backend & Web Production Track definito in questo archivio. Leggi tutti i documenti, AGENTS.md, docs/extensions/AGENTS-ADDENDUM.md e, per interazioni con runtime/concorrenza, docs/implementation/multicore/AGENTS.md e il documento di precedenza 39. Prendi come binding soltanto le decisioni LOCKED e gli ADR approvati. Verifica l'effettivo HEAD e i test esistenti: la baseline del pacchetto è una fotografia, non uno stato immutabile.
 >
 > Lavora in un worktree e branch separati. Per prima cosa seleziona BE-01, contratti portabili e generazione OpenAPI/SDK TypeScript, che ha un perimetro completo anche prima del nuovo network runtime. Rendi ciascuna feature funzionante, testata, documentata e integrata. Non introdurre stub, TODO al posto di comportamento promesso, API senza implementazione, dipendenze nascoste o feature fittizie. Non fare claim su supporto che manca. Il ticket non va chiuso se manca una sua acceptance.
 >

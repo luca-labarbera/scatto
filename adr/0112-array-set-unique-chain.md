@@ -79,4 +79,4 @@ ABI match; no source migration is required.
 
 - `docs/04-runtime-abi.md`
 - `docs/22-native-adapter-inventory.md`
-- `P7-ADAPTER-CLASSIFICATION.md`
+- `docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`

@@ -41,7 +41,7 @@ measurement into a language-wide performance claim.
 
 ## Release process
 
-The workspace version is `0.1.0`; no versioned release has been published yet.
+The initial versioned release target is `0.1.0`, matching the workspace version.
 The maintainer-only release workflow builds Linux x86_64 and macOS ARM64
 packages and publishes a GitHub Release when a `v*` tag is pushed. A tag such as
 `v0.1.0` is therefore a publication action, not a local test. Read the release

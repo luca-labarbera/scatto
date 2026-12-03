@@ -96,5 +96,5 @@ stream task/close entries advance the runtime ABI from 0.28.0 to 0.29.0.
 - docs/24-p1-runnable-queue-contract.md
 - docs/25-p1-resumable-frame-contract.md
 - docs/22-native-adapter-inventory.md
-- MULTICORE-STATUS.md
+- docs/implementation/multicore/STATUS.md
 - STATUS.md

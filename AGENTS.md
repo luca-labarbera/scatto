@@ -4,13 +4,13 @@
 
 The owner-approved name is Scatto. The owner asked for a fast, strictly typed agent-friendly native language and a practical rewrite path. All other design choices are proposed baseline decisions; treat **LOCKED** entries in `docs/00-decisions.md` as binding for implementation until an explicit ADR changes them. An unresolved feature is not permission to invent it. `docs/01-language.md`, `02-types-and-checks.md` and `16-grammar.md` together define the language; the grammar is subordinate to semantic rules. If two normative statements conflict, stop implementing that piece, file a specific issue with both passages and a proposed resolution; implement unrelated tickets only. Roadmap determines what is available in each release. Research and examples are not authority over the specification.
 
-`AGENTS-ADDENDUM.md` and `docs/extensions/` are additive staged contracts.
+`docs/extensions/AGENTS-ADDENDUM.md` and `docs/extensions/` are additive staged contracts.
 They remain subordinate to this file and the original normative documents.
 Source files use `.sctt` exclusively; `.scatto` sources are unsupported and
 must not be reintroduced as a compatibility path. The project metadata
 directory `.scatto/` and command/manifest/lock names remain unchanged.
-For multicore work, also read `AGENTS-MULTICORE.md` and
-`README-MULTICORE.md` after this file and the original authority documents.
+For multicore work, also read `docs/implementation/multicore/AGENTS.md` and
+`docs/implementation/multicore/README.md` after this file and the original authority documents.
 The revision-1.0 multicore documents are additive; they do not mark N>1
 execution available before the P0-P3 gates pass.
 

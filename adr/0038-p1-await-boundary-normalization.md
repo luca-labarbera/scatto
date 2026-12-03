@@ -87,8 +87,8 @@ new edge without a local slot.
 ## Impacted specifications
 
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
 - `adr/0036-p1-async-frame-description.md`
 - `docs/00-decisions.md`
 - `STATUS.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`

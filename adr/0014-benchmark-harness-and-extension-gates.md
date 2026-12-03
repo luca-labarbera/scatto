@@ -6,7 +6,7 @@ gates or extension commands become stable.
 ## Context
 
 The owner added the additive extension specification under
-`AGENTS-ADDENDUM.md`, `README-ADDENDUM.md` and `docs/extensions/`. It requires
+`docs/extensions/AGENTS-ADDENDUM.md`, `docs/extensions/README-ADDENDUM.md` and `docs/extensions/`. It requires
 an immediate, honest M2.5 baseline before later compiler milestones. The base
 repository already owns `benches/`, uses `scatto-build` as the production build
 pipeline, and exposes no benchmark command. Creating a parallel `bench/`

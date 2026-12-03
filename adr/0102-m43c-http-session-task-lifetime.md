@@ -94,5 +94,5 @@ Set-Cookie values are committed. A generated Cookie request header is capped at
 - `docs/17-library-api.md`
 - `docs/24-p1-runnable-queue-contract.md`
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`
 - `STATUS.md`

@@ -22,6 +22,23 @@ fn parameter(program: &scatto_mir::Program, name: &str, index: usize) -> Type {
 }
 
 #[test]
+fn map_children_get_native_layouts_without_unrelated_type_roots() {
+    let program = program(
+        "\
+import std.io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    io.print_int(map.len(map.empty<String, Int>()))
+}
+",
+    );
+    let layouts = Layouts::new(&program).expect("Map child layout");
+    let integer = layouts.layout(Type::Int).expect("Map value layout");
+    assert_eq!((integer.size(), integer.align()), (8, 8));
+}
+
+#[test]
 fn struct_padding_offsets_and_alignment_follow_the_abi() {
     let program = program(
         "\

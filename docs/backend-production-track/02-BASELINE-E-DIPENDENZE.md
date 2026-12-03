@@ -17,7 +17,7 @@
 | X5 | SBOM, advisories, comparative benchmark previsti | Integrare benchmark backend e release gate |
 | D096 | MIT OR Apache-2.0 approvata per originale | Conservare notice di dipendenze e non pubblicare automaticamente |
 
-Il ledger è autorevole per lo stato dichiarato, non prova che i test siano stati rieseguiti da noi. In caso di nuovi commit rileggere STATUS.md, MULTICORE-STATUS.md e ADR approvati; aggiornare la mappa del ticket.
+Il ledger è autorevole per lo stato dichiarato, non prova che i test siano stati rieseguiti da noi. In caso di nuovi commit rileggere STATUS.md, docs/implementation/multicore/STATUS.md e ADR approvati; aggiornare la mappa del ticket.
 
 ## Baseline da preservare
 
@@ -42,10 +42,10 @@ D002/D003: Rust come host; Cranelift AOT come backend standard. D004–D009: tip
 
 ## Riferimenti di autorità
 
-- Root AGENTS.md, AGENTS-ADDENDUM.md, AGENTS-MULTICORE.md.
+- Root AGENTS.md, docs/extensions/AGENTS-ADDENDUM.md, docs/implementation/multicore/AGENTS.md.
 - docs/00-decisions.md, 01-language.md, 02-types-and-checks.md, 05-effects-concurrency.md, 06-toolchain-packages.md, 07-agent-engine.md, 09-stdlib.md, 10-ecosystem.md, 11-testing-benchmarks.md, 12-roadmap.md, 13-security-release.md, 16-grammar.md, 17-library-api.md, 19-implementation-plan.md.
 - docs/extensions/19–25 e 27–39, soprattutto 30/31/33/35/36/37/38/39.
 - ADR 0019/0028/0030/0031/0042/0046/0054/0057/0058/0059/0060/0061/0062/0063/0064.
-- Source crate inventory e `STATUS.md`, `MULTICORE-STATUS.md`; commit citato nel README.
+- Source crate inventory e `STATUS.md`, `docs/implementation/multicore/STATUS.md`; commit citato nel README.
 
 Non copiare i vecchi documenti dentro il repository: le decisioni approvate si integrano con patch minimali e riferimenti incrociati.

@@ -69,11 +69,11 @@ N-greater-than-1 path exists.
 | P4 | Blocked; decisions and model ready | Depends on P3 plus capability, task-group/channel and grammar ADRs. Diagnostic mapping is fixed to ADR 0034 (`E8001`-`E8005`); no syntax is enabled. `parallel_contract_model.rs` covers ownership, capability invariants and exact-once pending-send resolution for wake, close and cancellation. |
 | P5 | Blocked; decisions and model ready | Depends on P3/P4 plus the function-value grammar, mapper ABI and exact `std.parallel` API ADR. Chunk planning, ordered publication, first-observed error selection and no-partial-output rules are executable contract tests only. |
 | P6 | Blocked; contract models ready | Depends on P5 and measured P2/P3 contention. Recursive immutable capture validation, rejection paths, closure snapshot/root and allocator accounting contracts are executable; worker-local allocation remains gated by A-04 evidence and SIMD readiness is design-only. |
-| P7 | Blocked; contracts ready | Depends on P3/P4 and M4.3-M4.5 platform work. The 89-symbol adapter classification is in `P7-ADAPTER-CLASSIFICATION.md`; symbol coverage and ABI-version alignment are machine-checked, and configuration/stats contracts are executable. Runtime enablement remains blocked. |
-| P8 | Blocked; contracts ready | Depends on X3/M6 plus P5/P7. The process/database ownership matrix is in `P8-PROCESS-DB-OWNERSHIP.md`; duplicate request-ID rejection, timeout unknown-outcome, idempotent retry and bridge/lease contracts are executable. Implementation remains blocked. |
+| P7 | Blocked; contracts ready | Depends on P3/P4 and M4.3-M4.5 platform work. The 89-symbol adapter classification is in `docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`; symbol coverage and ABI-version alignment are machine-checked, and configuration/stats contracts are executable. Runtime enablement remains blocked. |
+| P8 | Blocked; contracts ready | Depends on X3/M6 plus P5/P7. The process/database ownership matrix is in `docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`; duplicate request-ID rejection, timeout unknown-outcome, idempotent retry and bridge/lease contracts are executable. Implementation remains blocked. |
 
 The detailed entry gates, first slices and required evidence for P2-P8 are in
-`P-TICKET-READINESS.md`. A "design ready" status is not an implementation or
+`docs/implementation/multicore/TICKET-READINESS.md`. A "design ready" status is not an implementation or
 availability claim.
 
 ## Critical issues
@@ -168,7 +168,7 @@ Independent review at `b731fb9`:
   reproduces the committed summary table exactly. Round 2 is recorded
   separately as `*-r2.json` instead of overwriting it.
 - Open P1 items are enumerated in
-  `MULTICORE-INTEGRATION-PLAN.md` under "P1 next-slice review gate".
+  `docs/implementation/multicore/INTEGRATION-PLAN.md` under "P1 next-slice review gate".
 
 Recorded compliance gap: the plan requires at least 100 seeded randomized
 iterations for any change touching task frame layout. `d380c9c` touched the
@@ -676,8 +676,8 @@ exit 0; native MIR 7 passed, 1 ignored
 ## Integrated revision-1.0 files
 
 - `AGENTS.md` (root link to the multicore authority)
-- `AGENTS-MULTICORE.md`
-- `README-MULTICORE.md`
+- `docs/implementation/multicore/AGENTS.md`
+- `docs/implementation/multicore/README.md`
 - `docs/extensions/27-multicore-adr.md`
 - `docs/extensions/28-scheduler.md`
 - `docs/extensions/29-multicore-gc.md`
@@ -695,7 +695,7 @@ exit 0; native MIR 7 passed, 1 ignored
 
 Byte-identity check at `384108a`: all 16 files above hash-match their originals
 under `/Volumes/SSD/Codex/scatto/scatto-multicore-final/`. `AGENTS.md` in the
-repository root points at `AGENTS-MULTICORE.md` as the multicore authority, so
+repository root points at `docs/implementation/multicore/AGENTS.md` as the multicore authority, so
 the staged integration did not alter or reword any supplied specification.
 
 ## Open decisions

@@ -2,16 +2,16 @@ import std.io
 import std.map as map
 
 fn main() -> Unit effects [Console] {
-    let empty = map.empty<Int, String>()
+    let empty = map.empty<Int, Int>()
     io.print_int(map.len(empty))
 
-    let first = map.insert(empty, 1, "one")
+    let first = map.insert(empty, 1, 10)
     io.print_int(map.len(first))
 
-    let replaced = map.insert(first, 1, "updated")
+    let replaced = map.insert(first, 1, 11)
     io.print_int(map.len(replaced))
 
-    let two = map.insert(replaced, 2, "two")
+    let two = map.insert(replaced, 2, 20)
     io.print_int(map.len(two))
 
     let words = map.insert(map.empty<String, Int>(), "one", 1)

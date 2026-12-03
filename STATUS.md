@@ -4839,7 +4839,7 @@ exit 0
 
 ## Audit follow-up
 
-The independent `SCATTO-AUDIT.md` snapshot remains a point-in-time report. On
+The independent audit snapshot at `docs/archive/SCATTO-AUDIT-2026-11-28.md` remains historical evidence only. On
 the live checkout:
 
 - A01 is fixed: `let _ = Result` is rejected as `E2014` before MIR/codegen.
@@ -5162,7 +5162,7 @@ K=2 remains test-only and no ABI changed. A fresh quick B0/B1 comparison against
 `dfcb5bc` recorded `w0-run` +5.52%, `w4-data-run` +1.81% and
 `w4-gc-stress-run` +16.45%; build/Go deltas were discarded as host/cache noise.
 Raw evidence is under `benches/raw/m4.3b-p2-quick*` and the full ledger is
-`MULTICORE-STATUS.md`.
+`docs/implementation/multicore/STATUS.md`.
 M3.4 resource and permission tests, managed-runtime tests, async native/CLI
 tests, release checks and the B0/B1 harness must remain green.
 

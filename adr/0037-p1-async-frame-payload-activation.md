@@ -80,4 +80,4 @@ though the runtime symbol signatures and poll status set are unchanged.
 - `docs/22-native-adapter-inventory.md`
 - `docs/25-p1-resumable-frame-contract.md`
 - `STATUS.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`

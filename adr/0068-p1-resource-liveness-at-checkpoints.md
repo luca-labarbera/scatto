@@ -177,7 +177,7 @@ All touchpoints already exist; no new type, MIR or ABI machinery is needed:
   construction, so locals declared inside the body cannot false-positive.
 - Updated `adr/0019` (restriction list), `adr/0054` (record extension),
   `docs/05-effects-concurrency.md`, `docs/25-p1-resumable-frame-contract.md`,
-  `docs/00-decisions.md` and `MULTICORE-STATUS.md`.
+  `docs/00-decisions.md` and `docs/implementation/multicore/STATUS.md`.
 - Coordination: the lease on `crates/scatto-types/src/checker.rs` was announced
   to the S1/std.http owner before editing; the change is additive and does not
   add types.
@@ -243,7 +243,7 @@ Implementation commit `96f7d9a`:
 - `adr/0019-m3.4-affine-resources-and-cleanup.md` (restriction amendment)
 - `adr/0054-p1-cancellation-affine-cleanup.md` (record extension)
 - `docs/05-effects-concurrency.md`, `docs/25-p1-resumable-frame-contract.md`
-- `docs/19-implementation-plan.md`, `MULTICORE-STATUS.md`
+- `docs/19-implementation-plan.md`, `docs/implementation/multicore/STATUS.md`
 
 ## Evidence commands
 

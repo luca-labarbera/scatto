@@ -84,4 +84,4 @@ this metadata rather than infer a second layout.
 - `docs/12-roadmap.md`
 - `docs/19-implementation-plan.md`
 - `STATUS.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`

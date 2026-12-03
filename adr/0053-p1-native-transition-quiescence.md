@@ -121,5 +121,5 @@ must not be exposed to source programs.
 - `docs/25-p1-resumable-frame-contract.md`
 - `README.md`
 - `STATUS.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/STATUS.md`

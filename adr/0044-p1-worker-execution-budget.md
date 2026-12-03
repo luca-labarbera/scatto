@@ -100,6 +100,6 @@ release gate. No fairness or preemption claim follows from these numbers.
 - `docs/19-implementation-plan.md`
 - `docs/24-p1-runnable-queue-contract.md`
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/STATUS.md`
 - `STATUS.md`

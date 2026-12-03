@@ -124,7 +124,7 @@ full acceptance criteria and safety boundaries live in
 The revision-1.0 multicore addendum is additive: P tickets do not renumber or
 silently complete the original M/X/B tickets. The normative dependencies and
 acceptance details are in `docs/extensions/27`-`39`; the live evidence ledger
-is `MULTICORE-STATUS.md`.
+is `docs/implementation/multicore/STATUS.md`.
 
 | Ticket | Status | Dependency and gate |
 |---|---|---|

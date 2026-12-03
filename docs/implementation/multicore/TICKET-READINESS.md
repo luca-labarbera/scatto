@@ -6,7 +6,7 @@ Snapshot: `663e3db` (`origin/main`), 2026-11-28. P1 is being implemented on a
 separate branch and is not claimed complete here. No production N > 1 mode is
 enabled.
 
-This document turns `MULTICORE-INTEGRATION-PLAN.md` into an executable
+This document turns `docs/implementation/multicore/INTEGRATION-PLAN.md` into an executable
 readiness checklist for P2-P8. It does not replace the normative extensions
 27-39. When this document and a normative extension disagree, the extension
 wins.
@@ -195,7 +195,7 @@ Exit gate:
 ## P4 - Transfer/Share, task groups and channels
 
 The capability derivation, group shape and channel ownership proposals are in
-[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md). They require an ADR and
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md). They require an ADR and
 are not enabled API.
 
 Entry criteria:
@@ -250,7 +250,7 @@ Exit gate:
 ## P5 - Named CPU mappers and `std.parallel`
 
 The function-value grammar and callback ABI proposals are in
-[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
@@ -294,7 +294,7 @@ Exit gate:
 ## P6 - Capturing closures, allocation and SIMD readiness
 
 The closure, allocator and SIMD-readiness proposals are in
-[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
 
 Entry criteria:
 
@@ -341,9 +341,9 @@ Exit gate:
 ## P7 - Adapters, configuration, diagnostics and platforms
 
 The configuration precedence, stats schema and adapter classification proposals
-are in [`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+are in [`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
 The complete 54-symbol classification is in
-[`P7-ADAPTER-CLASSIFICATION.md`](P7-ADAPTER-CLASSIFICATION.md).
+[`docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md`](docs/implementation/multicore/P7-ADAPTER-CLASSIFICATION.md).
 
 Entry criteria:
 
@@ -385,9 +385,9 @@ Exit gate:
 ## P8 - Go bridge and database integration
 
 The bridge and database ownership proposals are in
-[`P4-P8-DECISION-PACKET.md`](P4-P8-DECISION-PACKET.md).
+[`docs/implementation/multicore/P4-P8-DECISION-PACKET.md`](docs/implementation/multicore/P4-P8-DECISION-PACKET.md).
 The proposed process/database ownership matrix is in
-[`P8-PROCESS-DB-OWNERSHIP.md`](P8-PROCESS-DB-OWNERSHIP.md).
+[`docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md`](docs/implementation/multicore/P8-PROCESS-DB-OWNERSHIP.md).
 
 Entry criteria:
 

@@ -796,8 +796,8 @@ format, Clippy and all-target tests pass.
 ### Multicore integration fence
 
 Revision 1.0 of the multicore addendum is integrated as a separate dependency
-track, without changing the original M/X numbering. `MULTICORE-INTEGRATION-PLAN.md`
-contains the detailed P0-P8 implementation order; `MULTICORE-STATUS.md` is the
+track, without changing the original M/X numbering. `docs/implementation/multicore/INTEGRATION-PLAN.md`
+contains the detailed P0-P8 implementation order; `docs/implementation/multicore/STATUS.md` is the
 live evidence ledger.
 
 P0 now records ADR 0032 (D010 shared-heap collector amendment), ADR 0033

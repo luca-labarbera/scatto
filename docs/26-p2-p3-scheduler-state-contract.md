@@ -4,8 +4,8 @@ Status: design contract for P2 and P3. No worker registry, STW collector,
 N-greater-than-one scheduler, work stealing or public worker control is
 implemented by this document.
 
-This contract refines `MULTICORE-INTEGRATION-PLAN.md`,
-`P-TICKET-READINESS.md`, and extensions 28-29/35-39. The extensions remain
+This contract refines `docs/implementation/multicore/INTEGRATION-PLAN.md`,
+`docs/implementation/multicore/TICKET-READINESS.md`, and extensions 28-29/35-39. The extensions remain
 normative. It exists so P2 and P3 cannot invent incompatible state machines or
 lock orders while P1 is still landing.
 

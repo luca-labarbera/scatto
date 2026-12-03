@@ -114,4 +114,4 @@ only after their close and ownership semantics are specified.
 - `docs/25-p1-resumable-frame-contract.md`
 - `README.md`
 - `STATUS.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`

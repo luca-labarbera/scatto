@@ -98,6 +98,28 @@ impl fmt::Display for LayoutError {
 
 impl Error for LayoutError {}
 
+fn contains_type_parameter(types: &TypeTable, ty: Type) -> bool {
+    match types.kind(ty) {
+        TypeKind::Parameter(_) => true,
+        TypeKind::Tuple(elements) => elements
+            .iter()
+            .any(|element| contains_type_parameter(types, *element)),
+        TypeKind::Option(payload) | TypeKind::Array(payload) | TypeKind::Task(payload) => {
+            contains_type_parameter(types, *payload)
+        }
+        TypeKind::Result(ok, error) => {
+            contains_type_parameter(types, *ok) || contains_type_parameter(types, *error)
+        }
+        TypeKind::Map(key, value) => {
+            contains_type_parameter(types, *key) || contains_type_parameter(types, *value)
+        }
+        TypeKind::Nominal { arguments, .. } => arguments
+            .iter()
+            .any(|argument| contains_type_parameter(types, *argument)),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layouts {
     types: TypeTable,
@@ -167,6 +189,13 @@ impl Layouts {
             for block in &function.blocks {
                 for instruction in &block.instructions {
                     match instruction {
+                        crate::Inst::ArrayEmpty { element, .. } => {
+                            roots.insert(*element);
+                        }
+                        crate::Inst::MapEmpty { key, value, .. } => {
+                            roots.insert(*key);
+                            roots.insert(*value);
+                        }
                         crate::Inst::TaskCreate { payload, .. }
                         | crate::Inst::HttpGet { payload, .. }
                         | crate::Inst::HttpBody { payload, .. }
@@ -229,6 +258,42 @@ impl Layouts {
             }
         }
         roots.extend(extra_roots);
+        // Container values are opaque pointers at the native value-layout
+        // layer, but descriptor generation also needs their nested child
+        // layouts. Walk concrete aggregate/container shapes so a scalar child
+        // such as Int does not need to appear in an unrelated local, parameter
+        // or result type.
+        let mut pending = roots.iter().copied().collect::<Vec<_>>();
+        let mut expanded = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !expanded.insert(ty) || contains_type_parameter(&layouts.types, ty) {
+                continue;
+            }
+            layouts.compute(ty, 0, &mut BTreeSet::new())?;
+            let mut children = match layouts.types.kind(ty) {
+                TypeKind::Tuple(elements) => elements.clone(),
+                TypeKind::Option(payload) | TypeKind::Array(payload) | TypeKind::Task(payload) => {
+                    vec![*payload]
+                }
+                TypeKind::Result(ok, error) => vec![*ok, *error],
+                TypeKind::Map(key, value) => vec![*key, *value],
+                _ => Vec::new(),
+            };
+            if let Some(fields) = layouts.fields(ty) {
+                children.extend(fields);
+            }
+            if let Some(variants) = layouts.variants(ty) {
+                children.extend(variants.into_iter().flatten());
+            }
+            for child in children {
+                if contains_type_parameter(&layouts.types, child) {
+                    continue;
+                }
+                if roots.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
         for ty in roots {
             layouts.compute(ty, 0, &mut BTreeSet::new())?;
         }

@@ -91,6 +91,6 @@ managed value.
 - `docs/00-decisions.md`
 - `docs/04-runtime-abi.md`
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/STATUS.md`
 - `STATUS.md`

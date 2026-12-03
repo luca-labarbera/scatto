@@ -43,7 +43,7 @@ is evidence only for the behavior it actually passes.
 
 Authoritative order for this work:
 
-1. `AGENTS.md`, then `AGENTS-ADDENDUM.md`, then `AGENTS-MULTICORE.md`.
+1. `AGENTS.md`, then `docs/extensions/AGENTS-ADDENDUM.md`, then `docs/implementation/multicore/AGENTS.md`.
 2. `docs/00-decisions.md`, `docs/02-types-and-checks.md`,
    `docs/04-runtime-abi.md`, `docs/05-effects-concurrency.md`,
    `docs/12-roadmap.md`, `docs/16-grammar.md`, and `docs/17-library-api.md`.
@@ -281,7 +281,7 @@ phase. It does not accept a performance claim without raw evidence.
 ## 6. Ordered implementation plan
 
 The per-ticket entry gates, first safe slices, required evidence and ownership
-are expanded in [P-TICKET-READINESS.md](P-TICKET-READINESS.md). That document
+are expanded in [P-TICKET-READINESS.md](TICKET-READINESS.md). That document
 does not change the dependency order below and must not be used to mark a
 ticket complete without the executable evidence defined here.
 
@@ -292,10 +292,10 @@ Owner: audit/integration agent. Core edits: none.
 Deliverables:
 
 1. Integrate the revision-1.0 files at the repository root:
-   `AGENTS-MULTICORE.md`, `README-MULTICORE.md`,
+   `docs/implementation/multicore/AGENTS.md`, `docs/implementation/multicore/README.md`,
    `docs/extensions/27` through `39`, and
    `examples/extensions/multicore-recipes.md`.
-2. Keep `MULTICORE-STATUS.md` as the live MC01-MC11 and P0-P8 ledger.
+2. Keep `docs/implementation/multicore/STATUS.md` as the live MC01-MC11 and P0-P8 ledger.
 3. Audit `D010`, `D013`, `docs/04`, `docs/05`, the M4.2 wording, and ABI policy.
 4. Produce and review the ADR authorizing shared-heap worker registration and
    a first-class managed M:N scheduler. P0 companion drafts are
@@ -321,7 +321,7 @@ Acceptance:
 - Before ADR 0033 acceptance, its poll protocol includes the internal `Yield`
   outcome and checkpoint order required by extension 35; `Pending`, `Yield`,
   GC rendezvous and cancellation remain distinct.
-- `MULTICORE-STATUS.md` has an evidence row for each MC requirement.
+- `docs/implementation/multicore/STATUS.md` has an evidence row for each MC requirement.
 - No user-facing command claims multicore availability.
 
 ### P1 - One-worker context, resumable frame, and queue protocol
@@ -439,7 +439,7 @@ pretending that synchronous code is preemptible.
 - Files: `crates/scatto-runtime/src/worker.rs`,
   `crates/scatto-runtime/src/task.rs`,
   `crates/scatto-runtime/tests/` (or the existing task unit-test module), and
-  `MULTICORE-STATUS.md`.
+  `docs/implementation/multicore/STATUS.md`.
 - State: add `remaining_units: u32`, a monotonic quantum anchor, a
   `reschedule_requested` flag, and the existing current-task stack. Start with
   128 work units and a soft 1 ms quantum; these are engineering defaults from
@@ -1231,7 +1231,7 @@ Benchmark protocol:
 | MC10 | Blocked | P3 basic, P7 O-01-O-06 |
 | MC11 | Blocked | raw benchmark and negative-test artifacts at every gate |
 
-`MULTICORE-STATUS.md` is the live source for actual statuses and evidence.
+`docs/implementation/multicore/STATUS.md` is the live source for actual statuses and evidence.
 
 ## 10. Coordination rules for the main agent
 
@@ -1248,7 +1248,7 @@ Benchmark protocol:
    locking M4.2.
 7. Update root `AGENTS.md` and the decision register in one coordinated commit
    after review; this analysis adds only the root `AGENTS.md` link required by
-   `README-MULTICORE.md`. The main owner remains responsible for the decision
+   `docs/implementation/multicore/README.md`. The main owner remains responsible for the decision
    register and implementation commits.
 8. Freeze scope after this integration. Further multicore changes require a
    safety, compatibility, or measured-performance justification.
@@ -1276,4 +1276,4 @@ true:
 - Existing compiler/cache performance budgets are measured and no regression
   is hidden by benchmark manipulation.
 - Raw artifacts, commit identities, commands, hardware, and known gaps are in
-  `MULTICORE-STATUS.md` and the benchmark evidence.
+  `docs/implementation/multicore/STATUS.md` and the benchmark evidence.

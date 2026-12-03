@@ -6566,6 +6566,16 @@ mod tests {
     }
 
     #[test]
+    fn map_len_rejects_a_logical_length_past_entry_capacity() {
+        let output = run_fatal_child("tests::map_len_malformed_length_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: invalid map geometry")
+        );
+    }
+
+    #[test]
     fn malformed_utf8_fails_with_exit_70() {
         let output = run_fatal_child("tests::malformed_utf8_child");
         assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
@@ -6787,6 +6797,30 @@ mod tests {
                 8,
             );
         }
+    }
+
+    #[test]
+    #[ignore = "spawned by the malformed Map length regression test"]
+    fn map_len_malformed_length_child() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        // SAFETY: the local descriptor and static root blob stay live through
+        // allocation; no further allocation occurs before this child exits.
+        let map = unsafe {
+            scatto_rt_map_empty(
+                &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor,
+            )
+        };
+        // SAFETY: the runtime returned a live object with a complete MapHeader;
+        // the child test deliberately alters only the header's logical length.
+        let mut header = unsafe { ptr::read_unaligned(map as *const MapHeader) };
+        header.length = 1;
+        // SAFETY: `map` is a writable live runtime allocation; the write is
+        // confined to its initialized header in this single-threaded child.
+        unsafe { ptr::write_unaligned(map as *mut MapHeader, header) };
+        // SAFETY: the pointer remains a live Map allocation; its malformed
+        // length is the input under test and must fail closed.
+        unsafe { scatto_rt_map_len(map) };
     }
 
     #[test]
@@ -7624,6 +7658,8 @@ mod tests {
             )
         };
         root = map as usize;
+        // SAFETY: `map` is the live Map just returned by the runtime and is
+        // published in the active root slot for this test.
         assert_eq!(unsafe { scatto_rt_map_len(map) }, 0);
         for (key, value) in [(1_i64, 10_i64), (2, 20), (3, 30)] {
             let mut value = value;
@@ -7638,6 +7674,8 @@ mod tests {
             };
             root = map as usize;
         }
+        // SAFETY: the Map with three inserted keys is published in the active
+        // root slot and remains live through this non-allocating query.
         assert_eq!(unsafe { scatto_rt_map_len(map) }, 3);
         let mut replacement = 200_i64;
         map = unsafe {
@@ -7649,6 +7687,8 @@ mod tests {
                 (&mut replacement as *mut i64).cast(),
             )
         };
+        // SAFETY: the replacement Map has been published in the active root
+        // slot and remains live through this non-allocating query.
         assert_eq!(unsafe { scatto_rt_map_len(map) }, 3);
         root = map as usize;
         let payload = map as usize;

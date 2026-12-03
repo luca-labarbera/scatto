@@ -1204,7 +1204,10 @@ fn declare_managed_descriptors(
             }
         };
         let layout = layouts.layout(child).ok_or_else(|| {
-            CodegenError::Internal("container child has no native layout".to_owned())
+            CodegenError::Internal(format!(
+                "container child `{}` has no native layout",
+                program.types.name(child)
+            ))
         })?;
         let child_node = layout_descriptor_node(program, layouts, child, 0)?;
         let mut blob = vec![0u8; scatto_abi::ROOT_HEADER_SIZE];
@@ -8690,6 +8693,10 @@ mod tests {
                 key: key_value,
                 value: ValueId::new(1),
             },
+            Inst::MapLen {
+                result: ValueId::new(11),
+                map: ValueId::new(9),
+            },
             Inst::MapGet {
                 result: ValueId::new(10),
                 map: ValueId::new(9),
@@ -8804,6 +8811,7 @@ mod tests {
             scatto_abi::RUNTIME_ARRAY_LEN_SYMBOL,
             scatto_abi::RUNTIME_ARRAY_GET_SYMBOL,
             scatto_abi::RUNTIME_MAP_GET_SYMBOL,
+            scatto_abi::RUNTIME_MAP_LEN_SYMBOL,
         ] {
             assert!(
                 object_has_symbol(&debug, symbol),

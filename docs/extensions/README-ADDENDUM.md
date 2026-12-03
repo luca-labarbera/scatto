@@ -4,7 +4,7 @@ Design A1, 2026-11-27. **This is an additive specification, not implemented soft
 
 ## Integration instructions
 
-Read `AGENTS.md`, `docs/00-decisions.md`, `docs/07-agent-engine.md`, `docs/11-testing-benchmarks.md`, `docs/12-roadmap.md`, then `AGENTS-ADDENDUM.md` and this extension. Continue the existing roadmap. At M2.5, integrate the benchmark protocol (B0/B1) and measure the baseline. Do not restart the compiler, change language syntax, introduce a model requirement or replace the existing GC/ABI. The owner approves these feature directions; concrete architectural changes conflicting with a LOCKED decision require an approved ADR.
+Read `AGENTS.md`, `docs/00-decisions.md`, `docs/07-agent-engine.md`, `docs/11-testing-benchmarks.md`, `docs/12-roadmap.md`, then `docs/extensions/AGENTS-ADDENDUM.md` and this extension. Continue the existing roadmap. At M2.5, integrate the benchmark protocol (B0/B1) and measure the baseline. Do not restart the compiler, change language syntax, introduce a model requirement or replace the existing GC/ABI. The owner approves these feature directions; concrete architectural changes conflicting with a LOCKED decision require an approved ADR.
 
 | Document | Purpose |
 |---|---|

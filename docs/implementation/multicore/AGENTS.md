@@ -4,7 +4,7 @@ Read the existing instructions and the complete addendum, including 35–39. Rev
 
 ## Start now
 
-- Inspect current commit, actual M4.1 status, MIR lowering, root stack, task frames, native ABI, allocator, adapters, effect checker and test harness. Record exact paths and commit in `MULTICORE-STATUS.md` (create only in agreed workspace).
+- Inspect current commit, actual M4.1 status, MIR lowering, root stack, task frames, native ABI, allocator, adapters, effect checker and test harness. Record exact paths and commit in `docs/implementation/multicore/STATUS.md` (create only in agreed workspace).
 - Run baseline conformance and record real results; coordinate with the independent auditor. Use separate Git worktrees and shared review of ABI changes, not concurrent edits of core files.
 - Produce ADR for D010/D013 changes; review with owner/maintainer. Identify migration impacts, unsupported features and blockers. P0/P1 take priority before any irreversible scheduler decisions. Do not mark planned features complete.
 - Implement P2/P3 as prerequisites for enabling multiple managed threads. Until then enforce one managed thread with runtime assertion. No feature flag may bypass safety checks.

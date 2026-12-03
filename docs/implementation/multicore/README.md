@@ -8,23 +8,23 @@ This addendum is based on the original `scatto-spec.zip` and `scatto-addendum.zi
 
 ## Read order
 
-1. Existing `AGENTS.md`, `AGENTS-ADDENDUM.md`, docs/00, 02, 04, 05, 12, 16, 17 and extensions/21–25.
-2. `AGENTS-MULTICORE.md`.
-3. [27 — ADR, scope and invariants](docs/extensions/27-multicore-adr.md).
-4. [28 — Scheduler and task lifecycle](docs/extensions/28-scheduler.md).
-5. [29 — Shared heap, GC and memory safety](docs/extensions/29-multicore-gc.md).
-6. [30 — Types, channels and parallel APIs](docs/extensions/30-parallel-api.md).
-7. [31 — Runtime integrations and operations](docs/extensions/31-integrations.md).
-8. [32 — Tests and benchmarks](docs/extensions/32-multicore-benchmarks.md).
-9. [33 — Roadmap and merge gates](docs/extensions/33-multicore-roadmap.md).
-10. [34 — Research references](docs/extensions/34-multicore-references.md).
-11. [35 — Fairness and preemption](docs/extensions/35-fairness-preemption.md).
-12. [36 — Allocation and GC evolution](docs/extensions/36-allocation-gc-evolution.md).
-13. [37 — Parallel closures and SIMD](docs/extensions/37-parallel-closures-simd.md).
-14. [38 — Operational controls and profiling](docs/extensions/38-operations-backpressure.md).
-15. [39 — Final gates and precedence](docs/extensions/39-final-gates.md). **Read this before implementation; it supersedes conflicting 0.1 provisions.**
+1. Existing `AGENTS.md`, `docs/extensions/AGENTS-ADDENDUM.md`, docs/00, 02, 04, 05, 12, 16, 17 and extensions/21–25.
+2. `docs/implementation/multicore/AGENTS.md`.
+3. [27 — ADR, scope and invariants](../../extensions/27-multicore-adr.md).
+4. [28 — Scheduler and task lifecycle](../../extensions/28-scheduler.md).
+5. [29 — Shared heap, GC and memory safety](../../extensions/29-multicore-gc.md).
+6. [30 — Types, channels and parallel APIs](../../extensions/30-parallel-api.md).
+7. [31 — Runtime integrations and operations](../../extensions/31-integrations.md).
+8. [32 — Tests and benchmarks](../../extensions/32-multicore-benchmarks.md).
+9. [33 — Roadmap and merge gates](../../extensions/33-multicore-roadmap.md).
+10. [34 — Research references](../../extensions/34-multicore-references.md).
+11. [35 — Fairness and preemption](../../extensions/35-fairness-preemption.md).
+12. [36 — Allocation and GC evolution](../../extensions/36-allocation-gc-evolution.md).
+13. [37 — Parallel closures and SIMD](../../extensions/37-parallel-closures-simd.md).
+14. [38 — Operational controls and profiling](../../extensions/38-operations-backpressure.md).
+15. [39 — Final gates and precedence](../../extensions/39-final-gates.md). **Read this before implementation; it supersedes conflicting 0.1 provisions.**
 
-Copy files inside this directory into the repository root, preserving paths. Do not replace the original documentation or completed milestone statuses. Add a link from root AGENTS.md in an agreed commit. New ticket IDs P0–P8 extend rather than renumber M and X/B tickets.
+These design and implementation files are organized under `docs/implementation/multicore/`; they supplement the original language specification and do not replace completed milestone status. New ticket IDs P0–P8 extend rather than renumber M and X/B tickets.
 
 ## What the product should deliver
 

@@ -12,7 +12,7 @@
 
 Scatto is a strictly typed language that compiles `.sctt` programs to native executables. Its compiler, project tools and machine-readable interfaces are designed to help AI agents understand, build and evolve software with clear feedback.
 
-> **Project status:** Scatto is under active development. The core compiler and language are usable from source, but the runtime still uses one managed worker (`N=1`), multi-worker execution is not enabled, and no versioned release has been published yet.
+> **Project status:** Scatto is under active development. Version `0.1.0` is the first versioned release target. The runtime still uses one managed worker (`N=1`), and production multi-worker execution is not enabled.
 
 ## Why Scatto
 
@@ -110,9 +110,9 @@ Start with [`AGENTS.md`](AGENTS.md). It defines the authority order, implementat
 
 - [Decisions](docs/00-decisions.md) — locked choices and design rationale.
 - [Implementation status](STATUS.md) — what is verified, in progress or still gated.
-- [Multicore status](MULTICORE-STATUS.md) — concurrency tickets and their evidence.
+- [Multicore status](docs/implementation/multicore/STATUS.md) — concurrency tickets and their evidence.
 - [Compiler architecture](docs/03-compiler.md) and [runtime ABI](docs/04-runtime-abi.md) — compiler and runtime boundaries.
-- [`README-MULTICORE.md`](README-MULTICORE.md) — additional context for multicore work.
+- [Multicore implementation guide](docs/implementation/multicore/README.md) — design, gates and evidence.
 
 ## Where the implementation lives
 

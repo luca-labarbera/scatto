@@ -99,7 +99,7 @@ by the existing root snapshot.
 ## Impacted specifications
 
 - `docs/25-p1-resumable-frame-contract.md`
-- `MULTICORE-INTEGRATION-PLAN.md`
+- `docs/implementation/multicore/INTEGRATION-PLAN.md`
 - `docs/00-decisions.md`
 - `STATUS.md`
-- `MULTICORE-STATUS.md`
+- `docs/implementation/multicore/STATUS.md`
