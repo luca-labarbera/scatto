@@ -38,14 +38,14 @@ matches `schemas/extensions/go-migration-report.schema.json`.
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
---json]` rechecks the Go snapshot and the exact converted candidate file, then
-compares GO-008/009/010/011/012/013
-functions on bounded generated fixtures. GO-011 and GO-013 get one empty-input
-case per accepted constant helper. GO-013 results are typed signed `Int` values.
-It extracts only the single-return
-pure functions accepted by those rules; it never runs the source project entry
-point, tests, imports, generators or build scripts. The source project and
-converted library remain unchanged. The output matches
+[--json]` rechecks the Go snapshot and exact converted candidate file, then
+compares GO-002/008/009/010/011/012/013 functions on bounded generated fixtures.
+GO-002 tests success values and exact sentinel identity/tag/message across all
+six accepted comparison operators. GO-011 and GO-013 get one empty-input case
+per accepted constant helper. GO-013 results are typed signed `Int` values.
+It extracts only the accepted pure candidate declarations; it never runs the
+source project entry point, tests, imports, generators or build scripts. The
+source project and converted library remain unchanged. The output matches
 `schemas/extensions/go-verification-report.schema.json`; `fixture_passed` means
 only that the recorded finite inputs matched, not that universal equivalence
 was proved. A filtered environment is used, but the runner is not an OS
@@ -57,11 +57,13 @@ Optional `--fixtures CASES.json` adds typed input cases to the automatic edge
 and truth-table matrix. The file follows
 `schemas/extensions/go-verification-fixtures.schema.json`; each case names one
 fresh-scan candidate and supplies only JSON booleans or signed 64-bit integers
-matching its parameters; an optional boolean `expected` value lets the report
-check both source and target against an explicit oracle. IDs are restricted to
-ASCII letters, digits, `_` and `-`. The file contains no expressions or source code. Per-symbol and total
-case counts are bounded, and the report marks every case as `automatic` or
-`custom`.
+matching its parameters. Bool/Int candidates may provide an optional typed
+`expected` oracle. GO-002 may instead provide `{kind: "ok", value: Int}` or
+`{kind: "error", tag: String, message: String}`; error expectations must name
+the candidate's closed sentinel. IDs are restricted to ASCII letters, digits,
+`_` and `-`. The file contains no expressions or source code. Per-symbol and
+total case counts are bounded, and the report marks every case as `automatic`
+or `custom`.
 
 Run the verifier with the optional input file like this:
 
@@ -78,10 +80,14 @@ scatto rewrite verify ./migration --module example.test/app --source ./legacy-go
     {"symbol": "IsAdult", "cases": [{"id": "age_17", "inputs": [17], "expected": false}]},
     {"symbol": "ready", "cases": [{"id": "disabled", "inputs": [false], "expected": false}]},
     {"symbol": "Identity", "cases": [{"id": "int64_min", "inputs": [-9223372036854775808], "expected": -9223372036854775808}]},
-    {"symbol": "Less", "cases": [{"id": "signed_extrema", "inputs": [-9223372036854775808, 9223372036854775807], "expected": true}]}
+    {"symbol": "Less", "cases": [{"id": "signed_extrema", "inputs": [-9223372036854775808, 9223372036854775807], "expected": true}]},
+    {"symbol": "Validate", "cases": [{"id": "invalid", "inputs": [-1], "expected": {"kind": "error", "tag": "ErrNegative", "message": "negative"}}, {"id": "valid", "inputs": [18], "expected": {"kind": "ok", "value": 18}}]}
   ]
 }
 ```
+For GO-002, report results distinguish `ok` values from sentinel errors; each
+error includes the stable enum tag and message, with `message_matches` recording
+the exact generated-harness comparison.
 The syntax inventory records source hashes, module manifests, license file
 names, packages, imports, declarations and byte ranges, tests, build
 constraints, generated-file markers, `go:generate` directives, cgo/unsafe

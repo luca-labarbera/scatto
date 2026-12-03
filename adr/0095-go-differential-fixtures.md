@@ -15,12 +15,16 @@ and build scripts.
 Add `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR [--fixtures CASES.json] --approve-execution --offline
 [--json]` for GO-008/009/010/011/012
-only. The explicit `--approve-execution` flag is required. The verifier
+as initially accepted by D133. The explicit `--approve-execution` flag is
+required. Later accepted amendments extend the verifier to GO-013 (D148/ADR
+0110) and the bounded GO-002 sentinel-result subset (D156/ADR 0118). The verifier
 re-scans the Go root, requires the migration and conversion reports to match
 that snapshot, and checks that the converted source is exactly the generated
 candidate set. It extracts only those single-return pure function declarations
 into generated Go and Scatto harnesses in a temporary directory, builds them
-offline and compares their boolean outputs.
+offline and compares typed outputs. GO-002 compares the success value or exact
+sentinel tag/message; the Go harness confirms sentinel identity and both
+harnesses report whether the expected static message matches.
 
 Fixtures cover the GO-008 literal boundary and signed extrema, the full GO-009
 Bool truth table for each candidate (up to 16 inputs at four parameters), one
@@ -35,21 +39,23 @@ GO-012 outputs and optional expectations are signed Int64 numbers; Bool rules
 continue to use JSON booleans. The verification report schema encodes both
 result types explicitly.
 Optional custom fixtures contain only candidate names, bounded case IDs and
-typed JSON Bool/Int64 inputs. Their schema is separate from the report schema;
-the verifier validates exact arity/type and case limits before rendering any
-source. They add rows to the automatic matrix and do not replace it. The report
-counts automatic and custom cases separately and tags each row with its origin.
-An optional expected Bool or Int provides an independent oracle; a case passes only
-when Go and Scatto agree with each other and with that value.
+typed JSON Bool/Int64 inputs. GO-002 additionally accepts structured `ok` or
+closed sentinel `error` expectations. Their schema is separate from the report
+schema; the verifier validates exact arity/type and case limits before
+rendering any source. They add rows to the automatic matrix and do not replace
+it. The report counts automatic and custom cases separately and tags each row
+with its origin. An optional expected value provides an independent oracle; a
+case passes only when Go and Scatto agree with each other and with that value.
 Input is limited to 1 MiB, 512 custom cases overall, 256 per candidate, and
 48 ASCII alphanumeric/underscore/hyphen bytes per case ID.
 
 The runner uses filtered environment variables and a temporary working
-directory. It does not claim an OS sandbox. The harness contains no user
-entrypoint, imports, calls, loops, file/network effects or generated build
-scripts; only fresh-scan functions accepted by the supported rewrite rules are copied in.
-Source and converted projects remain unchanged, and the temporary directory is
-removed on exit.
+directory. It does not claim an OS sandbox. Generated harnesses may import the
+standard `fmt` and `errors` packages and invoke only the extracted fresh-scan
+candidate functions plus fixed result-reporting helpers. The harness contains
+no project entrypoint, project imports, loops, file/network effects or generated
+build scripts. Source and converted projects remain unchanged, and the
+temporary directory is removed on exit.
 
 ## Alternatives considered
 
@@ -75,9 +81,10 @@ removed on exit.
 
 Test consent and offline gates, stale snapshots, tampered conversion output,
 GO-008/009/010/011/012 fixture matrices, typed custom input/expectation validation,
-mismatch evidence and unchanged source and converted directories. The command adds
-schema-v1 verification report and fixture-input schemas; it does not change
-source syntax, runtime ABI or existing migration artifacts.
+mismatch evidence and unchanged source and converted directories. The accepted
+D148 and D156 extensions add GO-013 constants and GO-002 sentinel results. The
+command adds schema-v1 verification report and fixture-input schemas; it does
+not change source syntax, runtime ABI or existing migration artifacts.
 
 ## Impacted specifications
 

@@ -4528,7 +4528,9 @@ of a mismatched snapshot.
 
 ## M5.4 Go differential fixture verification
 
-Status: IN PROGRESS; the deterministic fixture verifier is implemented.
+Status: VERIFIED for deterministic differential fixtures. ADR 0095 defers the
+optional model-assisted rewrite adapter; X2.4 model-assisted ask is a separate
+planned slice.
 ADR 0095/D133 was owner-approved on 2026-12-01; D148/ADR 0110 amends its
 candidate set to include GO-013 zero-input Int constants. The verifier supports
 bounded custom input cases and typed Int-result comparisons. D156/ADR 0118
@@ -4543,31 +4545,47 @@ custom fixture schema and rejects a wrong expected sentinel tag before
 generated code executes. The Go package contains one candidate for each of the
 six supported comparison operators; all 30 automatic boundary fixtures and 7
 custom fixtures match on macOS and OrbStack Linux x86_64.
-The current macOS GO-002 integration test passes alongside the CLI all-targets
-suite and Clippy. Linux Go importer tests/vet and the exact Rust GO-002
-integration test pass in OrbStack. The broader Linux CLI all-targets suite is
-not rerun for this slice. All differential results remain finite evidence only.
+The exact GO-002 integration (six operators, 30 automatic and 7 custom cases)
+passes on macOS and OrbStack Linux x86_64. A clean SSD source snapshot at
+`4f10e67` passed CLI all-targets (37 unit, 127 CLI, 1 LSP, 2 SQLite), CLI
+Clippy with `-D warnings`, and workspace formatter check. The Go importer tests
+and `go vet` pass on macOS and Linux. The full Linux CLI suite was not rerun for
+the latest GO-002 expansion; the exact integration passes there. Every report
+remains finite fixture evidence and does not claim universal equivalence.
+
+Final clean-snapshot gates (macOS arm64; archive of commit `4f10e67`, both
+source snapshot and target on `/Volumes/SSD`):
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target-m54-verification ./scripts/cargo test --locked --offline -p scatto-cli --all-targets
+exit 0; 37 unit, 127 CLI, 1 LSP, 2 SQLite tests passed
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target-m54-verification ./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+exit 0
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/scatto-spec/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target-m54-verification ./scripts/cargo fmt --all -- --check
+exit 0
+```
 
 `scatto rewrite verify MIGRATION_DIR --module IMPORT_PATH --source GO_ROOT
 --converted NEW_DIR --approve-execution --offline [--json]` rechecks the full
 Go snapshot and individual source-file hash, validates the conversion report,
 and rejects a converted target file that differs from the fresh candidates.
-It copies only exact GO-008/009/010/011/012/013 pure functions into generated Go and Scatto
-harnesses under a temporary directory on the same volume. It never runs the
-source project's entrypoint, test suite, imports, generators or build scripts.
+It copies only the exact accepted candidate declarations into generated Go and
+Scatto harnesses under a temporary directory on the same volume. For GO-002 the
+Go harness reconstructs only the immutable sentinel from its checked literal
+metadata. It never runs the source project's entrypoint, test suite, imports,
+generators or build scripts.
 The report separates compile/type-check/run status from per-input results and
-marks the original suite `not_run`; `fixture_passed` covers only the finite
+marks the original suite `not_run`; `fixture_passed` covers only finite
 recorded inputs and is not a proof of universal equivalence. Bool and signed
-Int results retain their JSON scalar types. Optional
-`--fixtures CASES.json` adds validated Bool/Int64 inputs and expected results
-to the automatic matrix. GO-011 adds one zero-input automatic fixture per
-constant helpers; GO-012 checks five signed identity boundary values and
-GO-013 checks the exact zero-input constant result. Int
-results and optional expected values stay numeric in the report. The
-end-to-end report shows 57 automatic plus 6 custom cases. Unsafe
-IDs and inputs with the wrong parameter type are rejected before harness
-generation. With `--json`, failed compile/type-check/run stages return a
-structured failure report.
+Int results retain their JSON scalar types. Optional `--fixtures CASES.json`
+adds validated Bool/Int64 inputs and expected results to the automatic matrix;
+GO-002 also accepts structured expected success or exact sentinel error
+objects. GO-011 adds one zero-input automatic fixture per accepted constant
+helper; GO-012 checks signed identity boundaries and GO-013 checks exact
+zero-input constants. Unsafe IDs and wrong-typed inputs are rejected before
+harness generation. With `--json`, failed stages return a structured report.
 
 Verification on macOS arm64:
 
