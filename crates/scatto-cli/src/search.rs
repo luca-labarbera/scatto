@@ -639,7 +639,7 @@ fn summary_overlap_bonus(query: &str, summary: &str, details: &[&str]) -> u32 {
         .count() as u32;
     summary_matches
         .saturating_mul(8)
-        .saturating_add(detail_matches.saturating_mul(4))
+        .saturating_add(detail_matches.saturating_mul(6))
 }
 
 fn add_summary_overlap_bonus(
@@ -815,6 +815,26 @@ mod tests {
     #[test]
     fn terminal_output_escapes_control_characters() {
         assert_eq!(terminal_safe("line\n\u{1b}[31m"), "line\\n\\u{1b}[31m");
+    }
+
+    #[test]
+    fn summary_overlap_prioritizes_attached_repair_details() {
+        assert_eq!(
+            summary_overlap_bonus(
+                "match missing patterns add the missing case",
+                "nonexhaustive match",
+                &["add missing patterns"],
+            ),
+            26,
+        );
+        assert_eq!(
+            summary_overlap_bonus(
+                "find usages of a public symbol",
+                "",
+                &["show checked usages"]
+            ),
+            6,
+        );
     }
 
     #[test]

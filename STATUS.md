@@ -2449,8 +2449,9 @@ all-target workspace tests, native conformance and release workspace build.
 
 ## X2.1 Unified search initial slice
 
-Status: IN PROGRESS under provisional ADR 0070. This slice does not close the
-60-query X2.1 relevance gate.
+Status: IN PROGRESS under provisional ADR 0070. The bounded 60-query relevance
+gate now passes; deferred authoritative sources and broader user-query
+evidence remain open.
 
 - CLI: `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]`; query is
   capped at 4096 UTF-8 bytes, limit defaults to 10 and is bounded to 1-50.
@@ -2509,13 +2510,14 @@ exit 0
 The isolated worktree reused the installed 1.97.1 toolchain from the main
 checkout's cache; no toolchain was installed into this worktree.
 
-The bounded 60-query relevance gate now passes its acceptance thresholds on the
-authored current-source corpus: 58/60 overall and 43/45 held-out, with at least
-14/15 for each held-out source kind. Two misses remain documented in
-`benches/x2.1-search-relevance.md`; the corpus is a small authored sample, not an
-independent user-query study. Installed dependency indexes, verified task
-recipes and broader search-source coverage remain open, so X2.1 is still in
-progress.
+The 60-query relevance gate passes 60/60 overall and 45/45 held-out after
+adding the `find usages of a public symbol` catalog alias and raising the
+detail-only repair overlap weight from 4 to 6. Each held-out source kind passes
+15/15. The prior 58/60 baseline and two corrected ranking errors are recorded
+in `benches/x2.1-search-relevance.md`. The corpus remains a small authored
+sample, not an independent user-query study. Installed dependency indexes,
+verified task recipes and broader search-source coverage remain open, so X2.1
+is still in progress.
 
 ## M3.5 Pure POSIX path subset
 

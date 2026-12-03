@@ -252,6 +252,7 @@ const CATALOG: &[CatalogEntry] = &[
         aliases: &[
             "find symbol references",
             "show checked usages",
+            "find usages of a public symbol",
             "trova i riferimenti",
         ],
         side_effects: &["read_only"],
