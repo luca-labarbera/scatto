@@ -48,7 +48,7 @@ adding explicit empty/populated predicate checks to both normal and GC-stress
 runs. D132 was LOCKED at the owner's direction on 2026-12-01 after reviewing
 this evidence; this closes only the array emptiness predicate, not BE-03.
 
-Last updated: 2026-12-01.
+Last updated: 2026-12-03.
 
 Current phase: M4.1 and the approved M4.2 two-task surface are verified for
 N=1; P0 is accepted for staged implementation and P1 is in progress; M3.5 is
@@ -4881,11 +4881,12 @@ and `0` after a real CREATE/INSERT/SELECT flow. The runtime child reports six
 focused SQLite tests, GC stress and Clippy `-D warnings` passed. The adapter
 reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 
-This remains a partial M6.2/X3.1/X3.2 slice. Explicit prepared-statement
-resources, schema/query binding and stale-schema checks, transactions exposed
-to Scatto source, migration tooling, Linux e2e and target release packaging are
-open. The adapter's SQL authorizer and Scatto's path preflight do not make SQL
-text or the process an OS sandbox.
+This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
+resources are implemented and verified below. Schema/query binding and
+stale-schema checks, transactions exposed to Scatto source, migration tooling,
+Linux e2e and target release packaging remain open. The adapter's SQL
+authorizer and Scatto's path preflight do not make SQL text or the process an
+OS sandbox.
 
 M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
 M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential
@@ -5134,6 +5135,58 @@ SQLite fixture type-checks. A release native Scatto build linked release
 runtime and adapter archives and printed `42` then `0` with the fixture's
 manifest filesystem roots granted. Comparative performance remains pending;
 no speed claim is made before the cached-scalar profile.
+
+## M6.2 D162 reusable SQLite statements — VERIFIED
+
+Implementation commit: `8702cdf` (`feat(sqlite): add reusable prepared statements`).
+
+Owner-approved ADR 0124 adds affine `std.sqlite.Statement` handles bound to
+one generation-checked connection: `prepare`, `statement_query`,
+`statement_execute` and `close_statement`. `prepare` copies one bounded SQL
+statement without executing it; each connection allows at most 64 live
+handles. Query and execute validate exact parameter arity, bind positional
+`SqlValue`s through the bounded rusqlite statement cache and clear bindings
+after success or failure. Query remains read-only and returns bounded copied
+rows; the existing authorizer continues to govern execute. Adapter ABI v4
+adds statement handle operations and `SQLITE_STATUS_CLOSED`; runtime ABI is
+unchanged. A previously issued handle invalidated by statement close, parent
+close or slot-generation reuse returns `DbError.Closed`; malformed,
+out-of-range, foreign or future-generation tokens return
+`DbError.InvalidHandle`.
+
+Verification on the local macOS arm64 host:
+
+```text
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
+passed: 40 unit tests and 1 doctest.
+
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --workspace`
+passed with exit 0, including the 127 CLI integration tests and the D162
+Debug/Release fixture.
+
+`./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements`
+passed: 1 integration test covering repeated binds, SQL-error recovery,
+read-only and arity errors, exact `DbError.Closed`, implicit child cleanup,
+Debug/Release under GC stress, and E4001 at bytes 414..423 after explicit
+close.
+
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings`
+and
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo clippy --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml --all-targets -- -D warnings`
+both passed with exit 0.
+
+`./scripts/cargo fmt --all -- --check`,
+`./scripts/cargo fmt --manifest-path crates/scatto-sqlite-adapter/Cargo.toml -- --check`
+and `git diff --check` all passed.
+```
+
+Adapter tests also cover bounded-handle reuse, C ABI arity and zero-token
+errors, single-statement validation, write rejection for statement
+queries, cache eviction, connection-close invalidation and cached schema
+reprepare (including empty results). This verifies D162 only; M6.2 remains
+open for schema binding, stale-schema errors, source transactions, migration
+tooling and Linux/release packaging. No D162-specific cross-language
+performance claim is made.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 
