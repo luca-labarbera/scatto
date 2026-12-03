@@ -4884,9 +4884,9 @@ reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
 resources are implemented and verified below. Schema/query binding and
 stale-schema checks, transactions exposed to Scatto source, migration tooling,
-Linux e2e and target release packaging remain open. The adapter's SQL
-authorizer and Scatto's path preflight do not make SQL text or the process an
-OS sandbox.
+broader Linux e2e coverage and native target release packaging remain open.
+The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
+or the process an OS sandbox.
 
 M3.5 is verified under ADR 0059; its CLI/testkit subset is explicitly moved to
 M6.1. M3.6 is verified under ADR 0030. M4.1 is verified for its sequential
@@ -5158,7 +5158,7 @@ Verification on the local macOS arm64 host:
 
 ```text
 `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
-passed: 41 unit tests and 1 doctest.
+passed: 40 unit tests and 1 doctest on macOS arm64.
 
 `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/d162-workspace ./scripts/cargo test --locked --offline --workspace --all-targets`
 passed with exit 0, including 127 `cli.rs` tests, 2 `sql_row_kind` tests and
@@ -5180,13 +5180,39 @@ both passed with exit 0.
 and `git diff --check` all passed.
 ```
 
+An additional Linux compatibility probe passed under OrbStack on the local
+ARM host, using `linux/amd64` emulation. The container used rustc 1.97.1
+(`8bab26f4f`, 2026-07-14), Cargo 1.97.1 (`c980f4866`, 2026-06-30), and image
+digest
+`sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`.
+This is a targeted emulated gate, not a native x86_64 result, and used neither
+CI nor the home server.
+
+```text
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked -p scatto-cli --test sqlite_statements
+exit 0; 1 passed in 100.39 s.
+
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+exit 0; 41 unit tests and 1 doctest passed (3.24 s + 0.32 s).
+```
+
 Adapter tests also cover bounded-handle reuse, C ABI arity and zero-token
 errors, single-statement validation, write rejection for statement
 queries, cache eviction, connection-close invalidation and cached schema
 reprepare (including empty results). This verifies D162 only; M6.2 remains
 open for schema binding, stale-schema errors, source transactions, migration
-tooling and Linux/release packaging. No D162-specific cross-language
-performance claim is made.
+tooling, broader native Linux coverage and release packaging. No D162-specific
+cross-language performance claim is made.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 
