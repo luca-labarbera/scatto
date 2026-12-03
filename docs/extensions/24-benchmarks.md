@@ -26,13 +26,13 @@ Profiles: quick 3 warmups/5 samples for local iteration, no formal claims; full 
 | B1 | M2.5 | startup, cache hits, per-phase check/codegen/link timings, disk and executable size; instrumentation overhead measured separately |
 | B2 | M3 | GC pause p50/p95/max, live heap, allocation rate, cleanup stress; record GC configuration |
 | B3 | M4 | concurrent local I/O, cancellation, bounded task queue, latency under load; compare matching concurrency |
-| B4 | M6 | SQLite transactions, prepared queries and JSON codecs; same schema/data/transaction settings |
+| B4 | M6 | Same-engine SQLite transactions/prepared queries and JSON codecs; end-to-end HTTP+JSON+SQLite crawl with matched connection lifecycle, baseline/keep-alive profiles, phase timings and raw correctness-checked samples |
 | B5 | X3 | FFI call + bytes copy size sweep, IPC one-shot vs persistent, Go host/worker and Scatto host/worker; correctness and overhead |
 | B6 | X4 | restricted vs isolated startup, overhead and denial tests; no security trade-off for timing |
 | A1 | M5 | baseline agent using CLI/docs vs semantic engine; fix type errors, add endpoint, migrate supported pure Go |
 | A2 | X2 | natural-language search/ask vs manual docs, actual installed API selection, unsupported API avoidance |
 
-HTTP tests bind loopback only, fixed payload, warmup and concurrency, client and server resources reported separately; don't compare different TLS/keepalive/check settings silently. DB fixtures same engine version/config if possible, otherwise disclose. B5 payload 0/64B/4KiB/1MiB; 64-bit exact vectors, serialization vs transport vs end-to-end separate. Avoid Fibonacci-only comparisons. Record throughput, error count, latency distribution; correctness failure invalidates performance claim.
+HTTP tests bind loopback only, fixed payload, warmup and concurrency, client and server resources reported separately; don't compare different TLS/keepalive/check settings silently. DB fixtures same engine version/config if possible, otherwise disclose. B4's 128-page crawl keeps the original `Connection: close` raw baseline and adds a keep-alive profile with equivalent idle-pool limits, explicit server-side TCP connection counts, and per-phase fetch/decode/open/insert/verify timings. Each language must preserve page count, ID checksum, SQLite version, autocommit behavior and raw round samples. Use the phase results before changing the general JSON parser. B5 payload 0/64B/4KiB/1MiB; 64-bit exact vectors, serialization vs transport vs end-to-end separate. Avoid Fibonacci-only comparisons. Record throughput, error count, latency distribution; correctness failure invalidates performance claim.
 
 ## Agent evaluation
 

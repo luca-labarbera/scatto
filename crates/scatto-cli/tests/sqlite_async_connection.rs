@@ -174,7 +174,7 @@ fn timeout_cancellation_releases_task_owned_sqlite_connections() {
         .lines()
         .map(|line| line.parse::<u64>().expect("row count is an integer"))
         .collect::<Vec<_>>();
-    assert_eq!(counts.len(), 3);
+    assert_eq!(counts.len(), 4);
     assert!(
         counts[0] >= 1025,
         "timeout cleanup inserted {} rows",
@@ -185,6 +185,11 @@ fn timeout_cancellation_releases_task_owned_sqlite_connections() {
         "error cleanup inserted {} rows",
         counts[1]
     );
-    assert_eq!(counts[2], counts[0] + counts[1]);
+    assert!(
+        counts[2] >= 1025,
+        "checkpoint cleanup inserted {} rows",
+        counts[2]
+    );
+    assert_eq!(counts[3], counts[0] + counts[1] + counts[2]);
     assert!(run.stderr.is_empty());
 }

@@ -1,0 +1,22 @@
+[package]
+name = "scatto-crawl-sqlite-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rcgen = "=0.14.10"
+rusqlite = "=0.43.0"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "=1.0.149"
+scatto-net = { path = "../../../crates/scatto-net", features = ["test-support"] }
+
+[[bin]]
+name = "scatto-crawl-sqlite-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "crawl-sqlite-server"
+path = "src/bin/server.rs"

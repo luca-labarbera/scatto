@@ -30,6 +30,18 @@ async fn open_then_fail() -> Result<Int, DbError> effects [Database, FileRead, F
     return Ok(1)
 }
 
+async fn open_then_checkpoint() -> Result<Int, DbError> effects [Database, FileRead, FileWrite] {
+    using connection = sqlite.open_readwrite("./data/timeout.sqlite")?
+    let empty: Array<SqlValue> = array.empty()
+    let parameters = array.push(empty, sql.int_value(3))
+    let _inserted = sqlite.execute(connection, "INSERT INTO attempts VALUES (?1)", parameters)?
+    let mut iterations = 0
+    while iterations < 10000000 {
+        iterations = iterations + 1
+    }
+    return Ok(iterations)
+}
+
 async fn run_timeouts() -> Result<Int, DbError> effects [Console, Database, FileRead, FileWrite, Task] {
     let observer = sqlite.open_readwrite("./data/timeout.sqlite")?
     let empty: Array<SqlValue> = array.empty()
@@ -47,6 +59,12 @@ async fn run_timeouts() -> Result<Int, DbError> effects [Console, Database, File
         failures = failures + 1
     }
 
+    let mut checkpoints = 0
+    while checkpoints < 1100 {
+        let _outcome = await task.timeout(open_then_checkpoint(), 10)
+        checkpoints = checkpoints + 1
+    }
+
     let timeout_empty: Array<SqlValue> = array.empty()
     let timeout_parameters = array.push(timeout_empty, sql.int_value(1))
     let timeout_count = sqlite.query_int(observer, "SELECT COUNT(*) FROM attempts WHERE kind = ?1", timeout_parameters)?
@@ -55,8 +73,12 @@ async fn run_timeouts() -> Result<Int, DbError> effects [Console, Database, File
     let error_parameters = array.push(error_empty, sql.int_value(2))
     let error_count = sqlite.query_int(observer, "SELECT COUNT(*) FROM attempts WHERE kind = ?1", error_parameters)?
     io.print_int(error_count)
+    let checkpoint_empty: Array<SqlValue> = array.empty()
+    let checkpoint_parameters = array.push(checkpoint_empty, sql.int_value(3))
+    let checkpoint_count = sqlite.query_int(observer, "SELECT COUNT(*) FROM attempts WHERE kind = ?1", checkpoint_parameters)?
+    io.print_int(checkpoint_count)
     let _closed = sqlite.close(observer)?
-    return Ok(timeout_count + error_count)
+    return Ok(timeout_count + error_count + checkpoint_count)
 }
 
 async fn main() -> Unit effects [Console, Database, FileRead, FileWrite, Task] {

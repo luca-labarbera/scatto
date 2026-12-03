@@ -87,7 +87,7 @@ options setter that the API contract does not define.
 | `scatto_rt_http_session_get_task` | T/H | A | create/read | Network, Task | M4.3c: creates a lazy GET bound to one generation-checked session handle |
 | `scatto_rt_http_session_close` | H | O | release | Network | M4.3c: closes the matching adapter client, pool and opt-in cookie jar exactly once |
 | `scatto_rt_http_response_header_values` | H | A | create/read | pure | M4.3c: bounded, rooted `Array<String>` snapshot preserving repeated response header values |
-| `scatto_rt_http_session_stream_task` | T/H | A | create/read | Network, Task | M4.3c ABI 0.29.0: opens a task-owned bounded response stream; cap overflow is a lazy `HttpError.Protocol` result |
+| `scatto_rt_http_session_stream_task` | T/H | A | create/read | Network, Task | M4.3c ABI 0.29.0: opens a task-owned bounded response stream; cap overflow is a lazy `HttpError.Protocol` result; adapter retains at most one idle drained stream client per live session |
 | `scatto_rt_http_stream_next_task` | T/H | A | read/create | Network, Task | M4.3c ABI 0.29.0: admits one bounded pull and copies each chunk into a rooted managed `Bytes` result |
 | `scatto_rt_http_stream_status` | H | A | read | pure | M4.3c ABI 0.29.0: reads status from an opened generation-checked stream owned by the active task |
 | `scatto_rt_http_stream_header_values` | H | A | read/create | pure | M4.3c ABI 0.29.0: allocates rooted header values with the compiler's exact `Array<String>` descriptor |

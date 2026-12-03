@@ -1,0 +1,131 @@
+{
+  "created_at": "2026-12-03T19:59:36.836884+00:00",
+  "host": {
+    "machine": "arm64",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "python": "3.14.7"
+  },
+  "notes": [
+    "Failure injection validates the committed batch prefix, not every fetched row."
+  ],
+  "results": {
+    "Go": [
+      {
+        "checkpoint_matches": true,
+        "elapsed_ms": 103.632,
+        "exit_code": 1,
+        "failure_mode": "http-503",
+        "failure_page": 4,
+        "partial_id_checksum": 0,
+        "partial_rows": 0,
+        "status": "expected-failure",
+        "stderr_tail": "HTTP status 503\n",
+        "stdout": ""
+      }
+    ],
+    "Python": [
+      {
+        "checkpoint_matches": true,
+        "elapsed_ms": 217.81,
+        "exit_code": 1,
+        "failure_mode": "http-503",
+        "failure_page": 4,
+        "partial_id_checksum": 0,
+        "partial_rows": 0,
+        "status": "expected-failure",
+        "stderr_tail": "Traceback (most recent call last):\n  File \"/Volumes/SSD/Codex/scatto/scatto-spec/benches/crawl-sqlite/python/main.py\", line 136, in <module>\n    main(*sys.argv[1:])\n    ~~~~^^^^^^^^^^^^^^^\n  File \"/Volumes/SSD/Codex/scatto/scatto-spec/benches/crawl-sqlite/python/main.py\", line 74, in main\n    raise RuntimeError(f\"HTTP status {response.status}\")\nRuntimeError: HTTP status 503\n",
+        "stdout": ""
+      }
+    ],
+    "Rust": [
+      {
+        "checkpoint_matches": true,
+        "elapsed_ms": 125.11,
+        "exit_code": 1,
+        "failure_mode": "http-503",
+        "failure_page": 4,
+        "partial_id_checksum": 0,
+        "partial_rows": 0,
+        "status": "expected-failure",
+        "stderr_tail": "Error: \"missing page id\"\n",
+        "stdout": ""
+      }
+    ],
+    "Scatto": [
+      {
+        "checkpoint_matches": true,
+        "elapsed_ms": 180.905,
+        "exit_code": 0,
+        "failure_mode": "http-503",
+        "failure_page": 4,
+        "partial_id_checksum": 0,
+        "partial_rows": 0,
+        "status": "expected-failure",
+        "stderr_tail": "",
+        "stdout": "-1"
+      }
+    ]
+  },
+  "scatto": {
+    "abi": "0.32.0",
+    "compiler": "0.1.0",
+    "edition": "2026",
+    "schema": 1,
+    "std": "0.1.0",
+    "target": "aarch64-apple-darwin"
+  },
+  "schema": "scatto.crawl-sqlite-benchmark.v2",
+  "source_sha256": {
+    "benches/crawl-sqlite/.DS_Store": "0cff6a2cbffc04e4aec75146908dffeefa04b723f969098945889c5728dd591e",
+    "benches/crawl-sqlite/README.md": "96ed627ef41fdc933d1fc4e56adff2e85b74ec8e0a1d7df05fdb4c515cb3ab92",
+    "benches/crawl-sqlite/go/go.mod": "924d3b7e960272ee04bf36294cf7c5dcff644af6b84a7f7b306d4131a7b0a2ec",
+    "benches/crawl-sqlite/go/go.sum": "185c1a07ca10fae6ce64ae27b0bb1688eae23b4eb8d07ee825face41787c8d47",
+    "benches/crawl-sqlite/go/main.go": "4a8dc690b0cacd4446fc1f5b8ce1c8834e68f031e96cffa2f114584205837677",
+    "benches/crawl-sqlite/python/main.py": "595af4307c97debd97f346cf4137140a669239ee40f21618d33592ca72abc613",
+    "benches/crawl-sqlite/run-matrix.py": "e89b34a630773aaecb650f039118ca3760e4911db6f5804e2c7c5afdff7dc1d7",
+    "benches/crawl-sqlite/run.py": "e40692184c18ea87be3ae5541109b754eed3404a5e96676846b435cb745fb9f1",
+    "benches/crawl-sqlite/rust/Cargo.lock": "7fc936eac5e2bcf77226d90ad3008908a07c8d8f5c283bc25c44868d4f1e1392",
+    "benches/crawl-sqlite/rust/Cargo.toml": "92a69038e73d1f71f1a6435804110d3038723e77cde5e29df8c18dee1d6540cb",
+    "benches/crawl-sqlite/rust/src/bin/server.rs": "8e66ec61b2b021c56c6a7bb770df52f50a2be4e2505d994c226cbccd8453e543",
+    "benches/crawl-sqlite/rust/src/main.rs": "61f1e18406c279b8f7b08267a673c0caf5305614b4d700efb909eb540728057b",
+    "benches/crawl-sqlite/scatto/scatto.toml": "5df593868c61f9c4603f8980ac1c840b7ea244daa83dee00ba383676c542647b",
+    "benches/crawl-sqlite/scatto/src/main.sctt": "f176b3d6d9933b633841d453cd37134e0bcd35ef212a5d14640e7693182c2688"
+  },
+  "sqlite": {
+    "compile_flags": [
+      "-DSQLITE_CORE",
+      "-DSQLITE_DEFAULT_FOREIGN_KEYS=1",
+      "-DSQLITE_ENABLE_API_ARMOR",
+      "-DSQLITE_ENABLE_COLUMN_METADATA",
+      "-DSQLITE_ENABLE_DBSTAT_VTAB",
+      "-DSQLITE_ENABLE_FTS3",
+      "-DSQLITE_ENABLE_FTS3_PARENTHESIS",
+      "-DSQLITE_ENABLE_FTS5",
+      "-DSQLITE_ENABLE_JSON1",
+      "-DSQLITE_ENABLE_LOAD_EXTENSION=1",
+      "-DSQLITE_ENABLE_RTREE",
+      "-DSQLITE_ENABLE_STAT4",
+      "-DSQLITE_SOUNDEX",
+      "-DSQLITE_THREADSAFE=1",
+      "-DSQLITE_USE_URI",
+      "-DHAVE_USLEEP=1",
+      "-DHAVE_ISNAN",
+      "-D_POSIX_THREAD_SAFE_FUNCTIONS"
+    ],
+    "header_sha256": "d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c",
+    "library_path": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/crawl-sqlite/.build-matrix-2026-12-03-46464/sqlite/lib/libsqlite3.dylib",
+    "library_sha256": "7b4b7f931dd7fcfa5744a1634d0534f19380ee169fddf0926431b3787212682a",
+    "source_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+    "version": "3.54.1"
+  },
+  "workload": {
+    "expected_persisted_pages": 0,
+    "failure_mode": "http-503",
+    "failure_page": 4,
+    "failure_validation": "checks only the committed full-batch prefix; rows fetched since the last commit are intentionally not persisted",
+    "kind": "fail-fast-checkpoint",
+    "pages": 8,
+    "protocol": "local HTTPS TLS 1.2+; close",
+    "sqlite_batch_size": 16
+  }
+}

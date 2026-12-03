@@ -1,0 +1,280 @@
+import std.array
+import std.env
+import std.http
+import std.io
+import std.json as json
+import std.sqlite
+import std.time as time
+
+fn insert_params(id: Int, value: String) -> Array < SqlValue > {
+    let empty: Array < SqlValue > = array.empty()
+    let with_id = array.push(empty, sqlite.int_value(id))
+    return array.push(with_id, sqlite.text_value(value))
+}
+
+fn close_failed_batch(database: Connection, error: Int) -> Result < Connection, Int > effects [Database, FileRead, FileWrite] {
+    let _closed = sqlite.close(database)
+    return Err(error)
+}
+
+fn rollback_batch(database: Connection, transaction: Transaction, error: Int) -> Result < Connection, Int > effects [Database, FileRead, FileWrite] {
+    let rolled_back = sqlite.rollback(transaction)
+    return match rolled_back {
+        Ok(_) => close_failed_batch(database, error),
+        Err(_) => close_failed_batch(database, error),
+    }
+}
+
+fn write_batch_with_statement(database: Connection, transaction: Transaction, insert: Statement, ids: Array < Int >, values: Array < String >) -> Result < Connection, Int > effects [Database, FileRead, FileWrite] {
+    let mut index = 0
+    let mut writing = true
+    let mut outcome: Result < Unit, Int > = Ok(())
+    while index < array.len(ids) && writing {
+        outcome = match array.get(ids, index) {
+            Some(id) => match array.get(values, index) {
+                Some(value) => match sqlite.statement_execute(insert, insert_params(id, value)) {
+                    Ok(_) => Ok(()),
+                    Err(_) => Err(16),
+                },
+                None => Err(15),
+            },
+            None => Err(14),
+        }
+        writing = match outcome {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+        index = index + 1
+    }
+    let closed = sqlite.close_statement(insert)
+    let close_result: Result < Unit, Int > = match closed {
+        Ok(_) => Ok(()),
+        Err(_) => Err(18),
+    }
+    let statement_closed = match close_result {
+        Ok(_) => outcome,
+        Err(error) => Err(error),
+    }
+    return match statement_closed {
+        Ok(_) => match sqlite.commit(transaction) {
+            Ok(_) => Ok(database),
+            Err(_) => close_failed_batch(database, 17),
+        },
+        Err(error) => rollback_batch(database, transaction, error),
+    }
+}
+
+fn persist_started_batch(database: Connection, transaction: Transaction, ids: Array < Int >, values: Array < String >) -> Result < Connection, Int > effects [Database, FileRead, FileWrite] {
+    return match sqlite.prepare(database, "INSERT INTO pages(id, value) VALUES (?, ?)") {
+        Ok(insert) => write_batch_with_statement(database, transaction, insert, ids, values),
+        Err(_) => rollback_batch(database, transaction, 13),
+    }
+}
+
+fn persist_batch(database: Connection, ids: Array < Int >, values: Array < String >) -> Result < Connection, Int > effects [Database, FileRead, FileWrite] {
+    return match sqlite.begin(database) {
+        Ok(transaction) => persist_started_batch(database, transaction, ids, values),
+        Err(_) => close_failed_batch(database, 12),
+    }
+}
+
+fn read_int(document: Value, key: String) -> Result < Int, Int > {
+    let field: Result < Value, Int > = match json.field(document, key) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(1),
+    }
+    let value = field?
+    return match json.as_int(value) {
+        Ok(result) => Ok(result),
+        Err(_) => Err(2),
+    }
+}
+
+fn read_string(document: Value, key: String) -> Result < String, Int > {
+    let field: Result < Value, Int > = match json.field(document, key) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(3),
+    }
+    let value = field?
+    return match json.as_string(value) {
+        Ok(result) => Ok(result),
+        Err(_) => Err(4),
+    }
+}
+
+async fn crawl(database_path: String, seed_url: String, http_profile: String) -> Result < Unit, Int > effects [Clock, Console, Database, Network, Task, FileRead, FileWrite] {
+    let request_options = http.options(10000, 0, 1052672)
+    let open_started = time.monotonic_ms()
+    let opened: Result < Connection, Int > = match sqlite.open_readwrite(database_path) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(10),
+    }
+    let connection = opened?
+    let mut database = connection
+    let created: Result < Int, Int > = match sqlite.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, value TEXT NOT NULL)", array.empty()) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(11),
+    }
+    let _created = created?
+    let sqlite_open_ms = time.monotonic_ms() - open_started
+
+    let mut next_url = seed_url
+    let mut count = 0
+    let mut checksum = 0
+    let mut fetch_ms = 0
+    let mut json_decode_ms = 0
+    let mut sqlite_insert_ms = 0
+    let mut batch_ids: Array < Int > = array.empty()
+    let mut batch_values: Array < String > = array.empty()
+
+    let idle_connections = match http_profile == "keep-alive" {
+        true => 1,
+        false => 0,
+    }
+    let session_options_result: Result < SessionOptions, Int > = match http.session_options(idle_connections, idle_connections, 15000, false) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(211),
+    }
+    let session_options = session_options_result?
+    let session_result: Result < HttpSession, Int > = match http.session(session_options) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(212),
+    }
+    let opened_session = session_result?
+    using session = opened_session
+    while next_url != "" {
+        let fetch_started = time.monotonic_ms()
+        let response_result: Result < Response, Int > = match await http.session_get(session, next_url, request_options) {
+            Ok(value) => Ok(value),
+            Err(HttpError.InvalidUrl) => Err(201),
+            Err(HttpError.Denied) => Err(202),
+            Err(HttpError.DNS) => Err(203),
+            Err(HttpError.Connect) => Err(204),
+            Err(HttpError.TLS) => Err(205),
+            Err(HttpError.Timeout) => Err(206),
+            Err(HttpError.Protocol) => Err(207),
+            Err(HttpError.BodyLimit) => Err(208),
+            Err(HttpError.InvalidUtf8) => Err(209),
+            Err(HttpError.Cancelled) => Err(210),
+        }
+        let response = response_result?
+        let body_result: Result < String, Int > = match await http.body_text(response, 1052672) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(21),
+        }
+        fetch_ms = fetch_ms + (time.monotonic_ms() - fetch_started)
+        let body = body_result?
+
+        let decode_started = time.monotonic_ms()
+        let document_result: Result < Value, Int > = match json.parse(body) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(22),
+        }
+        let document = document_result?
+        let id = read_int(document, "id")?
+        let value = read_string(document, "value")?
+        next_url = read_string(document, "next")?
+        json_decode_ms = json_decode_ms + (time.monotonic_ms() - decode_started)
+
+        batch_ids = array.push(batch_ids, id)
+        batch_values = array.push(batch_values, value)
+        count = count + 1
+        checksum = checksum + id
+        if array.len(batch_ids) == 16 {
+            let insert_started = time.monotonic_ms()
+            let persisted = persist_batch(database, batch_ids, batch_values)?
+            database = persisted
+            sqlite_insert_ms = sqlite_insert_ms + (time.monotonic_ms() - insert_started)
+            batch_ids = array.empty()
+            batch_values = array.empty()
+        }
+        if count > 10000 {
+            return Err(24)
+        }
+    }
+
+    if array.len(batch_ids) > 0 {
+        let insert_started = time.monotonic_ms()
+        let persisted = persist_batch(database, batch_ids, batch_values)?
+        database = persisted
+        sqlite_insert_ms = sqlite_insert_ms + (time.monotonic_ms() - insert_started)
+    }
+
+    let verify_started = time.monotonic_ms()
+    let rows: Result < Array < Array < SqlValue > >, Int > = match sqlite.query(database, "SELECT count(*), coalesce(sum(id), 0), sqlite_version() FROM pages", array.empty()) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(15),
+    }
+    let result = rows?
+    let row: Result < Array < SqlValue >, Int > = match array.get(result, 0) {
+        Some(value) => Ok(value),
+        None => Err(16),
+    }
+    let row_value = row?
+    let count_value: Result < SqlValue, Int > = match array.get(row_value, 0) {
+        Some(value) => Ok(value),
+        None => Err(17),
+    }
+    let sum_value: Result < SqlValue, Int > = match array.get(row_value, 1) {
+        Some(value) => Ok(value),
+        None => Err(18),
+    }
+    let version_value: Result < SqlValue, Int > = match array.get(row_value, 2) {
+        Some(value) => Ok(value),
+        None => Err(19),
+    }
+    let stored_count: Result < Int, Int > = match sqlite.as_int(count_value?) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(20),
+    }
+    let stored_sum: Result < Int, Int > = match sqlite.as_int(sum_value?) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(21),
+    }
+    let sqlite_version: Result < String, Int > = match sqlite.as_text(version_value?) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(22),
+    }
+    if stored_count? != count || stored_sum? != checksum {
+        return Err(23)
+    }
+    let sqlite_verify_ms = time.monotonic_ms() - verify_started
+    let version = sqlite_version?
+
+    let closed: Result < Unit, Int > = match sqlite.close(database) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(25),
+    }
+    let _closed = closed?
+
+    io.print_int(count)
+    io.print_int(checksum)
+    io.print(version)
+    io.print_int(fetch_ms)
+    io.print_int(json_decode_ms)
+    io.print_int(sqlite_open_ms)
+    io.print_int(sqlite_insert_ms)
+    io.print_int(sqlite_verify_ms)
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Clock, Console, Database, Env, Network, Task, FileRead, FileWrite] {
+    let args = env.args()
+    let path = array.get(args, 0)
+    let seed = array.get(args, 1)
+    let profile = array.get(args, 2)
+    let result = match path {
+        Some(database_path) => match seed {
+            Some(url) => match profile {
+                Some(http_profile) => await crawl(database_path, url, http_profile),
+                None => Err(43),
+            },
+            None => Err(40),
+        },
+        None => Err(41),
+    }
+    let _reported = match result {
+        Ok(_) => (),
+        Err(code) => io.print_int(-code),
+    }
+}

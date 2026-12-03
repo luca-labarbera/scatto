@@ -3860,6 +3860,29 @@ M4.5 tag publication is now permitted unsigned under D169/ADR 0131 with the
 incomplete third-party notice inventory disclosed; no tag release has been
 created. Sigstore attestation remains optional and deferred.
 
+#### M4.3c drained stream transport reuse
+
+The optional adapter keeps active `session_stream` agents isolated. After a
+successful EOF completion and worker join, it may retain one fully drained
+stream client per live session; a later sequential stream may reuse that
+transport. Partial reads, protocol/timeout errors, and cancellation shut down
+the stream agent instead. Session close drains any cached agent. The existing
+buffered `session_get` pool remains separate, and closing one active stream
+does not shut down sibling transports.
+
+Focused local TLS verification:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-net-adapter --features test-support completed_session_stream_reuses_connection_and_session_close_drains_idle_pool
+1 passed; two sequential streams used the same TCP connection, then session close removed the cached stream client.
+
+./scripts/cargo clippy --locked --offline -p scatto-net-adapter --features test-support --all-targets -- -D warnings
+exit 0.
+
+./scripts/cargo build --locked --offline --release -p scatto-net-adapter --features test-support
+exit 0.
+```
+
 ## M4.3b Request options and custom headers
 
 Status: VERIFIED on macOS arm64 and Linux x86_64 for the approved ADR 0083/D120
@@ -5605,10 +5628,11 @@ kinds continue under D101/ADR 0054 cleanup.
 
 The CLI fixture checks connection use after resume and a `using Connection`
 across an async-loop checkpoint. Its cleanup stress makes 1100 attempts in
-both classes: timeout-cancelled children and children that propagate a SQLite
-error after opening and writing. It requires at least 1025 successful rows per
-class, exceeding the adapter's 1024 live-connection capacity. A deadline that
-fires before a child's first poll does not count as a cleanup pass.
+three classes: timeout-cancelled children, children that propagate a SQLite
+error after opening/writing, and children timeout-cancelled inside a generated
+async-loop checkpoint. It requires at least 1025 successful rows per class,
+exceeding the adapter's 1024 live-connection capacity. A deadline that fires
+before a child's first poll does not count as a checkpoint-cleanup pass.
 
 macOS arm64 verification:
 
@@ -5620,8 +5644,9 @@ macOS arm64 verification:
 14 passed, 0 failed.
 
 ./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_async_connection
-2 passed, 0 failed; resume/query and 1100-attempt timeout/error cleanup stress
-with at least 1025 successful opens in each class.
+2 passed, 0 failed; resume/query and three 1100-attempt cleanup paths
+(timeout, propagated SQLite error and async-loop checkpoint), each with at
+least 1025 successful opens.
 
 ./scripts/cargo clippy --locked --offline -p scatto-cli --test sqlite_async_connection -- -D warnings
 exit 0.
@@ -5637,7 +5662,7 @@ exit 0.
 ```
 
 The final workspace all-targets run passed with the checker, async-loop fixture
-and 1100-attempt stress. It included 127 CLI tests, 18 native HTTP tests, 4
+and three-path 1100-attempt stress. It included 127 CLI tests, 18 native HTTP tests, 4
 native HTTP server tests, 10 checker ownership tests and 227 runtime tests
 (26 ignored). Workspace Clippy and fmt also passed on this source tree.
 
@@ -6277,3 +6302,25 @@ connections in close mode and one in keep-alive for every language. Keep-alive
 reduces measured fetch time, while insert timings vary substantially across
 runs; no claim is made that pooling caused the increase. Reports, phase
 timings, source hashes and TCP counts are retained under `benches/raw/`.
+
+## M4.3c drained stream transport reuse
+
+The optional adapter keeps active `session_stream` agents isolated. After
+successful EOF completion and worker join, it can retain one fully drained
+stream client per live session; a later sequential stream can reuse that
+transport. Partial reads, protocol/timeout errors and cancellation do not
+enter the idle cache. Session close drains any cached agent. Buffered
+`session_get` and active streams continue to use separate agents.
+
+Focused local TLS verification:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-net-adapter --features test-support completed_session_stream_reuses_connection_and_session_close_drains_idle_pool
+1 passed; two sequential streams used the same TCP connection, then session close removed the cached stream client.
+
+./scripts/cargo clippy --locked --offline -p scatto-net-adapter --features test-support --all-targets -- -D warnings
+exit 0.
+
+./scripts/cargo build --locked --offline --release -p scatto-net-adapter --features test-support
+exit 0.
+```

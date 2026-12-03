@@ -42,6 +42,7 @@ struct StreamWorker {
     client: StreamClient,
     sender: SyncSender<StreamCommand>,
     pending: Arc<AtomicBool>,
+    completed: Arc<AtomicBool>,
     complete: Complete,
     thread: JoinHandle<()>,
 }
@@ -53,6 +54,7 @@ struct StreamJob {
     client: StreamClient,
     receiver: Receiver<StreamCommand>,
     pending: Arc<AtomicBool>,
+    completed: Arc<AtomicBool>,
     complete: Complete,
 }
 
@@ -72,11 +74,19 @@ struct SubmitRequest {
 const MAX_SESSIONS: usize = scatto_net::MAX_SESSIONS;
 
 static SESSIONS: OnceLock<Mutex<BTreeMap<u64, Client>>> = OnceLock::new();
+static IDLE_STREAM_CLIENTS: OnceLock<Mutex<BTreeMap<u64, StreamClient>>> = OnceLock::new();
 static STREAMS: OnceLock<Mutex<BTreeMap<u64, StreamWorker>>> = OnceLock::new();
 static STREAM_LIFECYCLE: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn sessions() -> std::sync::MutexGuard<'static, BTreeMap<u64, Client>> {
     SESSIONS
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn idle_stream_clients() -> std::sync::MutexGuard<'static, BTreeMap<u64, StreamClient>> {
+    IDLE_STREAM_CLIENTS
         .get_or_init(|| Mutex::new(BTreeMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -200,6 +210,7 @@ fn run_stream(job: StreamJob) {
         client,
         receiver,
         pending,
+        completed,
         complete,
     } = job;
     let response = match client.get(&url, options) {
@@ -254,13 +265,14 @@ fn run_stream(job: StreamJob) {
         return;
     }
 
-    run_stream_pulls(response.body, receiver, pending, complete);
+    run_stream_pulls(response.body, receiver, pending, completed, complete);
 }
 
 fn run_stream_pulls(
     mut body: StreamBody,
     receiver: Receiver<StreamCommand>,
     pending: Arc<AtomicBool>,
+    completed: Arc<AtomicBool>,
     complete: Complete,
 ) {
     while let Ok(command) = receiver.recv() {
@@ -280,27 +292,36 @@ fn run_stream_pulls(
                     Ok(Some(bytes)) => {
                         // SAFETY: the body chunk is bounded by the validated
                         // pull size and is copied by the runtime callback.
-                        unsafe {
+                        let status = unsafe {
                             (complete)(
                                 request_id,
                                 scatto_abi::HTTP_COMPLETION_OK,
                                 0,
                                 bytes.as_ptr(),
                                 bytes.len(),
-                            );
+                            )
+                        };
+                        if status != 0 {
+                            return;
                         }
                     }
                     Ok(None) => {
                         // EOF is stable: later pulls receive the same tag.
+                        // The body is fully drained now, so a close racing
+                        // this callback may preserve the connection safely.
+                        completed.store(true, Ordering::Release);
                         // SAFETY: no body pointer is exposed for EOF.
-                        unsafe {
+                        let status = unsafe {
                             (complete)(
                                 request_id,
                                 scatto_abi::HTTP_COMPLETION_STREAM_EOF,
                                 0,
                                 std::ptr::null(),
                                 0,
-                            );
+                            )
+                        };
+                        if status != 0 {
+                            return;
                         }
                     }
                     Err(error) => {
@@ -348,12 +369,35 @@ fn bounded_response_header_records(headers: &[(String, String)]) -> Result<Vec<u
 }
 
 fn close_stream_worker(stream: StreamWorker) {
-    // Each StreamClient has its own transport Agent, so this interrupts only
-    // this stream and never shuts down its parent session's pool.
-    stream.client.shutdown();
-    let _ = stream.sender.try_send(StreamCommand::Stop);
-    drop(stream.sender);
-    let _ = stream.thread.join();
+    let StreamWorker {
+        session_id,
+        client,
+        sender,
+        completed,
+        thread,
+        ..
+    } = stream;
+    let can_reuse = completed.load(Ordering::Acquire);
+    // A partial stream must interrupt its own transport. A drained response
+    // has no active read, so its independent pool can serve a later request.
+    if !can_reuse {
+        client.shutdown();
+    }
+    let _ = sender.try_send(StreamCommand::Stop);
+    drop(sender);
+    let _ = thread.join();
+
+    // Retain at most one idle streaming client for each live session. Active
+    // sibling streams keep independent agents, so cancelling one never closes
+    // another stream's connection or the buffered session pool.
+    if can_reuse && sessions().contains_key(&session_id) {
+        let mut idle = idle_stream_clients();
+        if let std::collections::btree_map::Entry::Vacant(slot) = idle.entry(session_id) {
+            slot.insert(client);
+            return;
+        }
+    }
+    client.shutdown();
 }
 
 fn response_header_records(headers: &[(String, String)]) -> Vec<u8> {
@@ -721,7 +765,7 @@ pub extern "C" fn scatto_net_adapter_session_close(session_id: u64) -> i32 {
     // Serialize all close operations so session close also waits for a stream
     // removed by a concurrent explicit close to finish cancellation and join.
     let _lifecycle = stream_lifecycle();
-    let (client, owned_streams) = {
+    let (client, idle_stream_client, owned_streams) = {
         // Keep the lock order sessions -> streams consistent with stream
         // admission. This makes close atomic with a concurrent stream open.
         let mut session_map = sessions();
@@ -737,10 +781,14 @@ pub extern "C" fn scatto_net_adapter_session_close(session_id: u64) -> i32 {
             .into_iter()
             .filter_map(|id| stream_map.remove(&id))
             .collect::<Vec<_>>();
-        (client, owned_streams)
+        let idle_stream_client = idle_stream_clients().remove(&session_id);
+        (client, idle_stream_client, owned_streams)
     };
     for stream in owned_streams {
         close_stream_worker(stream);
+    }
+    if let Some(idle_stream_client) = idle_stream_client {
+        idle_stream_client.shutdown();
     }
     client.shutdown();
     scatto_abi::HTTP_SUBMIT_OK
@@ -870,9 +918,12 @@ pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
         return scatto_abi::HTTP_SUBMIT_LIMIT;
     }
 
-    let client = parent_client.stream_client();
+    let client = idle_stream_clients()
+        .remove(&session_id)
+        .unwrap_or_else(|| parent_client.stream_client());
     let (sender, receiver) = sync_channel(1);
     let pending = Arc::new(AtomicBool::new(false));
+    let completed = Arc::new(AtomicBool::new(false));
     let worker_job = StreamJob {
         request_id,
         url: url.to_owned(),
@@ -880,6 +931,7 @@ pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
         client: client.clone(),
         receiver,
         pending: Arc::clone(&pending),
+        completed: Arc::clone(&completed),
         complete,
     };
     let thread = match std::thread::Builder::new()
@@ -899,6 +951,7 @@ pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
             client,
             sender,
             pending,
+            completed,
             complete,
             thread,
         },
@@ -1509,6 +1562,56 @@ mod tests {
             }
         }
 
+        struct SequentialKeepAliveServer {
+            url: String,
+            port: u16,
+            handle: Option<JoinHandle<Vec<String>>>,
+        }
+
+        impl SequentialKeepAliveServer {
+            fn start(pki: &TestPki, replies: &'static [&'static [u8]]) -> Self {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let server_config = pki.server_config();
+                let handle = thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+                    stream.set_write_timeout(Some(DEADLINE)).unwrap();
+                    let mut tls =
+                        StreamOwned::new(ServerConnection::new(server_config).unwrap(), stream);
+                    let mut requests = Vec::with_capacity(replies.len());
+                    for reply in replies {
+                        requests.push(read_request_head(&mut tls).expect("keep-alive request"));
+                        tls.write_all(reply).expect("write keep-alive response");
+                        tls.flush().expect("flush keep-alive response");
+                    }
+                    requests
+                });
+                Self {
+                    url: format!("https://localhost:{port}/stream"),
+                    port,
+                    handle: Some(handle),
+                }
+            }
+
+            fn finish(&mut self) -> Vec<String> {
+                self.handle
+                    .take()
+                    .expect("server already joined")
+                    .join()
+                    .unwrap()
+            }
+        }
+
+        impl Drop for SequentialKeepAliveServer {
+            fn drop(&mut self) {
+                if let Some(handle) = self.handle.take() {
+                    let _ = TcpStream::connect(("127.0.0.1", self.port));
+                    let _ = handle.join();
+                }
+            }
+        }
+
         struct BlockingServer {
             url: String,
             port: u16,
@@ -1736,6 +1839,62 @@ mod tests {
         }
 
         #[test]
+        fn completed_session_stream_reuses_connection_and_session_close_drains_idle_pool() {
+            const REPLIES: [&[u8]; 2] = [
+                b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nX-Stream: yes\r\nConnection: keep-alive\r\n\r\na",
+                b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nX-Stream: yes\r\nConnection: close\r\n\r\nb",
+            ];
+            let pki = TestPki::generate();
+            let mut server = SequentialKeepAliveServer::start(&pki, &REPLIES);
+            let session_id = next_id();
+            open_session(pki.client(), session_id);
+
+            for (stream_id, open_request_id, byte) in
+                [(next_id(), next_id(), b'a'), (next_id(), next_id(), b'b')]
+            {
+                let open_receiver = register_request(open_request_id);
+                assert_eq!(
+                    open_stream(session_id, stream_id, open_request_id, &server.url),
+                    scatto_abi::HTTP_SUBMIT_OK
+                );
+                open_events(open_request_id, &open_receiver);
+
+                let chunk_id = next_id();
+                let chunk_receiver = register_request(chunk_id);
+                assert_eq!(pull(stream_id, chunk_id, 1), scatto_abi::HTTP_SUBMIT_OK);
+                let chunk = receive(&chunk_receiver);
+                assert_eq!(chunk.tag, scatto_abi::HTTP_COMPLETION_OK);
+                assert_eq!(chunk.body, [byte]);
+
+                let eof_id = next_id();
+                let eof_receiver = register_request(eof_id);
+                assert_eq!(pull(stream_id, eof_id, 1), scatto_abi::HTTP_SUBMIT_OK);
+                assert_eq!(
+                    receive(&eof_receiver).tag,
+                    scatto_abi::HTTP_COMPLETION_STREAM_EOF
+                );
+                assert_eq!(
+                    scatto_net_adapter_stream_close(stream_id),
+                    scatto_abi::HTTP_SUBMIT_OK
+                );
+            }
+
+            assert!(idle_stream_clients().contains_key(&session_id));
+            assert_eq!(
+                scatto_net_adapter_session_close(session_id),
+                scatto_abi::HTTP_SUBMIT_OK
+            );
+            assert!(!idle_stream_clients().contains_key(&session_id));
+            let requests = server.finish();
+            assert_eq!(requests.len(), 2);
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| request.starts_with("GET /stream HTTP/1.1"))
+            );
+        }
+
+        #[test]
         fn next_pull_admission_is_released_before_completion_callback() {
             let pki = TestPki::generate();
             let mut server = OneShotServer::start(
@@ -1766,6 +1925,7 @@ mod tests {
                 scatto_net_adapter_stream_close(stream_id),
                 scatto_abi::HTTP_SUBMIT_OK
             );
+            assert!(!idle_stream_clients().contains_key(&session_id));
             assert_eq!(
                 scatto_net_adapter_session_close(session_id),
                 scatto_abi::HTTP_SUBMIT_OK
@@ -1828,6 +1988,7 @@ mod tests {
                 scatto_net_adapter_stream_close(stream_id),
                 scatto_abi::HTTP_SUBMIT_OK
             );
+            assert!(!idle_stream_clients().contains_key(&session_id));
             assert!(started.elapsed() < CANCEL_DEADLINE);
             let cancelled = receive(&stalled_receiver);
             assert_eq!(cancelled.request_id, stalled_pull);
@@ -1848,6 +2009,7 @@ mod tests {
                 scatto_net_adapter_session_close(session_id),
                 scatto_abi::HTTP_SUBMIT_OK
             );
+            assert!(!idle_stream_clients().contains_key(&session_id));
             let requests = server.finish();
             assert_eq!(requests.len(), 2);
         }
@@ -1888,6 +2050,7 @@ mod tests {
                 scatto_net_adapter_stream_close(stream_id),
                 scatto_abi::HTTP_SUBMIT_OK
             );
+            assert!(!idle_stream_clients().contains_key(&session_id));
             let cancelled = receive(&stalled_receiver);
             assert_eq!(cancelled.request_id, stalled_pull);
             assert_eq!(cancelled.tag, scatto_abi::HTTP_ERROR_CANCELLED);

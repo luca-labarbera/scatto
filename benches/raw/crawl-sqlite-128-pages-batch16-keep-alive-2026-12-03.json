@@ -1,0 +1,527 @@
+{
+  "created_at": "2026-12-03T19:57:21.701515+00:00",
+  "host": {
+    "machine": "arm64",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "python": "3.14.7"
+  },
+  "http": {
+    "close": {
+      "client_idle_connections_per_host": 0,
+      "request": "Connection: close"
+    },
+    "keep-alive": {
+      "clients": {
+        "Go": "http.Transport MaxIdleConns=1, MaxIdleConnsPerHost=1, IdleConnTimeout=15s",
+        "Python": "one persistent HTTPSConnection per host, manually expired after 15s idle",
+        "Rust": "scatto-net pool max_idle_connections=1, max_idle_connections_per_host=1, max_idle_age_ms=15000",
+        "Scatto": "HttpSession pool max_idle_connections=1, max_idle_connections_per_host=1, max_idle_age_ms=15000"
+      },
+      "idle_age_seconds": 15,
+      "idle_connections_per_host": 1,
+      "request": "persistent HTTP/1.1"
+    },
+    "profile": "keep-alive",
+    "tcp_connection_count": "fixture accepted TCP connections delta between HTTPS /__stats probes, minus the trailing stats probe; the leading probe is included in the before count"
+  },
+  "notes": [
+    "When failure injection is enabled, validation checks the committed full-batch prefix, not every fetched row."
+  ],
+  "results": {
+    "Go": [
+      {
+        "correctness_ms": 175.615,
+        "fetch_ms": 9.212,
+        "id_checksum": "8256",
+        "json_decode_ms": 0.255,
+        "pages": "128",
+        "sqlite_insert_ms": 90.89,
+        "sqlite_open_ms": 3.908,
+        "sqlite_verify_ms": 0.102,
+        "sqlite_version": "3.54.1",
+        "tcp_connections": 1
+      },
+      {
+        "id_checksum": "8256",
+        "median_ms": 100.309,
+        "p95_ms": 148.315,
+        "pages": 128,
+        "pages_per_second": 1276.06,
+        "phase_median_ms": {
+          "fetch_ms": 8.698,
+          "json_decode_ms": 0.272,
+          "sqlite_insert_ms": 63.471,
+          "sqlite_open_ms": 7.058,
+          "sqlite_verify_ms": 0.078
+        },
+        "phase_samples_ms": {
+          "fetch_ms": [
+            10.245,
+            9.309,
+            8.497,
+            15.862,
+            8.155,
+            8.407,
+            8.698,
+            8.635,
+            9.149
+          ],
+          "json_decode_ms": [
+            0.293,
+            0.272,
+            0.256,
+            0.396,
+            0.253,
+            0.237,
+            0.276,
+            0.229,
+            0.273
+          ],
+          "sqlite_insert_ms": [
+            63.471,
+            40.747,
+            46.274,
+            101.173,
+            74.467,
+            48.599,
+            100.336,
+            59.648,
+            63.477
+          ],
+          "sqlite_open_ms": [
+            2.865,
+            0.9,
+            6.206,
+            8.664,
+            5.933,
+            13.448,
+            7.395,
+            9.491,
+            7.058
+          ],
+          "sqlite_verify_ms": [
+            0.078,
+            0.087,
+            0.067,
+            0.204,
+            0.077,
+            0.088,
+            0.081,
+            0.073,
+            0.061
+          ]
+        },
+        "samples_ms": [
+          100.019,
+          74.844,
+          82.659,
+          148.315,
+          110.452,
+          92.393,
+          139.239,
+          100.309,
+          101.931
+        ],
+        "sqlite_version": "3.54.1",
+        "tcp_connections_per_sample": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "Python": [
+      {
+        "correctness_ms": 167.649,
+        "fetch_ms": 18.076,
+        "id_checksum": "8256",
+        "json_decode_ms": 0.53,
+        "pages": "128",
+        "sqlite_insert_ms": 63.295,
+        "sqlite_open_ms": 8.384,
+        "sqlite_verify_ms": 0.066,
+        "sqlite_version": "3.54.1",
+        "tcp_connections": 1
+      },
+      {
+        "id_checksum": "8256",
+        "median_ms": 187.87,
+        "p95_ms": 238.508,
+        "pages": 128,
+        "pages_per_second": 681.32,
+        "phase_median_ms": {
+          "fetch_ms": 16.809,
+          "json_decode_ms": 0.525,
+          "sqlite_insert_ms": 81.601,
+          "sqlite_open_ms": 11.475,
+          "sqlite_verify_ms": 0.075
+        },
+        "phase_samples_ms": {
+          "fetch_ms": [
+            24.337,
+            18.627,
+            16.983,
+            17.838,
+            16.809,
+            16.731,
+            16.487,
+            16.389,
+            16.753
+          ],
+          "json_decode_ms": [
+            0.769,
+            0.606,
+            0.514,
+            0.622,
+            0.527,
+            0.525,
+            0.507,
+            0.505,
+            0.52
+          ],
+          "sqlite_insert_ms": [
+            49.799,
+            108.924,
+            72.447,
+            122.966,
+            98.282,
+            81.601,
+            92.89,
+            60.517,
+            69.15
+          ],
+          "sqlite_open_ms": [
+            5.173,
+            5.717,
+            11.464,
+            19.209,
+            8.22,
+            14.413,
+            18.598,
+            11.475,
+            14.425
+          ],
+          "sqlite_verify_ms": [
+            0.093,
+            0.075,
+            0.064,
+            0.09,
+            0.117,
+            0.064,
+            0.059,
+            0.09,
+            0.069
+          ]
+        },
+        "samples_ms": [
+          160.914,
+          217.874,
+          176.096,
+          238.508,
+          199.628,
+          187.87,
+          206.148,
+          164.805,
+          177.553
+        ],
+        "sqlite_version": "3.54.1",
+        "tcp_connections_per_sample": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "Rust": [
+      {
+        "correctness_ms": 319.515,
+        "fetch_ms": 14.216,
+        "id_checksum": "8256",
+        "json_decode_ms": 0.119,
+        "pages": "128",
+        "sqlite_insert_ms": 110.3,
+        "sqlite_open_ms": 12.584,
+        "sqlite_verify_ms": 0.061,
+        "sqlite_version": "3.54.1",
+        "tcp_connections": 1
+      },
+      {
+        "id_checksum": "8256",
+        "median_ms": 112.373,
+        "p95_ms": 172.363,
+        "pages": 128,
+        "pages_per_second": 1139.06,
+        "phase_median_ms": {
+          "fetch_ms": 11.177,
+          "json_decode_ms": 0.089,
+          "sqlite_insert_ms": 82.15,
+          "sqlite_open_ms": 9.805,
+          "sqlite_verify_ms": 0.058
+        },
+        "phase_samples_ms": {
+          "fetch_ms": [
+            13.525,
+            103.816,
+            11.177,
+            13.715,
+            10.829,
+            13.01,
+            10.984,
+            10.659,
+            10.982
+          ],
+          "json_decode_ms": [
+            0.108,
+            0.136,
+            0.083,
+            0.121,
+            0.083,
+            0.082,
+            0.114,
+            0.079,
+            0.089
+          ],
+          "sqlite_insert_ms": [
+            83.28,
+            45.864,
+            71.033,
+            106.187,
+            95.253,
+            77.935,
+            82.15,
+            102.068,
+            79.87
+          ],
+          "sqlite_open_ms": [
+            9.805,
+            14.654,
+            9.425,
+            28.046,
+            5.719,
+            9.653,
+            14.296,
+            15.557,
+            9.326
+          ],
+          "sqlite_verify_ms": [
+            0.061,
+            0.058,
+            0.052,
+            0.052,
+            0.052,
+            0.061,
+            0.055,
+            0.061,
+            0.058
+          ]
+        },
+        "samples_ms": [
+          112.327,
+          172.363,
+          96.615,
+          153.07,
+          116.881,
+          105.637,
+          112.373,
+          133.442,
+          104.933
+        ],
+        "sqlite_version": "3.54.1",
+        "tcp_connections_per_sample": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "Scatto": [
+      {
+        "correctness_ms": 572.588,
+        "fetch_ms": 12.0,
+        "id_checksum": "8256",
+        "json_decode_ms": 1.0,
+        "pages": "128",
+        "sqlite_insert_ms": 91.0,
+        "sqlite_open_ms": 23.0,
+        "sqlite_verify_ms": 0.0,
+        "sqlite_version": "3.54.1",
+        "tcp_connections": 1
+      },
+      {
+        "id_checksum": "8256",
+        "median_ms": 113.259,
+        "p95_ms": 134.935,
+        "pages": 128,
+        "pages_per_second": 1130.16,
+        "phase_median_ms": {
+          "fetch_ms": 13.0,
+          "json_decode_ms": 0.0,
+          "sqlite_insert_ms": 79.0,
+          "sqlite_open_ms": 13.0,
+          "sqlite_verify_ms": 0.0
+        },
+        "phase_samples_ms": {
+          "fetch_ms": [
+            17.0,
+            20.0,
+            16.0,
+            15.0,
+            13.0,
+            11.0,
+            13.0,
+            12.0,
+            9.0
+          ],
+          "json_decode_ms": [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          "sqlite_insert_ms": [
+            77.0,
+            79.0,
+            70.0,
+            70.0,
+            81.0,
+            95.0,
+            107.0,
+            78.0,
+            85.0
+          ],
+          "sqlite_open_ms": [
+            9.0,
+            14.0,
+            13.0,
+            12.0,
+            13.0,
+            7.0,
+            9.0,
+            20.0,
+            13.0
+          ],
+          "sqlite_verify_ms": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "samples_ms": [
+          108.516,
+          122.499,
+          103.77,
+          102.038,
+          113.259,
+          119.329,
+          134.935,
+          116.562,
+          112.901
+        ],
+        "sqlite_version": "3.54.1",
+        "tcp_connections_per_sample": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "scatto": {
+    "abi": "0.32.0",
+    "compiler": "0.1.0",
+    "edition": "2026",
+    "schema": 1,
+    "std": "0.1.0",
+    "target": "aarch64-apple-darwin"
+  },
+  "schema": "scatto.crawl-sqlite-benchmark.v2",
+  "source_sha256": {
+    "benches/crawl-sqlite/.DS_Store": "0cff6a2cbffc04e4aec75146908dffeefa04b723f969098945889c5728dd591e",
+    "benches/crawl-sqlite/README.md": "96ed627ef41fdc933d1fc4e56adff2e85b74ec8e0a1d7df05fdb4c515cb3ab92",
+    "benches/crawl-sqlite/go/go.mod": "924d3b7e960272ee04bf36294cf7c5dcff644af6b84a7f7b306d4131a7b0a2ec",
+    "benches/crawl-sqlite/go/go.sum": "185c1a07ca10fae6ce64ae27b0bb1688eae23b4eb8d07ee825face41787c8d47",
+    "benches/crawl-sqlite/go/main.go": "4a8dc690b0cacd4446fc1f5b8ce1c8834e68f031e96cffa2f114584205837677",
+    "benches/crawl-sqlite/python/main.py": "595af4307c97debd97f346cf4137140a669239ee40f21618d33592ca72abc613",
+    "benches/crawl-sqlite/run-matrix.py": "e89b34a630773aaecb650f039118ca3760e4911db6f5804e2c7c5afdff7dc1d7",
+    "benches/crawl-sqlite/run.py": "e40692184c18ea87be3ae5541109b754eed3404a5e96676846b435cb745fb9f1",
+    "benches/crawl-sqlite/rust/Cargo.lock": "7fc936eac5e2bcf77226d90ad3008908a07c8d8f5c283bc25c44868d4f1e1392",
+    "benches/crawl-sqlite/rust/Cargo.toml": "92a69038e73d1f71f1a6435804110d3038723e77cde5e29df8c18dee1d6540cb",
+    "benches/crawl-sqlite/rust/src/bin/server.rs": "8e66ec61b2b021c56c6a7bb770df52f50a2be4e2505d994c226cbccd8453e543",
+    "benches/crawl-sqlite/rust/src/main.rs": "61f1e18406c279b8f7b08267a673c0caf5305614b4d700efb909eb540728057b",
+    "benches/crawl-sqlite/scatto/scatto.toml": "5df593868c61f9c4603f8980ac1c840b7ea244daa83dee00ba383676c542647b",
+    "benches/crawl-sqlite/scatto/src/main.sctt": "f176b3d6d9933b633841d453cd37134e0bcd35ef212a5d14640e7693182c2688"
+  },
+  "sqlite": {
+    "compile_flags": [
+      "-DSQLITE_CORE",
+      "-DSQLITE_DEFAULT_FOREIGN_KEYS=1",
+      "-DSQLITE_ENABLE_API_ARMOR",
+      "-DSQLITE_ENABLE_COLUMN_METADATA",
+      "-DSQLITE_ENABLE_DBSTAT_VTAB",
+      "-DSQLITE_ENABLE_FTS3",
+      "-DSQLITE_ENABLE_FTS3_PARENTHESIS",
+      "-DSQLITE_ENABLE_FTS5",
+      "-DSQLITE_ENABLE_JSON1",
+      "-DSQLITE_ENABLE_LOAD_EXTENSION=1",
+      "-DSQLITE_ENABLE_RTREE",
+      "-DSQLITE_ENABLE_STAT4",
+      "-DSQLITE_SOUNDEX",
+      "-DSQLITE_THREADSAFE=1",
+      "-DSQLITE_USE_URI",
+      "-DHAVE_USLEEP=1",
+      "-DHAVE_ISNAN",
+      "-D_POSIX_THREAD_SAFE_FUNCTIONS"
+    ],
+    "header_sha256": "d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c",
+    "library_path": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/crawl-sqlite/.build-batch16-verify-128/sqlite/lib/libsqlite3.dylib",
+    "library_sha256": "7b4b7f931dd7fcfa5744a1634d0534f19380ee169fddf0926431b3787212682a",
+    "source_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+    "version": "3.54.1"
+  },
+  "workload": {
+    "body": "JSON object with one next-link and an ignored padding string",
+    "database": "fresh SQLite file per process; one connection and prepared insert reused within each 16-row transaction; transactions start only after fetching the batch; count/sum verification",
+    "pages": 128,
+    "payload_padding_bytes": 0,
+    "protocol": "local HTTPS TLS 1.2+; keep-alive",
+    "rounds": 9,
+    "sqlite_batch_size": 16,
+    "timing": "process startup through verified SQLite query; phase timings reported separately",
+    "warmups": 2
+  }
+}
