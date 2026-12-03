@@ -395,6 +395,75 @@ does not rewrite `go.mod`/`go.sum` or contact the module proxy. If the pinned Go
 module is absent locally, populate the Go module cache on the SSD before
 running the offline profile.
 
+## `statement-int2-v1` profile (D164)
+
+This new opt-in profile keeps the `statement-scalar-v1` read-only workload and
+native variants, but gives Scatto a dedicated fixture that calls
+`std.sqlite.statement_query_int2(statement, first, second)`. The fixture
+prepares one affine `Statement` for the same point-read SQL, binds both integer
+parameters directly on every iteration, and consumes the scalar integer result
+without constructing a row or `SqlValue` array. The adapter resolves the
+handle through its 64-entry per-connection rusqlite statement cache on each
+call; the handle itself stores the parent connection and SQL, not a rusqlite
+statement pointer. The seed database, 2,000
+deterministic point reads, checksum oracle, SQLite 3.54.1 build, engine identity
+checks, read-only hash checks and native comparison variants are shared with
+`statement-scalar-v1`. This is a separate profile; it does not replace or alter
+the historical `statement-scalar-v1` samples or its 2026-12-03 baseline.
+
+Each timed process includes Scatto executable startup, read-only connection
+open, the SQLite version/source query, one explicit statement preparation,
+2,000 direct scalar statement queries, statement/connection close and process
+exit. Database copies, compilation, policy/oracle setup and engine preflight
+remain outside timing. The named Rust, Go and Python variants keep their
+existing query and cache policies. The manifest describes these API and cache
+differences.
+
+For a reproducible 20-warmup/20-measured comparison, build matching Release
+artifacts from the checkout containing the D164 API, then run:
+
+```sh
+SCATTO_BIN=/path/to/release/scatto \
+SCATTO_RUNTIME_ARCHIVE=/path/to/release/libscatto_runtime.a \
+SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/release/libscatto_sqlite_adapter.a \
+python3 benches/sqlite/run.py \
+  --workload statement-int2-v1 --profile full \
+  --warmups 20 --samples 20 \
+  --output-dir benches/sqlite/results/statement-int2-v1
+```
+
+Use the same host, build artifacts and seed for comparisons. The runner checks
+the full checksum oracle, SQLite version/source identity and unchanged database
+hash for every timed sample; failed samples remain recorded with their status
+and reason.
+
+The 2026-12-03 full run completed on an M4 Pro, macOS 27.3 arm64, on AC power.
+Python 3.12.13, Rust 1.97.1, Go 1.24.0 and SQLite 3.54.1 were used. All seven
+variants passed 20 warmups and 20 measured samples with matching engine
+identity, checksums and unchanged read-only database hashes.
+
+| Variant | Median wall time | P95 wall time | Paired median ratio: Scatto / variant |
+| --- | ---: | ---: | ---: |
+| Scatto `statement_query_int2` | 12.019 ms | 12.691 ms | 1.000 |
+| Rust `query_row` | 14.039 ms | 14.324 ms | 0.861 [0.852, 0.869] |
+| Rust `prepare_cached`, capacity 1 | 12.104 ms | 13.040 ms | 1.000 [0.986, 1.014] |
+| Go `QueryRow` | 33.465 ms | 34.371 ms | 0.359 [0.353, 0.362] |
+| Go prepared `Stmt.QueryRow` | 30.261 ms | 32.406 ms | 0.396 [0.392, 0.399] |
+| Python cache disabled | 69.803 ms | 73.226 ms | 0.173 [0.171, 0.175] |
+| Python `cached_statements=1` | 67.368 ms | 69.924 ms | 0.177 [0.177, 0.181] |
+
+Paired ratios use per-sample wall-time ratios at the same sample index; brackets
+are percentile-bootstrap 95% intervals over 50,000 resamples (seed 6312).
+Scatto's scalar prepared path was 13.9% faster than Rust `query_row`. It was
+statistically at parity with Rust `prepare_cached` in this run; the interval
+includes 1.0. Compared with the generic Scatto `statement_query` baseline,
+`statement_query_int2` reduced median wall time from 16.743 ms to 12.019 ms
+(28.2%). These results apply to this scalar point-read workload only and make
+no general language-performance claim. Full machine-readable results are in
+[`benches/raw/sqlite-statement-int2-v1-2026-12-03.json`](../raw/sqlite-statement-int2-v1-2026-12-03.json)
+and
+[`benches/raw/sqlite-statement-int2-v1-2026-12-03.jsonl`](../raw/sqlite-statement-int2-v1-2026-12-03.jsonl).
+
 ### Adapter connection-handle cache A/B
 
 The focused cache A/B reuses the same `cached-scalar-v1` seed, SQL and checksum

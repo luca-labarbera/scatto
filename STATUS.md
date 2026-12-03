@@ -4883,9 +4883,10 @@ reports 20 unit tests, one doctest and Clippy `-D warnings` passed.
 
 This remains a partial M6.2/X3.1/X3.2 slice. D162 reusable statement
 resources are implemented and verified below. D163 source transactions are
-implemented and locally verified on macOS; the required Linux x86_64 gate is
-still open. Schema/query binding, stale-schema checks, migration tooling,
-broader native Linux coverage and target release packaging remain open.
+implemented and verified on macOS plus local `linux/amd64` emulation; native
+x86_64 hardware remains untested. D164's ABI-v6 Linux gate is still open.
+Schema/query binding, stale-schema checks, migration tooling, broader native
+Linux coverage and target release packaging remain open.
 The adapter's SQL authorizer and Scatto's path preflight do not make SQL text
 or the process an OS sandbox.
 
@@ -5211,16 +5212,16 @@ Adapter tests also cover bounded-handle reuse, C ABI arity and zero-token
 errors, single-statement validation, write rejection for statement
 queries, cache eviction, connection-close invalidation and cached schema
 reprepare (including empty results). This verifies D162 only; M6.2 remains
-open for schema binding, stale-schema errors, D163's Linux x86_64 gate,
-migration tooling, broader native Linux coverage and release packaging. The
-opt-in `statement-scalar-v1` profile completed 20 warmups and 20 measured
-samples per variant on AC power. Scatto's median was 12.8% slower than Rust
-`query_row` and 31.1% slower than Rust `prepare_cached`, while faster than Go
-and Python in this workload. The manifest and raw samples are in
-`benches/raw/sqlite-statement-scalar-v1-2026-12-03.{json,jsonl}`. This does not
+open for schema binding, stale-schema errors, D163's native x86_64 host
+coverage, migration tooling, broader native Linux coverage and release
+packaging. The opt-in `statement-scalar-v1` profile completed 20 warmups and
+20 measured samples per variant on AC power. Scatto's median was 12.8% slower
+than Rust `query_row` and 31.1% slower than Rust `prepare_cached`, while
+faster than Go and Python in this workload. The manifest and raw samples are
+in `benches/raw/sqlite-statement-scalar-v1-2026-12-03.{json,jsonl}`. This does not
 support a general language-performance claim.
 
-## M6.2 D163 source SQLite transactions — macOS verified; Linux gate pending
+## M6.2 D163 source SQLite transactions — macOS and emulated Linux verified
 
 Owner-approved ADR 0125 adds `std.sqlite.begin`, `commit` and `rollback` over
 one affine `Transaction` resource. A connection permits one active
@@ -5237,31 +5238,118 @@ Local verification on macOS arm64:
 
 ```text
 `CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/sqlite-d163-adapter-test ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
-passed: 48 adapter unit tests and 1 doctest. Coverage includes deferred
+passed: 51 adapter unit tests and 1 doctest. Coverage includes deferred
 commit failure and rollback, completion-error consumption, parent close,
 independent connections, generation-checked C ABI handles, raw SQL control
-denial, and injected FFI panics during begin/commit/rollback.
+denial, rollback-failure connection retirement, and injected FFI panics during
+begin/commit/rollback. The standalone adapter suite also rejects nested begin.
 
 `./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements sqlite_transactions_commit_rollback_and_using_cleanup`
 passed: Debug and Release source execution with GC stress, explicit commit and
-rollback, transaction participation by a prepared statement, nested-begin
-rejection, rollback after normal scope exit, return, `?`, `break` and
-`continue`, and E4001 spans for use after commit and rollback. The Release
+rollback, transaction participation by a prepared statement, rollback after
+normal scope exit, return, `?`, `break` and `continue`, parent-close cleanup,
+and E4001 spans for use after commit and rollback. The Release
 executable was copied to an extraction directory before execution.
 
 `./scripts/cargo test --locked --offline -p scatto-types --test m4_3c sqlite_transaction_cannot_cross_await`
 passed: a live source transaction is rejected across `await` with E4002.
+
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target ./scripts/cargo test --locked --offline --workspace --all-targets`
+passed with exit 0. The suite includes both `sqlite_statements` CLI tests and
+the checker E4002 case.
 
 `./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -p scatto-hir -p scatto-mir -p scatto-cranelift -p scatto-runtime -- -D warnings`
 and the adapter's standalone `clippy --all-targets -- -D warnings` both passed.
 Root and adapter `cargo fmt --check` plus `git diff --check` passed.
 ```
 
-The ADR's Linux x86_64 gate remains pending. It was not run because Scatto
-container/home-server execution is outside the authorized boundary for this
-work. This is local implementation evidence, not native Linux verification.
-M6.2 remains in progress for that gate, schema binding, stale-schema policy,
-migrations and release packaging. No transaction performance claim is made.
+Linux target verification used the locally installed OrbStack Docker engine on
+the ARM Mac with a `linux/amd64` container (emulated x86_64), rustc 1.97.1
+(`8bab26f4f`, 2026-07-14), Cargo 1.97.1 (`c980f4866`, 2026-06-30), and image
+digest
+`sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97`.
+This verifies the Linux x86_64 target under emulation; native x86_64 hardware
+has not been tested. No CI or home server was used.
+
+```text
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked -p scatto-cli --test sqlite_statements \
+    sqlite_transactions_commit_rollback_and_using_cleanup -- --exact
+exit 0; 1 passed; the Release program was copied to an isolated package directory
+and ran there with GC stress enabled.
+
+docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
+  --mount type=bind,src=/Volumes/SSD/Codex/scatto,dst=/ssd/scatto \
+  --env CARGO_HOME=/ssd/scatto/.cache/cargo \
+  --env CARGO_TARGET_DIR=/ssd/scatto/target-m6.2-linux-amd64 \
+  --env RUSTUP_HOME=/usr/local/rustup rust:1.97.1-bookworm \
+  cargo test --offline --locked --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+exit 0; 51 adapter unit tests and 1 doctest passed.
+```
+
+Release static archive sizes from the same D163 working source snapshot are:
+
+| Target | Archive | Bytes | SHA-256 |
+|---|---|---:|---|
+| macOS arm64 | `libscatto_runtime.a` | 8,178,648 | `af79c871ee536622d4eda1ba87b30f7dcefbd49e724c58bcb3b64d691afbfcbf` |
+| macOS arm64 | `libscatto_sqlite_adapter.a` | 10,283,016 | `b1934fd34e1c8884844f69a9f1820cd62369aa8aacd2ef69e96d63515ca08ba0` |
+| Linux x86_64 emulated | `libscatto_runtime.a` | 23,433,696 | `26f326c6c536f77589060f96cae9dcd2b4bb671290bf1a68a105dce9166d0e66` |
+| Linux x86_64 emulated | `libscatto_sqlite_adapter.a` | 26,065,216 | `cb2396abda7427c7fb6dc34f6636181a48bd3dc0dc9563b85b813444a2c3df21` |
+
+These are raw Release static archives, not final linked program or bundle sizes.
+The copied-executable smoke passes, but the release distribution bundle and
+its complete size inventory remain open. M6.2 also remains in progress for a
+native x86_64 host, schema binding, stale-schema policy and migrations. No
+transaction performance claim is made.
+
+## M6.2 D164 prepared scalar statement query — macOS verified; ABI-v6 Linux pending
+
+ADR 0126 adds
+`std.sqlite.statement_query_int2(statement, first, second) -> Result<Int, DbError>`.
+It borrows the D162 affine `Statement`, binds two integers directly and returns
+the first single-column INTEGER without constructing `SqlValue` arrays or a
+copied result-row buffer. It preserves `query_int2` read-only, arity, width,
+storage-class and NotFound behavior, and retains FileWrite for WAL/SHM sidecar
+policy. Adapter ABI v6 adds opcode 34; runtime ABI and Statement ownership
+remain unchanged.
+
+Local verification on macOS arm64:
+
+```text
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/sqlite-d163-adapter-test ./scripts/cargo test --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml`
+passed: 51 adapter unit tests and 1 doctest, including direct C ABI output,
+closed handles, scalar result validation and repeated bindings.
+
+`./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_statements`
+passed: 2 integration tests. The D164 source fixture reuses one Statement for
+two scalar queries; Debug and Release run under GC stress.
+
+`./scripts/cargo test --locked --offline -p scatto-hir --lib`
+passed: 8 HIR tests for builtin type, modes, return type and effects.
+
+`./scripts/cargo clippy --locked --offline --all-targets -p scatto-cli -p scatto-hir -p scatto-mir -p scatto-cranelift -p scatto-runtime -- -D warnings`
+and the adapter's standalone Clippy command passed. Root and adapter
+`cargo fmt --check` passed.
+```
+
+The new `statement-int2-v1` profile completed 20 warmups and 20 measured
+samples per variant on an Apple M4 Pro under AC power. All 280 rows passed the
+checksum, SQLite identity and read-only hash checks. Scatto's median was
+12.019 ms; Rust `prepare_cached` was 12.104 ms. The paired median ratio was
+1.00008 with a bootstrap 95% interval [0.98581, 1.01438], showing parity, not a
+significant win. Scatto was 13.9% faster than Rust `query_row`, 60.4% faster
+than prepared Go and 82.3% faster than cached Python in this workload. The raw
+manifest and samples are in
+`benches/raw/sqlite-statement-int2-v1-2026-12-03.{json,jsonl}`; this result is
+not a general language-performance claim.
+
+The ABI-v6 Linux x86_64 gate remains pending. No container or home server was
+used for D164. M6.2 remains in progress for this gate, schema binding,
+stale-schema policy, migrations and final release packaging.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 

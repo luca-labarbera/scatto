@@ -185,7 +185,7 @@ The wider M6.2 milestone remains in progress. This slice does not add schema bin
 stale-schema errors, transactions, migrations, reflection or generated row
 mapping.
 
-## SQLite source transactions (M6.2 / D163, locally verified; Linux gate pending)
+## SQLite source transactions (M6.2 / D163, implemented; milestone in progress)
 
 ADR 0125 approves a connection-owned affine transaction resource:
 
@@ -201,10 +201,26 @@ and rollback consume an ordinary `let` transaction; `using` performs
 best-effort rollback on scope exit and is rollback-only. Parent connection
 close invalidates the transaction token. Transactions cannot cross an async
 checkpoint. The adapter ABI advances to v5; the runtime ABI remains unchanged.
-Debug and Release source execution, adapter error recovery and compiler
-diagnostics pass locally on macOS arm64. The required Linux x86_64 gate remains
-pending, so M6.2 stays in progress. See [STATUS.md](../STATUS.md) for the
-verification evidence.
+Debug and Release source execution, adapter error recovery, compiler
+diagnostics and a copied Release executable smoke pass on macOS arm64 and
+local `linux/amd64` emulation on ARM. Native x86_64 hardware remains untested;
+M6.2 stays in progress. See [STATUS.md](../STATUS.md) for verification details.
+
+## Prepared scalar SQLite statement query (M6.2 / D164)
+
+`std.sqlite.statement_query_int2(statement, first, second)` borrows a prepared
+`Statement`, binds exactly two `Int` values and returns a scalar `Int` in a
+`Result`. It uses the same read-only, arity, one-column, INTEGER-storage and
+`NotFound` rules as `query_int2`, without materializing query rows or
+`SqlValue` arrays. Its effects remain `[Database, FileRead, FileWrite]` to
+preserve the WAL/SHM sidecar policy.
+
+D164 advances the optional adapter ABI to v6, operation 34; the runtime ABI
+and affine Statement ownership remain unchanged. The 20x20 AC benchmark
+measured parity with Rust `prepare_cached` and 13.9% lower wall time than Rust
+`query_row` for this workload. See the benchmark README and raw records; this
+is not a general language-performance claim. Linux x86_64 verification is
+still pending.
 
 ## JSON design
 

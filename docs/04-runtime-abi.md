@@ -674,15 +674,15 @@ bindings and the runtime `VALIDATE_ROW` operation for the closed `SqlKind`
 descriptor set. The current ABI 4 retains these operations and adds reusable
 statement handles.
 
-## M6.2 SQLite statements and transactions (current adapter ABI 5)
+## M6.2 SQLite statements and transactions (current adapter ABI 6)
 
-The current optional `libscatto_sqlite_adapter.a` contract is adapter ABI `5`.
+The current optional `libscatto_sqlite_adapter.a` contract is adapter ABI `6`.
 The runtime calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact
-match to `SQLITE_ADAPTER_ABI_VERSION = 5` before dispatch. A mismatch fails
+match to `SQLITE_ADAPTER_ABI_VERSION = 6` before dispatch. A mismatch fails
 closed and maps to `DbError.Sqlite`; the runtime entry point and runtime ABI
-version do not change. Adapter ABIs `2`, `3` and `4` are historical. ABI `4`
-added reusable statement handles; ABI `5` retains them and adds explicit
-source transaction lifecycle operations.
+version do not change. Adapter ABIs `2` through `5` are historical. ABI `4`
+added reusable statement handles; ABI `5` added source transaction lifecycle
+operations; ABI `6` retains those features and adds a prepared scalar query.
 
 The D162 statement exports and runtime operation tags, retained from ABI 4,
 are:
@@ -701,6 +701,12 @@ D163 adds these transaction exports and operation tags:
 | `begin` | `scatto_sqlite_adapter_transaction_begin(connection, transaction_out)` | 31 |
 | `commit` | `scatto_sqlite_adapter_transaction_commit(transaction)` | 32 |
 | `rollback` / implicit cleanup | `scatto_sqlite_adapter_transaction_rollback(transaction)` | 33 |
+
+D164 adds one prepared scalar operation:
+
+| Source operation | Adapter export | Runtime op |
+|---|---|---:|
+| `statement_query_int2` | `scatto_sqlite_adapter_statement_query_int2(statement, first, second, result_out)` | 34 |
 
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
@@ -726,17 +732,25 @@ that connection and its prepared statements participate in it. Commit and
 rollback consume the token. If commit fails, the adapter confirms rollback or
 retires the parent connection; an untracked active transaction is never
 returned. `ResourceClose` performs best-effort rollback and ignores only
-`Closed` or `Sqlite` after the transaction ended or its connection was
-retired. The source transaction resource cannot cross `await`.
+`Closed` for SQLite handles already invalidated by parent close. Transaction
+cleanup may also ignore `Sqlite` only after the adapter confirms autocommit
+or retires the parent connection. The source transaction resource cannot
+cross `await`. `statement_query_int2` borrows the same generation-checked
+statement handle, binds exactly two `Int` values, and returns the first
+single-column INTEGER directly without allocating copied result rows. It uses
+the same `Database`, `FileRead`, and `FileWrite` effects and retains the
+approved authorizer and WAL/SHM sidecar policy.
 
 D162's adapter, runtime dispatcher and source resource lowering are verified.
 D163's adapter, runtime and compiler implementation pass local macOS Debug and
-Release checks; the required Linux x86_64 gate remains pending. Focused test
-and tool results are recorded in [STATUS.md](../STATUS.md). The opt-in
-statement profile's controlled 20x20 run is recorded in the benchmark README
-and raw artifacts; Scatto is slower than both Rust variants for this specific
-workload. No general performance claim is made. The wider M6.2 milestone
-remains in progress.
+Release plus local `linux/amd64` emulation; native x86_64 hardware remains
+untested. D164's scalar statement path passes local macOS Debug/Release and a
+controlled 20x20 cross-language run, but its ABI-v6 Linux gate remains
+pending. The generic `statement_query` path trails Rust; the scalar
+`statement_query_int2` path is at parity with Rust `prepare_cached` and faster
+than Rust `query_row` in this workload. Focused test and tool results are in
+[STATUS.md](../STATUS.md); raw benchmark artifacts are in `benches/raw`. No
+general performance claim is made. M6.2 remains in progress.
 
 ## Managed-thread affinity (P1)
 

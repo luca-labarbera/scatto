@@ -79,6 +79,12 @@ unsafe extern "C" {
         buffer_out: *mut *mut u8,
         length_out: *mut usize,
     ) -> u32;
+    fn scatto_sqlite_adapter_statement_query_int2(
+        handle: abi::SqliteStatementHandle,
+        first: i64,
+        second: i64,
+        value_out: *mut i64,
+    ) -> u32;
     fn scatto_sqlite_adapter_transaction_begin(
         handle: abi::SqliteHandle,
         output: *mut abi::SqliteTransactionHandle,
@@ -186,6 +192,7 @@ fn dispatch(
         abi::SQLITE_OP_TRANSACTION_COMMIT => transaction_commit(args),
         abi::SQLITE_OP_TRANSACTION_ROLLBACK => transaction_rollback(args),
         abi::SQLITE_OP_STATEMENT_QUERY => statement_query(args, array_descriptor, rows_descriptor),
+        abi::SQLITE_OP_STATEMENT_QUERY_INT2 => statement_query_int2(args),
         abi::SQLITE_OP_STATEMENT_EXECUTE => statement_execute(args, array_descriptor),
         abi::SQLITE_OP_STATEMENT_CLOSE => statement_close(args),
         abi::SQLITE_OP_KIND_NULL => kind_value(args, abi::SQLITE_VALUE_NULL),
@@ -549,6 +556,27 @@ fn statement_query(
         Ok(rows) => ok(rows as u64),
         Err(error) => err(error),
     }
+}
+
+fn statement_query_int2(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 3 || args[0] == 0 {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let mut value = 0_i64;
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: arguments are copied scalar words and output is local; the
+        // adapter validates the statement generation and parent connection.
+        unsafe {
+            scatto_sqlite_adapter_statement_query_int2(
+                abi::SqliteStatementHandle(args[0]),
+                args[1] as i64,
+                args[2] as i64,
+                &mut value,
+            )
+        }
+    };
+    status_result(status, value as u64)
 }
 
 fn statement_execute(args: &[u64], array_descriptor: *const ObjectDescriptor) -> SqliteResultWords {

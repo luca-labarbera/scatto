@@ -6,7 +6,7 @@
 //! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 /// SQLite adapter ABI version expected by `scatto_runtime`.
-pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 5;
+pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 6;
 
 pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
 pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
@@ -20,6 +20,8 @@ pub const SQLITE_ADAPTER_PREPARE_SYMBOL: &str = "scatto_sqlite_adapter_prepare";
 pub const SQLITE_ADAPTER_STATEMENT_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_statement_close";
 pub const SQLITE_ADAPTER_STATEMENT_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_statement_execute";
 pub const SQLITE_ADAPTER_STATEMENT_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_statement_query";
+pub const SQLITE_ADAPTER_STATEMENT_QUERY_INT2_SYMBOL: &str =
+    "scatto_sqlite_adapter_statement_query_int2";
 pub const SQLITE_ADAPTER_TRANSACTION_BEGIN_SYMBOL: &str = "scatto_sqlite_adapter_transaction_begin";
 pub const SQLITE_ADAPTER_TRANSACTION_COMMIT_SYMBOL: &str =
     "scatto_sqlite_adapter_transaction_commit";
@@ -61,6 +63,7 @@ pub const SQLITE_OP_STATEMENT_CLOSE: i32 = 30;
 pub const SQLITE_OP_TRANSACTION_BEGIN: i32 = 31;
 pub const SQLITE_OP_TRANSACTION_COMMIT: i32 = 32;
 pub const SQLITE_OP_TRANSACTION_ROLLBACK: i32 = 33;
+pub const SQLITE_OP_STATEMENT_QUERY_INT2: i32 = 34;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;

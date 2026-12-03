@@ -227,6 +227,12 @@ fn run() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrit
     }
     if !write_query_rejected { return Err(DbError.TypeMismatch) }
 
+    let scalar_select = sqlite.prepare(database, "SELECT ?1 * 10 + ?2")?
+    using scalar_query = scalar_select
+    let scalar_first = sqlite.statement_query_int2(scalar_query, 1, 3)?
+    let scalar_second = sqlite.statement_query_int2(scalar_query, 4, 2)?
+    if scalar_first != 13 || scalar_second != 42 { return Err(DbError.TypeMismatch) }
+
     let select = sqlite.prepare(database, "SELECT id, label FROM records WHERE id = ?1")?
     using query = select
     let first_id = array.push(no_parameters, sql.int_value(1))
@@ -461,6 +467,34 @@ fn sqlite_transactions_commit_rollback_and_using_cleanup() {
         "sqlite-transactions-ok\nsqlite-transactions-main-ok\n"
     );
     assert!(release_run.stderr.is_empty());
+
+    let extracted_root = release_project.0.join("extracted-package");
+    let extracted_data = extracted_root.join("data");
+    fs::create_dir_all(&extracted_data).expect("extracted package data directory is created");
+    let extracted_program = extracted_root.join("program");
+    fs::copy(release_project.0.join("dist/program"), &extracted_program)
+        .expect("Release executable is copied into the extracted package");
+    let extracted_data_root = fs::canonicalize(&extracted_data)
+        .expect("extracted package data directory is canonicalized");
+    let extracted_run = Command::new(&extracted_program)
+        .current_dir(&extracted_root)
+        .env("SCATTO_GC_STRESS", "1")
+        .env("SCATTO_FS_READ_ROOT_COUNT", "1")
+        .env("SCATTO_FS_READ_ROOT_0", &extracted_data_root)
+        .env("SCATTO_FS_WRITE_ROOT_COUNT", "1")
+        .env("SCATTO_FS_WRITE_ROOT_0", &extracted_data_root)
+        .output()
+        .expect("copied Release executable must start");
+    assert!(
+        extracted_run.status.success(),
+        "copied SQLite program should run from an extracted package:\n{}",
+        String::from_utf8_lossy(&extracted_run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&extracted_run.stdout),
+        "sqlite-transactions-ok\nsqlite-transactions-main-ok\n"
+    );
+    assert!(extracted_run.stderr.is_empty());
 
     fs::write(project.0.join("src/main.sctt"), STALE_TRANSACTION_SOURCE)
         .expect("stale transaction source is written");

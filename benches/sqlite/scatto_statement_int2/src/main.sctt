@@ -1,0 +1,159 @@
+import std.array
+import std.env
+import std.io
+import std.sqlite
+
+fn one_int_param(value: Int) -> Array<SqlValue> {
+    let empty: Array<SqlValue> = array.empty()
+    return array.push(empty, sqlite.int_value(value))
+}
+
+fn insert_params(id: Int) -> Array<SqlValue> {
+    let empty: Array<SqlValue> = array.empty()
+    let p1 = array.push(empty, sqlite.int_value(id))
+    let p2 = array.push(p1, sqlite.int_value(id % 17))
+    let p3 = array.push(p2, sqlite.int_value((id * 37 + 11) % 10007))
+    return array.push(p3, sqlite.text_value("inserted"))
+}
+
+fn update_params() -> Array<SqlValue> {
+    let empty: Array<SqlValue> = array.empty()
+    let p1 = array.push(empty, sqlite.int_value(7))
+    let p2 = array.push(p1, sqlite.text_value("-u"))
+    let p3 = array.push(p2, sqlite.int_value(1))
+    return array.push(p3, sqlite.int_value(128))
+}
+
+fn row_at(rows: Array<Array<SqlValue>>, row_index: Int) -> Result<Array<SqlValue>, DbError> {
+    return match array.get(rows, row_index) {
+        Some(row) => Ok(row),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn cell_at(row: Array<SqlValue>, column_index: Int) -> Result<SqlValue, DbError> {
+    return match array.get(row, column_index) {
+        Some(cell) => Ok(cell),
+        None => Err(DbError.NotFound),
+    }
+}
+
+fn int_at(rows: Array<Array<SqlValue>>, row_index: Int, column_index: Int) -> Result<Int, DbError> {
+    let row = row_at(rows, row_index)?
+    let cell = cell_at(row, column_index)?
+    return sqlite.as_int(cell)
+}
+
+fn text_at(rows: Array<Array<SqlValue>>, row_index: Int, column_index: Int) -> Result<String, DbError> {
+    let row = row_at(rows, row_index)?
+    let cell = cell_at(row, column_index)?
+    return sqlite.as_text(cell)
+}
+
+fn run_database(path: String, include_compile_options: Bool, scalar_read: Bool) -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+    let connection = match scalar_read {
+        true => sqlite.open_readonly(path)?,
+        false => sqlite.open_readwrite(path)?,
+    }
+    using database = connection
+    let version_rows = sqlite.query(database, "SELECT sqlite_version(), sqlite_source_id()", array.empty())?
+    let version = text_at(version_rows, 0, 0)?
+    let source_id = text_at(version_rows, 0, 1)?
+    let mut compile_options: Array<String> = array.empty()
+    if include_compile_options {
+        let mut option_index = 0
+        let mut reading_options = true
+        while reading_options {
+            let option_rows = sqlite.query(database, "SELECT coalesce(sqlite_compileoption_get(?), '')", one_int_param(option_index))?
+            let option = text_at(option_rows, 0, 0)?
+            if option == "" {
+                reading_options = false
+            } else {
+                compile_options = array.push(compile_options, option)
+                option_index = option_index + 1
+            }
+        }
+    }
+
+    let prepared = sqlite.prepare(database, "SELECT amount FROM bench_rows WHERE id = ? AND kind = ?")?
+    using point_read = prepared
+    let mut index = 0
+    let mut read_checksum = 0
+    while index < 2000 {
+        let id = (index * 7919) % 10000 + 1
+        let value = sqlite.statement_query_int2(point_read, id, id % 17)?
+        read_checksum = read_checksum + value
+        index = index + 1
+    }
+
+    if scalar_read {
+        io.print(version)
+        io.print(source_id)
+        io.print_int(read_checksum)
+        let mut scalar_option_index = 0
+        while scalar_option_index < array.len(compile_options) {
+            let option = match array.get(compile_options, scalar_option_index) {
+                Some(value) => value,
+                None => "",
+            }
+            io.print(option)
+            scalar_option_index = scalar_option_index + 1
+        }
+        return Ok(())
+    }
+
+    let mut write_index = 0
+    while write_index < 128 {
+        let id = 10001 + write_index
+        let _inserted = sqlite.execute(database, "INSERT INTO bench_rows(id, kind, amount, note) VALUES (?, ?, ?, ?)", insert_params(id))?
+        write_index = write_index + 1
+    }
+    let _updated = sqlite.execute(database, "UPDATE bench_rows SET amount = amount + ?, note = note || ? WHERE id BETWEEN ? AND ?", update_params())?
+    let aggregate_rows = sqlite.query(database, "SELECT count(*), sum(amount) FROM bench_rows", array.empty())?
+    let row_count = int_at(aggregate_rows, 0, 0)?
+    let total = int_at(aggregate_rows, 0, 1)?
+    let probe_rows = sqlite.query(database, "SELECT amount, note FROM bench_rows WHERE id = ?", one_int_param(1))?
+    let probe_amount = int_at(probe_rows, 0, 0)?
+    let probe_note = text_at(probe_rows, 0, 1)?
+
+    io.print(version)
+    io.print(source_id)
+    io.print_int(read_checksum)
+    io.print_int(row_count)
+    io.print_int(total)
+    io.print_int(probe_amount)
+    io.print(probe_note)
+    let mut output_index = 0
+    while output_index < array.len(compile_options) {
+        let option = match array.get(compile_options, output_index) {
+            Some(value) => value,
+            None => "",
+        }
+        io.print(option)
+        output_index = output_index + 1
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, Env, FileRead, FileWrite] {
+    let args = env.args()
+    let path_option = array.get(args, 0)
+    let timed_option = array.get(args, 1)
+    let scalar_option = array.get(args, 2)
+    let include_compile_options = match timed_option {
+        Some(value) => value != "--timed",
+        None => true,
+    }
+    let scalar_read = match scalar_option {
+        Some(value) => value == "--scalar-read",
+        None => false,
+    }
+    let status = match path_option {
+        Some(path) => run_database(path, include_compile_options, scalar_read),
+        None => Err(DbError.NotFound),
+    }
+    let _reported = match status {
+        Ok(_) => (),
+        Err(_) => io.print("sqlite benchmark failed"),
+    }
+}

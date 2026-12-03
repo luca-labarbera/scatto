@@ -217,6 +217,7 @@ std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlVal
 std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.prepare(connection: Connection, sql: String) -> Result<Statement, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.statement_query(statement: Statement, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.statement_query_int2(statement: Statement, first: Int, second: Int) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.statement_execute(statement: Statement, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.close_statement(statement: Statement) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.begin(connection: Connection) -> Result<Transaction, DbError> effects [Database, FileRead, FileWrite]
@@ -273,7 +274,7 @@ performance claim. Schema binding, stale-schema errors, transactions
 and migrations remain outside this D162 slice and do not complete the
 milestone.
 
-## Source transactions (M6.2 / D163, locally verified; Linux gate pending)
+## Source transactions (M6.2 / D163, implemented; milestone in progress)
 
 ADR 0125 approves an affine `Transaction` child of one `Connection`. At most
 one transaction is active per connection. Existing query, execute and
@@ -288,10 +289,34 @@ If commit fails, the adapter confirms rollback or retires the parent
 connection, so no active transaction becomes untracked. Implicit cleanup may
 ignore `DbError.Sqlite` only after the transaction ended or its connection was
 retired. Adapter ABI v5 adds the transaction operations; the runtime ABI stays
-unchanged. Debug and Release execution, failure recovery and source compiler
-diagnostics pass locally on macOS arm64. The required Linux x86_64 gate remains
-pending, so M6.2 is still in progress. See [STATUS.md](../STATUS.md) for
-focused evidence.
+unchanged. Debug and Release execution, failure recovery, source compiler
+diagnostics and a copied Release executable smoke pass on macOS arm64 and
+local `linux/amd64` emulation on ARM. Native x86_64 hardware remains untested,
+so M6.2 is still in progress. See [STATUS.md](../STATUS.md) for focused
+evidence.
+
+## Prepared scalar statement query (M6.2 / D164, locally verified)
+
+`std.sqlite.statement_query_int2` borrows a prepared `Statement`, binds exactly
+two `Int` values and returns the first row's single SQLite INTEGER value as
+`Result<Int, DbError>`. It rejects write statements, wrong parameter counts,
+wrong result width and non-INTEGER storage; no row returns `NotFound`. Further
+rows are ignored, matching `query_int2`. This path avoids constructing a
+parameter `Array<SqlValue>`, nested result arrays or copied row buffers.
+
+The adapter still resolves the generation-checked handle to its parent and
+SQL text on each call, then uses the existing 64-entry per-connection
+rusqlite statement cache. The handle is not a native rusqlite statement
+pointer. Read operations retain the approved `Database`, `FileRead` and
+`FileWrite` effects so the WAL/SHM sidecar policy does not weaken. Adapter ABI
+v6 adds operation 34; runtime ABI and statement ownership remain unchanged.
+
+The 2026-12-03 20x20 profile on AC measured 12.019 ms median on Scatto, at
+statistical parity with Rust `prepare_cached` (paired ratio 1.000, 95% interval
+0.986..1.014) and 13.9% below Rust `query_row`. It was faster than Go and
+Python for this workload. See the benchmark README and raw records; these
+results make no general language-performance claim. The Linux x86_64 gate
+remains pending.
 
 For `query`, callers define a typed row decoder explicitly in Scatto: check
 the projected width with `array.len`, use `array.get` at selected column

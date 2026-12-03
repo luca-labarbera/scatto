@@ -1970,6 +1970,7 @@ impl<'a> FunctionLowerer<'a> {
                         | BuiltinFunction::SqliteCommit
                         | BuiltinFunction::SqliteRollback
                         | BuiltinFunction::SqliteStatementQuery
+                        | BuiltinFunction::SqliteStatementQueryInt2
                         | BuiltinFunction::SqliteStatementExecute
                         | BuiltinFunction::SqliteCloseStatement
                         | BuiltinFunction::SqlValueNull

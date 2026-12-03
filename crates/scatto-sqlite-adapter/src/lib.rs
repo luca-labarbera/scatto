@@ -415,6 +415,29 @@ impl ConnectionRegistry {
             .query(&entry.sql, parameters)
     }
 
+    /// Returns the first integer cell of a prepared statement using two fixed
+    /// integer bindings, without materializing query values or result rows.
+    pub fn statement_query_int2(
+        &self,
+        handle: StatementHandle,
+        first: i64,
+        second: i64,
+    ) -> Result<i64, Error> {
+        let statement = self.statement(handle)?;
+        let statement = statement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = statement.as_ref().ok_or_else(closed_handle)?;
+        let database = entry
+            .database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        database
+            .as_ref()
+            .ok_or_else(closed_handle)?
+            .query_int2(&entry.sql, first, second)
+    }
+
     /// Invalidates one statement handle. Repeated and stale closes fail closed.
     pub fn close_statement(&mut self, handle: StatementHandle) -> Result<(), Error> {
         let slot = self.statement_slot_mut(handle)?;
@@ -1226,8 +1249,8 @@ pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::Sqlite
 ///
 /// # Safety
 ///
-/// `output` must be non-null and point to one writable
-/// [`scatto_abi::sqlite::SqliteTransactionHandle`].
+/// `output` must be non-null, properly aligned, and point to one writable
+/// [`scatto_abi::sqlite::SqliteTransactionHandle`] for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn scatto_sqlite_adapter_transaction_begin(
     connection: scatto_abi::sqlite::SqliteHandle,
@@ -1460,6 +1483,40 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_statement_query(
             length_out.write(length);
         }
         Ok(())
+    })) {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Queries a registered statement for one integer cell using two integer
+/// bindings, returning the scalar directly without an adapter-owned row buffer.
+///
+/// # Safety
+/// `value_out` must reference one writable `i64`. The opaque handle is checked
+/// against the registry before SQLite is accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_statement_query_int2(
+    handle: scatto_abi::sqlite::SqliteStatementHandle,
+    first: i64,
+    second: i64,
+    value_out: *mut i64,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if handle.0 == 0 {
+        return SQLITE_STATUS_INVALID_HANDLE;
+    }
+    if value_out.is_null() {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_statement(handle, |database, sql| {
+            database.query_int2(sql, first, second)
+        })
+        .map(|value| {
+            // SAFETY: output pointer is non-null and writable by ABI contract.
+            unsafe { value_out.write(value) };
+        })
     })) {
         Ok(result) => ffi_status(result),
         Err(_) => SQLITE_STATUS_PANIC,
@@ -3046,6 +3103,104 @@ mod tests {
     }
 
     #[test]
+    fn prepared_statement_query_int2_preserves_scalar_contract_and_ownership() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        let scalar = registry
+            .prepare(connection, "SELECT ?1 + ?2 UNION ALL SELECT 99")
+            .expect("prepare scalar query");
+        assert_eq!(
+            registry
+                .statement_query_int2(scalar, 40, 2)
+                .expect("first scalar row"),
+            42
+        );
+        let no_rows = registry
+            .prepare(connection, "SELECT ?1 + ?2 WHERE 0")
+            .expect("prepare empty scalar query");
+        assert_eq!(
+            registry
+                .statement_query_int2(no_rows, 1, 2)
+                .expect_err("empty result")
+                .kind(),
+            ErrorKind::NotFound
+        );
+        let wrong_type = registry
+            .prepare(connection, "SELECT CAST(?1 AS TEXT) || ?2")
+            .expect("prepare text scalar query");
+        assert_eq!(
+            registry
+                .statement_query_int2(wrong_type, 1, 2)
+                .expect_err("non-integer result")
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+        let wrong_columns = registry
+            .prepare(connection, "SELECT ?1, ?2")
+            .expect("prepare two-column query");
+        assert_eq!(
+            registry
+                .statement_query_int2(wrong_columns, 1, 2)
+                .expect_err("two output columns")
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+        let wrong_bindings = registry
+            .prepare(connection, "SELECT ?1")
+            .expect("prepare one-binding query");
+        assert_eq!(
+            registry
+                .statement_query_int2(wrong_bindings, 1, 2)
+                .expect_err("wrong parameter count")
+                .kind(),
+            ErrorKind::InvalidLimit
+        );
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE scalar_writes (value INTEGER NOT NULL)",
+                &[],
+            )
+            .expect("create write probe table");
+        let write_statement = registry
+            .prepare(connection, "INSERT INTO scalar_writes VALUES (?1), (?2)")
+            .expect("prepare write probe");
+        assert_eq!(
+            registry
+                .statement_query_int2(write_statement, 1, 2)
+                .expect_err("scalar query rejects writes")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        assert_eq!(
+            registry
+                .query(connection, "SELECT count(*) FROM scalar_writes", &[])
+                .expect("write query remains untouched")
+                .rows,
+            [[Value::Int(0)]]
+        );
+        registry.close_statement(scalar).expect("close scalar");
+        registry
+            .close_statement(write_statement)
+            .expect("close write probe");
+        assert_eq!(
+            registry
+                .statement_query_int2(scalar, 1, 2)
+                .expect_err("closed statement")
+                .kind(),
+            ErrorKind::Closed
+        );
+        registry.close(connection).expect("close parent");
+        assert_eq!(
+            registry
+                .statement_query_int2(no_rows, 1, 2)
+                .expect_err("closed parent")
+                .kind(),
+            ErrorKind::Closed
+        );
+    }
+
+    #[test]
     fn prepared_statement_resets_bindings_after_sqlite_execution_failure() {
         let mut registry = ConnectionRegistry::new().expect("create registry");
         let (_fixture, connection) = insert_test_connection(&mut registry);
@@ -3631,6 +3786,60 @@ mod tests {
     }
 
     #[test]
+    fn c_abi_prepared_statement_query_int2_returns_scalar_without_buffer() {
+        use scatto_abi::sqlite::*;
+        let fixture = TestDatabase::new();
+        let path = fixture.path.to_str().expect("UTF-8 path").as_bytes();
+        let mut connection = SqliteHandle::default();
+        // SAFETY: path is a readable slice and output is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    path.as_ptr(),
+                    path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut connection,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        let sql = b"SELECT ?1 + ?2 UNION ALL SELECT 99";
+        let mut statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(connection, sql.as_ptr(), sql.len(), &mut statement)
+            },
+            SQLITE_STATUS_OK
+        );
+        let mut value = -1_i64;
+        // SAFETY: `value` is writable output; the opaque statement is registry validated.
+        assert_eq!(
+            unsafe { scatto_sqlite_adapter_statement_query_int2(statement, 40, 2, &mut value) },
+            SQLITE_STATUS_OK
+        );
+        assert_eq!(value, 42);
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(statement, 40, 2, std::ptr::null_mut())
+            },
+            SQLITE_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(statement),
+            SQLITE_STATUS_OK
+        );
+        value = -1;
+        assert_eq!(
+            unsafe { scatto_sqlite_adapter_statement_query_int2(statement, 40, 2, &mut value) },
+            SQLITE_STATUS_CLOSED
+        );
+        assert_eq!(value, -1, "errors must not mutate output");
+        assert_eq!(scatto_sqlite_adapter_close(connection), SQLITE_STATUS_OK);
+    }
+
+    #[test]
     fn c_abi_borrowed_sql_paths_reject_invalid_pointer_utf8_and_lengths() {
         use scatto_abi::sqlite::*;
         let fixture = TestDatabase::new();
@@ -4155,6 +4364,72 @@ mod tests {
             [[Value::Int(1)]]
         );
         registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn source_transaction_rollback_failure_retires_parent_and_discards_changes() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (value INTEGER NOT NULL)",
+                &[],
+            )
+            .expect("create table");
+        let transaction = registry
+            .begin_transaction(connection)
+            .expect("begin source transaction");
+        registry
+            .execute(connection, "INSERT INTO records VALUES (7)", &[])
+            .expect("write inside source transaction");
+
+        let database = registry
+            .database_shared(connection)
+            .expect("lookup fixture connection");
+        {
+            let mut database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let database = database.as_mut().expect("live fixture connection");
+            database
+                .connection
+                .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                    AuthAction::Transaction { .. } => Authorization::Deny,
+                    action => authorize_action(action, OpenMode::Create, false),
+                }))
+                .expect("install a test-only authorizer that rejects rollback");
+        }
+
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("failed rollback reports SQLite error")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        assert_eq!(registry.live, 0, "uncertain transaction retires its parent");
+        assert!(
+            registry.database_shared(connection).is_err(),
+            "retired connection handle is no longer live"
+        );
+        assert_eq!(
+            registry
+                .rollback_transaction(transaction)
+                .expect_err("rollback failure still consumes the transaction token")
+                .kind(),
+            ErrorKind::Closed
+        );
+
+        let reopened = Database::open(&fixture.path, OpenMode::ReadWrite, Duration::ZERO)
+            .expect("reopen after parent retirement");
+        assert_eq!(
+            reopened
+                .query("SELECT value FROM records", &[])
+                .expect("read after SQLite rolled back the dropped connection")
+                .rows,
+            Vec::<Vec<Value>>::new()
+        );
     }
 
     #[test]

@@ -899,6 +899,7 @@ pub enum BuiltinFunction {
     SqliteCommit,
     SqliteRollback,
     SqliteStatementQuery,
+    SqliteStatementQueryInt2,
     SqliteStatementExecute,
     SqliteCloseStatement,
     SqlValueNull,
@@ -1023,6 +1024,7 @@ impl BuiltinFunction {
         Self::SqliteCommit,
         Self::SqliteRollback,
         Self::SqliteStatementQuery,
+        Self::SqliteStatementQueryInt2,
         Self::SqliteStatementExecute,
         Self::SqliteCloseStatement,
         Self::SqlValueNull,
@@ -1141,6 +1143,7 @@ impl BuiltinFunction {
             Self::SqliteCommit => "commit",
             Self::SqliteRollback => "rollback",
             Self::SqliteStatementQuery => "statement_query",
+            Self::SqliteStatementQueryInt2 => "statement_query_int2",
             Self::SqliteStatementExecute => "statement_execute",
             Self::SqliteCloseStatement => "close_statement",
             Self::SqlValueNull => "null_value",
@@ -1255,6 +1258,7 @@ impl BuiltinFunction {
             | Self::SqliteCommit
             | Self::SqliteRollback
             | Self::SqliteStatementQuery
+            | Self::SqliteStatementQueryInt2
             | Self::SqliteStatementExecute
             | Self::SqliteCloseStatement => BuiltinModule::StdSqlite,
             Self::SqlValueNull
@@ -1396,6 +1400,7 @@ impl BuiltinFunction {
             Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
                 &[Type::SqliteStatement, Type::SqlValueArray]
             }
+            Self::SqliteStatementQueryInt2 => &[Type::SqliteStatement, Type::Int, Type::Int],
             Self::SqliteCloseStatement => &[Type::SqliteStatement],
             Self::SqlValueNull => &[],
             Self::SqlValueInt => &[Type::Int],
@@ -1494,6 +1499,7 @@ impl BuiltinFunction {
             Self::SqliteBegin => Type::SqliteTransactionDbResult,
             Self::SqliteCommit | Self::SqliteRollback => Type::SqliteUnitDbResult,
             Self::SqliteStatementQuery => Type::SqliteRowsDbResult,
+            Self::SqliteStatementQueryInt2 => Type::SqliteIntDbResult,
             Self::SqliteStatementExecute => Type::SqliteIntDbResult,
             Self::SqliteCloseStatement => Type::SqliteUnitDbResult,
             Self::SqlValueNull
@@ -1603,7 +1609,8 @@ impl BuiltinFunction {
             | Self::SqliteQueryInt
             | Self::SqliteQueryInt2
             | Self::SqlitePrepare
-            | Self::SqliteStatementQuery => EFFECTS_SQLITE_READ,
+            | Self::SqliteStatementQuery
+            | Self::SqliteStatementQueryInt2 => EFFECTS_SQLITE_READ,
             Self::SqliteOpenReadWrite
             | Self::SqliteExecute
             | Self::SqliteStatementExecute
@@ -1681,6 +1688,11 @@ impl BuiltinFunction {
             Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
                 &[ParameterMode::Borrow, ParameterMode::Value]
             }
+            Self::SqliteStatementQueryInt2 => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
             Self::SqliteCloseStatement => &[ParameterMode::Consume],
             _ => &[],
         }
@@ -1785,6 +1797,9 @@ impl BuiltinFunction {
             (BuiltinModule::StdSqlite, "commit") => Some(Self::SqliteCommit),
             (BuiltinModule::StdSqlite, "rollback") => Some(Self::SqliteRollback),
             (BuiltinModule::StdSqlite, "statement_query") => Some(Self::SqliteStatementQuery),
+            (BuiltinModule::StdSqlite, "statement_query_int2") => {
+                Some(Self::SqliteStatementQueryInt2)
+            }
             (BuiltinModule::StdSqlite, "statement_execute") => Some(Self::SqliteStatementExecute),
             (BuiltinModule::StdSqlite, "close_statement") => Some(Self::SqliteCloseStatement),
             (BuiltinModule::StdSqlite, "null_value") => Some(Self::SqlValueNull),
@@ -2348,6 +2363,38 @@ mod db_error_variant_tests {
             DbErrorVariant::from_name("Closed"),
             Some(DbErrorVariant::Closed)
         );
+    }
+}
+
+#[cfg(test)]
+mod sqlite_statement_query_int2_tests {
+    use super::{BuiltinFunction, BuiltinModule, Effect, ParameterMode};
+    use crate::Type;
+
+    #[test]
+    fn statement_query_int2_borrows_statement_and_has_read_only_effects() {
+        let builtin =
+            BuiltinFunction::from_member(BuiltinModule::StdSqlite, "statement_query_int2").unwrap();
+        assert_eq!(builtin, BuiltinFunction::SqliteStatementQueryInt2);
+        assert_eq!(
+            builtin.parameter_types(),
+            &[Type::SqliteStatement, Type::Int, Type::Int]
+        );
+        assert_eq!(
+            builtin.parameter_modes(),
+            &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value
+            ]
+        );
+        assert_eq!(builtin.return_type(), Type::SqliteIntDbResult);
+        assert_eq!(
+            builtin.effects(),
+            &[Effect::Database, Effect::FileRead, Effect::FileWrite]
+        );
+        assert_eq!(builtin.module(), BuiltinModule::StdSqlite);
+        assert_eq!(builtin.name(), "statement_query_int2");
     }
 }
 

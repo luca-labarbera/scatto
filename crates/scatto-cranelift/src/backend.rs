@@ -8152,6 +8152,7 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqliteCommit => SQLITE_OP_TRANSACTION_COMMIT,
         BuiltinFunction::SqliteRollback => SQLITE_OP_TRANSACTION_ROLLBACK,
         BuiltinFunction::SqliteStatementQuery => SQLITE_OP_STATEMENT_QUERY,
+        BuiltinFunction::SqliteStatementQueryInt2 => SQLITE_OP_STATEMENT_QUERY_INT2,
         BuiltinFunction::SqliteStatementExecute => SQLITE_OP_STATEMENT_EXECUTE,
         BuiltinFunction::SqliteCloseStatement => SQLITE_OP_STATEMENT_CLOSE,
         BuiltinFunction::SqlValueNull => SQLITE_OP_VALUE_NULL,
