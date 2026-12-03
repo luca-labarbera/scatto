@@ -763,7 +763,14 @@ fn first_row(rows: Array<Array<SqlValue>>) -> Result<Array<SqlValue>, DbError> {
     }
 }
 
-fn run_database() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite] {
+async fn pause_once() -> Unit {
+    let mut iterations = 0
+    while iterations < 1 {
+        iterations = iterations + 1
+    }
+}
+
+async fn run_database() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite, Task] {
     let connection = sqlite.open_readwrite("./data/smoke.sqlite")?
     using database = connection
     let empty: Array<SqlValue> = array.empty()
@@ -771,6 +778,9 @@ fn run_database() -> Result<Unit, DbError> effects [Console, Database, FileRead,
     let id = array.push(empty, sql.int_value(42))
     let values = array.push(id, sql.text_value("scatto-sqlite-ok"))
     let _inserted = sqlite.execute(database, "INSERT INTO records VALUES (?1, ?2)", values)?
+
+    let pending = pause_once()
+    let _resumed = await pending
 
     let scalar_statement = sqlite.prepare(database, "SELECT ?1 + ?2")?
     using scalar_query = scalar_statement
@@ -802,8 +812,9 @@ fn run_database() -> Result<Unit, DbError> effects [Console, Database, FileRead,
     return Ok(())
 }
 
-fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
-    let outcome = run_database()
+async fn main() -> Unit effects [Console, Database, FileRead, FileWrite, Task] {
+    let pending = run_database()
+    let outcome = await pending
     let _reported = match outcome {
         Ok(_) => (),
         Err(_) => io.print("sqlite: operation failed"),
