@@ -5792,6 +5792,25 @@ env -u SCATTO_SQLITE_ADAPTER_ARCHIVE SCATTO_GC_STRESS=1 ./dist/program
 exit 0; stdout: `codecs-ok`, `tag-check-ok`, `codec-main-ok`.
 ```
 
+#### Linux x86_64 emulation (OrbStack, clean source commit `48e1edb`)
+
+Rust `1.97.1` in OrbStack Docker `linux/amd64`, with source snapshot, Cargo
+cache, and target directory mounted under the Mac SSD. One container run
+passed the D171 map-length CLI fixture under GC stress (1/1), the D170 pure
+codec CLI test without the optional SQLite adapter (1/1), and rebuilt the
+Release compiler/runtime. The Release compiler then built the same SQL codec
+fixture with `--release` while `SCATTO_SQLITE_ADAPTER_ARCHIVE` was unset; the
+executable ran under GC stress and printed `codecs-ok`, `tag-check-ok`, and
+`codec-main-ok` with exit 0. This is OrbStack x86_64 emulation on an ARM Mac,
+not native Linux hardware. No hosted CI or release tag was used.
+
+Docker command:
+
+```text
+docker run --platform linux/amd64 --rm --workdir /work/scatto --mount type=bind,src=/Volumes/SSD/Codex/scatto/scatto-spec/target/tmp/d171-linux-source,dst=/work/scatto --mount type=bind,src=/Volumes/SSD/Codex/scatto/.cache/cargo,dst=/ssd/cargo --mount type=bind,src=/Volumes/SSD/Codex/scatto/scatto-spec/target/d171-linux-amd64,dst=/ssd/target --mount type=bind,src=/Volumes/SSD/Codex/scatto/scatto-spec/target/d171-linux-sc-cache,dst=/ssd/scatto-cache --mount type=bind,src=/Volumes/SSD/Codex/scatto/scatto-spec/target/d171-linux-smoke.sh,dst=/tmp/d171-linux-smoke.sh,readonly --env CARGO_HOME=/ssd/cargo --env CARGO_TARGET_DIR=/ssd/target rust:1.97.1-bookworm sh /tmp/d171-linux-smoke.sh
+exit 0; map_len 1/1, adapter-free codec CLI 1/1, Release build and smoke passed.
+```
+
 No release tag or GitHub Release was created.
 
 ## M5.5 D166 nullable SQL codecs — workspace verified
