@@ -382,5 +382,7 @@ Optional SQLite adapter archives must match the compiler target and adapter ABI
 and include a hash-linked metadata sidecar; package output places the archive
 in the host toolchain and target kit. Unknown Cargo license declarations remain
 `NOASSERTION`, and incomplete notice inventory keeps the release manifest
-incomplete/publication blocked. Local packaging does not sign the sidecar or
-establish upstream artifact provenance.
+incomplete. D169/ADR 0131 permits tag-based release publication with that state
+disclosed; it does not mark the inventory complete or establish license
+compliance. Local packaging does not sign the sidecar or establish upstream
+artifact provenance. Release signatures and attestations remain optional.

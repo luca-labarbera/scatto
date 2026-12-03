@@ -62,8 +62,9 @@ slice adds five more read-only MCP tools (`scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor`, `scatto_audit`) under ADR 0074/0075, for 13
 total; X2.2 and X2.3 are still in progress. M4.5 packaging is verified by the
 first green hosted release-workflow run; SPDX SBOM and generated notice
-inventory are locally verified under ADR 0089/D125, with public release still
-blocked by unresolved notices/signing. M5.1 distinct types, transparent aliases and
+inventory are locally verified under ADR 0089/D125. Owner amendment D169/ADR
+0131 permits an unsigned tag release with the inventory still `complete=false`;
+no tag release has been published. M5.1 distinct types, transparent aliases and
 integer refinements are implemented on `main` through `c8305b3`, under ADR
 0071/0084/0085/0087/0088. D108/D121/D122 remain OPEN
 pending owner review; D123, D124 and D018 are locked, so the documented M5.1
@@ -3611,8 +3612,10 @@ root lengths (`L/<32-hex>` for license texts, `N/<32-hex>` for notice/copyright
 texts; full digest and original basename remain in the document), and
 enumerates unresolved packages. The initial local snapshot at `fb9c694`
 recorded 246 third-party packages, 3 resolved and 243 unresolved; 155 license
-texts, 3 notice/copyright files and 532,049 bundled bytes. `complete=false`;
-publication remains blocked. This slice has not yet run in hosted release CI. Local
+texts, 3 notice/copyright files and 532,049 bundled bytes. At that snapshot
+`complete=false` and publication was blocked; D169/ADR 0131 later authorizes an
+unsigned release that preserves this incomplete status. This slice has not yet
+run in hosted release CI. Local
 verification:
 
 ```text
@@ -3684,9 +3687,10 @@ The two namespace values differed as required for their different component
 sets. `scatto-release smoke` passed on both extracted toolchain archives. The
 SQLite bundle was then used without either archive environment variable to
 build and run `crates/scatto-cli/tests/fixtures/sqlite-basic`; output was
-`42\n42\n0\n`. Artifacts are internal and unsigned; 276 base / 282 SQLite
-notice entries remain unresolved, so publication stays blocked. No CI or home
-server was used.
+`42\n42\n0\n`. Artifacts are unsigned; 276 base / 282 SQLite notice entries
+remain unresolved and are disclosed with `complete=false`. D169/ADR 0131
+permits publishing them without a signature or claiming completeness. No tag
+release or hosted CI was run. No home server was used.
 
 #### Linux x86_64 package replay (`c71c8a8`, OrbStack emulation)
 
@@ -3726,10 +3730,33 @@ notices SHA-256 is `db5c3a10db1dc66946e10b054ca729bb48ac069d0739a0b1ffd4c382cde8
 Native x86_64 hardware and hosted release CI remain unverified; no GitHub CI
 was triggered.
 
-Sigstore attestation is not enabled: the repository is private and the owner
-confirmed there is no GitHub Enterprise Cloud plan. Archives remain unsigned.
-Complete third-party notice/license verification and public publication
-remain open.
+#### Tag-based unsigned publishing (D169 / ADR 0131)
+
+The release workflow now creates a GitHub Release only for a pushed
+`vMAJOR.MINOR.PATCH` tag, after both target package jobs succeed and the
+package manifests match the tag. Manual workflow dispatch still only uploads
+workflow artifacts. The asset-preparation script verifies target coverage,
+shared source commit, archive hashes/sizes and sidecars; it attaches target-
+qualified SBOMs, notices and manifests and writes release notes that disclose
+unsigned status, `NOASSERTION` and the incomplete notice inventory. The release
+uses the repository's existing visibility. No tag has been created or release
+workflow run.
+
+Local validation:
+
+```text
+python3 scripts/test_prepare_release_assets.py
+3 tests passed.
+
+python3 -m py_compile scripts/prepare_release_assets.py scripts/test_prepare_release_assets.py
+exit 0.
+
+ruby -e 'require "yaml"; YAML.load_file(ARGV.fetch(0), aliases: true); puts "release.yml YAML syntax: ok"' .github/workflows/release.yml
+release.yml YAML syntax: ok.
+
+git diff --check
+exit 0.
+```
 
 ## M4.3c Session option builders (slice 1)
 
@@ -3825,8 +3852,9 @@ The verified package artifacts and machine-readable reports are retained on
 the SSD under
 `/Volumes/SSD/Codex/scatto/release-artifacts/scatto-0.1.0-m43c-linux-x86_64-de5f5f0/`.
 This closes M4.3c only; the broader M4.3 raw-socket profile stays staged, and
-M4.5 public publication remains blocked by incomplete third-party notices and
-unavailable Sigstore entitlement.
+M4.5 tag publication is now permitted unsigned under D169/ADR 0131 with the
+incomplete third-party notice inventory disclosed; no tag release has been
+created. Sigstore attestation remains optional and deferred.
 
 ## M4.3b Request options and custom headers
 
@@ -5058,8 +5086,9 @@ the compiler or from `SCATTO_NET_ADAPTER_ARCHIVE`, and a network program without
 the adapter fails with `MissingNetworkAdapter`. M4.5 internal release
 packaging is verified under ADR 0061, including successful hosted run
 `46258877158` on both supported hosts; SPDX SBOM generation is locally verified
-under ADR 0089/D125, while signing (private repo without GHEC), complete
-third-party notice verification and publication remain gated. X1.1 is verified
+under ADR 0089/D125 as amended by D169/ADR 0131: tag publication may proceed
+unsigned with unresolved notice entries disclosed and `complete=false`. No tag
+release has been created; Sigstore remains optional. X1.1 is verified
 under ADR 0047. The X1.2 deterministic public documentation core is verified
 under ADR 0048 and its missing-doc plus local-reference check under ADR 0050,
 while doctests, external-link checks, doc diff and richer metadata remain
@@ -5599,7 +5628,8 @@ packaging. Failed package attempts stage privately and leave no partial output.
 A real Release archive build plus metadata sidecar was packaged on macOS arm64;
 the SQLite adapter appeared in both archives with SHA-256 verification. The
 extracted host toolchain smoke returned `status=ok`. Public release publication
-remains blocked while the manifest reports incomplete third-party notices.
+may be published under D169/ADR 0131 while the manifest reports incomplete
+third-party notices; the release must disclose `complete=false`.
 The SQLite archive metadata sidecar is an unsigned local attestation; a
 producer-integrated signed provenance chain is future work.
 
