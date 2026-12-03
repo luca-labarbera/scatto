@@ -5721,7 +5721,7 @@ with the optional SQLite adapter ABI v6. The extracted SQLite smoke opened a
 connection, wrote a row, awaited a lazy child task, then reused that connection
 for prepared scalar and row queries under GC stress. `scatto-release smoke`
 returned `status=ok` with compiler ABI `0.32.0`. This is historical evidence
-for D168 only; D170 release verification is recorded below. No version tag or
+for D168 only; D170's base-runtime verification is recorded below. No version tag or
 GitHub Release was created.
 
 ```text
@@ -5768,6 +5768,31 @@ exit 0.
 python3 scripts/test_prepare_release_assets.py
 3 passed.
 ```
+
+The full macOS arm64 workspace all-targets suite, workspace Clippy with
+`-D warnings`, formatter and conformance suite passed on ABI 0.33.0. D171 was
+added afterward and has its own focused gates below/in its implementation
+record; do not infer its completion from the earlier workspace run.
+
+#### Adapter-free Release smoke (clean source commit `32c891b`)
+
+The clean SSD snapshot compiled the Release compiler and base runtime, built the
+`.sctt` codec fixture with the SQLite archive environment variable removed,
+and ran its generated executable under GC stress. Both the `std.sql` API and
+legacy `std.sqlite.int_value` alias worked without the optional adapter.
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/scatto-spec/target/d170-release ./scripts/cargo build --release --offline --locked -p scatto-cli -p scatto-runtime
+exit 0.
+
+env -u SCATTO_SQLITE_ADAPTER_ARCHIVE SCATTO_RUNTIME_ARCHIVE=/Volumes/SSD/Codex/scatto/scatto-spec/target/d170-release/release/libscatto_runtime.a SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache /Volumes/SSD/Codex/scatto/scatto-spec/target/d170-release/release/scatto build --release --locked
+exit 0.
+
+env -u SCATTO_SQLITE_ADAPTER_ARCHIVE SCATTO_GC_STRESS=1 ./dist/program
+exit 0; stdout: `codecs-ok`, `tag-check-ok`, `codec-main-ok`.
+```
+
+No release tag or GitHub Release was created.
 
 ## M5.5 D166 nullable SQL codecs — workspace verified
 
