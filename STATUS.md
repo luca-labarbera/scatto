@@ -5520,6 +5520,17 @@ remains blocked while the manifest reports incomplete third-party notices.
 The SQLite archive metadata sidecar is an unsigned local attestation; a
 producer-integrated signed provenance chain is future work.
 
+Local verification package for source commit `19866233fb0d84d55b1c250c26125e4bf204c2fd`:
+
+| Archive | Bytes | SHA-256 |
+|---|---:|---|
+| `scatto-0.1.0-aarch64-apple-darwin.tar.gz` | 14,002,653 | `3a0dece2f86583c3dc09cf5dc0f2ff4588df04efbcbe1a99d29d5322a48674f4` |
+| `scatto-target-aarch64-apple-darwin-abi-0.32.0-0.1.0.tar.gz` | 6,428,530 | `0785d0eb37d1250f816883bf135b5daf249242823c9a9fe4003a2e5fbd5f08dc` |
+
+The SBOM contains 314 packages with 16 `NOASSERTION` license entries. The
+notices inventory lists 281 unresolved packages and `complete=false`; this is
+why the package remains internal and is not publication-ready.
+
 ## Runtime JSON borrowed scalars and single-pass document building
 
 Unescaped strings, object keys and numeric lexemes remain borrowed while the
