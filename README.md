@@ -12,7 +12,7 @@
 
 Scatto is a strictly typed language that compiles `.sctt` programs to native executables. Its compiler, project tools and machine-readable interfaces are designed to help AI agents understand, build and evolve software with clear feedback.
 
-> **Project status:** Scatto is under active development. The core compiler and language are usable from source, but the runtime still uses one managed worker (`N=1`), multi-worker execution is not enabled, and public release packages are not available yet.
+> **Project status:** Scatto is under active development. The core compiler and language are usable from source, but the runtime still uses one managed worker (`N=1`), multi-worker execution is not enabled, and no versioned release has been published yet.
 
 ## Why Scatto
 
@@ -59,7 +59,7 @@ The exact boundary is changing as milestones land. Check [implementation status]
 
 - A real multi-worker scheduler, worker loop and safe `N>1` execution. It stays disabled until the concurrency gates pass.
 - Additional agent workflows such as `skills` and retrieval-only `ask`.
-- Broader network-adapter coverage and public release packaging, signing and SBOMs.
+- Broader network-adapter coverage and the first versioned release.
 - Performance work selected from reproducible measurements, with checked semantics and memory-safety guarantees preserved.
 
 ## Performance snapshot

@@ -44,6 +44,13 @@ cargo test -p scatto-conformance --locked
 
 Add benchmark commands only when real benchmark harnesses exist. Initial implementation uses macOS arm64, then Linux x86_64; never claim other targets before CI. Release builds must have no dependence on the Rust toolchain for ordinary Scatto consumers.
 
+## Release procedure
+
+- A normal branch push does not publish. `.github/workflows/release.yml` builds on `vMAJOR.MINOR.PATCH` tags; `workflow_dispatch` packages and uploads workflow artifacts but does not create a GitHub Release.
+- Before a tag, confirm the package version matches the tag. Both Linux x86_64 and macOS arm64 package jobs must pass tests and extracted smoke; the release job checks both manifests and hashes before attaching archives, target kits, checksums, SPDX SBOMs, notices and manifests.
+- Under D169/ADR 0131, releases are unsigned and may retain `NOASSERTION` and `notices.complete=false`. Keep those values and unresolved reasons intact; release notes must disclose them and make no license-completeness claim. Release visibility follows the repository.
+- Create or push a release tag only when the owner explicitly requests publication. A version-tag push runs the release workflow and creates a GitHub Release; never change repository visibility or add signing implicitly.
+
 ## Definition of done
 
 Tests pass; artifacts reproduced from clean checkout; user-visible diagnostics actionable; no unsupported syntax is accepted accidentally; no unsound native boundary; docs match real behavior; known limits documented. Performance measurements include compiler version, hardware, flags, cache state, sample count and raw results. Do not implement future syntax solely to satisfy examples marked DESIGN.

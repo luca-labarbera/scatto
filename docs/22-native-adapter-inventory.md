@@ -203,9 +203,9 @@ The extracted-toolchain smoke test also links and runs a SQLite program when
 the adapter is present. A local macOS arm64 package and SQLite smoke pass;
 the hosted Linux run and native x86_64 verification remain open. Missing
 license text is recorded as `NOASSERTION`, and unresolved NOTICE files remain
-visible in the inventory; local packaging can succeed with an incomplete
-inventory, but public release remains blocked. The sidecar is unsigned and
-does not establish upstream artifact provenance.
+visible in the inventory. D169/ADR 0131 permits a tag release with that
+incomplete state disclosed; it does not establish license completeness. The
+sidecar is unsigned and does not establish upstream artifact provenance.
 
 `SqliteStatementHandle` is a copied opaque generation-checked token, never a
 SQLite or Rust pointer; SQL bytes are copied into adapter-owned storage at

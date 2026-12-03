@@ -3549,8 +3549,9 @@ ADR 0061 resolves G029. `scatto-release` packages the current host compiler,
 runtime sidecar, schemas, useful documentation, project licenses, notices and
 version/target manifests into deterministic toolchain and target-kit archives.
 The archives carry a full source commit, component hashes, SHA-256 sidecars and
-`signed: false`; they are internal artifacts, not authenticated public
-releases.
+`signed: false`. The original 2026-11-29 artifacts were internal and not
+published as GitHub Releases. D169/ADR 0131 now allows unsigned version-tag
+releases with incomplete notices disclosed; no tag release has been created.
 
 Implementation commit: `46515b5` (`feat(m4.5): add deterministic host release
 packaging`).
@@ -3589,10 +3590,11 @@ status=ok; extracted check --json, build, run, doctor --json and --version --jso
 passed; run stdout exactly "42\n"; ABI/target metadata matched
 ```
 
-The separate `.github/workflows/release.yml` runs only for `v*` tags and manual
-dispatch, builds and smoke-tests Linux x86_64 and macOS arm64 artifacts, and
-uploads unsigned private workflow artifacts. It does not publish a GitHub
-Release.
+The original `.github/workflows/release.yml` run for `v*` tags and manual
+dispatch built and smoke-tested Linux x86_64 and macOS arm64 artifacts, then
+uploaded unsigned private workflow artifacts without a GitHub Release. D169/ADR
+0131 later adds tag-only GitHub Release publication after both package jobs;
+manual dispatch continues to upload workflow artifacts only.
 
 The first hosted release run, `46258877158` at commit `a4c4a78`, completed
 successfully in 5m25s. Both `Package aarch64-apple-darwin` and
@@ -5625,11 +5627,11 @@ remain `NOASSERTION`; optional notice gaps remain listed and keep
 `complete=false`, rather than fabricating a conclusion or preventing internal
 packaging. Failed package attempts stage privately and leave no partial output.
 
-A real Release archive build plus metadata sidecar was packaged on macOS arm64;
+A real release archive build plus metadata sidecar was packaged on macOS arm64;
 the SQLite adapter appeared in both archives with SHA-256 verification. The
-extracted host toolchain smoke returned `status=ok`. Public release publication
-may be published under D169/ADR 0131 while the manifest reports incomplete
-third-party notices; the release must disclose `complete=false`.
+extracted host toolchain smoke returned `status=ok`. D169/ADR 0131 permits
+tag publication while the manifest reports incomplete third-party notices;
+the release must disclose `complete=false`.
 The SQLite archive metadata sidecar is an unsigned local attestation; a
 producer-integrated signed provenance chain is future work.
 

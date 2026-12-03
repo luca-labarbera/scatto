@@ -34,25 +34,24 @@ adapters, and OS isolation remains a separate X4 capability.
 
 - Permissions: explicit operator grant, deny unspecified restricted capabilities; verify every redirect/path operation, no shell concatenation or implicit secret env. Network and filesystem path policies reviewed per OS. Do not advertise strong isolation without actual OS enforcement.
 - Logging: redact Authorization/Cookie/keys, bounded error excerpts, no full input body by default. Model prompts and migration fixtures sanitize confidential values, telemetry opt-in only. Do not store credentials in manifest/lock/cache.
-- Release: `scatto --version --json` identifies compiler/ABI/edition. Internal CI/test archives carry a full source commit, component hashes, archive SHA-256 and a `signed: false` provenance manifest; they are never presented as authenticated public releases. Public release requires SHA-256, an approved signing/rotation/revocation policy, source tag, SBOM, supported target list, reproducibility report, complete third-party notices and known issues. No fake platform builds or invented keys. CVE/dependency update process and security contact before public packages.
+- Release: `scatto --version --json` identifies compiler/ABI/edition. Under D169/ADR 0131, an initial version-tag release may publish after both target package jobs pass, even when the third-party notice inventory reports `complete=false`. Preserve the SPDX SBOM, raw declarations, `NOASSERTION` values and unresolved reasons; release notes disclose the incomplete inventory and make no legal-completeness claim. Signing and Sigstore attestation are optional. No fake platform builds or invented keys. CVE/dependency update process and security contact before public packages.
 
-ADR 0061 fixes the host-only internal release layout. A toolchain archive keeps
-the compiler and `libscatto_runtime.a` sidecar in `bin/`, while a separate
-target kit carries `lib/libscatto_runtime.a`, ABI/target requirements and
-component hashes. Archives are deterministic, extracted with traversal and
-entry/type/size checks, and smoke-tested in an environment with no Cargo, Rust
-or runtime override. The release workflow runs only for version tags and manual
-dispatches; it uploads private unsigned artifacts and does not publish them.
-Hosted run `46258877158` at `a4c4a78` completed successfully for both supported
-hosts, including packaging, extracted smoke tests and upload. ADR 0089 adds a
-deterministic SPDX 2.3 JSON SBOM and generated third-party license/notice
-inventory to both archives and release output. Cargo license values that are
-missing or not SPDX expressions remain `NOASSERTION` with their raw values
-listed; no license conclusion is made. The current notice inventory has 243
-unresolved packages and is explicitly incomplete, so public publication
-remains blocked. Sigstore keyless attestation is not enabled because this
-private repository has no GitHub Enterprise Cloud entitlement; archives
-remain explicitly unsigned.
+ADR 0061 fixes the host-only release layout. A toolchain archive keeps the
+compiler and `libscatto_runtime.a` sidecar in `bin/`, while a separate target
+kit carries `lib/libscatto_runtime.a`, ABI/target requirements and component
+hashes. Archives are deterministic, safely extracted and smoke-tested without
+Cargo, Rust or runtime overrides. The release workflow packages on version
+tags and manual dispatch. A pushed tag creates a GitHub Release only after
+both target jobs pass; manual dispatch uploads workflow artifacts only.
+
+ADR 0089 adds a deterministic SPDX 2.3 SBOM and generated third-party
+license/notice inventory. Missing or unsupported Cargo license expressions
+remain `NOASSERTION` with raw values listed. D169/ADR 0131 permits the initial
+unsigned tag release with unresolved notice entries and `complete=false`,
+provided those values remain visible in the assets and release notes. This is
+not a legal-compliance claim. Sigstore is optional and no signature or
+provenance attestation is made; release visibility follows repository
+visibility.
 
 ## Compatibility
 

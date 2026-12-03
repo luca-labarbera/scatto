@@ -28,15 +28,18 @@ Third-party crates, fonts, brand material and externally sourced files remain
 under their own licenses. The Scatto license does not relicense them.
 
 This ADR closes only the project-license part of D023. Registry operator,
-trademark/domain clearance, package namespace and public release publication
-remain separate open decisions.
+trademark/domain clearance and package namespace remain separate open
+decisions. D169/ADR 0131 separately authorizes an initial GitHub Release with
+an incomplete third-party notice inventory; it does not change Scatto's own
+license or assert legal completeness.
 
 ## Consequences
 
 - Source contributors and users have a standard dual-license choice.
 - Internal release archives include both project license texts.
-- A public release still requires an exact locked dependency notice/license
-  bundle and owner publication authorization.
+- Third-party license texts and notices are shipped when collected. D169/ADR
+  0131 allows the initial release with unresolved entries while preserving the
+  generated inventory and its `complete=false` status.
 
 ## Migration
 

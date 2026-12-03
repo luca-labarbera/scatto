@@ -26,7 +26,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D020 | EXPERIMENT | LLVM release backend and bytecode runner; neither is necessary for first release |
 | D021 | PLANNED | Isolated optional local/remote model for migration; never compiler dependency |
 | D022 | LOCKED | No automatic unsafe source interop or native loading by untrusted projects |
-| D023 | OPEN | Exact package registry operator, trademark/domain clearance and public release publication remain open; the project-license component is resolved by D096 (`MIT OR Apache-2.0`) |
+| D023 | OPEN | Registry operator, trademark/domain clearance, package namespace and generic public distribution remain open; the project-license component is resolved by D096 (`MIT OR Apache-2.0`). D169/ADR 0131 authorizes an initial unsigned GitHub Release with incomplete third-party notices disclosed, without changing repository visibility. |
 | D024 | OPEN | Stable third-party binary ABI; internal ABI always versioned, no stability promised pre-1.0 |
 | D025 | LOCKED | Native standard-library wrappers may use existing Rust/C dependencies, not expose their language ABI |
 | D026 | LOCKED | Public functions declare effects, pure is default; user-facing permission deny-by-default for restricted run |

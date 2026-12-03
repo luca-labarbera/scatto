@@ -376,7 +376,7 @@ recorded in ADR 0012 and `STATUS.md`; no separate-compilation claim is made.
 
 ## Distribution
 
-Host-specific release tar/zip contains `scatto` executable, runtime archive, std modules/interfaces, manifests, license notices, checksums; no Cargo/Rust installation for users. System linker/SDK may be required until bundled linker kit is proven; doctor reports. `scatto toolchain install VERSION` explicit signed download later, offline install from file. Target kit separately versioned with ABI, linker, sysroot policy; do not redistribute proprietary SDK without permission. macOS arm64 then Linux x86_64; Linux arm64/Windows/Wasm later with CI. Release artifacts verify signing/checksum, no curl-pipe-shell requirement. Package registry protocol: index signed metadata, archive by hash, immutable published versions, yank (not deletion) and advisory metadata. Operator and domain OPEN. Start local directory registry for tests, not public service. Archive extraction rejects traversal, symlinks outside root, decompression bombs, duplicate paths/case collisions, executable scripts. See 13.
+Host-specific release tar/zip contains `scatto` executable, runtime archive, std modules/interfaces, manifests, license notices, checksums; no Cargo/Rust installation for users. System linker/SDK may be required until bundled linker kit is proven; doctor reports. `scatto toolchain install VERSION` is an explicit download/install flow planned for later; offline install from file is supported by the archive format. Target kit separately versioned with ABI, linker, sysroot policy; do not redistribute proprietary SDK without permission. macOS arm64 then Linux x86_64; Linux arm64/Windows/Wasm later with CI. Release artifacts verify checksums; signatures and attestations are optional. No curl-pipe-shell requirement. Package registry protocol: index signed metadata, archive by hash, immutable published versions, yank (not deletion) and advisory metadata. Operator and domain OPEN. Start local directory registry for tests, not public service. Archive extraction rejects traversal, symlinks outside root, decompression bombs, duplicate paths/case collisions, executable scripts. See 13.
 
 Optional SQLite adapter archives must match the compiler target and adapter ABI
 and include a hash-linked metadata sidecar; package output places the archive
@@ -386,3 +386,28 @@ incomplete. D169/ADR 0131 permits tag-based release publication with that state
 disclosed; it does not mark the inventory complete or establish license
 compliance. Local packaging does not sign the sidecar or establish upstream
 artifact provenance. Release signatures and attestations remain optional.
+
+### Version-tag releases
+
+Push a `vMAJOR.MINOR.PATCH` tag matching the version in the generated package
+manifests to run the release workflow. The Linux x86_64 and macOS arm64 jobs
+each run release tests, build the compiler/runtime/SQLite adapter, package the
+toolchain and target kit, and smoke-test the extracted toolchain. Only after
+both jobs succeed does the publish job create a GitHub Release and attach each
+target's archives, SHA-256 files, SBOM, notices and release manifest. The
+asset-preparation step rejects a tag/version mismatch, missing target, source
+commit mismatch or archive digest/size mismatch.
+
+After the owner explicitly requests publication, replace `X.Y.Z` with the
+version present in the release manifests and run:
+
+```sh
+git tag -a vX.Y.Z -m "Scatto vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+The release is unsigned; Sigstore signature and provenance attestation are
+optional. D169/ADR 0131 permits publishing with unresolved notices, but the
+assets and release notes must retain and disclose `NOASSERTION`, unresolved
+entries and `complete=false`. Manual workflow dispatch builds and uploads
+workflow artifacts only. Release access follows the repository's visibility.
