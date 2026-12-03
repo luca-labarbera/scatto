@@ -1,0 +1,349 @@
+{
+  "schema": "scatto.codegen-switch.paired-ab.v1",
+  "compiler": {
+    "path": "/Volumes/SSD/Codex/scatto/scatto-spec/target/release/scatto",
+    "sha256": "a5976d6de69ad6780dcc1dae5a90373ba2bd2fa626d2d148390d798479e0ca02"
+  },
+  "workload": {
+    "name": "stats_workload_o5_range_proofs",
+    "project": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/opt/realistic/scatto/stats_workload",
+    "source": "/Volumes/SSD/Codex/scatto/scatto-spec/benches/opt/realistic/scatto/stats_workload/src/main.sctt",
+    "source_sha256": "56c9591ba923425879ecebd754178d16b03a88f5ceacf9eba502508b54bc7662",
+    "expected_stdout": "124866028\n83788\n24993\n"
+  },
+  "comparison": {
+    "switch": "SCATTO_OPT_RANGE",
+    "off_value": "0",
+    "on_value": "1",
+    "off_commit": "0eba74f",
+    "on_commit": "0eba74f",
+    "off_executable_sha256": "f592b4b1157c8daaafe397af135ea06e96f6fcb56c29d5c85be9bd97fb34ce20",
+    "on_executable_sha256": "df08e4d957fabfdbd936a85464fa539e1c6f613bb1b4e2cf8612046d305f2b00",
+    "fixed_switches": {
+      "SCATTO_OPT_INLINE": "1",
+      "SCATTO_OPT_MAP_UNIQUE": "1",
+      "SCATTO_OPT_ARRAY_UNIQUE": "1",
+      "SCATTO_OPT_RANGE": "1",
+      "SCATTO_OPT_TRUSTED_ACCESS": "1",
+      "SCATTO_OPT_TRUSTED_MAP_ACCESS": "0",
+      "SCATTO_OPT_LOCAL_SSA": "1",
+      "SCATTO_OPT_CONDITION": "1"
+    },
+    "rounds": 21,
+    "executions_per_round": 3,
+    "warmups": 3,
+    "resource_samples": 5,
+    "timing": "process wall time includes startup; paired order alternates"
+  },
+  "host": {
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64"
+  },
+  "warmups": [
+    {
+      "round": 1,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.603334,
+      "on_median_ms": 3.409167,
+      "paired_speedup": 1.0569543821115246
+    },
+    {
+      "round": 2,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.919875,
+      "on_median_ms": 3.158625,
+      "paired_speedup": 0.9244133127547589
+    },
+    {
+      "round": 3,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.275416,
+      "on_median_ms": 3.10525,
+      "paired_speedup": 1.0547994525400533
+    }
+  ],
+  "samples_raw": [
+    {
+      "round": 4,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.113375,
+      "on_median_ms": 3.209542,
+      "paired_speedup": 0.970037157949639
+    },
+    {
+      "round": 5,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.015833,
+      "on_median_ms": 3.203208,
+      "paired_speedup": 0.9415039547853278
+    },
+    {
+      "round": 6,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.972958,
+      "on_median_ms": 2.988125,
+      "paired_speedup": 0.9949242417904204
+    },
+    {
+      "round": 7,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.098333,
+      "on_median_ms": 2.875083,
+      "paired_speedup": 1.0776499321932618
+    },
+    {
+      "round": 8,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.908792,
+      "on_median_ms": 2.851833,
+      "paired_speedup": 1.019972768391417
+    },
+    {
+      "round": 9,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.127542,
+      "on_median_ms": 3.092708,
+      "paired_speedup": 1.0112632683072569
+    },
+    {
+      "round": 10,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.949958,
+      "on_median_ms": 3.1095,
+      "paired_speedup": 0.9486920726804953
+    },
+    {
+      "round": 11,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.068583,
+      "on_median_ms": 2.890375,
+      "paired_speedup": 1.0616556675171906
+    },
+    {
+      "round": 12,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.951417,
+      "on_median_ms": 2.844667,
+      "paired_speedup": 1.0375263607304477
+    },
+    {
+      "round": 13,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.047541,
+      "on_median_ms": 2.865916,
+      "paired_speedup": 1.063374153324801
+    },
+    {
+      "round": 14,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.258542,
+      "on_median_ms": 3.228791,
+      "paired_speedup": 1.0092142848515124
+    },
+    {
+      "round": 15,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.118459,
+      "on_median_ms": 3.418917,
+      "paired_speedup": 0.9121189546280299
+    },
+    {
+      "round": 16,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.063917,
+      "on_median_ms": 3.323916,
+      "paired_speedup": 0.9217793109091806
+    },
+    {
+      "round": 17,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 2.960375,
+      "on_median_ms": 2.930375,
+      "paired_speedup": 1.0102375975771019
+    },
+    {
+      "round": 18,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 2.97675,
+      "on_median_ms": 3.034917,
+      "paired_speedup": 0.9808340722332769
+    },
+    {
+      "round": 19,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.156083,
+      "on_median_ms": 2.988583,
+      "paired_speedup": 1.05604662811774
+    },
+    {
+      "round": 20,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.131833,
+      "on_median_ms": 2.975292,
+      "paired_speedup": 1.0526136594324187
+    },
+    {
+      "round": 21,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.471667,
+      "on_median_ms": 3.2965,
+      "paired_speedup": 1.0531372667981191
+    },
+    {
+      "round": 22,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.25625,
+      "on_median_ms": 2.987167,
+      "paired_speedup": 1.0900796641098407
+    },
+    {
+      "round": 23,
+      "order": [
+        "off",
+        "on"
+      ],
+      "off_median_ms": 3.167459,
+      "on_median_ms": 2.93575,
+      "paired_speedup": 1.0789266797240908
+    },
+    {
+      "round": 24,
+      "order": [
+        "on",
+        "off"
+      ],
+      "off_median_ms": 3.059167,
+      "on_median_ms": 2.87475,
+      "paired_speedup": 1.0641506217931993
+    }
+  ],
+  "summary": {
+    "off_median_ms": 3.068583,
+    "on_median_ms": 2.988125,
+    "paired_speedup_median": 1.019972768391417,
+    "paired_speedup_bootstrap_95_percent_interval": [
+      0.9949242417904204,
+      1.05604662811774
+    ],
+    "resource_samples": {
+      "off": {
+        "median_peak_rss_bytes": 1671168,
+        "instructions_retired": 30089419,
+        "samples": [
+          {
+            "peak_rss_bytes": 1671168,
+            "instructions_retired": 30089419
+          },
+          {
+            "peak_rss_bytes": 1671168,
+            "instructions_retired": 30105024
+          },
+          {
+            "peak_rss_bytes": 1671168,
+            "instructions_retired": 30048130
+          },
+          {
+            "peak_rss_bytes": 1671168,
+            "instructions_retired": 30111048
+          },
+          {
+            "peak_rss_bytes": 1671168,
+            "instructions_retired": 30050468
+          }
+        ]
+      },
+      "on": {
+        "median_peak_rss_bytes": 1687552,
+        "instructions_retired": 27592571,
+        "samples": [
+          {
+            "peak_rss_bytes": 1687552,
+            "instructions_retired": 27592571
+          },
+          {
+            "peak_rss_bytes": 1687552,
+            "instructions_retired": 27546528
+          },
+          {
+            "peak_rss_bytes": 1687552,
+            "instructions_retired": 27572376
+          },
+          {
+            "peak_rss_bytes": 1687552,
+            "instructions_retired": 27526596
+          },
+          {
+            "peak_rss_bytes": 1687552,
+            "instructions_retired": 27590360
+          }
+        ]
+      }
+    }
+  }
+}

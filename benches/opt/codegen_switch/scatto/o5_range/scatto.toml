@@ -1,0 +1,5 @@
+[package]
+name = "o5_range"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"

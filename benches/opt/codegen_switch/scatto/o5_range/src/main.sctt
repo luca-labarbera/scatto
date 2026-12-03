@@ -1,0 +1,15 @@
+import std.io as io
+
+fn main() -> Unit effects [Console] {
+    let mut index = 0
+    let mut checksum = 0
+    while index < 1000000 {
+        let shifted = index + 10
+        let doubled = index * 2
+        let combined = doubled + shifted
+        let adjusted = combined - index
+        checksum = checksum + adjusted
+        index = index + 1
+    }
+    io.print_int(checksum)
+}
