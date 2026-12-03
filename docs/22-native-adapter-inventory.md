@@ -156,25 +156,49 @@ pointer use or changed thread affinity requires an update to this document,
 `docs/04-runtime-abi.md`, the relevant ADR and the N>1 gate tests in the same
 change. An unclassified symbol is unsupported under N>1 and fails closed.
 
-## Optional SQLite adapter (ABI 2)
+## Optional SQLite adapter (current ABI 4)
 
-These are adapter-owned symbols, outside `ALL_RUNTIME_SYMBOLS`. SQLite query
-operations execute synchronously on the managed owner thread behind the
-runtime `NativeBoundary`; no adapter thread calls generated Scatto code.
+These are adapter-owned symbols, outside `ALL_RUNTIME_SYMBOLS`. The runtime
+calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact match to
+`SQLITE_ADAPTER_ABI_VERSION = 4` before dispatch. A mismatch fails closed and
+maps to `DbError.Sqlite`. ABIs 2 and 3 are historical: ABI 2 added `query_int`
+and `NOT_FOUND`; ABI 3 added `query_int2` and typed `SqlKind` row validation.
+ABI 4 retains those connection, query and row-validation operations and adds
+the four reusable-statement exports below. SQLite operations execute
+synchronously on the managed owner thread behind `NativeBoundary`; no adapter
+thread calls generated Scatto code.
 
-| Entry point | Affinity | Blocking | Managed | Effect | N>1 gate |
-|---|---|---|---|---|---|
-| `scatto_sqlite_adapter_abi` | I | N | none | internal | scalar version handshake |
-| `scatto_sqlite_adapter_open` | P | O | none | Database | P7: bounded native I/O ownership |
-| `scatto_sqlite_adapter_close` | P | O | none | Database | P7: bounded native I/O ownership |
-| `scatto_sqlite_adapter_execute` | P | O | none | Database | P7: bounded native I/O ownership |
-| `scatto_sqlite_adapter_query_int` | P | O | none | Database | P7: bounded native I/O ownership |
-| `scatto_sqlite_adapter_query` | P | O | none | Database | P7: bounded native I/O ownership |
-| `scatto_sqlite_adapter_free_buffer` | P | N | none | Database | adapter-owned buffer lifetime |
+| Entry point | Runtime op | Affinity | Blocking | Managed | Effect | N>1 gate |
+|---|---:|---|---|---|---|---|
+| `scatto_sqlite_adapter_abi` | — | I | N | none | internal | exact ABI-v4 handshake |
+| `scatto_sqlite_adapter_open` | 1/2 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_close` | 5 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_execute` | 4 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_query_int` | 18 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_query_int2` | 19 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_query` | 3 | P | O | none | Database | P7: bounded native I/O ownership |
+| `scatto_sqlite_adapter_free_buffer` | — | P | N | none | Database | adapter-owned buffer lifetime |
+| `scatto_sqlite_adapter_prepare` | 27 | P | O | none | Database | copied SQL and generation-checked handle |
+| `scatto_sqlite_adapter_statement_query` | 28 | P | O | none | Database | copied bounded result; buffer freed by caller |
+| `scatto_sqlite_adapter_statement_execute` | 29 | P | O | none | Database | copied parameters; affected-row output |
+| `scatto_sqlite_adapter_statement_close` | 30 | P | O | none | Database | consumes statement; invalidates token |
 
-ABI 2 adds the scalar integer query symbol and `NOT_FOUND` status. The runtime
-requires an exact version match and maps a mismatch to `DbError.Sqlite`. See
-`docs/04-runtime-abi.md` and ADR 0099 for argument, type and row semantics.
+`SqliteStatementHandle` is a copied opaque generation-checked token, never a
+SQLite or Rust pointer; SQL bytes are copied into adapter-owned storage at
+prepare time. The adapter resolves each statement through its parent
+connection. Query output is adapter-owned until released with
+`scatto_sqlite_adapter_free_buffer` and the exact returned length. Stable
+status tags are `OK=0`, `INVALID_ARGUMENT=1`, `INVALID_HANDLE=2`, `LIMIT=3`,
+`SQLITE=4`, `TYPE=5`, `INVALID_UTF8=6`, `PANIC=7`, `NOT_FOUND=8`, and
+`CLOSED=9`. Previously issued handles used after explicit close, parent close
+or generation reuse return `DbError.Closed`; malformed, foreign,
+out-of-range or future-generation tokens return `DbError.InvalidHandle`.
+See `docs/04-runtime-abi.md`, ADR 0099 and ADR 0124 for operation, argument,
+type, row and resource-lifetime semantics.
+D162's ABI-v4 implementation and local verification are complete; the adapter
+and CLI evidence is recorded in [STATUS.md](../STATUS.md). No dedicated
+cross-language statement-reuse profile exists, so no performance claim is
+made. M6.2 remains in progress beyond D162.
 
 ## Optional HTTP server adapter (ABI 1)
 

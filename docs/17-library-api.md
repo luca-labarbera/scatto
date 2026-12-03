@@ -205,7 +205,7 @@ of the public language or adapter contract.
 
 Task-returning signatures here are synchronous function declarations returning lazy tasks (implemented through async lowering); call sites await them directly or through the documented await-only combinators. `Response` remains affine. `response_header_values` borrows Response and preserves repeated fields in wire order, including repeated `Set-Cookie`; it returns a bounded, rooted `Array<String>` under runtime ABI `0.27.0`. `body_bytes`/`body_text` consume the buffered response. `session_stream` opens a bounded pull stream; `stream_next` borrows it for one pull and returns `None` at EOF, which remains stable on later pulls. `stream_status` and `stream_header_values` read the captured response metadata. `using` owns stream cleanup; explicit close is available for a non-`using` local. A direct task-owned `ResponseStream` may remain live across await and generated async `while` checkpoints under ADR 0103/D141; budget Yield preserves it, while cancellation checkpoints close it exactly once. It is also closed on explicit/session close, task completion or task removal. Cancellation shuts down only that stream's isolated transport agent; one pending pull per stream is allowed. Other affine resources remain subject to E4002 across await. `HttpSession` and `ResponseStream` cannot be stored in user aggregates. `using` closes resources in reverse lexical order; closing a session cancels its operations and closes its streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session and process. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin caller headers never forward automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. ADR 0102/D140 permits a direct HttpSession local owned by the active async task to remain live across await; task completion, cancellation checkpoints and task removal close it exactly once. Its task may be awaited directly or wrapped by `task.timeout`. Cookie jars are capped at 300 cookies and 256 KiB estimated storage (serialized cookie plus 128 bytes bookkeeping per entry); overflow fails with HttpError.Protocol without committing partial Set-Cookie values. The generated Cookie header is capped at 4096 bytes, and at most 4096 sessions are live per process. The runtime validates `SessionOptions`; the ABI-5 adapter revalidates the serialized payload and owns per-session clients plus an isolated bounded worker per active stream. Runtime ABI `0.29.0` and adapter ABI `5` add the stream implementation. The optional adapter performs all blocking network I/O; no managed poll blocks. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
 
-### `std.sqlite` first source slice (M6.2 / X3.1, partial)
+### `std.sqlite` source API (M6.2 / X3.1-X3.2, partial overall; D162 implemented)
 
 ```text
 std.sqlite.open_readonly(path: String) -> Result<Connection, DbError> effects [Database, FileRead, FileWrite]
@@ -215,6 +215,10 @@ std.sqlite.query_int(connection: Connection, sql: String, parameters: Array<SqlV
 std.sqlite.query_int2(connection: Connection, sql: String, first: Int, second: Int) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.execute(connection: Connection, sql: String, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
 std.sqlite.close(connection: Connection) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.prepare(connection: Connection, sql: String) -> Result<Statement, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.statement_query(statement: Statement, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.statement_execute(statement: Statement, parameters: Array<SqlValue>) -> Result<Int, DbError> effects [Database, FileRead, FileWrite]
+std.sqlite.close_statement(statement: Statement) -> Result<Unit, DbError> effects [Database, FileRead, FileWrite]
 ```
 
 The twelve pure value constructors and checked conversions shown in
@@ -240,8 +244,29 @@ bounded parameter array and rejects write statements; it does not materialize
 query result arrays or inspect later rows.
 `query_int2` applies the same scalar result and read-only rules while binding
 exactly two `Int` values directly, without a temporary `Array<SqlValue>`.
-This first slice does not expose statement handles, schema generation/binding,
-transactions or migrations and does not complete M6.2/X3.2.
+The implemented D162 API adds the four reusable-statement signatures above.
+`Statement` is local and affine, supports `using`, and cannot be copied,
+captured, stored in an aggregate or live across an async checkpoint. It is tied
+to the exact generation of the `Connection` that prepared it. `prepare`
+accepts one nonempty SQL statement within the existing 1 MiB limit and does
+not execute it; at most 64 statement handles may be live per connection.
+Statement operations verify live generations and exact parameter count,
+bind values positionally and clear bindings on success and failure. Query
+requires read-only SQL and returns copied positional rows under existing
+SQLite row, column and transfer limits. Execute preserves the existing
+authorizer and returns the affected-row count. Closing a statement consumes
+it; closing its connection invalidates its child statements. Later use of a
+previously issued statement token after explicit close, parent close or
+generation reuse returns `DbError.Closed`. Malformed, foreign, out-of-range
+or future-generation tokens return `DbError.InvalidHandle`. The adapter ABI
+contract advances to v4; the runtime ABI remains unchanged.
+
+ADR 0124 records the accepted and implemented source contract. Focused test and
+tool evidence is recorded in [STATUS.md](../STATUS.md). There is no dedicated
+cross-language profile for statement reuse, so no performance claim is made.
+M6.2 remains in progress. Schema binding, stale-schema errors, transactions
+and migrations remain outside this D162 slice and do not complete the
+milestone.
 
 For `query`, callers define a typed row decoder explicitly in Scatto: check
 the projected width with `array.len`, use `array.get` at selected column
@@ -271,7 +296,7 @@ the compiler or set `SCATTO_SQLITE_ADAPTER_ARCHIVE`.
 | Package | First supported operation | Required result/ownership |
 |---|---|---|
 | html | parse(String) -> Result<Document, HtmlError>; select(Document, String) -> Result<Array<Node>, HtmlError> | Document/Node immutable snapshots or safe handle ADR, malformed selectors errors, bounded tree |
-| sqlite | See the implemented first source slice above; the remaining contract includes prepared-statement handles, schema binding, transactions and migrations | Connection affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
+| sqlite | See the implemented source slice and D162 prepared-statement API above; schema binding, transactions and migrations remain staged | Connection and Statement affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
 | config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
 | cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |
 | regex | compile(String) -> Result<Pattern, RegexError>; is_match(Pattern, String) -> Bool | finite bounded regex engine, invalid syntax typed error |

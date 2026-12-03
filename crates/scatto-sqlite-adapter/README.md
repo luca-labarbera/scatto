@@ -2,8 +2,15 @@
 
 This crate implements the optional native SQLite adapter linked by checked
 Scatto programs that use `std.sqlite`. It uses pinned `rusqlite` 0.43.0 and
-bundled SQLite source. The adapter exposes SQLite ABI v3 for opening,
-closing, executing, and querying with copied typed parameter records.
+bundled SQLite source. The current adapter handshake is ABI v4. It retains
+the connection API for opening, closing, executing, and querying with copied
+typed parameter records and adds the reusable-statement operations specified
+by owner-approved ADR 0124 (D162). This reference describes the ABI contract;
+implementation and local verification evidence are recorded in
+[STATUS.md](../../STATUS.md). ABIs v2 and v3 are historical: v2 added
+`query_int` and `NOT_FOUND`; v3 added `query_int2` and typed `SqlKind` row
+validation. The current v4 surface retains those operations and adds reusable
+statements.
 
 `query` returns an adapter-owned bounded result buffer released through the
 matching free function. `query_int` returns the first row's single SQLite
@@ -14,6 +21,28 @@ all positional values, enforce parameter and transfer limits, and use the
 same SQLite authorizer.
 `query_int2` applies the same scalar contract with exactly two direct `i64`
 bindings, avoiding the parameter wire buffer used by `query_int`.
+
+## Reusable statements (ADR 0124 / D162, implemented)
+
+The source API adds `prepare`, `statement_query`, `statement_execute` and
+`close_statement`. A `Statement` is an affine local resource tied to the exact
+generation of its parent connection. Handles are copied generation-checked
+tokens; no SQLite or rusqlite pointer crosses the ABI. One connection may
+have at most 64 live statement handles. `prepare` accepts one nonempty SQL
+statement up to 1 MiB and does not execute it. Every operation checks exact
+parameter arity and clears bindings after success or failure. Query requires
+a read-only statement and returns bounded copied rows; execute preserves the
+adapter authorizer and returns the affected-row count. Closing a connection
+invalidates its child statements. A previously issued token used after
+explicit close, parent close or generation reuse returns `DbError.Closed`;
+malformed, foreign, out-of-range or future-generation tokens return
+`DbError.InvalidHandle`. Schema binding, stale-schema errors, transactions
+and migrations remain out of scope. See ADR 0124 for the complete accepted
+contract. The adapter suite passes 39 unit tests and one doctest. The Scatto
+CLI `sqlite_statements` fixture passes in Debug and Release with GC stress
+enabled; see `STATUS.md` for the focused verification record. There is no
+dedicated cross-language profile for statement reuse, so no performance claim
+is made. The wider M6.2 milestone remains in progress.
 
 The process-wide handle registry uses opaque generation-checked tokens and a
 per-connection mutex. The runtime validates manifest filesystem roots before

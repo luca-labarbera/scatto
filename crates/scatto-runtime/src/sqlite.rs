@@ -29,6 +29,7 @@ const DB_ERROR_SQLITE: u64 = 4;
 const DB_ERROR_TYPE_MISMATCH: u64 = 5;
 const DB_ERROR_INVALID_UTF8: u64 = 6;
 const DB_ERROR_INVALID_HANDLE: u64 = 7;
+const DB_ERROR_CLOSED: u64 = 8;
 const BUSY_TIMEOUT_MS: u64 = 5_000;
 const SQL_VALUE_HEADER_SIZE: usize = abi::SQLITE_VALUE_RECORD_HEADER_SIZE;
 // Bytes and String payload allocations have an additional usize length prefix;
@@ -58,6 +59,26 @@ unsafe extern "C" {
         output: *mut AdapterHandle,
     ) -> u32;
     fn scatto_sqlite_adapter_close(handle: AdapterHandle) -> u32;
+    fn scatto_sqlite_adapter_prepare(
+        handle: AdapterHandle,
+        sql: *const u8,
+        sql_len: usize,
+        output: *mut abi::SqliteStatementHandle,
+    ) -> u32;
+    fn scatto_sqlite_adapter_statement_close(handle: abi::SqliteStatementHandle) -> u32;
+    fn scatto_sqlite_adapter_statement_execute(
+        handle: abi::SqliteStatementHandle,
+        parameters: *const u8,
+        parameters_len: usize,
+        changes_out: *mut u64,
+    ) -> u32;
+    fn scatto_sqlite_adapter_statement_query(
+        handle: abi::SqliteStatementHandle,
+        parameters: *const u8,
+        parameters_len: usize,
+        buffer_out: *mut *mut u8,
+        length_out: *mut usize,
+    ) -> u32;
     fn scatto_sqlite_adapter_execute(
         handle: AdapterHandle,
         sql: *const u8,
@@ -154,6 +175,10 @@ fn dispatch(
         abi::SQLITE_OP_QUERY => query(args, array_descriptor, rows_descriptor),
         abi::SQLITE_OP_QUERY_INT => query_int(args),
         abi::SQLITE_OP_QUERY_INT2 => query_int2(args),
+        abi::SQLITE_OP_PREPARE => prepare(args),
+        abi::SQLITE_OP_STATEMENT_QUERY => statement_query(args, array_descriptor, rows_descriptor),
+        abi::SQLITE_OP_STATEMENT_EXECUTE => statement_execute(args, array_descriptor),
+        abi::SQLITE_OP_STATEMENT_CLOSE => statement_close(args),
         abi::SQLITE_OP_KIND_NULL => kind_value(args, abi::SQLITE_VALUE_NULL),
         abi::SQLITE_OP_KIND_INT => kind_value(args, abi::SQLITE_VALUE_INT),
         abi::SQLITE_OP_KIND_FLOAT => kind_value(args, abi::SQLITE_VALUE_FLOAT),
@@ -397,6 +422,121 @@ fn query(
         Ok(rows) => ok(rows as u64),
         Err(error) => err(error),
     }
+}
+
+fn prepare(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 2 || args.contains(&0) {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
+    let Ok(sql) = str::from_utf8(sql) else {
+        return err(DB_ERROR_INVALID_UTF8);
+    };
+    if sql.is_empty() || sql.len() > abi::SQLITE_MAX_SQL_BYTES {
+        return err(DB_ERROR_LIMIT);
+    }
+    let mut statement = abi::SqliteStatementHandle::default();
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: the managed SQL remains rooted through the call and the
+        // adapter copies it before returning. `statement` is writable output.
+        unsafe {
+            scatto_sqlite_adapter_prepare(
+                AdapterHandle(args[0]),
+                sql.as_ptr(),
+                sql.len(),
+                &mut statement,
+            )
+        }
+    };
+    status_result(status, statement.0)
+}
+
+fn statement_query(
+    args: &[u64],
+    array_descriptor: *const ObjectDescriptor,
+    rows_descriptor: *const ObjectDescriptor,
+) -> SqliteResultWords {
+    if args.len() != 2 || args.contains(&0) {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    if array_descriptor.is_null() || rows_descriptor.is_null() {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let parameters = match encode_parameters(args[1] as usize) {
+        Ok(parameters) => parameters,
+        Err(error) => return err(error),
+    };
+    let mut buffer = ptr::null_mut();
+    let mut length = 0_usize;
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: encoded parameters remain live for the complete adapter call
+        // and both output slots are writable.
+        unsafe {
+            scatto_sqlite_adapter_statement_query(
+                abi::SqliteStatementHandle(args[0]),
+                parameters.as_ptr(),
+                parameters.len(),
+                &mut buffer,
+                &mut length,
+            )
+        }
+    };
+    if status != abi::SQLITE_STATUS_OK {
+        return err(error_from_adapter_status(status));
+    }
+    let owned = QueryBuffer {
+        pointer: buffer,
+        length,
+    };
+    if owned.pointer.is_null() || owned.length == 0 || owned.length > abi::SQLITE_MAX_TRANSFER_BYTES
+    {
+        return err(DB_ERROR_LIMIT);
+    }
+    // SAFETY: this exact adapter-owned buffer is valid until `owned` drops.
+    let bytes = unsafe { slice::from_raw_parts(owned.pointer, owned.length) };
+    match materialize_query(bytes, array_descriptor, rows_descriptor) {
+        Ok(rows) => ok(rows as u64),
+        Err(error) => err(error),
+    }
+}
+
+fn statement_execute(args: &[u64], array_descriptor: *const ObjectDescriptor) -> SqliteResultWords {
+    if args.len() != 2 || args.contains(&0) || array_descriptor.is_null() {
+        return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    let parameters = match encode_parameters(args[1] as usize) {
+        Ok(parameters) => parameters,
+        Err(error) => return err(error),
+    };
+    let mut changes = 0_u64;
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: encoded parameters remain live for the complete adapter call
+        // and `changes` is writable output.
+        unsafe {
+            scatto_sqlite_adapter_statement_execute(
+                abi::SqliteStatementHandle(args[0]),
+                parameters.as_ptr(),
+                parameters.len(),
+                &mut changes,
+            )
+        }
+    };
+    status_result(status, changes)
+}
+
+fn statement_close(args: &[u64]) -> SqliteResultWords {
+    if args.len() != 1 || args[0] == 0 {
+        return err(DB_ERROR_INVALID_HANDLE);
+    }
+    let status = {
+        let _native = worker::NativeBoundary::enter();
+        // SAFETY: this is an opaque token value and is never dereferenced.
+        unsafe { scatto_sqlite_adapter_statement_close(abi::SqliteStatementHandle(args[0])) }
+    };
+    status_result(status, 0)
 }
 
 fn query_int(args: &[u64]) -> SqliteResultWords {
@@ -848,6 +988,7 @@ fn status_result(status: u32, payload: u64) -> SqliteResultWords {
 fn error_from_adapter_status(status: u32) -> u64 {
     match status {
         abi::SQLITE_STATUS_INVALID_HANDLE => DB_ERROR_INVALID_HANDLE,
+        abi::SQLITE_STATUS_CLOSED => DB_ERROR_CLOSED,
         abi::SQLITE_STATUS_LIMIT => DB_ERROR_LIMIT,
         abi::SQLITE_STATUS_TYPE => DB_ERROR_TYPE_MISMATCH,
         abi::SQLITE_STATUS_NOT_FOUND => DB_ERROR_NOT_FOUND,
@@ -1050,9 +1191,15 @@ mod tests {
 
     #[test]
     fn adapter_statuses_map_to_closed_db_error_tags() {
+        assert_eq!(DB_ERROR_INVALID_HANDLE, 7);
+        assert_eq!(DB_ERROR_CLOSED, 8);
         assert_eq!(
             error_from_adapter_status(abi::SQLITE_STATUS_INVALID_HANDLE),
             DB_ERROR_INVALID_HANDLE
+        );
+        assert_eq!(
+            error_from_adapter_status(abi::SQLITE_STATUS_CLOSED),
+            DB_ERROR_CLOSED
         );
         assert_eq!(
             error_from_adapter_status(abi::SQLITE_STATUS_LIMIT),

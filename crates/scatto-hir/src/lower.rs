@@ -1462,6 +1462,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "IndexError" => Some(Type::IndexError),
         "ReadFile" => Some(Type::ReadFile),
         "Connection" => Some(Type::SqliteConnection),
+        "Statement" => Some(Type::SqliteStatement),
         "DbError" => Some(Type::DbError),
         "SqlValue" => Some(Type::SqlValue),
         "SqlKind" => Some(Type::SqlKind),

@@ -4578,6 +4578,10 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         Constructor::DbError(scatto_hir::DbErrorVariant::InvalidHandle),
                         Vec::new(),
                     ),
+                    (
+                        Constructor::DbError(scatto_hir::DbErrorVariant::Closed),
+                        Vec::new(),
+                    ),
                 ],
                 rest,
                 budget,

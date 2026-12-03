@@ -104,6 +104,8 @@ impl Type {
     pub const StreamChunkHttpResult: Self = Self(90);
     pub const SqlKind: Self = Self(91);
     pub const SqlKindArray: Self = Self(92);
+    pub const SqliteStatement: Self = Self(93);
+    pub const SqliteStatementDbResult: Self = Self(94);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -234,6 +236,7 @@ pub enum ResourceKind {
     Response,
     Server,
     SqliteConnection,
+    SqliteStatement,
     HttpSession,
     ResponseStream,
 }
@@ -590,6 +593,14 @@ impl Default for TypeTable {
             ),
             (Type::SqlKind, TypeKind::Opaque(OpaqueKind::SqlKind)),
             (Type::SqlKindArray, TypeKind::Array(Type::SqlKind)),
+            (
+                Type::SqliteStatement,
+                TypeKind::Resource(ResourceKind::SqliteStatement),
+            ),
+            (
+                Type::SqliteStatementDbResult,
+                TypeKind::Result(Type::SqliteStatement, Type::DbError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -700,6 +711,7 @@ impl TypeTable {
             TypeKind::Resource(
                 ResourceKind::ReadFile
                     | ResourceKind::SqliteConnection
+                    | ResourceKind::SqliteStatement
                     | ResourceKind::HttpSession
                     | ResourceKind::ResponseStream
             )
@@ -709,7 +721,11 @@ impl TypeTable {
     pub fn is_generic_resource_close(&self, ty: Type) -> bool {
         matches!(
             self.kind(ty),
-            TypeKind::Resource(ResourceKind::ReadFile | ResourceKind::SqliteConnection)
+            TypeKind::Resource(
+                ResourceKind::ReadFile
+                    | ResourceKind::SqliteConnection
+                    | ResourceKind::SqliteStatement,
+            )
         )
     }
 
@@ -940,6 +956,7 @@ impl TypeTable {
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
             TypeKind::Resource(ResourceKind::Server) => "Server".to_owned(),
             TypeKind::Resource(ResourceKind::SqliteConnection) => "Connection".to_owned(),
+            TypeKind::Resource(ResourceKind::SqliteStatement) => "Statement".to_owned(),
             TypeKind::Resource(ResourceKind::HttpSession) => "HttpSession".to_owned(),
             TypeKind::Resource(ResourceKind::ResponseStream) => "ResponseStream".to_owned(),
             TypeKind::FsError => "FsError".to_owned(),
@@ -1075,6 +1092,8 @@ mod tests {
         assert!(table.is_direct_resource(Type::ResponseStream));
         assert!(table.is_generic_resource_close(Type::ReadFile));
         assert!(table.is_generic_resource_close(Type::SqliteConnection));
+        assert!(table.is_generic_resource_close(Type::SqliteStatement));
+        assert_eq!(table.name(Type::SqliteStatement), "Statement");
         assert!(!table.is_generic_resource_close(Type::HttpSession));
         assert!(!table.is_generic_resource_close(Type::ResponseStream));
         assert!(table.contains_resource(Type::HttpSessionResult));

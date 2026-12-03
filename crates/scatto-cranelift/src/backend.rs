@@ -4201,6 +4201,8 @@ impl FunctionEmitter<'_, '_> {
                     BuiltinFunction::SqliteQuery
                         | BuiltinFunction::SqliteQueryInt
                         | BuiltinFunction::SqlValidateRow
+                        | BuiltinFunction::SqliteStatementQuery
+                        | BuiltinFunction::SqliteStatementExecute
                 ) {
                     self.container_descriptor(Type::SqlValueArray)?
                 } else {
@@ -4208,6 +4210,9 @@ impl FunctionEmitter<'_, '_> {
                 };
                 let rows_desc = match *builtin {
                     BuiltinFunction::SqliteQuery => {
+                        self.container_descriptor(Type::SqlValueArrayArray)?
+                    }
+                    BuiltinFunction::SqliteStatementQuery => {
                         self.container_descriptor(Type::SqlValueArrayArray)?
                     }
                     BuiltinFunction::SqlValidateRow => {
@@ -4906,7 +4911,10 @@ impl FunctionEmitter<'_, '_> {
             Inst::ResourceClose { result, resource } => {
                 let resource_type = self.value_type(*resource)?;
                 let resource = self.scalar(*resource)?;
-                if resource_type == Type::SqliteConnection {
+                if matches!(
+                    resource_type,
+                    Type::SqliteConnection | Type::SqliteStatement
+                ) {
                     let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
                         StackSlotKind::ExplicitSlot,
                         8,
@@ -4922,10 +4930,12 @@ impl FunctionEmitter<'_, '_> {
                         3,
                     ));
                     let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
-                    let op = self
-                        .builder
-                        .ins()
-                        .iconst(types::I32, i64::from(scatto_abi::sqlite::SQLITE_OP_CLOSE));
+                    let operation = if resource_type == Type::SqliteStatement {
+                        scatto_abi::sqlite::SQLITE_OP_STATEMENT_CLOSE
+                    } else {
+                        scatto_abi::sqlite::SQLITE_OP_CLOSE
+                    };
+                    let op = self.builder.ins().iconst(types::I32, i64::from(operation));
                     let count = self.builder.ins().iconst(types::I64, 1);
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     let call = self.builder.ins().call(
@@ -4943,8 +4953,24 @@ impl FunctionEmitter<'_, '_> {
                             .ins()
                             .load(types::I64, MemFlagsData::trusted(), output, 0);
                     let tag_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 1);
+                    let cleanup_ok = if resource_type == Type::SqliteStatement {
+                        let error_payload =
+                            self.builder
+                                .ins()
+                                .load(types::I64, MemFlagsData::trusted(), output, 8);
+                        let tag_error = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 0);
+                        let error_closed = self.builder.ins().icmp_imm_u(
+                            IntCC::Equal,
+                            error_payload,
+                            i64::from(scatto_mir::DbErrorVariant::Closed.index()),
+                        );
+                        let error_is_closed = self.builder.ins().band(tag_error, error_closed);
+                        self.builder.ins().bor(tag_ok, error_is_closed)
+                    } else {
+                        tag_ok
+                    };
                     let done = self.builder.create_block();
-                    self.builder.ins().brif(tag_ok, done, &[], fail, &[]);
+                    self.builder.ins().brif(cleanup_ok, done, &[], fail, &[]);
                     self.builder.switch_to_block(fail);
                     self.emit_unconditional_trap(TrapCode::InternalUnreachable);
                     self.builder.switch_to_block(done);
@@ -5199,7 +5225,7 @@ impl FunctionEmitter<'_, '_> {
             } => {
                 let tag = if matches!(
                     self.program.types.kind(self.value_type(*value)?),
-                    TypeKind::Opaque(OpaqueKind::HttpError)
+                    TypeKind::Opaque(OpaqueKind::HttpError | OpaqueKind::DbError)
                 ) {
                     let raw = self.scalar(*value)?;
                     self.builder.ins().ireduce(types::I32, raw)
@@ -8102,6 +8128,10 @@ fn sqlite_operation(builtin: BuiltinFunction) -> Option<i32> {
         BuiltinFunction::SqliteQueryInt2 => SQLITE_OP_QUERY_INT2,
         BuiltinFunction::SqliteExecute => SQLITE_OP_EXECUTE,
         BuiltinFunction::SqliteClose => SQLITE_OP_CLOSE,
+        BuiltinFunction::SqlitePrepare => SQLITE_OP_PREPARE,
+        BuiltinFunction::SqliteStatementQuery => SQLITE_OP_STATEMENT_QUERY,
+        BuiltinFunction::SqliteStatementExecute => SQLITE_OP_STATEMENT_EXECUTE,
+        BuiltinFunction::SqliteCloseStatement => SQLITE_OP_STATEMENT_CLOSE,
         BuiltinFunction::SqlValueNull => SQLITE_OP_VALUE_NULL,
         BuiltinFunction::SqlValueInt => SQLITE_OP_VALUE_INT,
         BuiltinFunction::SqlValueFloat => SQLITE_OP_VALUE_FLOAT,

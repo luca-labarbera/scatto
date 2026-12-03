@@ -1965,6 +1965,10 @@ impl<'a> FunctionLowerer<'a> {
                         | BuiltinFunction::SqliteQueryInt2
                         | BuiltinFunction::SqliteExecute
                         | BuiltinFunction::SqliteClose
+                        | BuiltinFunction::SqlitePrepare
+                        | BuiltinFunction::SqliteStatementQuery
+                        | BuiltinFunction::SqliteStatementExecute
+                        | BuiltinFunction::SqliteCloseStatement
                         | BuiltinFunction::SqlValueNull
                         | BuiltinFunction::SqlValueInt
                         | BuiltinFunction::SqlValueFloat
@@ -2631,6 +2635,13 @@ impl<'a> FunctionLowerer<'a> {
                 0..=3 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid TaskError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::DbError) => {
+                if tag < scatto_hir::DbErrorVariant::ALL.len() as u32 {
+                    Ok(Vec::new())
+                } else {
+                    Err(self.invalid("invalid DbError tag during MIR lowering", None))
+                }
+            }
             scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::HttpError) => match tag {
                 0..=9 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid HttpError tag during MIR lowering", None)),

@@ -24,8 +24,9 @@ pub const MAX_COLUMNS: usize = 256;
 pub const MAX_CELL_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
-// One entry covers the repeated-SQL scalar hot path and bounds retained SQL.
-const QUERY_INT_STATEMENT_CACHE_CAPACITY: usize = 1;
+/// Maximum number of live statement handles owned by one connection.
+pub const MAX_STATEMENTS_PER_CONNECTION: usize = 64;
+const STATEMENT_CACHE_CAPACITY: usize = MAX_STATEMENTS_PER_CONNECTION;
 /// Maximum number of tracked connection slots, including retired slots.
 pub const MAX_CONNECTIONS: usize = 1024;
 
@@ -62,6 +63,7 @@ pub enum ErrorKind {
     TypeMismatch,
     InvalidUtf8,
     ResultLimit,
+    Closed,
 }
 
 #[derive(Debug)]
@@ -111,11 +113,40 @@ impl ConnectionHandle {
     }
 }
 
+/// Opaque identifier for one reusable statement owned by a live connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StatementHandle {
+    registry: u64,
+    slot: u32,
+    generation: u32,
+}
+
+impl StatementHandle {
+    fn to_abi(self) -> scatto_abi::sqlite::SqliteStatementHandle {
+        scatto_abi::sqlite::SqliteStatementHandle(
+            (u64::from(self.generation) << 32) | (u64::from(self.slot) + 1),
+        )
+    }
+}
+
 #[derive(Default)]
 struct ConnectionSlot {
     generation: u32,
     database: Option<Arc<Mutex<Option<Database>>>>,
     retired: bool,
+}
+
+#[derive(Default)]
+struct StatementSlot {
+    generation: u32,
+    owner: Option<ConnectionHandle>,
+    statement: Option<Arc<Mutex<Option<StatementEntry>>>>,
+    retired: bool,
+}
+
+struct StatementEntry {
+    database: Arc<Mutex<Option<Database>>>,
+    sql: String,
 }
 
 /// Bounded registry for opaque, generation-checked SQLite connection handles.
@@ -126,6 +157,7 @@ struct ConnectionSlot {
 pub struct ConnectionRegistry {
     identity: u64,
     slots: Vec<ConnectionSlot>,
+    statement_slots: Vec<StatementSlot>,
     live: usize,
 }
 
@@ -142,6 +174,7 @@ impl ConnectionRegistry {
         Ok(Self {
             identity,
             slots: Vec::new(),
+            statement_slots: Vec::new(),
             live: 0,
         })
     }
@@ -209,6 +242,206 @@ impl ConnectionRegistry {
         })
     }
 
+    fn decode_abi_statement_handle(
+        &self,
+        handle: scatto_abi::sqlite::SqliteStatementHandle,
+    ) -> Result<StatementHandle, Error> {
+        let index = u32::try_from(handle.0 & u64::from(u32::MAX)).map_err(|_| invalid_handle())?;
+        let generation = u32::try_from(handle.0 >> 32).map_err(|_| invalid_handle())?;
+        if index == 0 || generation == 0 {
+            return Err(invalid_handle());
+        }
+        Ok(StatementHandle {
+            registry: self.identity,
+            slot: index - 1,
+            generation,
+        })
+    }
+
+    /// Validates and registers one reusable SQL statement for a live connection.
+    pub fn prepare(
+        &mut self,
+        connection: ConnectionHandle,
+        sql: &str,
+    ) -> Result<StatementHandle, Error> {
+        validate_request(sql, &[])?;
+        let database = self.database_shared(connection)?;
+        {
+            let database = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            database
+                .as_ref()
+                .ok_or_else(invalid_handle)?
+                .validate_statement(sql)?;
+        }
+
+        let connection_statement_count = self
+            .statement_slots
+            .iter()
+            .filter(|slot| slot.owner == Some(connection) && slot.statement.is_some())
+            .count();
+        if connection_statement_count >= MAX_STATEMENTS_PER_CONNECTION {
+            return Err(Error::new(
+                ErrorKind::HandleLimit,
+                "SQLite statement limit reached for connection",
+            ));
+        }
+
+        if let Some((index, slot)) = self
+            .statement_slots
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.statement.is_none() && !slot.retired)
+        {
+            let slot_index = u32::try_from(index).map_err(|_| {
+                Error::new(ErrorKind::HandleLimit, "SQLite statement slot overflow")
+            })?;
+            slot.owner = Some(connection);
+            slot.statement = Some(Arc::new(Mutex::new(Some(StatementEntry {
+                database,
+                sql: sql.to_owned(),
+            }))));
+            return Ok(StatementHandle {
+                registry: self.identity,
+                slot: slot_index,
+                generation: slot.generation,
+            });
+        }
+
+        let index = u32::try_from(self.statement_slots.len())
+            .map_err(|_| Error::new(ErrorKind::HandleLimit, "SQLite statement slot overflow"))?;
+        self.statement_slots.push(StatementSlot {
+            generation: 1,
+            owner: Some(connection),
+            statement: Some(Arc::new(Mutex::new(Some(StatementEntry {
+                database,
+                sql: sql.to_owned(),
+            })))),
+            retired: false,
+        });
+        Ok(StatementHandle {
+            registry: self.identity,
+            slot: index,
+            generation: 1,
+        })
+    }
+
+    /// Executes one previously validated statement with fresh bindings.
+    pub fn statement_execute(
+        &self,
+        handle: StatementHandle,
+        parameters: &[Value],
+    ) -> Result<usize, Error> {
+        let statement = self.statement(handle)?;
+        let statement = statement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = statement.as_ref().ok_or_else(closed_handle)?;
+        let database = entry
+            .database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        database
+            .as_ref()
+            .ok_or_else(closed_handle)?
+            .statement_execute(&entry.sql, parameters)
+    }
+
+    /// Queries one previously validated read-only statement.
+    pub fn statement_query(
+        &self,
+        handle: StatementHandle,
+        parameters: &[Value],
+    ) -> Result<QueryResult, Error> {
+        let statement = self.statement(handle)?;
+        let statement = statement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = statement.as_ref().ok_or_else(closed_handle)?;
+        let database = entry
+            .database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        database
+            .as_ref()
+            .ok_or_else(closed_handle)?
+            .query(&entry.sql, parameters)
+    }
+
+    /// Invalidates one statement handle. Repeated and stale closes fail closed.
+    pub fn close_statement(&mut self, handle: StatementHandle) -> Result<(), Error> {
+        let slot = self.statement_slot_mut(handle)?;
+        slot.owner = None;
+        let statement = slot.statement.take().ok_or_else(invalid_handle)?;
+        retire_statement_slot(slot);
+        statement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        Ok(())
+    }
+
+    fn statement(
+        &self,
+        handle: StatementHandle,
+    ) -> Result<Arc<Mutex<Option<StatementEntry>>>, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
+        let slot = self
+            .statement_slots
+            .get(handle.slot as usize)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(if handle.generation < slot.generation {
+                closed_handle()
+            } else {
+                invalid_handle()
+            });
+        }
+        slot.statement.as_ref().cloned().ok_or_else(closed_handle)
+    }
+
+    fn statement_slot_mut(&mut self, handle: StatementHandle) -> Result<&mut StatementSlot, Error> {
+        if handle.registry != self.identity {
+            return Err(invalid_handle());
+        }
+        let slot = self
+            .statement_slots
+            .get_mut(handle.slot as usize)
+            .ok_or_else(invalid_handle)?;
+        if slot.generation != handle.generation {
+            return Err(if handle.generation < slot.generation {
+                closed_handle()
+            } else {
+                invalid_handle()
+            });
+        }
+        if slot.statement.is_none() {
+            return Err(closed_handle());
+        }
+        if slot.owner.is_none() {
+            return Err(invalid_handle());
+        }
+        Ok(slot)
+    }
+
+    fn invalidate_statement_children(&mut self, connection: ConnectionHandle) {
+        for slot in &mut self.statement_slots {
+            if slot.owner == Some(connection) {
+                slot.owner = None;
+                if let Some(statement) = slot.statement.take() {
+                    statement
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                }
+                retire_statement_slot(slot);
+            }
+        }
+    }
+
     /// Closes a connection exactly once; stale and repeated handles are errors.
     pub fn close(&mut self, handle: ConnectionHandle) -> Result<(), Error> {
         let database = self.detach(handle)?;
@@ -221,6 +454,7 @@ impl ConnectionRegistry {
 
     fn detach(&mut self, handle: ConnectionHandle) -> Result<Arc<Mutex<Option<Database>>>, Error> {
         let database = self.database_shared(handle)?;
+        self.invalidate_statement_children(handle);
         let slot = self.slot_mut(handle)?;
         if !slot
             .database
@@ -334,6 +568,18 @@ fn invalid_handle() -> Error {
     Error::new(ErrorKind::InvalidHandle, "invalid or stale SQLite handle")
 }
 
+fn closed_handle() -> Error {
+    Error::new(ErrorKind::Closed, "SQLite statement has been closed")
+}
+
+fn retire_statement_slot(slot: &mut StatementSlot) {
+    if slot.generation == u32::MAX {
+        slot.retired = true;
+    } else {
+        slot.generation += 1;
+    }
+}
+
 static FFI_REGISTRY: OnceLock<Mutex<Option<ConnectionRegistry>>> = OnceLock::new();
 static FFI_HANDLE_CACHE_ENABLED: OnceLock<bool> = OnceLock::new();
 type SharedDatabase = Arc<Mutex<Option<Database>>>;
@@ -427,6 +673,24 @@ fn with_ffi_database<T>(
     with_locked_ffi_database(connection, operation)
 }
 
+fn with_ffi_statement<T>(
+    handle: scatto_abi::sqlite::SqliteStatementHandle,
+    operation: impl FnOnce(&Database, &str) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let statement = with_ffi_registry(|registry| {
+        registry.statement(registry.decode_abi_statement_handle(handle)?)
+    })?;
+    let statement = statement
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = statement.as_ref().ok_or_else(closed_handle)?;
+    let database = entry
+        .database
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    operation(database.as_ref().ok_or_else(closed_handle)?, &entry.sql)
+}
+
 fn with_locked_ffi_database<T>(
     connection: Arc<Mutex<Option<Database>>>,
     operation: impl FnOnce(&Database) -> Result<T, Error>,
@@ -444,6 +708,7 @@ fn ffi_status(result: Result<(), Error>) -> u32 {
         Ok(()) => SQLITE_STATUS_OK,
         Err(error) => match error.kind() {
             ErrorKind::InvalidHandle => SQLITE_STATUS_INVALID_HANDLE,
+            ErrorKind::Closed => SQLITE_STATUS_CLOSED,
             ErrorKind::InvalidLimit | ErrorKind::HandleLimit | ErrorKind::ResultLimit => {
                 SQLITE_STATUS_LIMIT
             }
@@ -527,6 +792,172 @@ pub extern "C" fn scatto_sqlite_adapter_close(handle: scatto_abi::sqlite::Sqlite
     match result {
         Ok(result) => ffi_status(result),
         Err(_) => scatto_abi::sqlite::SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Prepares and registers one reusable SQL template for a live connection.
+///
+/// # Safety
+///
+/// `sql` must be non-null and point to `sql_len` readable bytes for this call.
+/// `output` must be writable. SQL is copied into adapter-owned storage before
+/// the statement handle is returned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_prepare(
+    handle: scatto_abi::sqlite::SqliteHandle,
+    sql: *const u8,
+    sql_len: usize,
+    output: *mut scatto_abi::sqlite::SqliteStatementHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if handle.0 == 0 || sql.is_null() || output.is_null() {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    if sql_len == 0 || sql_len > SQLITE_MAX_SQL_BYTES {
+        return SQLITE_STATUS_LIMIT;
+    }
+    // SAFETY: the C contract guarantees this bounded input slice is readable
+    // for the duration of this synchronous call. The registry owns a copy.
+    let sql = unsafe { slice::from_raw_parts(sql, sql_len) };
+    let sql = match str::from_utf8(sql) {
+        Ok(sql) => sql,
+        Err(_) => return SQLITE_STATUS_INVALID_UTF8,
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| {
+            let connection = registry.decode_abi_handle(handle)?;
+            let statement = registry.prepare(connection, sql)?;
+            // SAFETY: output is non-null and writable by the ABI contract.
+            unsafe { output.write(statement.to_abi()) };
+            Ok(())
+        })
+    })) {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Closes one reusable statement handle. Connection close invalidates children.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_sqlite_adapter_statement_close(
+    handle: scatto_abi::sqlite::SqliteStatementHandle,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if handle.0 == 0 {
+        return SQLITE_STATUS_INVALID_HANDLE;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_registry(|registry| {
+            let statement = registry.decode_abi_statement_handle(handle)?;
+            registry.close_statement(statement)
+        })
+    })) {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Executes one registered statement with copied, typed parameters.
+///
+/// # Safety
+///
+/// For nonzero `parameters_len`, `parameters` must point to a readable slice
+/// for this synchronous call. `changes_out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_statement_execute(
+    handle: scatto_abi::sqlite::SqliteStatementHandle,
+    parameters: *const u8,
+    parameters_len: usize,
+    changes_out: *mut u64,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if handle.0 == 0 {
+        return SQLITE_STATUS_INVALID_HANDLE;
+    }
+    if changes_out.is_null() || (parameters_len != 0 && parameters.is_null()) {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    if parameters_len > SQLITE_MAX_TRANSFER_BYTES {
+        return SQLITE_STATUS_LIMIT;
+    }
+    // SAFETY: pointer and bounded length are validated. The decoder owns the
+    // resulting values before any SQLite operation begins.
+    let bytes = if parameters_len == 0 {
+        Vec::new()
+    } else {
+        unsafe { slice::from_raw_parts(parameters, parameters_len) }.to_vec()
+    };
+    let values = match decode_values(&bytes) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        with_ffi_statement(handle, |database, sql| {
+            database.statement_execute(sql, &values)
+        })
+        .map(|changes| {
+            // SAFETY: output is non-null and writable by the ABI contract.
+            unsafe { changes_out.write(u64::try_from(changes).unwrap_or(u64::MAX)) };
+        })
+    })) {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
+    }
+}
+
+/// Queries one registered read-only statement into an adapter-owned buffer.
+///
+/// # Safety
+///
+/// For nonzero `parameters_len`, `parameters` must point to a readable slice
+/// for this synchronous call. Both output pointers must be writable. On
+/// success the buffer must be released with `scatto_sqlite_adapter_free_buffer`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_sqlite_adapter_statement_query(
+    handle: scatto_abi::sqlite::SqliteStatementHandle,
+    parameters: *const u8,
+    parameters_len: usize,
+    buffer_out: *mut *mut u8,
+    length_out: *mut usize,
+) -> u32 {
+    use scatto_abi::sqlite::*;
+    if handle.0 == 0 {
+        return SQLITE_STATUS_INVALID_HANDLE;
+    }
+    if buffer_out.is_null() || length_out.is_null() || (parameters_len != 0 && parameters.is_null())
+    {
+        return SQLITE_STATUS_INVALID_ARGUMENT;
+    }
+    if parameters_len > SQLITE_MAX_TRANSFER_BYTES {
+        return SQLITE_STATUS_LIMIT;
+    }
+    // SAFETY: pointer and bounded length are validated. The decoder owns the
+    // resulting values before any SQLite operation begins.
+    let bytes = if parameters_len == 0 {
+        Vec::new()
+    } else {
+        unsafe { slice::from_raw_parts(parameters, parameters_len) }.to_vec()
+    };
+    let values = match decode_values(&bytes) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        let query = with_ffi_statement(handle, |database, sql| database.query(sql, &values))?;
+        let encoded = encode_query_result(&query)?;
+        let mut boxed = encoded.into_boxed_slice();
+        let length = boxed.len();
+        let pointer = boxed.as_mut_ptr();
+        std::mem::forget(boxed);
+        // SAFETY: output pointers are non-null and writable by the caller.
+        unsafe {
+            buffer_out.write(pointer);
+            length_out.write(length);
+        }
+        Ok(())
+    })) {
+        Ok(result) => ffi_status(result),
+        Err(_) => SQLITE_STATUS_PANIC,
     }
 }
 
@@ -989,7 +1420,7 @@ impl Database {
             }
         };
         let mut connection = SqliteConnection::open_with_flags(path, flags)?;
-        connection.set_prepared_statement_cache_capacity(QUERY_INT_STATEMENT_CACHE_CAPACITY);
+        connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
         connection.busy_timeout(busy_timeout)?;
         connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         connection.set_db_config(
@@ -1016,11 +1447,37 @@ impl Database {
     pub fn execute(&self, sql: &str, parameters: &[Value]) -> Result<usize, Error> {
         validate_request(sql, parameters)?;
         let values = bind_values(parameters);
-        let changed = self
-            .connection
-            .prepare(sql)?
-            .execute(rusqlite::params_from_iter(values))?;
+        let changed = if sql == sql.trim() {
+            self.connection
+                .prepare_cached(sql)?
+                .execute(rusqlite::params_from_iter(values))?
+        } else {
+            self.connection
+                .prepare(sql)?
+                .execute(rusqlite::params_from_iter(values))?
+        };
         Ok(changed)
+    }
+
+    fn statement_execute(&self, sql: &str, parameters: &[Value]) -> Result<usize, Error> {
+        validate_request(sql, parameters)?;
+        if sql == sql.trim() {
+            let mut statement = self.connection.prepare_cached(sql)?;
+            execute_with_statement(&mut statement, parameters)
+        } else {
+            let mut statement = self.connection.prepare(sql)?;
+            execute_with_statement(&mut statement, parameters)
+        }
+    }
+
+    fn validate_statement(&self, sql: &str) -> Result<(), Error> {
+        validate_request(sql, &[])?;
+        if sql == sql.trim() {
+            drop(self.connection.prepare_cached(sql)?);
+        } else {
+            drop(self.connection.prepare(sql)?);
+        }
+        Ok(())
     }
 
     pub fn query(&self, sql: &str, parameters: &[Value]) -> Result<QueryResult, Error> {
@@ -1245,13 +1702,39 @@ fn bind_values(parameters: &[Value]) -> Vec<SqliteValue> {
         .collect()
 }
 
+fn execute_with_statement(
+    statement: &mut rusqlite::Statement<'_>,
+    parameters: &[Value],
+) -> Result<usize, Error> {
+    if statement.parameter_count() != parameters.len() {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "statement parameter count is invalid",
+        ));
+    }
+    let values = bind_values(parameters);
+    Ok(statement.execute(rusqlite::params_from_iter(values))?)
+}
+
 fn query_on(
     connection: &SqliteConnection,
     sql: &str,
     parameters: &[Value],
 ) -> Result<QueryResult, Error> {
+    if sql == sql.trim() {
+        let mut statement = connection.prepare_cached(sql)?;
+        query_with_statement(&mut statement, parameters)
+    } else {
+        let mut statement = connection.prepare(sql)?;
+        query_with_statement(&mut statement, parameters)
+    }
+}
+
+fn query_with_statement(
+    statement: &mut rusqlite::Statement<'_>,
+    parameters: &[Value],
+) -> Result<QueryResult, Error> {
     let values = bind_values(parameters);
-    let mut statement = connection.prepare(sql)?;
     if !statement.readonly() {
         return Err(Error::new(
             ErrorKind::Sqlite,
@@ -1265,10 +1748,59 @@ fn query_on(
         ));
     }
 
-    let columns = statement
-        .column_names()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let mut rows = statement.query(rusqlite::params_from_iter(values))?;
+    // SQLite may auto-reprepare a cached statement on the first step after a
+    // schema change. Read metadata after stepping so the output buffer matches
+    // the actual row width rather than the stale pre-step column count.
+    let first_row = rows.next()?;
+    let (columns, first_row) = match first_row {
+        Some(row) => {
+            let active_statement = row.as_ref();
+            if active_statement.column_count() > MAX_COLUMNS {
+                return Err(Error::new(
+                    ErrorKind::InvalidLimit,
+                    "query column count is invalid",
+                ));
+            }
+            let columns = active_statement
+                .column_names()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            (columns, Some(row))
+        }
+        None => {
+            // rusqlite resets Rows and clears its statement reference at DONE.
+            // The prepared Statement retains refreshed metadata after the step.
+            drop(rows);
+            if statement.column_count() > MAX_COLUMNS {
+                return Err(Error::new(
+                    ErrorKind::InvalidLimit,
+                    "query column count is invalid",
+                ));
+            }
+            let columns = statement
+                .column_names()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let transfer_bytes = columns.iter().map(String::len).sum::<usize>();
+            if transfer_bytes > MAX_TRANSFER_BYTES {
+                return Err(Error::new(
+                    ErrorKind::ResultLimit,
+                    "query column names exceed 64 MiB in total",
+                ));
+            }
+            return Ok(QueryResult {
+                columns,
+                rows: Vec::new(),
+            });
+        }
+    };
+    if columns.len() > MAX_COLUMNS {
+        return Err(Error::new(
+            ErrorKind::InvalidLimit,
+            "query column count is invalid",
+        ));
+    }
     let mut transfer_bytes = columns.iter().map(String::len).sum::<usize>();
     if transfer_bytes > MAX_TRANSFER_BYTES {
         return Err(Error::new(
@@ -1276,11 +1808,15 @@ fn query_on(
             "query column names exceed 64 MiB in total",
         ));
     }
-    let mut rows = statement.query(rusqlite::params_from_iter(values))?;
     let mut result = QueryResult {
         columns,
         rows: Vec::new(),
     };
+    if let Some(row) = first_row {
+        result
+            .rows
+            .push(read_query_row(row, &result.columns, &mut transfer_bytes)?);
+    }
     while let Some(row) = rows.next()? {
         if result.rows.len() == MAX_ROWS {
             return Err(Error::new(
@@ -1288,21 +1824,31 @@ fn query_on(
                 "query exceeds 10000 rows",
             ));
         }
-        let mut values = Vec::with_capacity(result.columns.len());
-        for index in 0..result.columns.len() {
-            let raw = row.get_ref(index)?;
-            transfer_bytes = transfer_bytes.saturating_add(value_ref_size(raw));
-            if transfer_bytes > MAX_TRANSFER_BYTES {
-                return Err(Error::new(
-                    ErrorKind::ResultLimit,
-                    "query result exceeds 64 MiB in total",
-                ));
-            }
-            values.push(read_value(raw)?);
-        }
-        result.rows.push(values);
+        result
+            .rows
+            .push(read_query_row(row, &result.columns, &mut transfer_bytes)?);
     }
     Ok(result)
+}
+
+fn read_query_row(
+    row: &rusqlite::Row<'_>,
+    columns: &[String],
+    transfer_bytes: &mut usize,
+) -> Result<Vec<Value>, Error> {
+    let mut values = Vec::with_capacity(columns.len());
+    for index in 0..columns.len() {
+        let raw = row.get_ref(index)?;
+        *transfer_bytes = transfer_bytes.saturating_add(value_ref_size(raw));
+        if *transfer_bytes > MAX_TRANSFER_BYTES {
+            return Err(Error::new(
+                ErrorKind::ResultLimit,
+                "query result exceeds 64 MiB in total",
+            ));
+        }
+        values.push(read_value(raw)?);
+    }
+    Ok(values)
 }
 
 fn query_int_on(
@@ -1362,25 +1908,39 @@ fn query_int2_with_statement(
             "query_int2 requires exactly two parameters",
         ));
     }
-    let value = statement
-        .query_row(rusqlite::params![first, second], |row| {
-            Ok(match row.get_ref(0)? {
-                ValueRef::Integer(value) => Some(value),
-                _ => None,
-            })
-        })
-        .map_err(|error| match error {
-            rusqlite::Error::QueryReturnedNoRows => {
-                Error::new(ErrorKind::NotFound, "query_int2 returned no rows")
+    let mut rows = statement.query(rusqlite::params![first, second])?;
+    match rows.next()? {
+        Some(row) => {
+            if row.as_ref().column_count() != 1 {
+                return Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int2 requires exactly one output column",
+                ));
             }
-            error => error.into(),
-        })?;
-    value.ok_or_else(|| {
-        Error::new(
-            ErrorKind::TypeMismatch,
-            "query_int2 result column must have SQLite INTEGER storage class",
-        )
-    })
+            match row.get_ref(0)? {
+                ValueRef::Integer(value) => Ok(value),
+                _ => Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int2 result column must have SQLite INTEGER storage class",
+                )),
+            }
+        }
+        None => {
+            // Rows clears its statement reference on SQLITE_DONE; inspect the
+            // statement itself, whose metadata reflects any auto-reprepare.
+            drop(rows);
+            if statement.column_count() != 1 {
+                return Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int2 requires exactly one output column",
+                ));
+            }
+            Err(Error::new(
+                ErrorKind::NotFound,
+                "query_int2 returned no rows",
+            ))
+        }
+    }
 }
 
 fn query_int_with_statement(
@@ -1407,15 +1967,37 @@ fn query_int_with_statement(
         ));
     }
     let mut rows = statement.query(rusqlite::params_from_iter(values))?;
-    let row = rows
-        .next()?
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, "query_int returned no rows"))?;
-    match row.get_ref(0)? {
-        ValueRef::Integer(value) => Ok(value),
-        _ => Err(Error::new(
-            ErrorKind::TypeMismatch,
-            "query_int result column must have SQLite INTEGER storage class",
-        )),
+    match rows.next()? {
+        Some(row) => {
+            if row.as_ref().column_count() != 1 {
+                return Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int requires exactly one output column",
+                ));
+            }
+            match row.get_ref(0)? {
+                ValueRef::Integer(value) => Ok(value),
+                _ => Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int result column must have SQLite INTEGER storage class",
+                )),
+            }
+        }
+        None => {
+            // Rows clears its statement reference on SQLITE_DONE; inspect the
+            // statement itself, whose metadata reflects any auto-reprepare.
+            drop(rows);
+            if statement.column_count() != 1 {
+                return Err(Error::new(
+                    ErrorKind::TypeMismatch,
+                    "query_int requires exactly one output column",
+                ));
+            }
+            Err(Error::new(
+                ErrorKind::NotFound,
+                "query_int returned no rows",
+            ))
+        }
     }
 }
 
@@ -1670,6 +2252,111 @@ mod tests {
     }
 
     #[test]
+    fn cached_queries_refresh_column_width_after_schema_change() {
+        let fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (id INTEGER NOT NULL)", &[])
+            .expect("create table");
+        fixture
+            .database()
+            .execute("INSERT INTO records VALUES (7)", &[])
+            .expect("insert row");
+
+        let before = fixture
+            .database()
+            .query("SELECT * FROM records", &[])
+            .expect("initial cached query");
+        assert_eq!(before.columns, ["id"]);
+        assert_eq!(before.rows, [[Value::Int(7)]]);
+        assert_eq!(
+            fixture
+                .database()
+                .query_int("SELECT * FROM records WHERE id = ?1", &[Value::Int(7)])
+                .expect("initial scalar query"),
+            7
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_int2("SELECT * FROM records WHERE id = ?1 AND ?2 = ?2", 7, 7)
+                .expect("initial two-parameter scalar query"),
+            7
+        );
+
+        fixture
+            .database()
+            .execute(
+                "ALTER TABLE records ADD COLUMN label TEXT DEFAULT 'new'",
+                &[],
+            )
+            .expect("alter table");
+        let after = fixture
+            .database()
+            .query("SELECT * FROM records", &[])
+            .expect("query after cached-statement reprepare");
+        assert_eq!(after.columns, ["id", "label"]);
+        assert_eq!(after.rows, [[Value::Int(7), Value::Text("new".into())]]);
+
+        fixture
+            .database()
+            .query_int("SELECT * FROM records WHERE id = ?1", &[Value::Int(7)])
+            .expect_err("query_int rejects width after reprepare");
+        fixture
+            .database()
+            .query_int2("SELECT * FROM records WHERE id = ?1 AND ?2 = ?2", 7, 7)
+            .expect_err("query_int2 rejects width after reprepare");
+    }
+
+    #[test]
+    fn cached_scalar_queries_refresh_width_after_schema_change_with_no_rows() {
+        let fixture = TestDatabase::new();
+        fixture
+            .database()
+            .execute("CREATE TABLE records (id INTEGER NOT NULL)", &[])
+            .expect("create table");
+        let query_int_sql = "SELECT * FROM records WHERE id = ?1";
+        let query_int2_sql = "SELECT * FROM records WHERE id = ?1 AND ?2 = ?2";
+        assert_eq!(
+            fixture
+                .database()
+                .query_int(query_int_sql, &[Value::Int(7)])
+                .expect_err("no matching initial row")
+                .kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_int2(query_int2_sql, 7, 7)
+                .expect_err("no matching initial row")
+                .kind(),
+            ErrorKind::NotFound
+        );
+
+        fixture
+            .database()
+            .execute("ALTER TABLE records ADD COLUMN label TEXT", &[])
+            .expect("alter table");
+        assert_eq!(
+            fixture
+                .database()
+                .query_int(query_int_sql, &[Value::Int(7)])
+                .expect_err("query_int checks refreshed width with no rows")
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_int2(query_int2_sql, 7, 7)
+                .expect_err("query_int2 checks refreshed width with no rows")
+                .kind(),
+            ErrorKind::TypeMismatch
+        );
+    }
+
+    #[test]
     fn query_preserves_null_and_validates_actual_sqlite_types() {
         let fixture = TestDatabase::new();
         let rows = fixture
@@ -1729,6 +2416,265 @@ mod tests {
     }
 
     #[test]
+    fn prepared_statement_reuses_bindings_and_connection_close_invalidates_children() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (id INTEGER NOT NULL, label TEXT NOT NULL)",
+                &[],
+            )
+            .expect("create records table");
+
+        let insert = registry
+            .prepare(
+                connection,
+                "INSERT INTO records (id, label) VALUES (?1, ?2)",
+            )
+            .expect("prepare insert");
+        assert_eq!(
+            registry
+                .statement_execute(insert, &[])
+                .expect_err("wrong parameter count")
+                .kind(),
+            ErrorKind::InvalidLimit
+        );
+        for id in 0..4_i64 {
+            let label = Value::Text(format!("record-{id}"));
+            assert_eq!(
+                registry
+                    .statement_execute(insert, &[Value::Int(id), label])
+                    .expect("reuse prepared insert"),
+                1
+            );
+        }
+
+        let select = registry
+            .prepare(connection, "SELECT id, label FROM records WHERE id = ?1")
+            .expect("prepare select");
+        for id in 0..4_i64 {
+            let rows = registry
+                .statement_query(select, &[Value::Int(id)])
+                .expect("reuse prepared select");
+            assert_eq!(
+                rows.rows,
+                [[Value::Int(id), Value::Text(format!("record-{id}"))]]
+            );
+        }
+        registry
+            .close_statement(select)
+            .expect("close select statement");
+        assert_eq!(
+            registry
+                .statement_query(select, &[Value::Int(0)])
+                .expect_err("closed statement is stale")
+                .kind(),
+            ErrorKind::Closed
+        );
+
+        let child = registry
+            .prepare(connection, "SELECT ?1")
+            .expect("prepare child statement");
+        assert_eq!(child.slot, select.slot, "closed slot should be reused");
+        assert_ne!(child.generation, select.generation);
+        assert_eq!(
+            registry
+                .statement_query(select, &[Value::Int(1)])
+                .expect_err("old generation remains closed after slot reuse")
+                .kind(),
+            ErrorKind::Closed
+        );
+        registry.close(connection).expect("close parent connection");
+        assert_eq!(
+            registry
+                .statement_query(child, &[Value::Int(1)])
+                .expect_err("parent close invalidates child statement")
+                .kind(),
+            ErrorKind::Closed
+        );
+    }
+
+    #[test]
+    fn prepared_statement_resets_bindings_after_sqlite_execution_failure() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (id INTEGER NOT NULL UNIQUE)",
+                &[],
+            )
+            .expect("create unique records table");
+        registry
+            .execute(connection, "INSERT INTO records (id) VALUES (1)", &[])
+            .expect("insert duplicate candidate");
+
+        let insert = registry
+            .prepare(connection, "INSERT INTO records (id) VALUES (?1)")
+            .expect("prepare insert");
+        assert_eq!(
+            registry
+                .statement_execute(insert, &[Value::Int(1)])
+                .expect_err("duplicate value violates UNIQUE")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        assert_eq!(
+            registry
+                .statement_execute(insert, &[Value::Int(2)])
+                .expect("reuse statement after SQLite error"),
+            1
+        );
+        assert_eq!(
+            registry
+                .query(connection, "SELECT id FROM records ORDER BY id", &[])
+                .expect("read inserted rows")
+                .rows,
+            [[Value::Int(1)], [Value::Int(2)]]
+        );
+
+        registry
+            .close_statement(insert)
+            .expect("close insert statement");
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn prepare_validates_one_statement_without_executing_it() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (id INTEGER PRIMARY KEY)",
+                &[],
+            )
+            .expect("create records table");
+
+        let insert = registry
+            .prepare(connection, "INSERT INTO records (id) VALUES (?1)")
+            .expect("prepare must validate a statement");
+        let before = registry
+            .query(connection, "SELECT COUNT(*) FROM records", &[])
+            .expect("query before execution");
+        assert_eq!(before.rows, [[Value::Int(0)]]);
+
+        assert!(
+            registry.prepare(connection, "SELECT 1; SELECT 2").is_err(),
+            "one prepare call must reject SQL with a second statement"
+        );
+        assert_eq!(
+            registry
+                .statement_execute(insert, &[Value::Int(9)])
+                .expect("explicit execution after prepare"),
+            1
+        );
+        let after = registry
+            .query(connection, "SELECT id FROM records", &[])
+            .expect("query after explicit execution");
+        assert_eq!(after.rows, [[Value::Int(9)]]);
+        registry
+            .close_statement(insert)
+            .expect("close insert statement");
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn prepared_statement_query_rejects_write_statements() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        registry
+            .execute(
+                connection,
+                "CREATE TABLE records (id INTEGER NOT NULL)",
+                &[],
+            )
+            .expect("create records table");
+        let insert = registry
+            .prepare(connection, "INSERT INTO records (id) VALUES (?1)")
+            .expect("prepare write statement");
+
+        assert_eq!(
+            registry
+                .statement_query(insert, &[Value::Int(1)])
+                .expect_err("query rejects write statement")
+                .kind(),
+            ErrorKind::Sqlite
+        );
+        registry
+            .close_statement(insert)
+            .expect("close write statement");
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn prepared_statement_survives_sql_cache_eviction() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        let statement = registry
+            .prepare(connection, "SELECT ?1")
+            .expect("prepare logical statement");
+
+        for value in 0..=STATEMENT_CACHE_CAPACITY {
+            let sql = format!("SELECT {value}");
+            assert_eq!(
+                registry
+                    .query(connection, &sql, &[])
+                    .expect("fill bounded rusqlite cache")
+                    .rows[0][0],
+                Value::Int(value as i64)
+            );
+        }
+
+        assert_eq!(
+            registry
+                .statement_query(statement, &[Value::Int(42)])
+                .expect("logical statement remains reusable after cache eviction")
+                .rows,
+            [[Value::Int(42)]]
+        );
+        registry
+            .close_statement(statement)
+            .expect("close logical statement");
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
+    fn prepared_statement_limit_is_per_connection() {
+        let mut registry = ConnectionRegistry::new().expect("create registry");
+        let (_fixture, connection) = insert_test_connection(&mut registry);
+        let mut statements = Vec::new();
+        for _ in 0..MAX_STATEMENTS_PER_CONNECTION {
+            statements.push(
+                registry
+                    .prepare(connection, "SELECT ?1")
+                    .expect("prepare within per-connection cap"),
+            );
+        }
+        assert_eq!(
+            registry
+                .prepare(connection, "SELECT ?1")
+                .expect_err("enforce per-connection statement cap")
+                .kind(),
+            ErrorKind::HandleLimit
+        );
+        registry
+            .close_statement(statements.remove(0))
+            .expect("free one statement slot");
+        let reused = registry
+            .prepare(connection, "SELECT ?1")
+            .expect("reuse a closed statement slot");
+        assert!(statements.iter().all(|old| old.slot != reused.slot));
+        for statement in statements.into_iter().chain([reused]) {
+            registry
+                .close_statement(statement)
+                .expect("close all statement handles");
+        }
+        registry.close(connection).expect("close connection");
+    }
+
+    #[test]
     fn registry_identity_rejects_handle_from_another_registry() {
         let mut first_registry = ConnectionRegistry::new().expect("create first registry");
         let mut second_registry = ConnectionRegistry::new().expect("create second registry");
@@ -1759,6 +2705,16 @@ mod tests {
                 .kind(),
             ErrorKind::InvalidHandle
         );
+        let first_statement = first_registry
+            .prepare(first, "SELECT 1")
+            .expect("prepare owner statement");
+        assert_eq!(
+            second_registry
+                .statement_query(first_statement, &[])
+                .expect_err("foreign statement handle")
+                .kind(),
+            ErrorKind::InvalidHandle
+        );
         assert_eq!(
             first_registry
                 .query(first, "SELECT 1", &[])
@@ -1766,6 +2722,9 @@ mod tests {
                 .rows[0][0],
             Value::Int(1)
         );
+        first_registry
+            .close_statement(first_statement)
+            .expect("close owner statement");
         first_registry.close(first).expect("close first");
         second_registry.close(second).expect("close second");
     }
@@ -1863,6 +2822,132 @@ mod tests {
         assert_eq!(
             scatto_sqlite_adapter_close(handle),
             scatto_abi::sqlite::SQLITE_STATUS_INVALID_HANDLE
+        );
+    }
+
+    #[test]
+    fn c_abi_distinguishes_closed_statements_from_invalid_tokens() {
+        use scatto_abi::sqlite::*;
+
+        let zero = SqliteStatementHandle::default();
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(zero),
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+        let mut zero_changes = 0_u64;
+        // SAFETY: zero parameters are represented by null and changes is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_execute(
+                    zero,
+                    std::ptr::null(),
+                    0,
+                    &mut zero_changes,
+                )
+            },
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+        let mut zero_buffer = std::ptr::null_mut();
+        let mut zero_length = 0_usize;
+        // SAFETY: zero parameters are represented by null and both outputs are writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query(
+                    zero,
+                    std::ptr::null(),
+                    0,
+                    &mut zero_buffer,
+                    &mut zero_length,
+                )
+            },
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+
+        let fixture = TestDatabase::new();
+        let path = fixture
+            .path
+            .to_str()
+            .expect("UTF-8 fixture path")
+            .as_bytes();
+        let mut connection = SqliteHandle::default();
+        // SAFETY: path is a readable slice and connection is writable output.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_open(
+                    path.as_ptr(),
+                    path.len(),
+                    SQLITE_OPEN_READ_WRITE,
+                    0,
+                    &mut connection,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        let sql = b"SELECT ?1";
+        let mut statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and statement is writable output.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(connection, sql.as_ptr(), sql.len(), &mut statement)
+            },
+            SQLITE_STATUS_OK
+        );
+
+        let mut changes = 0_u64;
+        // SAFETY: zero parameters are represented by null and changes is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_execute(
+                    statement,
+                    std::ptr::null(),
+                    0,
+                    &mut changes,
+                )
+            },
+            SQLITE_STATUS_LIMIT
+        );
+        let mut wrong_arity_buffer = std::ptr::null_mut();
+        let mut wrong_arity_length = 0_usize;
+        // SAFETY: zero parameters are represented by null and both outputs are writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query(
+                    statement,
+                    std::ptr::null(),
+                    0,
+                    &mut wrong_arity_buffer,
+                    &mut wrong_arity_length,
+                )
+            },
+            SQLITE_STATUS_LIMIT
+        );
+        assert_eq!(scatto_sqlite_adapter_close(connection), SQLITE_STATUS_OK);
+
+        let mut buffer = std::ptr::null_mut();
+        let mut length = 0;
+        // SAFETY: zero parameters are represented by a null pointer and both
+        // output slots are writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query(
+                    statement,
+                    std::ptr::null(),
+                    0,
+                    &mut buffer,
+                    &mut length,
+                )
+            },
+            SQLITE_STATUS_CLOSED
+        );
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(statement),
+            SQLITE_STATUS_CLOSED
+        );
+
+        let malformed = SqliteStatementHandle(1_u64 << 32);
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(malformed),
+            SQLITE_STATUS_INVALID_HANDLE
         );
     }
 

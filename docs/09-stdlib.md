@@ -132,8 +132,10 @@ positions return `DbError.NotFound`; wrong arity or storage tags return
 generated automatically. ADR 0106/D144 records this explicit decoding
 contract; the CLI SQL fixture exercises a two-column Int/Text projection.
 
-This slice does not define a driver trait, generic query API, prepared
-statement handle, schema inference, reflection, transactions or migrations.
+This slice does not define a driver trait, generic query API, schema inference,
+reflection, transactions or migrations. Reusable SQLite statements are a
+separate approved `std.sqlite` resource contract under ADR 0124; they do not
+change this driver-independent codec or row-decoding contract.
 `SqlKind` is a closed opaque descriptor; only the six constructors above can
 create one, and it cannot be converted to an integer. `validate_row` requires
 exact width and matching per-position tags, returns `DbError.TypeMismatch` on
@@ -141,6 +143,44 @@ either mismatch and performs no coercion or allocation. Null is one exact kind;
 nullability policy is left to the caller's projection/decoder. A later
 source-level contract must define how drivers and declarative record schemas
 are represented before those features enter M5.5.
+
+## Reusable SQLite statements (M6.2 / D162, implemented; milestone in progress)
+
+ADR 0124 approves an affine, connection-bound `Statement` for repeated
+parameterized operations:
+
+```text
+std.sqlite.prepare(connection: Connection, sql: String) -> Result<Statement, DbError>
+std.sqlite.statement_query(statement: Statement, parameters: Array<SqlValue>) -> Result<Array<Array<SqlValue>>, DbError>
+std.sqlite.statement_execute(statement: Statement, parameters: Array<SqlValue>) -> Result<Int, DbError>
+std.sqlite.close_statement(statement: Statement) -> Result<Unit, DbError>
+```
+
+All four operations have `Database`, `FileRead` and `FileWrite` effects.
+`prepare` validates one nonempty SQL statement within the existing 1 MiB
+limit and does not execute it. The resulting local resource supports `using`,
+is affine, and cannot be copied, captured, stored in an aggregate or kept
+across an async checkpoint. It belongs to the exact generation of the
+connection that prepared it. The contract allows at most 64 live statement
+handles per connection.
+
+Each use checks the handle generations and exact SQL parameter count, binds
+the supplied `SqlValue`s positionally, and clears bindings after success or
+failure. `statement_query` accepts only read-only SQL and returns copied,
+bounded positional rows (`Array<Array<SqlValue>>`) under the existing SQLite
+row, column and transfer limits. `statement_execute` uses the existing SQL
+authorizer and returns the affected-row count. Closing a statement consumes
+it. Closing its connection invalidates all child statements; later use of a
+previously issued statement token after explicit close, parent close or
+generation reuse returns `DbError.Closed`. Malformed, foreign, out-of-range or
+future-generation tokens return `DbError.InvalidHandle`.
+
+D162 is implemented and locally verified; focused test and tool results are
+recorded in [STATUS.md](../STATUS.md). No dedicated cross-language profile
+measures statement reuse, so no performance claim is made. The wider M6.2
+milestone remains in progress. This slice does not add schema binding,
+stale-schema errors, transactions, migrations, reflection or generated row
+mapping.
 
 ## JSON design
 

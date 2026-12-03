@@ -6,7 +6,7 @@
 //! `scatto_sqlite_adapter_free_buffer` using the exact returned length.
 
 /// SQLite adapter ABI version expected by `scatto_runtime`.
-pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 3;
+pub const SQLITE_ADAPTER_ABI_VERSION: u64 = 4;
 
 pub const SQLITE_ADAPTER_ABI_SYMBOL: &str = "scatto_sqlite_adapter_abi";
 pub const SQLITE_ADAPTER_OPEN_SYMBOL: &str = "scatto_sqlite_adapter_open";
@@ -16,6 +16,10 @@ pub const SQLITE_ADAPTER_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_query";
 pub const SQLITE_ADAPTER_FREE_BUFFER_SYMBOL: &str = "scatto_sqlite_adapter_free_buffer";
 pub const SQLITE_ADAPTER_QUERY_INT_SYMBOL: &str = "scatto_sqlite_adapter_query_int";
 pub const SQLITE_ADAPTER_QUERY_INT2_SYMBOL: &str = "scatto_sqlite_adapter_query_int2";
+pub const SQLITE_ADAPTER_PREPARE_SYMBOL: &str = "scatto_sqlite_adapter_prepare";
+pub const SQLITE_ADAPTER_STATEMENT_CLOSE_SYMBOL: &str = "scatto_sqlite_adapter_statement_close";
+pub const SQLITE_ADAPTER_STATEMENT_EXECUTE_SYMBOL: &str = "scatto_sqlite_adapter_statement_execute";
+pub const SQLITE_ADAPTER_STATEMENT_QUERY_SYMBOL: &str = "scatto_sqlite_adapter_statement_query";
 pub const SQLITE_RUNTIME_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
 pub const SQLITE_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_sqlite_adapter.a";
 
@@ -45,6 +49,10 @@ pub const SQLITE_OP_KIND_TEXT: i32 = 23;
 pub const SQLITE_OP_KIND_BLOB: i32 = 24;
 pub const SQLITE_OP_KIND_BOOL: i32 = 25;
 pub const SQLITE_OP_VALIDATE_ROW: i32 = 26;
+pub const SQLITE_OP_PREPARE: i32 = 27;
+pub const SQLITE_OP_STATEMENT_QUERY: i32 = 28;
+pub const SQLITE_OP_STATEMENT_EXECUTE: i32 = 29;
+pub const SQLITE_OP_STATEMENT_CLOSE: i32 = 30;
 
 pub const SQLITE_MAX_SQL_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_PARAMETERS: usize = 256;
@@ -79,6 +87,8 @@ pub const SQLITE_STATUS_TYPE: u32 = 5;
 pub const SQLITE_STATUS_INVALID_UTF8: u32 = 6;
 pub const SQLITE_STATUS_PANIC: u32 = 7;
 pub const SQLITE_STATUS_NOT_FOUND: u32 = 8;
+/// A well-formed handle that referred to a resource which has been closed.
+pub const SQLITE_STATUS_CLOSED: u32 = 9;
 
 pub const SQLITE_MAX_PATH_BYTES: usize = 1024 * 1024;
 pub const SQLITE_MAX_BUSY_TIMEOUT_MS: u64 = 30_000;
@@ -92,6 +102,11 @@ pub const SQLITE_MAX_BUSY_TIMEOUT_MS: u64 = 30_000;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SqliteHandle(pub u64);
 
+/// Opaque generation-checked token for one prepared statement resource.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct SqliteStatementHandle(pub u64);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +115,11 @@ mod tests {
     fn handle_has_fixed_c_layout() {
         assert_eq!(std::mem::size_of::<SqliteHandle>(), 8);
         assert_eq!(std::mem::align_of::<SqliteHandle>(), 8);
+    }
+
+    #[test]
+    fn statement_handle_has_fixed_c_layout() {
+        assert_eq!(std::mem::size_of::<SqliteStatementHandle>(), 8);
+        assert_eq!(std::mem::align_of::<SqliteStatementHandle>(), 8);
     }
 }

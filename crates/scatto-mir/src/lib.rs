@@ -26,7 +26,7 @@ pub use range::{
     CheckedProof, Interval, RangeProofError, RangeProofs, prove_program, verify_proofs,
 };
 pub use scatto_hir::{
-    BuiltinFunction, NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type, TypeKind,
-    TypeTable,
+    BuiltinFunction, DbErrorVariant, NominalTypeId, NumericErrorVariant, OpaqueKind, Span, Type,
+    TypeKind, TypeTable,
 };
 pub use verify::{VerifyError, verify};

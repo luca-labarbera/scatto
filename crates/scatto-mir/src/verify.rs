@@ -2818,7 +2818,7 @@ fn constant_type(
             }
         }
         Constant::DbError(tag) => {
-            if tag <= 7 {
+            if tag < scatto_hir::DbErrorVariant::ALL.len() as u32 {
                 Ok(Type::DbError)
             } else {
                 Err(function_error(
@@ -3177,6 +3177,20 @@ fn tag_payload_types(
                 format!("HttpError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::Opaque(OpaqueKind::DbError) => {
+            if scatto_hir::DbErrorVariant::ALL
+                .iter()
+                .any(|variant| variant.index() == tag)
+            {
+                Ok(Vec::new())
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("DbError tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
         TypeKind::Nominal {
             declaration: id, ..
         } => {

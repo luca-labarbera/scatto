@@ -150,10 +150,11 @@ pub enum DbErrorVariant {
     TypeMismatch,
     InvalidUtf8,
     InvalidHandle,
+    Closed,
 }
 
 impl DbErrorVariant {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Denied,
         Self::NotFound,
         Self::InvalidPath,
@@ -162,6 +163,7 @@ impl DbErrorVariant {
         Self::TypeMismatch,
         Self::InvalidUtf8,
         Self::InvalidHandle,
+        Self::Closed,
     ];
 
     pub const fn index(self) -> u32 {
@@ -174,6 +176,7 @@ impl DbErrorVariant {
             Self::TypeMismatch => 5,
             Self::InvalidUtf8 => 6,
             Self::InvalidHandle => 7,
+            Self::Closed => 8,
         }
     }
 
@@ -187,6 +190,7 @@ impl DbErrorVariant {
             "TypeMismatch" => Some(Self::TypeMismatch),
             "InvalidUtf8" => Some(Self::InvalidUtf8),
             "InvalidHandle" => Some(Self::InvalidHandle),
+            "Closed" => Some(Self::Closed),
             _ => None,
         }
     }
@@ -890,6 +894,10 @@ pub enum BuiltinFunction {
     SqliteQueryInt2,
     SqliteExecute,
     SqliteClose,
+    SqlitePrepare,
+    SqliteStatementQuery,
+    SqliteStatementExecute,
+    SqliteCloseStatement,
     SqlValueNull,
     SqlValueInt,
     SqlValueFloat,
@@ -1007,6 +1015,10 @@ impl BuiltinFunction {
         Self::SqliteQueryInt2,
         Self::SqliteExecute,
         Self::SqliteClose,
+        Self::SqlitePrepare,
+        Self::SqliteStatementQuery,
+        Self::SqliteStatementExecute,
+        Self::SqliteCloseStatement,
         Self::SqlValueNull,
         Self::SqlValueInt,
         Self::SqlValueFloat,
@@ -1118,6 +1130,10 @@ impl BuiltinFunction {
             Self::SqliteQueryInt2 => "query_int2",
             Self::SqliteExecute => "execute",
             Self::SqliteClose => "close",
+            Self::SqlitePrepare => "prepare",
+            Self::SqliteStatementQuery => "statement_query",
+            Self::SqliteStatementExecute => "statement_execute",
+            Self::SqliteCloseStatement => "close_statement",
             Self::SqlValueNull => "null_value",
             Self::SqlValueInt => "int_value",
             Self::SqlValueFloat => "float_value",
@@ -1224,7 +1240,11 @@ impl BuiltinFunction {
             | Self::SqliteQueryInt
             | Self::SqliteQueryInt2
             | Self::SqliteExecute
-            | Self::SqliteClose => BuiltinModule::StdSqlite,
+            | Self::SqliteClose
+            | Self::SqlitePrepare
+            | Self::SqliteStatementQuery
+            | Self::SqliteStatementExecute
+            | Self::SqliteCloseStatement => BuiltinModule::StdSqlite,
             Self::SqlValueNull
             | Self::SqlValueInt
             | Self::SqlValueFloat
@@ -1358,6 +1378,11 @@ impl BuiltinFunction {
             }
             Self::SqliteQueryInt2 => &[Type::SqliteConnection, Type::String, Type::Int, Type::Int],
             Self::SqliteClose => &[Type::SqliteConnection],
+            Self::SqlitePrepare => &[Type::SqliteConnection, Type::String],
+            Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
+                &[Type::SqliteStatement, Type::SqlValueArray]
+            }
+            Self::SqliteCloseStatement => &[Type::SqliteStatement],
             Self::SqlValueNull => &[],
             Self::SqlValueInt => &[Type::Int],
             Self::SqlValueFloat => &[Type::Float],
@@ -1451,6 +1476,10 @@ impl BuiltinFunction {
             Self::SqliteQueryInt2 => Type::SqliteIntDbResult,
             Self::SqliteExecute => Type::SqliteIntDbResult,
             Self::SqliteClose => Type::SqliteUnitDbResult,
+            Self::SqlitePrepare => Type::SqliteStatementDbResult,
+            Self::SqliteStatementQuery => Type::SqliteRowsDbResult,
+            Self::SqliteStatementExecute => Type::SqliteIntDbResult,
+            Self::SqliteCloseStatement => Type::SqliteUnitDbResult,
             Self::SqlValueNull
             | Self::SqlValueInt
             | Self::SqlValueFloat
@@ -1556,9 +1585,13 @@ impl BuiltinFunction {
             Self::SqliteOpenReadOnly
             | Self::SqliteQuery
             | Self::SqliteQueryInt
-            | Self::SqliteQueryInt2 => EFFECTS_SQLITE_READ,
-            Self::SqliteOpenReadWrite | Self::SqliteExecute => EFFECTS_SQLITE_WRITE,
-            Self::SqliteClose => EFFECTS_SQLITE_CLOSE,
+            | Self::SqliteQueryInt2
+            | Self::SqlitePrepare
+            | Self::SqliteStatementQuery => EFFECTS_SQLITE_READ,
+            Self::SqliteOpenReadWrite | Self::SqliteExecute | Self::SqliteStatementExecute => {
+                EFFECTS_SQLITE_WRITE
+            }
+            Self::SqliteClose | Self::SqliteCloseStatement => EFFECTS_SQLITE_CLOSE,
             Self::SqlValueNull
             | Self::SqlValueInt
             | Self::SqlValueFloat
@@ -1623,6 +1656,11 @@ impl BuiltinFunction {
                 ParameterMode::Value,
             ],
             Self::SqliteClose => &[ParameterMode::Consume],
+            Self::SqlitePrepare => &[ParameterMode::Borrow, ParameterMode::Value],
+            Self::SqliteStatementQuery | Self::SqliteStatementExecute => {
+                &[ParameterMode::Borrow, ParameterMode::Value]
+            }
+            Self::SqliteCloseStatement => &[ParameterMode::Consume],
             _ => &[],
         }
     }
@@ -1721,6 +1759,10 @@ impl BuiltinFunction {
             (BuiltinModule::StdSqlite, "query_int2") => Some(Self::SqliteQueryInt2),
             (BuiltinModule::StdSqlite, "execute") => Some(Self::SqliteExecute),
             (BuiltinModule::StdSqlite, "close") => Some(Self::SqliteClose),
+            (BuiltinModule::StdSqlite, "prepare") => Some(Self::SqlitePrepare),
+            (BuiltinModule::StdSqlite, "statement_query") => Some(Self::SqliteStatementQuery),
+            (BuiltinModule::StdSqlite, "statement_execute") => Some(Self::SqliteStatementExecute),
+            (BuiltinModule::StdSqlite, "close_statement") => Some(Self::SqliteCloseStatement),
             (BuiltinModule::StdSqlite, "null_value") => Some(Self::SqlValueNull),
             (BuiltinModule::StdSqlite, "int_value") => Some(Self::SqlValueInt),
             (BuiltinModule::StdSqlite, "float_value") => Some(Self::SqlValueFloat),
@@ -2254,5 +2296,33 @@ impl Analysis {
         revision: impl Into<String>,
     ) -> Result<DiagnosticReport, scatto_diagnostics::DiagnosticError> {
         DiagnosticReport::new(revision, self.diagnostics.clone())
+    }
+}
+
+#[cfg(test)]
+mod db_error_variant_tests {
+    use super::DbErrorVariant;
+
+    #[test]
+    fn closed_is_appended_without_renumbering_existing_variants() {
+        let existing = [
+            DbErrorVariant::Denied,
+            DbErrorVariant::NotFound,
+            DbErrorVariant::InvalidPath,
+            DbErrorVariant::Limit,
+            DbErrorVariant::Sqlite,
+            DbErrorVariant::TypeMismatch,
+            DbErrorVariant::InvalidUtf8,
+            DbErrorVariant::InvalidHandle,
+        ];
+        for (index, variant) in existing.into_iter().enumerate() {
+            assert_eq!(variant.index(), index as u32);
+        }
+        assert_eq!(DbErrorVariant::Closed.index(), 8);
+        assert_eq!(DbErrorVariant::ALL.len(), 9);
+        assert_eq!(
+            DbErrorVariant::from_name("Closed"),
+            Some(DbErrorVariant::Closed)
+        );
     }
 }

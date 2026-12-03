@@ -656,7 +656,7 @@ queue, cancellable idle accept and copied completion data. The server adapter
 symbols are outside `ALL_RUNTIME_SYMBOLS`, exactly as the client adapter
 symbols are.
 
-## M6.2 SQLite adapter ABI 2
+## Historical: M6.2 SQLite adapter ABI 2
 
 The optional `libscatto_sqlite_adapter.a` handshake is ABI `2`. It adds
 `scatto_sqlite_adapter_query_int(handle, sql, sql_len, parameters,
@@ -668,6 +668,54 @@ adapter-owned result buffer. The runtime validates the ABI handshake before
 dispatch; mismatches map to `DbError.Sqlite` and fail closed. General query
 continues to use the copied result-buffer ABI; both paths share the adapter
 registry, parameter bounds, authorizer and panic boundary.
+
+ABI 3 is also historical. It adds `query_int2` with direct two-integer
+bindings and the runtime `VALIDATE_ROW` operation for the closed `SqlKind`
+descriptor set. The current ABI 4 retains these operations and adds reusable
+statement handles.
+
+## M6.2 SQLite reusable statements (current adapter ABI 4)
+
+The current optional `libscatto_sqlite_adapter.a` contract is adapter ABI `4`.
+The runtime calls `scatto_sqlite_adapter_abi() -> u64` and requires an exact
+match to `SQLITE_ADAPTER_ABI_VERSION = 4` before dispatch. A mismatch fails
+closed and maps to `DbError.Sqlite`; the runtime entry point and runtime ABI
+version do not change. Adapter ABIs `2` and `3` above are historical; ABI `4`
+retains the connection, scalar-query and row-validation operations and adds
+reusable statement handles.
+
+The four new adapter exports and runtime operation tags are:
+
+| Source operation | Adapter export | Runtime op |
+|---|---|---:|
+| `prepare` | `scatto_sqlite_adapter_prepare(connection, sql, sql_len, statement_out)` | 27 |
+| `statement_query` | `scatto_sqlite_adapter_statement_query(statement, parameters, parameters_len, buffer_out, length_out)` | 28 |
+| `statement_execute` | `scatto_sqlite_adapter_statement_execute(statement, parameters, parameters_len, changes_out)` | 29 |
+| `close_statement` | `scatto_sqlite_adapter_statement_close(statement)` | 30 |
+
+`SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
+generation, never a native pointer. The adapter owns the copied SQL and
+resolves the statement against its live parent connection for every call.
+`prepare` does not execute SQL. Query and execute copy their bounded parameter
+wire input; query returns an adapter-owned result buffer which the caller must
+release with `scatto_sqlite_adapter_free_buffer` and its exact returned
+length. Execute writes the affected-row count. Close consumes the Scatto
+handle; connection close invalidates child statement handles. These calls are
+synchronous adapter-boundary operations on the managed owner thread and do
+not retain managed references across the native call.
+
+Status tags remain stable: `OK=0`, `INVALID_ARGUMENT=1`,
+`INVALID_HANDLE=2`, `LIMIT=3`, `SQLITE=4`, `TYPE=5`, `INVALID_UTF8=6`,
+`PANIC=7`, `NOT_FOUND=8`, and ABI-v4 `CLOSED=9`. A previously issued token
+used after explicit statement close, parent connection close or generation
+reuse returns `DbError.Closed`. Malformed, foreign, out-of-range or
+future-generation tokens return `DbError.InvalidHandle`.
+
+D162's adapter, runtime dispatcher and source resource lowering are implemented
+and locally verified; focused test and tool results are recorded in
+[STATUS.md](../STATUS.md). No dedicated cross-language profile measures the
+reusable-statement API, so this ABI description makes no performance claim.
+This closes D162 only; the wider M6.2 milestone remains in progress.
 
 ## Managed-thread affinity (P1)
 
