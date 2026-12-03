@@ -2085,6 +2085,24 @@ fn verify_instruction(
             })?;
             define_value(function, block, *result, ty, values, seen_values)
         }
+        Inst::MapLen { result, map } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, _) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("map.len argument must be Map, found {map_type:?}"),
+                ));
+            };
+            if !is_hash_capable(program, *key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.len key type is not Hash-capable",
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
+        }
         Inst::MapGet { result, map, key } => {
             let map_type = value_type(function, block, *map, values)?;
             let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {

@@ -228,7 +228,9 @@ fn proven_unique_maps(
                                 }]) if target == local && value == inserted
                             )
                     }
-                    Inst::MapGet { map, .. } | Inst::MapContainsKey { map, .. } => map == result,
+                    Inst::MapLen { map, .. }
+                    | Inst::MapGet { map, .. }
+                    | Inst::MapContainsKey { map, .. } => map == result,
                     _ => false,
                 };
                 if !allowed || return_values.contains(result) {
@@ -299,6 +301,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArrayPush { result, .. }
         | Inst::ArraySet { result, .. }
         | Inst::MapEmpty { result, .. }
+        | Inst::MapLen { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapInsert { result, .. }
@@ -423,6 +426,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::ArrayEmpty { .. } | Inst::MapEmpty { .. } | Inst::EnvArgs { .. } => Vec::new(),
         Inst::TimeMonotonicMs { .. } | Inst::TimeUnixMs { .. } => Vec::new(),
         Inst::ArrayLen { array, .. } => vec![*array],
+        Inst::MapLen { map, .. } => vec![*map],
         Inst::ArrayGet { array, index, .. } => vec![*array, *index],
         Inst::ArrayPush { array, value, .. } => vec![*array, *value],
         Inst::ArraySet {

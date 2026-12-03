@@ -271,6 +271,7 @@ struct RuntimeIds {
     array_set: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
+    map_len: FuncId,
     map_get: FuncId,
     map_get_trusted: Option<FuncId>,
     map_insert: FuncId,
@@ -361,6 +362,7 @@ struct RuntimeRefs {
     array_set: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
+    map_len: FuncRef,
     map_get: FuncRef,
     map_get_trusted: Option<FuncRef>,
     map_insert: FuncRef,
@@ -769,6 +771,7 @@ fn define_async_poll(
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
+            map_len: module.declare_func_in_func(runtime_ids.map_len, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -1959,6 +1962,7 @@ fn instruction_result_type(
             })?;
             (*result, ty)
         }
+        Inst::MapLen { result, .. } => (*result, Type::Int),
         Inst::MapGet { result, map, .. } => {
             let map_ty = values.get(map).copied().ok_or_else(|| {
                 CodegenError::Internal("map.get argument has no inferred type".to_owned())
@@ -2769,6 +2773,7 @@ fn define_mir_function(
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
+            map_len: module.declare_func_in_func(runtime_ids.map_len, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -4892,6 +4897,12 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.map_empty, &[descriptor]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), map_ty)
+            }
+            Inst::MapLen { result, map } => {
+                let map = self.scalar(*map)?;
+                let call = self.builder.ins().call(self.runtime_refs.map_len, &[map]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
             }
             Inst::MapGet { result, map, key } => {
                 let map_ty = self.value_type(*map)?;
@@ -7640,6 +7651,13 @@ fn declare_runtime_imports(
         map_empty: import(
             module,
             scatto_abi::RUNTIME_MAP_EMPTY_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
+        map_len: import(
+            module,
+            scatto_abi::RUNTIME_MAP_LEN_SYMBOL,
             call_conv,
             &[types::I64],
             Some(types::I64),

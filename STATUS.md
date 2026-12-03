@@ -10,6 +10,20 @@ and CLI tests cover present/absent managed String keys under GC stress. A
 negative fixture asserts E2001 at the mismatched key span. The targeted CLI
 test passed on 2026-12-01. BE-03 remains open for other collection APIs.
 
+## BE-03 Map length (D171 / ADR 0133)
+
+The approved contract adds pure `std.map.len<K: Hash,V>(Map<K,V>) -> Int`.
+It returns the logical number of distinct keys, returns zero for an empty Map,
+and does not change when an existing key is replaced. It exposes neither table
+capacity nor allocated bytes and does not allocate. Runtime ABI 0.34.0 adds
+`scatto_rt_map_len`; the adapter ABI and Map layout stay unchanged.
+
+Implementation now spans HIR, type checking, MIR, the runtime and Cranelift.
+The focused CLI fixture covers empty maps, insertion, replacement, Int and
+String keys under GC stress, and the runtime map path validates table geometry.
+Build and test execution were intentionally skipped in this implementation
+pass; integration evidence is still pending. BE-03 remains open.
+
 ## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized

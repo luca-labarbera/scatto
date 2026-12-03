@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.33.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.34.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -126,6 +126,7 @@ options setter that the API contract does not define.
 | `scatto_rt_map_get_trusted` | H | N | read | pure | ABI 0.32.0: opt-in synchronous Release codegen for unmanaged keys; exact descriptor and rooted base required |
 | `scatto_rt_map_insert` | H | A | read/create | pure | P2: worker-safe allocation and root publication |
 | `scatto_rt_map_insert_unique` | H | A | read/write/create | pure | Internal proof-gated unique Map path; P2 review pending |
+| `scatto_rt_map_len` | H | N | read | pure | ABI 0.34.0: validates Map geometry and returns logical distinct-key count |
 | `scatto_rt_gc_collect` | H | A/X | root/read | internal/test | P2: coordinator-only collection |
 | `scatto_rt_gc_stress` | H | N | none | internal/test | P2: test coordinator only |
 | `scatto_rt_gc_live_bytes` | H | N | read | internal/test | P2: coordinator-only accounting |

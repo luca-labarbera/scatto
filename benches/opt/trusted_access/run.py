@@ -260,7 +260,7 @@ def main() -> None:
         "compiler": {
             "path": str(scatto),
             "sha256": sha256(scatto),
-            "abi": "0.33.0",
+            "abi": "0.34.0",
         },
         "method": {
             "switches": {

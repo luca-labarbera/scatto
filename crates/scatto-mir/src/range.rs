@@ -1123,6 +1123,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArrayLen { result, .. }
         | Inst::ArrayEmpty { result, .. }
         | Inst::MapEmpty { result, .. }
+        | Inst::MapLen { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapInsert { result, .. }

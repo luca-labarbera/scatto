@@ -738,6 +738,15 @@ entry; actual `std.sqlite` database calls continue through
 signatures, value encoding and SQLite adapter ABI v6 are unchanged. The new
 runtime symbol is listed in `docs/22-native-adapter-inventory.md`.
 
+## Map logical length (ABI 0.34.0)
+
+Runtime ABI `0.34.0` adds `scatto_rt_map_len(*const u8) -> i64` for
+`std.map.len`. The runtime validates the live managed object's descriptor,
+Map geometry, entry/table bounds and logical length before returning it as
+Scatto `Int`. The result is entry count, never spare entry or hash-table
+capacity. The call allocates nothing and introduces no effect or adapter ABI
+change.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.

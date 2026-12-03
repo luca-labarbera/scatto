@@ -23,6 +23,7 @@ std.array.get<T>(xs: Array<T>, i: Int) -> Option<T>
 std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
+std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
 std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
@@ -48,8 +49,10 @@ order is preserved internally, but no public Map iteration signature is
 enabled in this milestone. ADR 0093 enables source-level iteration over
 `Array<T>` with `for value in array { ... }`, using the existing `len` and
 `get` operations. Map iteration, integer ranges and further collection APIs
-remain staged. All remaining signatures in this document
-remain design contracts.
+remain staged. D171/ADR 0133 adds `std.map.len`: it returns the logical number
+of distinct keys, is pure and non-allocating, and does not expose hash-table
+capacity. Runtime ABI advances to `0.34.0` for its checked native entry point.
+All remaining signatures in this document remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler
 builtins with a generation-safe opaque `ReadFile` handle under provisional ADR

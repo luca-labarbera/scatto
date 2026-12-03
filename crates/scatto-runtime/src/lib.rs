@@ -3729,6 +3729,28 @@ pub unsafe extern "C" fn scatto_rt_map_empty(descriptor: *const ObjectDescriptor
 }
 
 #[unsafe(no_mangle)]
+/// Returns the logical number of distinct entries in a managed map.
+///
+/// # Safety
+///
+/// `value` must be a live managed map pointer. Generated code must keep the
+/// map reachable for the duration of this call.
+pub unsafe extern "C" fn scatto_rt_map_len(value: *const u8) -> i64 {
+    let payload = value as usize;
+    let view = object_view(payload);
+    let layout = map_layout(view.descriptor);
+    let header = map_geometry_with_layout(payload, view.payload_size, layout);
+    let _ = map_table_bounds(payload, view.payload_size, &header);
+    let entry_capacity = map_entry_capacity(&header);
+    if header.length > entry_capacity || header.table_capacity != table_capacity_for(entry_capacity)
+    {
+        runtime_failure("scatto runtime: invalid map geometry\n");
+    }
+    i64::try_from(header.length)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: map length exceeds i64\n"))
+}
+
+#[unsafe(no_mangle)]
 /// Looks up a Map key and returns a pointer to its value, or null when absent.
 ///
 /// # Safety
@@ -7602,6 +7624,7 @@ mod tests {
             )
         };
         root = map as usize;
+        assert_eq!(unsafe { scatto_rt_map_len(map) }, 0);
         for (key, value) in [(1_i64, 10_i64), (2, 20), (3, 30)] {
             let mut value = value;
             map = unsafe {
@@ -7615,6 +7638,7 @@ mod tests {
             };
             root = map as usize;
         }
+        assert_eq!(unsafe { scatto_rt_map_len(map) }, 3);
         let mut replacement = 200_i64;
         map = unsafe {
             scatto_rt_map_insert(
@@ -7625,6 +7649,7 @@ mod tests {
                 (&mut replacement as *mut i64).cast(),
             )
         };
+        assert_eq!(unsafe { scatto_rt_map_len(map) }, 3);
         root = map as usize;
         let payload = map as usize;
         let object_descriptor = validate_object_descriptor(object_header(payload).1.descriptor);

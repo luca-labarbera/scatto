@@ -29,7 +29,7 @@ initial `std.text` subset, the testing-only `std.test` assertions, the five
 available. The text subset is `char_count`, `slice_bytes`, `from_utf8` and
 `to_utf8`, with the fixed `TextError` variants under ADR 0016. The collection
 subset is `array.empty`/`len`/`get`/`push`/`set` and
-`map.empty`/`get`/`insert`, with persistent semantics, checked indices, the
+`map.empty`/`len`/`get`/`insert`, with persistent semantics, checked indices, the
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
 available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
@@ -300,5 +300,8 @@ introduced.
 Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.
 `std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool` is available
 under ADR 0096/D134. It shares the checked native lookup with `map.get`, returns
-only membership and adds no runtime ABI symbol. Other staged collection APIs
-remain unavailable.
+only membership and adds no runtime ABI symbol. D171/ADR 0133 adds
+`std.map.len<K: Hash,V>(m: Map<K,V>) -> Int`; it returns distinct-key count,
+not capacity. Replacing a value keeps the count unchanged. It is pure and
+non-allocating, backed by runtime ABI 0.34.0. Map iteration/removal and other
+staged collection APIs remain unavailable.

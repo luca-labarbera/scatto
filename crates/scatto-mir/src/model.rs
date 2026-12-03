@@ -539,6 +539,10 @@ pub enum Inst {
         key: Type,
         value: Type,
     },
+    MapLen {
+        result: ValueId,
+        map: ValueId,
+    },
     MapGet {
         result: ValueId,
         map: ValueId,

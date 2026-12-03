@@ -1,0 +1,19 @@
+import std.io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let empty = map.empty<Int, String>()
+    io.print_int(map.len(empty))
+
+    let first = map.insert(empty, 1, "one")
+    io.print_int(map.len(first))
+
+    let replaced = map.insert(first, 1, "updated")
+    io.print_int(map.len(replaced))
+
+    let two = map.insert(replaced, 2, "two")
+    io.print_int(map.len(two))
+
+    let words = map.insert(map.empty<String, Int>(), "one", 1)
+    io.print_int(map.len(words))
+}

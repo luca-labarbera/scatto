@@ -1,0 +1,121 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn target_root() -> PathBuf {
+    std::env::current_exe()
+        .expect("test executable path")
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .expect("Cargo integration test runs under target/debug/deps")
+}
+
+fn runtime_archive() -> &'static Path {
+    static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
+    ARCHIVE
+        .get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+            let target = target_root();
+            let output = Command::new(env!("CARGO"))
+                .args([
+                    "build",
+                    "--offline",
+                    "--locked",
+                    "--manifest-path",
+                    root.join("../../Cargo.toml").to_str().unwrap(),
+                    "--package",
+                    "scatto-runtime",
+                    "--target-dir",
+                    target.to_str().unwrap(),
+                ])
+                .output()
+                .expect("native runtime archive build starts");
+            assert!(
+                output.status.success(),
+                "runtime archive build failed:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            target.join("debug/libscatto_runtime.a")
+        })
+        .as_path()
+}
+
+struct TempProject(PathBuf);
+
+impl TempProject {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after Unix epoch")
+            .as_nanos();
+        let root = target_root()
+            .join("tmp")
+            .join(format!("cli-map-len-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(root.join("src")).expect("project source directory is created");
+        fs::write(
+            root.join("scatto.toml"),
+            "[package]\nname = \"map_len\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+        )
+        .expect("project manifest is written");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/map-len/src/main.sctt"),
+            root.join("src/main.sctt"),
+        )
+        .expect("project source is copied");
+        Self(root)
+    }
+
+    fn scatto(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_scatto"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
+            .env("SCATTO_GC_STRESS", "1")
+            .output()
+            .expect("Scatto process starts")
+    }
+}
+
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn map_len_counts_logical_distinct_keys_under_gc_stress() {
+    let project = TempProject::new();
+    let run = project.scatto(&["run"]);
+    assert!(
+        run.status.success(),
+        "map length fixture failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "0\n1\n1\n2\n1\n");
+    assert!(run.stderr.is_empty());
+
+    let wrong_type = r#"import std.array as array
+import std.map as map
+
+fn main() -> Unit {
+    let _length = map.len(array.empty<Int>())
+}
+"#;
+    fs::write(project.0.join("src/main.sctt"), wrong_type).expect("wrong-type source is written");
+    let check = project.scatto(&["check", "--json"]);
+    assert!(!check.status.success());
+    let report: serde_json::Value =
+        serde_json::from_slice(&check.stdout).expect("check report is JSON");
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "E2001")
+    );
+    assert!(check.stderr.is_empty());
+}
