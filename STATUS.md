@@ -3609,10 +3609,10 @@ preserves the owner-authored preamble, bundles root license and
 NOTICE/COPYRIGHT files into short content-addressed paths that fit both tar
 root lengths (`L/<32-hex>` for license texts, `N/<32-hex>` for notice/copyright
 texts; full digest and original basename remain in the document), and
-enumerates unresolved packages. Current inventory: 246
-third-party packages, 3 resolved and 243 unresolved; 155 license texts, 3
-notice/copyright files and 532,049 bundled bytes. `complete=false`; publication
-remains blocked. This slice has not yet run in hosted release CI. Local
+enumerates unresolved packages. The initial local snapshot at `fb9c694`
+recorded 246 third-party packages, 3 resolved and 243 unresolved; 155 license
+texts, 3 notice/copyright files and 532,049 bundled bytes. `complete=false`;
+publication remains blocked. This slice has not yet run in hosted release CI. Local
 verification:
 
 ```text
@@ -3642,6 +3642,51 @@ target-kit SHA-256 both runs: f60cb312df28e7475ccd5e1087186df909197c8912c552bfba
 target/release/scatto-release smoke --archive .cache/m45-notices-a/scatto-0.1.0-aarch64-apple-darwin.tar.gz --work-dir .cache/m45-notices-smoke
 status=ok; extracted check/build/run/doctor/version smoke passed
 ```
+
+#### SPDX validation and optional SQLite adapter follow-up (`e731ef7`)
+
+The strict SPDX parser now uses the pinned `spdx` crate and emits its exact
+embedded license-list version (`3.29.0`) in `creationInfo.licenseListVersion`.
+Unknown license/exception identifiers and unresolved `LicenseRef` expressions
+become `NOASSERTION` with their raw Cargo declaration retained. SPDX document
+namespace is derived from the serialized document identity, including target,
+version, source commit, creation time, lock inventory and optional adapter
+dependencies. Unit regressions cover unknown identifiers, unresolved refs,
+namespace changes for adapter selection/lock changes and byte-stable output.
+
+The local real-workspace inventory was refreshed:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-release
+26 passed, 0 failed, 2 ignored.
+
+./scripts/cargo test --locked --offline -p scatto-release --lib -- --ignored --nocapture
+2 passed; expanded-workspace SBOM audit (selected roots
+`scatto-net-adapter` and `scatto-http-server-adapter`): 309 package records,
+13 `NOASSERTION` licenses. This is a broader root selection than either
+packaged variant below. Base notices: 281 package entries, 5 resolved, 276
+unresolved, 169 license texts, 5 notice/copyright files, 585,307 bundled
+bytes.
+```
+
+With Rust 1.97.1, the release compiler (`0.1.0`, ABI `0.32.0`, target
+`aarch64-apple-darwin`), runtime and SQLite adapter ABI v6 were packaged twice
+per variant using `CARGO_NET_OFFLINE=true`, fixed `--sbom-created
+2026-12-03T00:00:00Z`, and source commit `e731ef7f52e31a93c7d07a802c701f1728c433ea`.
+Repeated output hashes matched for both variants.
+
+| Variant | SBOM packages / NOASSERTION | Notice packages resolved / unresolved | SBOM SHA-256 | Notices SHA-256 | Toolchain SHA-256 | Target-kit SHA-256 |
+|---|---:|---:|---|---|---|---|
+| Base (no optional adapter) | 308 / 13 | 281 / 5 / 276 | `f3d28dfd87c15931abf92ada9ee138fcf2b7cfb815669197a03749c6a353f7ed` | `237f70cb736a201c0b938d181f8d3a289da294b23b9234c8483ac29cda608b58` | `9aedf82fbeb7cd29dad890a11c068c78f6f07f9b22f58b643c28a650c61a30d9` | `c52632937ead296060becd49478c24cae34dc882a51981c3c3fe9c479ce32a52` |
+| SQLite ABI v6 | 315 / 16 | 287 / 5 / 282 | `6e9ab2ab080393e505781b1f59f11e2ee12a6832d45223cfec9ba80e21c4aa1b` | `cdfc5245ab7d482fec2398157821d18941f5e3dc23a40d58e4fcad088c509c72` | `6519fad78d6df47a3c3aee20e95ce45bcde6e00178effe0ea8ec22f34bf0d3af` | `1f4809a0b0012e926f4994b90c684c5921b214805087248160c9446263ae26da` |
+
+The two namespace values differed as required for their different component
+sets. `scatto-release smoke` passed on both extracted toolchain archives. The
+SQLite bundle was then used without either archive environment variable to
+build and run `crates/scatto-cli/tests/fixtures/sqlite-basic`; output was
+`42\n42\n0\n`. Artifacts are internal and unsigned; 276 base / 282 SQLite
+notice entries remain unresolved, so publication stays blocked. No CI or home
+server was used.
 
 Sigstore attestation is not enabled: the repository is private and the owner
 confirmed there is no GitHub Enterprise Cloud plan. Archives remain unsigned.
