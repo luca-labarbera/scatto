@@ -1493,8 +1493,9 @@ pub unsafe extern "C" fn scatto_sqlite_adapter_statement_query(
 /// bindings, returning the scalar directly without an adapter-owned row buffer.
 ///
 /// # Safety
-/// `value_out` must reference one writable `i64`. The opaque handle is checked
-/// against the registry before SQLite is accessed.
+/// A null `value_out` is rejected. Otherwise it must point to properly aligned,
+/// writable storage for one `i64` for the duration of the call. The opaque
+/// handle is checked against the registry before SQLite is accessed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn scatto_sqlite_adapter_statement_query_int2(
     handle: scatto_abi::sqlite::SqliteStatementHandle,
@@ -3789,6 +3790,11 @@ mod tests {
     fn c_abi_prepared_statement_query_int2_returns_scalar_without_buffer() {
         use scatto_abi::sqlite::*;
         let fixture = TestDatabase::new();
+        let setup = rusqlite::Connection::open(&fixture.path).expect("open setup database");
+        setup
+            .execute_batch("CREATE TABLE scalar_writes (value INTEGER NOT NULL)")
+            .expect("create write-probe table");
+        drop(setup);
         let path = fixture.path.to_str().expect("UTF-8 path").as_bytes();
         let mut connection = SqliteHandle::default();
         // SAFETY: path is a readable slice and output is writable.
@@ -3820,17 +3826,193 @@ mod tests {
             SQLITE_STATUS_OK
         );
         assert_eq!(value, 42);
+        // SAFETY: null output is intentionally passed; the entry point checks
+        // it and returns before any dereference.
         assert_eq!(
             unsafe {
                 scatto_sqlite_adapter_statement_query_int2(statement, 40, 2, std::ptr::null_mut())
             },
             SQLITE_STATUS_INVALID_ARGUMENT
         );
+
+        value = 0x5a5a_i64;
+        // SAFETY: `value` is aligned writable storage; the zero token is a
+        // valid opaque value for this ABI call and is rejected before use.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(
+                    SqliteStatementHandle::default(),
+                    40,
+                    2,
+                    &mut value,
+                )
+            },
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+        assert_eq!(value, 0x5a5a_i64, "invalid token must preserve output");
+        // SAFETY: `value` is aligned writable storage; the fabricated opaque
+        // token is rejected by the adapter's generation-checked registry.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(
+                    SqliteStatementHandle(u64::MAX),
+                    40,
+                    2,
+                    &mut value,
+                )
+            },
+            SQLITE_STATUS_INVALID_HANDLE
+        );
+        assert_eq!(value, 0x5a5a_i64, "stale token must preserve output");
+
+        let empty_sql = b"SELECT ?1 + ?2 WHERE 0";
+        let mut empty_statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(
+                    connection,
+                    empty_sql.as_ptr(),
+                    empty_sql.len(),
+                    &mut empty_statement,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        // SAFETY: the statement token was returned by prepare and `value` is
+        // aligned writable storage for the duration of this synchronous call.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(empty_statement, 40, 2, &mut value)
+            },
+            SQLITE_STATUS_NOT_FOUND
+        );
+        assert_eq!(value, 0x5a5a_i64, "NotFound must preserve output");
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(empty_statement),
+            SQLITE_STATUS_OK
+        );
+
+        let text_sql = b"SELECT CAST(?1 AS TEXT) || ?2";
+        let mut text_statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(
+                    connection,
+                    text_sql.as_ptr(),
+                    text_sql.len(),
+                    &mut text_statement,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        // SAFETY: the statement token was returned by prepare and `value` is
+        // aligned writable storage for the duration of this synchronous call.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(text_statement, 40, 2, &mut value)
+            },
+            SQLITE_STATUS_TYPE
+        );
+        assert_eq!(value, 0x5a5a_i64, "type failure must preserve output");
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(text_statement),
+            SQLITE_STATUS_OK
+        );
+
+        let columns_sql = b"SELECT ?1, ?2";
+        let mut columns_statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(
+                    connection,
+                    columns_sql.as_ptr(),
+                    columns_sql.len(),
+                    &mut columns_statement,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        // SAFETY: the statement token was returned by prepare and `value` is
+        // aligned writable storage for the duration of this synchronous call.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(columns_statement, 40, 2, &mut value)
+            },
+            SQLITE_STATUS_TYPE
+        );
+        assert_eq!(value, 0x5a5a_i64, "column mismatch must preserve output");
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(columns_statement),
+            SQLITE_STATUS_OK
+        );
+
+        let arity_sql = b"SELECT ?1";
+        let mut arity_statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(
+                    connection,
+                    arity_sql.as_ptr(),
+                    arity_sql.len(),
+                    &mut arity_statement,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        // SAFETY: the statement token was returned by prepare and `value` is
+        // aligned writable storage for the duration of this synchronous call.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(arity_statement, 40, 2, &mut value)
+            },
+            SQLITE_STATUS_LIMIT
+        );
+        assert_eq!(value, 0x5a5a_i64, "arity mismatch must preserve output");
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(arity_statement),
+            SQLITE_STATUS_OK
+        );
+
+        let write_sql = b"INSERT INTO scalar_writes(value) VALUES (?1) RETURNING ?2";
+        let mut write_statement = SqliteStatementHandle::default();
+        // SAFETY: SQL is readable and the output handle is writable.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_prepare(
+                    connection,
+                    write_sql.as_ptr(),
+                    write_sql.len(),
+                    &mut write_statement,
+                )
+            },
+            SQLITE_STATUS_OK
+        );
+        // SAFETY: `value` is aligned writable storage and the statement token
+        // was returned by prepare; the adapter rejects this write query before
+        // executing it.
+        assert_eq!(
+            unsafe {
+                scatto_sqlite_adapter_statement_query_int2(write_statement, 7, 42, &mut value)
+            },
+            SQLITE_STATUS_SQLITE
+        );
+        assert_eq!(value, 0x5a5a_i64, "write rejection must preserve output");
+        assert_eq!(
+            scatto_sqlite_adapter_statement_close(write_statement),
+            SQLITE_STATUS_OK
+        );
+
         assert_eq!(
             scatto_sqlite_adapter_statement_close(statement),
             SQLITE_STATUS_OK
         );
         value = -1;
+        // SAFETY: the statement token was returned by prepare and `value` is
+        // aligned writable storage; the closed token is rejected before use.
         assert_eq!(
             unsafe { scatto_sqlite_adapter_statement_query_int2(statement, 40, 2, &mut value) },
             SQLITE_STATUS_CLOSED
