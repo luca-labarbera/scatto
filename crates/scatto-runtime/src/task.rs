@@ -10,6 +10,8 @@ use crate::scheduler::{ParkGate, ParkOutcome, WorkStealingQueues};
 use crate::worker::WorkerId;
 use crate::{RootEntry, runtime_failure};
 
+pub(crate) type SqliteConnectionCleanup = fn(u64);
+
 const MAX_TASKS: usize = 65_536;
 const MAX_TASK_PAYLOAD: usize = 1_048_576;
 const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
@@ -178,6 +180,7 @@ struct TaskRecord {
     http_server_context: Option<crate::http_server::TaskContext>,
     owned_http_sessions: Vec<i64>,
     owned_http_streams: Vec<i64>,
+    owned_sqlite_connections: Vec<(u64, SqliteConnectionCleanup)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,6 +335,7 @@ struct TaskTable {
     pending_server_cleanups: Vec<crate::http_server::TaskContext>,
     pending_http_session_cleanups: Vec<i64>,
     pending_http_stream_cleanups: Vec<i64>,
+    pending_sqlite_connection_cleanups: Vec<(u64, SqliteConnectionCleanup)>,
 }
 
 impl TaskTable {
@@ -354,6 +358,7 @@ impl TaskTable {
             pending_server_cleanups: Vec::new(),
             pending_http_session_cleanups: Vec::new(),
             pending_http_stream_cleanups: Vec::new(),
+            pending_sqlite_connection_cleanups: Vec::new(),
         }
     }
 
@@ -1403,6 +1408,59 @@ impl TaskTable {
         })
     }
 
+    fn register_sqlite_connection(
+        &mut self,
+        owner: i64,
+        connection: u64,
+        cleanup: SqliteConnectionCleanup,
+    ) -> bool {
+        if owner <= 0 || connection == 0 || !self.active_contains(owner) {
+            return false;
+        }
+        let Some(record) = self.record_mut(owner) else {
+            return false;
+        };
+        if record.state != TaskState::Running
+            || record
+                .owned_sqlite_connections
+                .iter()
+                .any(|(owned, _)| *owned == connection)
+        {
+            return false;
+        }
+        record.owned_sqlite_connections.push((connection, cleanup));
+        true
+    }
+
+    fn take_sqlite_connection(&mut self, owner: i64, connection: u64) -> bool {
+        if owner <= 0 || connection == 0 || !self.active_contains(owner) {
+            return false;
+        }
+        let Some(record) = self.record_mut(owner) else {
+            return false;
+        };
+        if record.state != TaskState::Running {
+            return false;
+        }
+        let Some(index) = record
+            .owned_sqlite_connections
+            .iter()
+            .position(|(owned, _)| *owned == connection)
+        else {
+            return false;
+        };
+        record.owned_sqlite_connections.swap_remove(index);
+        true
+    }
+
+    fn queue_sqlite_connection_cleanup(&mut self, owner: i64) {
+        let owned = self
+            .record_mut(owner)
+            .map(|record| std::mem::take(&mut record.owned_sqlite_connections))
+            .unwrap_or_default();
+        self.pending_sqlite_connection_cleanups.extend(owned);
+    }
+
     fn remove_one(&mut self, handle: i64) -> Option<Box<TaskRecord>> {
         let (index, generation) = Self::slot(handle)?;
         let mut record = self.slots.get_mut(index)?.take()?;
@@ -1422,6 +1480,8 @@ impl TaskTable {
             .append(&mut record.owned_http_sessions);
         self.pending_http_stream_cleanups
             .append(&mut record.owned_http_streams);
+        self.pending_sqlite_connection_cleanups
+            .append(&mut record.owned_sqlite_connections);
         if record.queued {
             self.remove_queued(handle);
         }
@@ -1497,6 +1557,7 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     let cleanups = std::mem::take(&mut guard.pending_server_cleanups);
     let session_cleanups = std::mem::take(&mut guard.pending_http_session_cleanups);
     let stream_cleanups = std::mem::take(&mut guard.pending_http_stream_cleanups);
+    let sqlite_connection_cleanups = std::mem::take(&mut guard.pending_sqlite_connection_cleanups);
     let changed = guard.activity_generation != before;
     drop(guard);
     if changed {
@@ -1510,6 +1571,9 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     }
     for handle in session_cleanups {
         crate::http::cleanup_owned_session(handle);
+    }
+    for (handle, cleanup) in sqlite_connection_cleanups {
+        cleanup(handle);
     }
     result
 }
@@ -1579,6 +1643,18 @@ pub(crate) fn clear_http_stream(owner: i64, stream: i64) {
             record.owned_http_streams.retain(|owned| *owned != stream);
         }
     });
+}
+
+pub(crate) fn register_sqlite_connection(
+    owner: i64,
+    connection: u64,
+    cleanup: SqliteConnectionCleanup,
+) -> bool {
+    with_tasks(|tasks| tasks.register_sqlite_connection(owner, connection, cleanup))
+}
+
+pub(crate) fn take_sqlite_connection(owner: i64, connection: u64) -> bool {
+    with_tasks(|tasks| tasks.take_sqlite_connection(owner, connection))
 }
 
 pub(crate) fn notify_scheduler_wakeup() {
@@ -1830,6 +1906,7 @@ pub(crate) unsafe fn task_new_with_context(
                 http_server_context: None,
                 owned_http_sessions: Vec::new(),
                 owned_http_streams: Vec::new(),
+                owned_sqlite_connections: Vec::new(),
             })
             .unwrap_or(0)
     })
@@ -2125,6 +2202,7 @@ unsafe fn poll_running_for(
                                 .map(|record| std::mem::take(&mut record.owned_http_streams))
                                 .unwrap_or_default();
                             tasks.pending_http_stream_cleanups.extend(owned_streams);
+                            tasks.queue_sqlite_connection_cleanup(handle);
                             (PollOutcome::Retained(parent), false)
                         }
                         Ok(None) => {
@@ -2175,6 +2253,7 @@ unsafe fn poll_running_for(
                 };
                 tasks.pending_http_session_cleanups.extend(owned);
                 tasks.pending_http_stream_cleanups.extend(owned_streams);
+                tasks.queue_sqlite_connection_cleanup(handle);
                 // Complete is retained only for a structured waiter. Without
                 // one, no later operation can consume this record.
                 (PollOutcome::Ready, true)
@@ -3768,6 +3847,7 @@ mod tests {
                 http_server_context: None,
                 owned_http_sessions: Vec::new(),
                 owned_http_streams: Vec::new(),
+                owned_sqlite_connections: Vec::new(),
             })
             .expect("test task slot")
     }
@@ -3802,6 +3882,7 @@ mod tests {
                 http_server_context: None,
                 owned_http_sessions: Vec::new(),
                 owned_http_streams: Vec::new(),
+                owned_sqlite_connections: Vec::new(),
             })
             .expect("test value task slot")
     }
@@ -3838,9 +3919,101 @@ mod tests {
                 http_server_context: None,
                 owned_http_sessions: Vec::new(),
                 owned_http_streams: Vec::new(),
+                owned_sqlite_connections: Vec::new(),
             })
             .expect("test frame task slot")
     }
+
+    fn insert_running_sqlite_owner(table: &mut TaskTable) -> i64 {
+        let task = insert_queue_task(table);
+        table.record_mut(task).expect("test task").state = TaskState::Running;
+        assert!(table.push_active(1, task));
+        task
+    }
+
+    #[test]
+    fn sqlite_connection_close_atomically_removes_the_task_owned_handle() {
+        let mut table = TaskTable::with_queue_capacity(8);
+        let task = insert_running_sqlite_owner(&mut table);
+        assert!(table.register_sqlite_connection(task, 0x1000_0001, sqlite_cleanup_stub));
+        assert!(!table.register_sqlite_connection(task, 0x1000_0001, sqlite_cleanup_stub));
+        assert!(!table.take_sqlite_connection(task, 0x1000_0002));
+
+        assert!(table.take_sqlite_connection(task, 0x1000_0001));
+        assert!(!table.take_sqlite_connection(task, 0x1000_0001));
+        assert!(
+            table
+                .record(task)
+                .expect("test task remains live")
+                .owned_sqlite_connections
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn sqlite_connections_are_queued_once_on_completion_and_task_removal() {
+        let mut table = TaskTable::with_queue_capacity(8);
+        let task = insert_running_sqlite_owner(&mut table);
+        assert!(table.register_sqlite_connection(task, 0x2000_0001, sqlite_cleanup_stub));
+
+        table.queue_sqlite_connection_cleanup(task);
+        table.queue_sqlite_connection_cleanup(task);
+        assert_eq!(
+            table
+                .pending_sqlite_connection_cleanups
+                .iter()
+                .map(|(handle, _)| *handle)
+                .collect::<Vec<_>>(),
+            vec![0x2000_0001]
+        );
+
+        let mut removal_table = TaskTable::with_queue_capacity(8);
+        let task = insert_running_sqlite_owner(&mut removal_table);
+        assert!(removal_table.register_sqlite_connection(task, 0x3000_0001, sqlite_cleanup_stub));
+        assert!(removal_table.pop_active(1, task));
+        removal_table.record_mut(task).expect("test task").state = TaskState::Waiting;
+        assert!(removal_table.remove(task).is_some());
+        assert!(removal_table.remove(task).is_none());
+        assert_eq!(
+            removal_table
+                .pending_sqlite_connection_cleanups
+                .iter()
+                .map(|(handle, _)| *handle)
+                .collect::<Vec<_>>(),
+            vec![0x3000_0001]
+        );
+    }
+
+    #[test]
+    fn sqlite_connection_cleanup_runs_once_after_the_task_table_unlocks() {
+        static CLEANUP_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        fn cleanup(handle: u64) {
+            assert_eq!(handle, 0x4000_0001);
+            assert!(
+                TASKS.try_lock().is_ok(),
+                "native SQLite cleanup must run after releasing the task-table lock"
+            );
+            CLEANUP_CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        let _guard = test_lock();
+        CLEANUP_CALLS.store(0, Ordering::SeqCst);
+        with_tasks(|tasks| {
+            let handle = insert_queue_task(tasks);
+            let worker = tasks.current_worker;
+            tasks.record_mut(handle).expect("test task").state = TaskState::Running;
+            assert!(tasks.push_active(worker, handle));
+            assert!(tasks.register_sqlite_connection(handle, 0x4000_0001, cleanup));
+            assert!(tasks.pop_active(worker, handle));
+            tasks.record_mut(handle).expect("test task").state = TaskState::Waiting;
+            assert!(tasks.remove(handle).is_some());
+            assert!(tasks.remove(handle).is_none());
+        });
+        assert_eq!(CLEANUP_CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    fn sqlite_cleanup_stub(_: u64) {}
 
     #[test]
     fn reactor_completion_is_generation_checked() {

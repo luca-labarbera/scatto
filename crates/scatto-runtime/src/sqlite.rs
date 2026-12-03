@@ -6,12 +6,14 @@
 //! Even read-only WAL connections may create `-wal`/`-shm` sidecars, so every
 //! open requires directory roots in both the read and write policies.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
 use std::str;
+use std::sync::Mutex;
 
 use scatto_abi::sqlite as abi;
 
@@ -58,6 +60,160 @@ struct SqliteOptionalResultWords {
 
 #[repr(C)]
 struct AdapterHandle(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnectionOwnership {
+    Task(i64),
+    Closing,
+}
+
+#[derive(Default)]
+struct ConnectionOwnershipRegistry {
+    owners: BTreeMap<u64, ConnectionOwnership>,
+}
+
+impl ConnectionOwnershipRegistry {
+    fn register(&mut self, handle: u64, owner: i64) -> bool {
+        if handle == 0 || owner <= 0 {
+            return false;
+        }
+        if self.owners.contains_key(&handle) {
+            return false;
+        }
+        self.owners.insert(handle, ConnectionOwnership::Task(owner));
+        true
+    }
+
+    fn ownership(&self, handle: u64) -> Option<ConnectionOwnership> {
+        self.owners.get(&handle).copied()
+    }
+
+    fn access_allowed(&self, handle: u64, current_task: Option<i64>) -> bool {
+        match self.ownership(handle) {
+            Some(ConnectionOwnership::Task(owner)) => current_task == Some(owner),
+            Some(ConnectionOwnership::Closing) => false,
+            None => current_task.is_none(),
+        }
+    }
+
+    fn claim_close(&mut self, handle: u64, owner: i64) -> bool {
+        let Some(ownership) = self.owners.get_mut(&handle) else {
+            return false;
+        };
+        if *ownership != ConnectionOwnership::Task(owner) {
+            return false;
+        }
+        *ownership = ConnectionOwnership::Closing;
+        true
+    }
+
+    fn claim_task_cleanup(&mut self, handle: u64) -> bool {
+        let Some(ownership) = self.owners.get_mut(&handle) else {
+            return false;
+        };
+        if !matches!(ownership, ConnectionOwnership::Task(_)) {
+            return false;
+        }
+        *ownership = ConnectionOwnership::Closing;
+        true
+    }
+
+    fn unregister_unclaimed(&mut self, handle: u64, owner: i64) {
+        if self.ownership(handle) == Some(ConnectionOwnership::Task(owner)) {
+            self.owners.remove(&handle);
+        }
+    }
+
+    fn finish_close(&mut self, handle: u64) {
+        if self.ownership(handle) == Some(ConnectionOwnership::Closing) {
+            self.owners.remove(&handle);
+        }
+    }
+}
+
+static CONNECTION_OWNERS: Mutex<ConnectionOwnershipRegistry> =
+    Mutex::new(ConnectionOwnershipRegistry {
+        owners: BTreeMap::new(),
+    });
+
+fn with_connection_owners<T>(operation: impl FnOnce(&mut ConnectionOwnershipRegistry) -> T) -> T {
+    let mut owners = CONNECTION_OWNERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    operation(&mut owners)
+}
+
+fn connection_access_allowed(handle: u64) -> bool {
+    let current_task = worker::current_task();
+    with_connection_owners(|owners| owners.access_allowed(handle, current_task))
+}
+
+fn register_task_connection(owner: i64, handle: u64) -> bool {
+    if !with_connection_owners(|owners| owners.register(handle, owner)) {
+        return false;
+    }
+    if crate::task::register_sqlite_connection(owner, handle, cleanup_owned_connection) {
+        true
+    } else {
+        with_connection_owners(|owners| owners.unregister_unclaimed(handle, owner));
+        false
+    }
+}
+
+fn close_adapter_connection(handle: u64) -> u32 {
+    let _native = worker::NativeBoundary::enter();
+    // SAFETY: this opaque generation-checked handle is copied from the SQLite
+    // adapter and is never dereferenced by the runtime.
+    unsafe { scatto_sqlite_adapter_close(AdapterHandle(handle)) }
+}
+
+pub(crate) fn cleanup_owned_connection(handle: u64) {
+    let claimed = with_connection_owners(|owners| owners.claim_task_cleanup(handle));
+    if !claimed {
+        return;
+    }
+    let status = close_adapter_connection(handle);
+    if status != abi::SQLITE_STATUS_OK {
+        crate::runtime_failure("scatto runtime: failed to close task-owned SQLite connection\n");
+    }
+    with_connection_owners(|owners| owners.finish_close(handle));
+}
+
+#[cfg(test)]
+mod connection_ownership_tests {
+    use super::{ConnectionOwnership, ConnectionOwnershipRegistry};
+
+    #[test]
+    fn task_owned_connection_is_exclusive_and_cleanup_is_claimed_once() {
+        let mut registry = ConnectionOwnershipRegistry::default();
+        assert!(registry.register(19, 7));
+        assert!(!registry.register(19, 7));
+        assert!(registry.access_allowed(19, Some(7)));
+        assert!(!registry.access_allowed(19, Some(8)));
+        assert!(!registry.access_allowed(19, None));
+
+        assert!(registry.claim_task_cleanup(19));
+        assert!(!registry.claim_task_cleanup(19));
+        assert!(!registry.access_allowed(19, Some(7)));
+        registry.finish_close(19);
+        assert!(registry.access_allowed(19, None));
+        assert!(!registry.access_allowed(19, Some(8)));
+    }
+
+    #[test]
+    fn explicit_close_requires_the_owner_and_excludes_task_cleanup() {
+        let mut registry = ConnectionOwnershipRegistry::default();
+        assert!(registry.register(23, 11));
+        assert!(!registry.claim_close(23, 12));
+        assert_eq!(registry.ownership(23), Some(ConnectionOwnership::Task(11)));
+
+        assert!(registry.claim_close(23, 11));
+        assert!(!registry.claim_task_cleanup(23));
+        assert!(!registry.access_allowed(23, Some(11)));
+        registry.finish_close(23);
+        assert_eq!(registry.ownership(23), None);
+    }
+}
 
 unsafe extern "C" {
     fn scatto_sqlite_adapter_abi() -> u64;
@@ -343,6 +499,20 @@ fn open(args: &[u64], read_write: bool) -> SqliteResultWords {
             )
         }
     };
+    if status != abi::SQLITE_STATUS_OK {
+        return status_result(status, handle.0);
+    }
+    if let Some(owner) = worker::current_task()
+        && !register_task_connection(owner, handle.0)
+    {
+        let close_status = close_adapter_connection(handle.0);
+        if close_status != abi::SQLITE_STATUS_OK {
+            crate::runtime_failure(
+                "scatto runtime: failed to close unregistered SQLite connection\n",
+            );
+        }
+        return err(DB_ERROR_CLOSED);
+    }
     status_result(status, handle.0)
 }
 
@@ -421,6 +591,9 @@ fn execute(args: &[u64]) -> SqliteResultWords {
     if args.len() != 3 || args[0] == 0 || args[1] == 0 || args[2] == 0 {
         return err(DB_ERROR_TYPE_MISMATCH);
     }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
+    }
     let handle = AdapterHandle(args[0]);
     let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
     let Ok(sql) = str::from_utf8(sql) else {
@@ -461,6 +634,9 @@ fn query(
     }
     if array_descriptor.is_null() || rows_descriptor.is_null() {
         return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
     }
     let handle = AdapterHandle(args[0]);
     let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
@@ -514,6 +690,9 @@ fn prepare(args: &[u64]) -> SqliteResultWords {
     if args.len() != 2 || args.contains(&0) {
         return err(DB_ERROR_TYPE_MISMATCH);
     }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
+    }
     let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
     let Ok(sql) = str::from_utf8(sql) else {
         return err(DB_ERROR_INVALID_UTF8);
@@ -541,6 +720,9 @@ fn prepare(args: &[u64]) -> SqliteResultWords {
 fn transaction_begin(args: &[u64]) -> SqliteResultWords {
     if args.len() != 1 || args[0] == 0 {
         return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
     }
     let mut transaction = abi::SqliteTransactionHandle::default();
     let status = {
@@ -690,6 +872,9 @@ fn query_int(args: &[u64]) -> SqliteResultWords {
     if args.len() != 3 || args.contains(&0) {
         return err(DB_ERROR_TYPE_MISMATCH);
     }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
+    }
     let handle = AdapterHandle(args[0]);
     let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
     let Ok(sql) = str::from_utf8(sql) else {
@@ -724,6 +909,9 @@ fn query_int(args: &[u64]) -> SqliteResultWords {
 fn query_int2(args: &[u64]) -> SqliteResultWords {
     if args.len() != 4 || args[0] == 0 || args[1] == 0 {
         return err(DB_ERROR_TYPE_MISMATCH);
+    }
+    if !connection_access_allowed(args[0]) {
+        return err(DB_ERROR_CLOSED);
     }
     let handle = AdapterHandle(args[0]);
     let sql = validate_text_object(args[1] as usize, OBJECT_KIND_STRING);
@@ -928,10 +1116,27 @@ fn close(args: &[u64]) -> SqliteResultWords {
     if args.len() != 1 || args[0] == 0 {
         return err(DB_ERROR_INVALID_HANDLE);
     }
-    let status = {
-        let _native = worker::NativeBoundary::enter();
-        // SAFETY: handle is an opaque token value, never dereferenced.
-        unsafe { scatto_sqlite_adapter_close(AdapterHandle(args[0])) }
+    let handle = args[0];
+    let ownership = with_connection_owners(|owners| owners.ownership(handle));
+    let status = match ownership {
+        Some(ConnectionOwnership::Task(owner)) => {
+            if worker::current_task() != Some(owner)
+                || !crate::task::take_sqlite_connection(owner, handle)
+                || !with_connection_owners(|owners| owners.claim_close(handle, owner))
+            {
+                return err(DB_ERROR_CLOSED);
+            }
+            let status = close_adapter_connection(handle);
+            with_connection_owners(|owners| owners.finish_close(handle));
+            status
+        }
+        Some(ConnectionOwnership::Closing) => return err(DB_ERROR_CLOSED),
+        None => {
+            if worker::current_task().is_some() {
+                return err(DB_ERROR_CLOSED);
+            }
+            close_adapter_connection(handle)
+        }
     };
     status_result(status, 0)
 }

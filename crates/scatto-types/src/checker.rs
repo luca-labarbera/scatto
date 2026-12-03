@@ -6455,6 +6455,19 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 // require an explicit/using close while the task remains live.
                 continue;
             }
+            if task_terminates
+                && self.is_async
+                && self.local(local).is_some_and(|state| {
+                    state.kind != LocalKind::Parameter
+                        && state.ty == Some(Ty::Known(Type::SqliteConnection))
+                })
+            {
+                // ADR 0130 records the direct connection in the task and
+                // closes it after task completion, including `?` propagation.
+                // Scope exits and loop edges still require an explicit/using
+                // close while the task remains live.
+                continue;
+            }
             self.require_local_discharged(local, span, reason);
         }
     }
@@ -6573,7 +6586,16 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 let task_owned_stream = self.is_async
                     && local.kind != LocalKind::Parameter
                     && local.ty == Some(Ty::Known(Type::ResponseStream));
-                if local.ty == Some(Ty::Known(Type::HttpSession)) || task_owned_stream {
+                // Only a direct async-task local has the SQLite task cleanup
+                // contract; wrappers and other resource kinds remain affine
+                // across suspension under the general E4002 rule.
+                let task_owned_sqlite_connection = self.is_async
+                    && local.kind != LocalKind::Parameter
+                    && local.ty == Some(Ty::Known(Type::SqliteConnection));
+                if local.ty == Some(Ty::Known(Type::HttpSession))
+                    || task_owned_stream
+                    || task_owned_sqlite_connection
+                {
                     return None;
                 }
                 (local.ownership == Ownership::Live)
@@ -6606,12 +6628,34 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         let live = self
             .scopes
             .iter()
-            .flat_map(|scope| scope.ordinary_resources.iter().copied())
-            .filter_map(|id| {
+            .flat_map(|scope| {
+                scope
+                    .ordinary_resources
+                    .iter()
+                    .copied()
+                    .map(|id| (id, false))
+                    .chain(scope.using_resources.iter().copied().map(|id| (id, true)))
+            })
+            .filter_map(|(id, using)| {
                 let local = self.local(id)?;
                 let task_owned_stream = local.kind != LocalKind::Parameter
                     && local.ty == Some(Ty::Known(Type::ResponseStream));
-                (local.ownership == Ownership::Live && !task_owned_stream)
+                // Async loop backedges use the same narrow direct-Connection
+                // exception as await. Existing using resources retain their
+                // cancellation cleanup, except SQLite Statements and
+                // Transactions, whose D163/D162 contract forbids checkpoints.
+                let task_owned_sqlite_connection = local.kind != LocalKind::Parameter
+                    && local.ty == Some(Ty::Known(Type::SqliteConnection));
+                let sqlite_child_resource_checkpoint = using
+                    && matches!(
+                        local.ty,
+                        Some(Ty::Known(Type::SqliteStatement | Type::SqliteTransaction))
+                    );
+                let using_resource_is_cleanup_safe = using && !sqlite_child_resource_checkpoint;
+                (local.ownership == Ownership::Live
+                    && !task_owned_stream
+                    && !task_owned_sqlite_connection
+                    && !using_resource_is_cleanup_safe)
                     .then(|| (local.name.clone(), local.span.clone()))
             })
             .collect::<Vec<_>>();

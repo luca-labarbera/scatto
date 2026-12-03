@@ -101,7 +101,16 @@ resumption, a waker and the reactor are the M4.2 gate, not an M4.1 claim.
 ADR 0068 extends the suspension rule beyond `using`: an ordinary direct
 resource or the acquisition `Result<ReadFile, FsError>` cannot remain live
 across `await` or across a loop inside an async function (`E4002`), so an
-eligible checkpoint never holds an unowned resource.
+eligible checkpoint never holds an unowned resource. ADRs 0102, 0103 and 0130
+define narrow exceptions for task-owned `HttpSession`, `ResponseStream` and
+SQLite `Connection` locals. Their runtime ownership records close the native
+resources exactly once when the owning task completes, is cancelled or is
+removed. Other affine resources, wrappers, async parameters/results and
+aggregate storage receive no D168 exception across `await`. At async-loop
+checkpoints, direct `using` bindings retain D101/ADR 0054 cleanup semantics,
+except SQLite `Statement` and `Transaction`, which are rejected. SQLite calls
+remain synchronous; only the connection lifetime crosses suspension under
+D168.
 
 ADR 0060 keeps N=1 and adds the approved M4.2 structured surface:
 `await std.task.join2(a, b)`, `await std.task.try_join2(a, b)` and

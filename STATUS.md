@@ -5588,6 +5588,69 @@ docker run --platform linux/amd64 --rm --workdir /ssd/scatto/scatto-spec \
 passed 1/1; the extracted Release executable ran without archive variables.
 ```
 
+## M6.2 D168 task-owned SQLite connections across async checkpoints
+
+Owner-approved ADR 0130/D168 is implemented without a runtime or SQLite
+adapter ABI change. A direct `Connection` opened by the active task is
+registered to that task; every connection operation checks the active owner.
+Explicit close removes the cleanup obligation. Any remaining connection closes
+once after task completion, terminal error, cancellation, timeout or task
+removal, with the adapter callback run after releasing the task-table lock.
+The checker permits this direct task-local across `await` and async-loop
+checkpoints, while task parameters/results, aggregates, wrappers and
+cross-task adoption remain rejected. `Statement` and `Transaction` receive no
+D168 task-ownership exception and remain forbidden across `await` and
+async-loop checkpoints, including `using`; direct `using` resources of other
+kinds continue under D101/ADR 0054 cleanup.
+
+The CLI fixture checks connection use after resume and a `using Connection`
+across an async-loop checkpoint. Its cleanup stress makes 1100 attempts in
+both classes: timeout-cancelled children and children that propagate a SQLite
+error after opening and writing. It requires at least 1025 successful rows per
+class, exceeding the adapter's 1024 live-connection capacity. A deadline that
+fires before a child's first poll does not count as a cleanup pass.
+
+macOS arm64 verification:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-types --test sqlite_async_connection
+10 passed, 0 failed; includes rejected using Statement/Transaction at async-loop headers.
+
+./scripts/cargo test --locked --offline -p scatto-runtime --lib sqlite
+14 passed, 0 failed.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test sqlite_async_connection
+2 passed, 0 failed; resume/query and 1100-attempt timeout/error cleanup stress
+with at least 1025 successful opens in each class.
+
+./scripts/cargo clippy --locked --offline -p scatto-cli --test sqlite_async_connection -- -D warnings
+exit 0.
+
+./scripts/cargo test --locked --offline --workspace --all-targets
+exit 0; local network test-support and HTTP server archives were supplied.
+
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+exit 0.
+
+./scripts/cargo fmt --all -- --check
+exit 0.
+```
+
+The final workspace all-targets run passed with the checker, async-loop fixture
+and 1100-attempt stress. It included 127 CLI tests, 18 native HTTP tests, 4
+native HTTP server tests, 10 checker ownership tests and 227 runtime tests
+(26 ignored). Workspace Clippy and fmt also passed on this source tree.
+
+Linux verification used Rust 1.97.1 in OrbStack Docker `linux/amd64`
+emulation on the ARM Mac, with the workspace, Cargo cache and target under
+`/Volumes/SSD`. `cargo test --locked --offline -p scatto-cli --test
+sqlite_async_connection` passed 2/2 with the same timeout/error cleanup stress.
+The checker suite also passed 10/10 in the same Linux/amd64 container.
+The container used image `rust:1.97.1-bookworm`, `--platform linux/amd64`,
+`CARGO_HOME=/cache/cargo` and `CARGO_TARGET_DIR=/cache/target` mounted under
+`/Volumes/SSD`.
+Native Linux hardware and hosted Linux CI remain open.
+
 ## M5.5 D166 nullable SQL codecs — workspace verified
 
 Owner-approved ADR 0128/D166 adds `nullable_kind(SqlKind)` and exact typed
@@ -6180,3 +6243,37 @@ Scatto was slightly slower than prepared Rust in this run and faster than
 uncached Rust. The host ran on battery; repeat on AC before treating small
 differences as a performance gate. Full manifest and JSONL samples are in
 `benches/raw/sqlite-cached-scalar-final-2026-12-02.json` and `.jsonl`.
+
+## Crawl SQLite batch-16 source optimization
+
+The Scatto/Rust/Go/Python crawler now keeps one SQLite connection per crawl,
+collects up to 16 fetched and decoded pages, and writes each batch in one short
+transaction. The transaction begins only after the network awaits; the prepared
+insert is reused within the batch, then the batch commits before the next fetch.
+The final partial batch commits before verification. Failure injection checks
+the committed full-batch prefix; a malformed response at page 20 in a 40-page
+crawl left exactly 16 rows and ID checksum 136 in all four languages.
+
+The final batch-16 matrix completed all 11 configured cases: 128 pages close
+and keep-alive (2 warm-ups, 9 rotated rounds), 1k (3 rounds), 10k (one
+exploratory sample), three payload sizes and four failure modes. SQLite
+identity was 3.54.1, and all page-count/checksum or expected-prefix checks
+passed. Matrix summary: `benches/raw/crawl-sqlite-2026-12-03-batch16-matrix-195420-summary.json`.
+Additional independent batch-16 raw captures under the `crawl-sqlite-*-batch16`
+names have the same Scatto source hash and are linked from the benchmark README.
+
+For the close profile, the matrix run measured Scatto's SQLite insert phase at
+12 ms / 376 ms / 1,402 ms for 128 / 1k / 10k pages, down from the pre-batch
+62 ms / 2,490 ms / 7,459 ms. Independent captures also show large run-to-run
+variance, especially in the 128-page and 10k cases, so these are measured
+source improvements but not stable cross-language performance claims. At
+10k, network fetch dominates Scatto at about 8.7 seconds; batched inserts are
+about 1.05 seconds in the independent close capture. Scatto remains slightly
+slower end-to-end than Rust at this exploratory size.
+
+Both `close` and `keep-alive` use identical row count, checksum, SQLite build,
+and transaction batch size. The fixture's TCP counter confirms 128 accepted
+connections in close mode and one in keep-alive for every language. Keep-alive
+reduces measured fetch time, while insert timings vary substantially across
+runs; no claim is made that pooling caused the increase. Reports, phase
+timings, source hashes and TCP counts are retained under `benches/raw/`.

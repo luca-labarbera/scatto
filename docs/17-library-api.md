@@ -205,6 +205,14 @@ of the public language or adapter contract.
 
 Task-returning signatures here are synchronous function declarations returning lazy tasks (implemented through async lowering); call sites await them directly or through the documented await-only combinators. `Response` remains affine. `response_header_values` borrows Response and preserves repeated fields in wire order, including repeated `Set-Cookie`; it returns a bounded, rooted `Array<String>` under runtime ABI `0.27.0`. `body_bytes`/`body_text` consume the buffered response. `session_stream` opens a bounded pull stream; `stream_next` borrows it for one pull and returns `None` at EOF, which remains stable on later pulls. `stream_status` and `stream_header_values` read the captured response metadata. `using` owns stream cleanup; explicit close is available for a non-`using` local. A direct task-owned `ResponseStream` may remain live across await and generated async `while` checkpoints under ADR 0103/D141; budget Yield preserves it, while cancellation checkpoints close it exactly once. It is also closed on explicit/session close, task completion or task removal. Cancellation shuts down only that stream's isolated transport agent; one pending pull per stream is allowed. Other affine resources remain subject to E4002 across await. `HttpSession` and `ResponseStream` cannot be stored in user aggregates. `using` closes resources in reverse lexical order; closing a session cancels its operations and closes its streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session and process. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin caller headers never forward automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. ADR 0102/D140 permits a direct HttpSession local owned by the active async task to remain live across await; task completion, cancellation checkpoints and task removal close it exactly once. Its task may be awaited directly or wrapped by `task.timeout`. Cookie jars are capped at 300 cookies and 256 KiB estimated storage (serialized cookie plus 128 bytes bookkeeping per entry); overflow fails with HttpError.Protocol without committing partial Set-Cookie values. The generated Cookie header is capped at 4096 bytes, and at most 4096 sessions are live per process. The runtime validates `SessionOptions`; the ABI-5 adapter revalidates the serialized payload and owns per-session clients plus an isolated bounded worker per active stream. Runtime ABI `0.29.0` and adapter ABI `5` add the stream implementation. The optional adapter performs all blocking network I/O; no managed poll blocks. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
 
+The adapter keeps active `session_stream` transports isolated. After a response
+reaches EOF and its worker has joined, it may retain one fully drained stream
+client per live `HttpSession` for the next sequential stream. Errors, partial
+reads and cancellation do not enter this idle cache; session close shuts down
+the retained client. This stream transport cache is separate from the
+session's buffered `session_get` pool, and does not change the one-pending-pull
+or active-stream isolation guarantees.
+
 ### `std.sqlite` source API (M6.2 / X3.1-X3.2, D162 implemented; D163 locally verified)
 
 ```text
@@ -256,6 +264,21 @@ bounded parameter array and rejects write statements; it does not materialize
 query result arrays or inspect later rows.
 `query_int2` applies the same scalar result and read-only rules while binding
 exactly two `Int` values directly, without a temporary `Array<SqlValue>`.
+
+Under ADR 0130/D168, a direct `Connection` local opened by the active async
+task may remain live across `await` and generated async-loop checkpoints. The
+runtime validates task ownership and closes any connection still owned by the
+task on completion, cancellation or task removal; explicit `close` consumes
+it and removes that cleanup obligation. This does not make queries
+asynchronous: each SQLite call remains synchronous. Connections cannot be
+passed as async parameters/results, stored in aggregates or adopted by another
+task. A `Statement` or `Transaction` receives no task-ownership exception and
+must be closed or completed before an `await` or an async-loop checkpoint,
+including when declared with `using`. Other direct `using` bindings at
+async-loop checkpoints continue to follow D101/ADR 0054: cancellation closes
+them, while budget Yield preserves them for resume. That existing lexical
+cleanup rule does not grant task ownership across `await`.
+
 The implemented D162 API adds the reusable-statement signatures above.
 `Statement` is local and affine, supports `using`, and cannot be copied,
 captured, stored in an aggregate or live across an async checkpoint. It is tied

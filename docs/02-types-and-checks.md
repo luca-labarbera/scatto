@@ -68,6 +68,17 @@ checkpoints. Budget Yield preserves it; cancellation closes it through its
 per-kind cleanup. This does not allow parameters, aggregate storage or other
 affine resources across those suspension points.
 
+D168 adds one more resource-specific exception: a direct `Connection` local
+opened by the active async task may remain live across `await` and generated
+async-loop checkpoints. The runtime binds it to that task and closes it on
+completion, cancellation or task removal. `Statement`, `Transaction`,
+resource-bearing wrappers, async parameters/results and aggregate storage get
+no D168 exception across `await` and remain subject to `E4002`/`E4003`. At an
+async-loop checkpoint, D101/ADR 0054 still permits direct `using` cleanup for
+the previously supported resource kinds, but SQLite `Statement` and
+`Transaction` bindings are rejected. SQLite operations themselves remain
+synchronous.
+
 Calls to user-defined functions consume every resource-bearing argument. Only
 trusted built-in metadata may declare a borrowed resource parameter; M3.4
 exposes exactly one, `std.fs.read_chunk`. There is no user-written borrow

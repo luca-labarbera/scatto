@@ -1,0 +1,69 @@
+import std.array
+import std.io
+import std.sql
+import std.sqlite
+import std.task
+
+async fn spin() -> Int {
+    while true {}
+}
+
+async fn open_then_park() -> Result<Int, DbError> effects [Database, FileRead, FileWrite, Task] {
+    let connection = sqlite.open_readwrite("./data/timeout.sqlite")?
+    using database = connection
+    let empty: Array<SqlValue> = array.empty()
+    let parameters = array.push(empty, sql.int_value(1))
+    let _inserted = sqlite.execute(database, "INSERT INTO attempts VALUES (?1)", parameters)?
+    let pending = spin()
+    let _value = await pending
+    return Ok(1)
+}
+
+async fn open_then_fail() -> Result<Int, DbError> effects [Database, FileRead, FileWrite] {
+    let connection = sqlite.open_readwrite("./data/timeout.sqlite")?
+    let empty: Array<SqlValue> = array.empty()
+    let parameters = array.push(empty, sql.int_value(2))
+    let _inserted = sqlite.execute(connection, "INSERT INTO attempts VALUES (?1)", parameters)?
+    let query_parameters: Array<SqlValue> = array.empty()
+    let _missing = sqlite.query_int(connection, "SELECT value FROM missing_table", query_parameters)?
+    let _closed = sqlite.close(connection)?
+    return Ok(1)
+}
+
+async fn run_timeouts() -> Result<Int, DbError> effects [Console, Database, FileRead, FileWrite, Task] {
+    let observer = sqlite.open_readwrite("./data/timeout.sqlite")?
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(observer, "CREATE TABLE attempts (kind INTEGER)", empty)?
+
+    let mut timeouts = 0
+    while timeouts < 1100 {
+        let _outcome = await task.timeout(open_then_park(), 10)
+        timeouts = timeouts + 1
+    }
+
+    let mut failures = 0
+    while failures < 1100 {
+        let _outcome = await open_then_fail()
+        failures = failures + 1
+    }
+
+    let timeout_empty: Array<SqlValue> = array.empty()
+    let timeout_parameters = array.push(timeout_empty, sql.int_value(1))
+    let timeout_count = sqlite.query_int(observer, "SELECT COUNT(*) FROM attempts WHERE kind = ?1", timeout_parameters)?
+    io.print_int(timeout_count)
+    let error_empty: Array<SqlValue> = array.empty()
+    let error_parameters = array.push(error_empty, sql.int_value(2))
+    let error_count = sqlite.query_int(observer, "SELECT COUNT(*) FROM attempts WHERE kind = ?1", error_parameters)?
+    io.print_int(error_count)
+    let _closed = sqlite.close(observer)?
+    return Ok(timeout_count + error_count)
+}
+
+async fn main() -> Unit effects [Console, Database, FileRead, FileWrite, Task] {
+    let result = run_timeouts()
+    let attempts = await result
+    let _printed = match attempts {
+        Ok(count) => io.print_int(count),
+        Err(_) => io.print_int(-1),
+    }
+}

@@ -5603,10 +5603,86 @@ impl FunctionEmitter<'_, '_> {
                 self.builder.switch_to_block(fail);
                 self.emit_unconditional_trap(TrapCode::InternalUnreachable);
                 self.builder.switch_to_block(ok);
+            } else if matches!(
+                target.ty,
+                Type::SqliteConnection | Type::SqliteStatement | Type::SqliteTransaction
+            ) {
+                let arg_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    3,
+                ));
+                let args = self.builder.ins().stack_addr(types::I64, arg_slot, 0);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::trusted(), resource, args, 0);
+                let output_slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    16,
+                    3,
+                ));
+                let output = self.builder.ins().stack_addr(types::I64, output_slot, 0);
+                let operation = if target.ty == Type::SqliteStatement {
+                    scatto_abi::sqlite::SQLITE_OP_STATEMENT_CLOSE
+                } else if target.ty == Type::SqliteTransaction {
+                    scatto_abi::sqlite::SQLITE_OP_TRANSACTION_ROLLBACK
+                } else {
+                    scatto_abi::sqlite::SQLITE_OP_CLOSE
+                };
+                let op = self.builder.ins().iconst(types::I32, i64::from(operation));
+                let count = self.builder.ins().iconst(types::I64, 1);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let call = self.builder.ins().call(
+                    self.runtime_refs.sqlite_call,
+                    &[op, args, count, zero, zero, output],
+                );
+                let status = self.call_result(call)?;
+                let ok = self.builder.create_block();
+                let fail = self.builder.create_block();
+                let status_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, status, 0);
+                self.builder.ins().brif(status_ok, ok, &[], fail, &[]);
+                self.builder.switch_to_block(fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(ok);
+
+                let tag = self
+                    .builder
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), output, 0);
+                let payload =
+                    self.builder
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), output, 8);
+                let tag_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 1);
+                let tag_error = self.builder.ins().icmp_imm_u(IntCC::Equal, tag, 0);
+                let error_closed = self.builder.ins().icmp_imm_u(
+                    IntCC::Equal,
+                    payload,
+                    i64::from(scatto_mir::DbErrorVariant::Closed.index()),
+                );
+                let mut cleanup_ok = self.builder.ins().band(tag_error, error_closed);
+                if target.ty == Type::SqliteTransaction {
+                    let error_sqlite = self.builder.ins().icmp_imm_u(
+                        IntCC::Equal,
+                        payload,
+                        i64::from(scatto_mir::DbErrorVariant::Sqlite.index()),
+                    );
+                    let acceptable_error = self.builder.ins().bor(error_closed, error_sqlite);
+                    cleanup_ok = self.builder.ins().band(tag_error, acceptable_error);
+                }
+                let cleanup_ok = self.builder.ins().bor(tag_ok, cleanup_ok);
+                let done = self.builder.create_block();
+                let cleanup_fail = self.builder.create_block();
+                self.builder
+                    .ins()
+                    .brif(cleanup_ok, done, &[], cleanup_fail, &[]);
+                self.builder.switch_to_block(cleanup_fail);
+                self.emit_unconditional_trap(TrapCode::InternalUnreachable);
+                self.builder.switch_to_block(done);
             } else {
                 return Err(CodegenError::Internal(format!(
                     "async checkpoint cleanup local {} has no per-kind close path",
-                    local.as_u32()
+                    local.as_u32(),
                 )));
             }
         }

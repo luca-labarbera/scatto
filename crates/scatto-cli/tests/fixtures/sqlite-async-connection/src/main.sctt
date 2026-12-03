@@ -1,0 +1,65 @@
+import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+async fn pass_checkpoints() -> Int {
+    let mut count = 0
+    while count < 300 {
+        count = count + 1
+    }
+    return count
+}
+
+async fn use_connection() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite, Task] {
+    let connection = sqlite.open_readwrite("./data/async.sqlite")?
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(connection, "CREATE TABLE values_table (value INTEGER)", empty)?
+    let value = array.push(empty, sql.int_value(42))
+    let _inserted = sqlite.execute(connection, "INSERT INTO values_table VALUES (?1)", value)?
+
+    let checkpoints = pass_checkpoints()
+    let _completed = await checkpoints
+
+    let query_parameters: Array<SqlValue> = array.empty()
+    let actual = sqlite.query_int(connection, "SELECT value FROM values_table", query_parameters)?
+    io.print_int(actual)
+    io.print("sqlite-async-connection-ok")
+    return Ok(())
+}
+
+async fn use_connection_at_checkpoint() -> Result<Unit, DbError> effects [Console, Database, FileRead, FileWrite, Task] {
+    using connection = sqlite.open_readwrite("./data/async.sqlite")?
+    let empty: Array<SqlValue> = array.empty()
+    let _created = sqlite.execute(connection, "CREATE TABLE checkpoint_values (value INTEGER)", empty)?
+    let value = array.push(empty, sql.int_value(43))
+    let _inserted = sqlite.execute(connection, "INSERT INTO checkpoint_values VALUES (?1)", value)?
+
+    let mut iterations = 0
+    while iterations < 1 {
+        let pending = pass_checkpoints()
+        let _completed = await pending
+        iterations = iterations + 1
+    }
+
+    let query_parameters: Array<SqlValue> = array.empty()
+    let actual = sqlite.query_int(connection, "SELECT value FROM checkpoint_values", query_parameters)?
+    io.print_int(actual)
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Database, FileRead, FileWrite, Task] {
+    let task = use_connection()
+    let result = await task
+    let _reported = match result {
+        Ok(_) => (),
+        Err(_) => io.print("sqlite-async-connection-failed"),
+    }
+
+    let checkpoint_task = use_connection_at_checkpoint()
+    let checkpoint_result = await checkpoint_task
+    let _checkpoint_reported = match checkpoint_result {
+        Ok(_) => io.print("sqlite-async-checkpoint-ok"),
+        Err(_) => io.print("sqlite-async-checkpoint-failed"),
+    }
+}
