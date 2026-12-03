@@ -38,7 +38,7 @@ explicit close, parent close or generation reuse returns `DbError.Closed`;
 malformed, foreign, out-of-range or future-generation tokens return
 `DbError.InvalidHandle`. Schema binding, stale-schema errors, transactions
 and migrations remain out of scope. See ADR 0124 for the complete accepted
-contract. The adapter suite passes 39 unit tests and one doctest. The Scatto
+contract. The adapter suite passes 41 unit tests and one doctest. The Scatto
 CLI `sqlite_statements` fixture passes in Debug and Release with GC stress
 enabled; see `STATUS.md` for the focused verification record. There is no
 dedicated cross-language profile for statement reuse, so no performance claim
