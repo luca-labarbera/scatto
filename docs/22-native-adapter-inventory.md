@@ -203,8 +203,9 @@ close invalidates it. See `docs/04-runtime-abi.md`, ADR 0124 and ADR 0125 for
 the source contract. D162 is verified; D163 passes local macOS adapter and CLI
 gates, while Linux x86_64 remains pending. Adapter and CLI evidence is
 recorded in [STATUS.md](../STATUS.md). A statement benchmark profile is
-available, but no controlled cross-language performance result has been
-recorded. M6.2 remains in progress.
+available and its controlled 20x20 run is recorded; Scatto was slower than both
+Rust variants for that workload. The raw samples are in `benches/raw`; no
+general performance claim is made. M6.2 remains in progress.
 
 ## Optional HTTP server adapter (ABI 1)
 

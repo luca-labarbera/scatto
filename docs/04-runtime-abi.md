@@ -732,10 +732,11 @@ retired. The source transaction resource cannot cross `await`.
 D162's adapter, runtime dispatcher and source resource lowering are verified.
 D163's adapter, runtime and compiler implementation pass local macOS Debug and
 Release checks; the required Linux x86_64 gate remains pending. Focused test
-and tool results are recorded in [STATUS.md](../STATUS.md). An opt-in
-cross-language statement benchmark profile exists, but its controlled full
-run remains pending; this ABI description makes no performance claim. The
-wider M6.2 milestone remains in progress.
+and tool results are recorded in [STATUS.md](../STATUS.md). The opt-in
+statement profile's controlled 20x20 run is recorded in the benchmark README
+and raw artifacts; Scatto is slower than both Rust variants for this specific
+workload. No general performance claim is made. The wider M6.2 milestone
+remains in progress.
 
 ## Managed-thread affinity (P1)
 

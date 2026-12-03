@@ -139,9 +139,9 @@ SQLite version/source query, Scatto's one explicit prepare, all point reads,
 statement/connection close, and process exit. Database copies, compilation,
 policy/oracle setup, and untimed engine preflight are excluded. Each sample
 starts a new process and database copy, checks the checksum and SQLite source
-identity, and verifies the read-only database hash is unchanged. No
-performance claim should be made until this profile has been run with enough
-samples on a controlled host.
+identity, and verifies the read-only database hash is unchanged. The full
+20-by-20 run is summarized below; it is local evidence for this workload, not
+a general language-performance claim.
 
 Run all variants with:
 
@@ -149,8 +149,37 @@ Run all variants with:
 SCATTO_BIN=/path/to/release/scatto \
 SCATTO_RUNTIME_ARCHIVE=/path/to/release/libscatto_runtime.a \
 SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/release/libscatto_sqlite_adapter.a \
-python3 benches/sqlite/run.py --workload statement-scalar-v1 --profile full
+python3 benches/sqlite/run.py --workload statement-scalar-v1 --profile full --samples 20 --warmups 20
 ```
+
+## Full `statement-scalar-v1` run (2026-12-03)
+
+All seven variants completed 20 warmups and 20 measured samples on an Apple M4
+Pro, macOS 27.3 arm64, while connected to AC power. Python 3.12.13, Rust
+1.97.1, Go 1.24.0 and SQLite 3.54.1 were used. All samples passed the
+checksum, SQLite source/version and read-only database hash checks.
+
+| Variant | Median wall time | P95 wall time | Paired median ratio: Scatto / variant |
+| --- | ---: | ---: | ---: |
+| Scatto `statement_query` | 16.743 ms | 17.360 ms | 1.000 |
+| Rust `query_row` | 14.961 ms | 15.789 ms | 1.128 [1.111, 1.148] |
+| Rust `prepare_cached`, capacity 1 | 12.774 ms | 13.584 ms | 1.311 [1.277, 1.339] |
+| Go `QueryRow` | 35.102 ms | 36.328 ms | 0.476 [0.470, 0.485] |
+| Go prepared `Stmt.QueryRow` | 31.656 ms | 32.729 ms | 0.531 [0.524, 0.537] |
+| Python cache disabled | 73.919 ms | 75.840 ms | 0.226 [0.222, 0.231] |
+| Python `cached_statements=1` | 71.077 ms | 74.615 ms | 0.234 [0.231, 0.238] |
+
+Ratios pair samples by index and report the median of the 20 per-sample wall
+time ratios; brackets give percentile-bootstrap 95% intervals over 50,000
+resamples (seed 6312). Scatto was 12.8% slower than Rust's uncached path and
+31.1% slower than Rust `prepare_cached` in this workload. It was faster than
+the Go and Python variants. These results measure the current Scatto
+`statement_query` plus copied-row decoding path; they are not a general
+language-performance claim. The machine-readable manifest and every raw
+sample, including warmups, are in
+[`benches/raw/sqlite-statement-scalar-v1-2026-12-03.json`](../raw/sqlite-statement-scalar-v1-2026-12-03.json)
+and
+[`benches/raw/sqlite-statement-scalar-v1-2026-12-03.jsonl`](../raw/sqlite-statement-scalar-v1-2026-12-03.jsonl).
 
 The mixed `autocommit-v1` workload remains a separate profile with inserts and
 updates. The read-only cached profile deliberately excludes them so the native

@@ -5212,11 +5212,13 @@ errors, single-statement validation, write rejection for statement
 queries, cache eviction, connection-close invalidation and cached schema
 reprepare (including empty results). This verifies D162 only; M6.2 remains
 open for schema binding, stale-schema errors, D163's Linux x86_64 gate,
-migration tooling, broader native Linux coverage and release packaging. The opt-in
-`statement-scalar-v1` cross-language profile is available; its single-sample
-all-language smoke passed for correctness on battery power and is not
-performance evidence. The controlled full run remains pending, so no D162
-speed claim is made.
+migration tooling, broader native Linux coverage and release packaging. The
+opt-in `statement-scalar-v1` profile completed 20 warmups and 20 measured
+samples per variant on AC power. Scatto's median was 12.8% slower than Rust
+`query_row` and 31.1% slower than Rust `prepare_cached`, while faster than Go
+and Python in this workload. The manifest and raw samples are in
+`benches/raw/sqlite-statement-scalar-v1-2026-12-03.{json,jsonl}`. This does not
+support a general language-performance claim.
 
 ## M6.2 D163 source SQLite transactions — macOS verified; Linux gate pending
 

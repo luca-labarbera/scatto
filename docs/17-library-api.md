@@ -265,10 +265,11 @@ or future-generation tokens return `DbError.InvalidHandle`. D162 advances the
 adapter ABI to v4; the runtime ABI remains unchanged.
 
 ADR 0124 records the accepted and implemented source contract. Focused test and
-tool evidence is recorded in [STATUS.md](../STATUS.md). The opt-in
-`statement-scalar-v1` cross-language profile is available; its controlled full
-run remains pending, so no speed claim is made. M6.2 remains in progress.
-Schema binding, stale-schema errors, transactions
+tool evidence is recorded in [STATUS.md](../STATUS.md). Its opt-in
+`statement-scalar-v1` profile completed 20x20 samples on AC power; Scatto was
+12.8% slower than Rust `query_row` and 31.1% slower than Rust `prepare_cached`
+for that workload. M6.2 remains in progress. This is not a general language
+performance claim. Schema binding, stale-schema errors, transactions
 and migrations remain outside this D162 slice and do not complete the
 milestone.
 

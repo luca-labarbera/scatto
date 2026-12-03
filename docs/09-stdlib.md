@@ -177,9 +177,11 @@ future-generation tokens return `DbError.InvalidHandle`.
 
 D162 is implemented and locally verified; focused test and tool results are
 recorded in [STATUS.md](../STATUS.md). The opt-in `statement-scalar-v1`
-cross-language profile is available; the controlled full run remains pending,
-so no speed claim is made. The wider M6.2 milestone remains in progress. This
-slice does not add schema binding,
+cross-language profile completed 20 warmups and 20 measured samples per
+variant on AC power. Scatto was 12.8% slower than Rust `query_row` and 31.1%
+slower than Rust `prepare_cached`, but faster than Go/Python for that workload.
+See the benchmark README and raw artifacts; no general speed claim is made.
+The wider M6.2 milestone remains in progress. This slice does not add schema binding,
 stale-schema errors, transactions, migrations, reflection or generated row
 mapping.
 
