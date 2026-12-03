@@ -3688,6 +3688,44 @@ build and run `crates/scatto-cli/tests/fixtures/sqlite-basic`; output was
 notice entries remain unresolved, so publication stays blocked. No CI or home
 server was used.
 
+#### Linux x86_64 package replay (`c71c8a8`, OrbStack emulation)
+
+The clean committed snapshot `c71c8a8` was built in Docker image
+`rust:1.97.1-bookworm` with `--platform linux/amd64`; OrbStack itself reports
+`linux/aarch64`, so this is x86_64 emulation rather than native Linux hardware.
+Source, Cargo home and target output were mounted from `/Volumes/SSD`.
+
+The container used the clean snapshot mounted at `/work/scatto` and the SSD
+cache directory `/Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8`
+(also mounted at `/cache` for the release unit test). Commands executed:
+
+```text
+cargo test --locked -p scatto-release
+26 passed, 0 failed, 2 ignored.
+
+cargo test --locked --release -p scatto-conformance --test native_mir
+10 passed, 0 failed, 1 ignored.
+
+cargo build --release --locked -p scatto-cli -p scatto-runtime -p scatto-release
+cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+cargo build --release --locked --offline --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+python3 scripts/write_sqlite_adapter_metadata.py --archive /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/x86_64-unknown-linux-gnu/release/libscatto_sqlite_adapter.a --target x86_64-unknown-linux-gnu
+/Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/release/scatto-release package --compiler /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/release/scatto --runtime /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/release/libscatto_runtime.a --sqlite-adapter /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/x86_64-unknown-linux-gnu/release/libscatto_sqlite_adapter.a --source-root . --output /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/package --source-commit c71c8a8220450c8b8995d23a1135b084f1d2722f --sbom-created 2026-12-03T00:00:00Z
+/Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/target/release/scatto-release smoke --archive /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/package/scatto-0.1.0-x86_64-unknown-linux-gnu.tar.gz --work-dir /Volumes/SSD/Codex/scatto/.cache/m45-docker-linux-c71c8a8/release-smoke
+```
+
+Packaging completed and wrote the release manifest; extracted smoke returned
+`status=ok`. A second package run with identical inputs produced byte-identical
+toolchain archive, target kit, SBOM and notices. Linux package inventory: 314 SBOM records, 16
+`NOASSERTION`; 286 notice entries, 5 resolved and 281 unresolved; `complete=false`.
+The toolchain archive SHA-256 is
+`2cdf537310951fa87e973743b5f63b6651dbc1a01f87609869ba03c3dc608bfb`; target-kit
+SHA-256 is `d374b0616270d7b3e7287a29f268264fe845d04ffbb14b587af0b628bc92612b`;
+SBOM SHA-256 is `3f607a6f066992f1a0e73a11ee5e4149a5de27a4faddfe2ba232a6745f19aef`;
+notices SHA-256 is `db5c3a10db1dc66946e10b054ca729bb48ac069d0739a0b1ffd4c382cde8c76d`.
+Native x86_64 hardware and hosted release CI remain unverified; no GitHub CI
+was triggered.
+
 Sigstore attestation is not enabled: the repository is private and the owner
 confirmed there is no GitHub Enterprise Cloud plan. Archives remain unsigned.
 Complete third-party notice/license verification and public publication
