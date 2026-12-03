@@ -5350,7 +5350,7 @@ checked. The independent proof verifier reconstructs block-entry facts and
 walks candidate arithmetic sites separately from the producer's proof
 collection. Debug keeps checked arithmetic; Release removes overflow checks
 only at verified sites. No syntax, public API, runtime ABI or source-level
-integer semantics changed. No performance claim is made.
+integer semantics changed.
 
 Verification on macOS arm64 with Cargo target and caches on SSD:
 
@@ -5377,6 +5377,26 @@ server tests.
 ```
 
 Workspace Clippy is tracked separately from the targeted D154 Clippy result.
+
+## D154 paired Release A/B
+
+Measured on macOS arm64 with the same Release compiler and the existing paired
+switch runner. Each pair changes only `SCATTO_OPT_RANGE`; all other optimizer
+switches stay fixed. Process startup is included, each workload has 21 paired
+rounds, three executions per sample and three warmups, and every run checks
+exact stdout.
+
+The dedicated arithmetic loop in
+`benches/opt/codegen_switch/scatto/o5_range/src/main.sctt` measured 3.897 ms
+with range proofs disabled and 3.182 ms enabled. Its paired median speedup is
+1.238x with a 95% bootstrap interval of [1.188, 1.307]. Median retired
+instructions across five samples fell from 45.23M to 28.18M.
+
+The existing workloads show smaller results. `stats_workload` measured 1.020x
+[0.995, 1.056], `sort_workload` 0.996x [0.986, 1.015], and `map_events` 1.091x
+[0.985, 1.160]. Each result applies to its workload and this host. Compiler
+and executable hashes, source hashes and raw samples are in
+`benches/raw/o5-range-*-paired-ab-2026-12-03.json`.
 
 Local Release builds can set `SCATTO_OPT_RANGE=0` to measure the checked
 baseline. The targeted `scatto-build` integration test
