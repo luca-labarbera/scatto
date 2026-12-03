@@ -382,7 +382,7 @@ def verify_native_engines(commands: dict[str, list[str]], seed: Path, temp: Path
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=("quick", "full"), default="quick")
-    parser.add_argument("--workload", choices=("autocommit-v1", "cached-scalar-v1"), default="autocommit-v1")
+    parser.add_argument("--workload", choices=("autocommit-v1", "cached-scalar-v1", "statement-scalar-v1"), default="autocommit-v1")
     parser.add_argument("--languages")
     parser.add_argument("--seed-db", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results")
@@ -391,7 +391,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.languages is None:
         default_languages = NATIVE_LANGS if args.workload == "autocommit-v1" else CACHED_SCALAR_LANGS
-        languages = (*default_languages, "scatto") if args.workload == "cached-scalar-v1" else default_languages
+        languages = (*default_languages, "scatto") if args.workload in {"cached-scalar-v1", "statement-scalar-v1"} else default_languages
     else:
         languages = tuple(x.strip() for x in args.languages.split(",") if x.strip())
     allowed_languages = LANGS if args.workload == "autocommit-v1" else (*CACHED_SCALAR_LANGS, "scatto")
@@ -427,7 +427,8 @@ def main() -> None:
 
         if "scatto" in languages:
             scatto_project = temp / "scatto-project"
-            shutil.copytree(ROOT / "scatto", scatto_project, ignore=shutil.ignore_patterns("data", "dist", ".scatto"))
+            scatto_fixture = ROOT / ("scatto_statement" if args.workload == "statement-scalar-v1" else "scatto")
+            shutil.copytree(scatto_fixture, scatto_project, ignore=shutil.ignore_patterns("data", "dist", ".scatto"))
             (scatto_project / "data").mkdir()
             scatto_home = temp / "scatto-home"
             scatto_home.mkdir()
@@ -490,7 +491,7 @@ def main() -> None:
                     raise RuntimeError("Scatto SQLite source id or compile options differ from native benchmark engines")
             if {key: actual.get(key) for key in expected_result} != expected_result:
                 raise RuntimeError("Scatto permitted-policy preflight failed the correctness oracle")
-            if args.workload == "cached-scalar-v1":
+            if args.workload in {"cached-scalar-v1", "statement-scalar-v1"}:
                 scalar_db = scatto_project / "data" / "scalar-policy-probe.db"
                 shutil.copyfile(seed, scalar_db)
                 scalar_hash = hashlib.sha256(scalar_db.read_bytes()).hexdigest()
@@ -539,7 +540,7 @@ def main() -> None:
             "language_variants": list(languages),
             "timing_scope": (
                 "single executable startup, read-only SQLite open, version/source query, 2000 parameterized point reads, close; database copy and compiler/build excluded"
-                if args.workload == "cached-scalar-v1" else
+                if args.workload in {"cached-scalar-v1", "statement-scalar-v1"} else
                 "single executable startup, SQLite open, mixed operations, close; database copy and compiler/build excluded"
             ),
             "cache_profile_semantics": (
@@ -552,7 +553,17 @@ def main() -> None:
                     "prepare_cost": "Connection startup and first point-query preparation/cache miss are timed; no statement is warmed across processes or samples",
                     "lookup_differences": "Idiomatic lookup paths differ: Rust per-call prepare_cached, Go persistent Stmt after one Prepare, Python/Scatto per-call cache lookup",
                 }
-                if args.workload == "cached-scalar-v1" else None
+                if args.workload == "cached-scalar-v1" else
+                {
+                    "cache_capacity": "64-entry rusqlite per-connection statement cache; one affine D162 Statement handle per process",
+                    "scatto": "std.sqlite.prepare validates and primes the query before the loop, then statement_query resolves the handle through the 64-entry rusqlite cache and decodes SqlValue for each lookup; using closes the handle at scope exit",
+                    "rust": "query_row prepares on every call; rust_cached calls prepare_cached inside loop with capacity 1",
+                    "go": "db.QueryRow prepares per call; go_prepared calls db.Prepare inside timed process then reuses Stmt.QueryRow",
+                    "python": "cached_statements=0 or 1; sqlite3 connection cache lookup occurs on every execute; version query is evicted by first point query in capacity-1 mode",
+                    "prepare_cost": "Scatto's handle creation, SQL validation and initial cache preparation are timed before the point-read loop; each statement_query resolves through the per-connection cache. Rust/Go/Python prepare or resolve the query according to each named idiomatic variant. No statement is warmed across processes or samples",
+                    "lookup_differences": "This measures source-level explicit Scatto Statement reuse against the existing native driver variants, whose preparation and cache policies differ",
+                }
+                if args.workload == "statement-scalar-v1" else None
             ),
             "scatto_execution": "release dist/program launched directly; env cleared and only manifest filesystem roots, SCATTO_ENV_ACCESS_COUNT=0 and SCATTO_ENV_ARGS_ALLOWED=1 installed (matching restricted scatto run --allow env policy)",
             "scatto_policy_preflight": {"no_env_grant_denied": True, "outside_filesystem_root_denied": True, "permitted_fixture_oracle_passed": True},
@@ -568,7 +579,7 @@ def main() -> None:
                 rotated = order[index % len(order):] + order[:index % len(order)]
                 for lang in rotated:
                     is_scatto = lang == "scatto"
-                    scalar_workload = args.workload == "cached-scalar-v1"
+                    scalar_workload = args.workload in {"cached-scalar-v1", "statement-scalar-v1"}
                     db_path = scatto_project / "data" / "bench.db" if is_scatto else temp / f"sample-{index}-{lang}.db"
                     shutil.copyfile(seed, db_path)
                     before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest() if scalar_workload else None

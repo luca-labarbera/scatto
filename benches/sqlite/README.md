@@ -33,7 +33,7 @@ post-update row. A failed oracle invalidates the sample.
 
 ## Reproduction
 
-Requires Python 3, Rust/Cargo, Go with CGO enabled, and a C compiler. The runner
+Requires Python 3.11+, Rust/Cargo, Go with CGO enabled, and a C compiler. The runner
 builds a private dynamic SQLite 3.54.1 library from the pinned
 `libsqlite3-sys` amalgamation, then links Rust and Go against it and loads it
 into Python. It verifies the loaded library path for native drivers and
@@ -116,6 +116,41 @@ each `execute`. Every mode starts with a cold per-process statement cache; no
 warmup process carries statement state into a measured sample. This profile
 shows both Rust's normal and cached paths, so Scatto's result is compared to
 the closest prepared baseline as well as `query_row`.
+
+## `statement-scalar-v1` profile
+
+This opt-in profile reuses the same seed, read-only database, 2,000 point-read
+SQL statements, bound values, checksum oracle, SQLite 3.54.1 build, and
+cross-language variants as `cached-scalar-v1`. Its Scatto row comes from the
+separate `scatto_statement` fixture and uses the D162 source API:
+`std.sqlite.prepare` once before the loop, `statement_query` and `SqlValue`
+integer decoding for each lookup, then automatic handle close at scope exit.
+The current adapter resolves that handle through its 64-entry per-connection
+rusqlite statement cache on each query. `prepare` validates the SQL and primes
+that cache before the loop; the Scatto handle itself stores the connection
+reference and SQL text rather than a rusqlite statement object.
+The named Rust and Go variants retain their existing query and cache behavior;
+Python uses the existing uncached and one-entry cache modes. The profile
+compares these concrete APIs and policies, rather than treating statement
+lifecycle as equivalent across languages.
+
+The timed process includes executable startup, read-only connection open, the
+SQLite version/source query, Scatto's one explicit prepare, all point reads,
+statement/connection close, and process exit. Database copies, compilation,
+policy/oracle setup, and untimed engine preflight are excluded. Each sample
+starts a new process and database copy, checks the checksum and SQLite source
+identity, and verifies the read-only database hash is unchanged. No
+performance claim should be made until this profile has been run with enough
+samples on a controlled host.
+
+Run all variants with:
+
+```sh
+SCATTO_BIN=/path/to/release/scatto \
+SCATTO_RUNTIME_ARCHIVE=/path/to/release/libscatto_runtime.a \
+SCATTO_SQLITE_ADAPTER_ARCHIVE=/path/to/release/libscatto_sqlite_adapter.a \
+python3 benches/sqlite/run.py --workload statement-scalar-v1 --profile full
+```
 
 The mixed `autocommit-v1` workload remains a separate profile with inserts and
 updates. The read-only cached profile deliberately excludes them so the native
