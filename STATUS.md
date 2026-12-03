@@ -5382,8 +5382,20 @@ source execution under GC stress and extracted Release executable smoke. The
 standalone adapter suite passed 51 tests plus one doctest. Native x86_64
 hardware remains untested; no home server or CI was used.
 
-M6.2 remains in progress for native x86_64 coverage, schema binding,
-stale-schema policy, migrations and final release packaging.
+Release static archives were rebuilt from the D164 source with Rust 1.97.1
+and `--release --locked --offline`. Sizes and SHA-256:
+
+| Target | Archive | Bytes | SHA-256 |
+|---|---|---:|---|
+| macOS arm64 | `libscatto_runtime.a` | 8,178,648 | `af79c871ee536622d4eda1ba87b30f7dcefbd49e724c58bcb3b64d691afbfcbf` |
+| macOS arm64 | `libscatto_sqlite_adapter.a` | 10,301,544 | `1ac5d20e873d572467a4199eea9e12a0ec941c03fcab69efba215995a1ac7fad` |
+| Linux x86_64 emulated | `libscatto_runtime.a` | 23,433,696 | `26f326c6c536f77589060f96cae9dcd2b4bb671290bf1a68a105dce9166d0e66` |
+| Linux x86_64 emulated | `libscatto_sqlite_adapter.a` | 26,065,216 | `cb2396abda7427c7fb6dc34f6636181a48bd3dc0dc9563b85b813444a2c3df21` |
+
+These are raw static archives, not the linked executable or a distributable
+bundle. Final package composition and size remain open. M6.2 remains in
+progress for native x86_64 coverage, schema binding, stale-schema policy and
+migrations.
 
 ## Runtime JSON borrowed scalars and single-pass document building
 
