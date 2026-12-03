@@ -4,6 +4,8 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde_json::Value;
+
 fn scatto(args: &[&str], project: &Path, release: bool) -> Output {
     Command::new(env!("CARGO_BIN_EXE_scatto"))
         .args(args)
@@ -347,19 +349,37 @@ fn sqlite_reusable_statements_bind_query_close_and_cleanup() {
 
     fs::write(project.0.join("src/main.sctt"), STALE_SOURCE)
         .expect("stale-handle source is written");
-    let stale_use = scatto(&["check", "--locked"], &project.0, false);
+    let stale_use = scatto(&["check", "--json", "--locked"], &project.0, false);
     assert!(
         !stale_use.status.success(),
         "using a statement after close_statement must be rejected"
     );
-    let stale_diagnostics = String::from_utf8_lossy(&stale_use.stderr);
-    assert!(
-        stale_diagnostics.contains("E4001"),
-        "use-after-close should report E4001:\n{stale_diagnostics}"
+    assert!(stale_use.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&stale_use.stdout)
+        .expect("stale statement check returns diagnostic JSON");
+    assert_eq!(report["success"], false);
+    let diagnostics = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics is an array");
+    let stale_diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E4001")
+        .expect("use-after-close reports E4001");
+    let use_start = STALE_SOURCE
+        .find("sqlite.statement_query(statement, parameters)")
+        .expect("stale query call exists")
+        + "sqlite.statement_query(".len();
+    let use_end = use_start + "statement".len();
+    assert_eq!(stale_diagnostic["primary"]["path"], "src/main.sctt");
+    assert_eq!(
+        stale_diagnostic["primary"]["start_byte"].as_u64(),
+        Some(use_start as u64),
+        "use-after-close must start at the stale `statement` argument: {stale_diagnostic:#}"
     );
-    assert!(
-        stale_diagnostics.contains("bytes 414..423"),
-        "use-after-close should point at the consumed Statement binding:\n{stale_diagnostics}"
+    assert_eq!(
+        stale_diagnostic["primary"]["end_byte"].as_u64(),
+        Some(use_end as u64),
+        "use-after-close must end after the stale `statement` argument: {stale_diagnostic:#}"
     );
 }
 
