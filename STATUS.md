@@ -5676,6 +5676,29 @@ The container used image `rust:1.97.1-bookworm`, `--platform linux/amd64`,
 `/Volumes/SSD`.
 Native Linux hardware and hosted Linux CI remain open.
 
+#### Linux x86_64 extracted SQLite package smoke (OrbStack emulation)
+
+The release workflow's Linux sequence was exercised on the clean source
+commit `2e7b986f9054de59754a73723e032c53e043c909` with Rust 1.97.1 and
+`--platform linux/amd64`:
+
+```text
+cargo fetch --locked
+cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+cargo test -p scatto-release --locked
+26 passed, 0 failed, 2 ignored.
+cargo test -p scatto-conformance --test native_mir --release --locked
+10 passed, 0 failed, 1 ignored.
+cargo build --release --locked --offline -p scatto-cli -p scatto-runtime -p scatto-release
+cargo build --release --locked --offline --target x86_64-unknown-linux-gnu --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+python3 scripts/write_sqlite_adapter_metadata.py --archive /cache/target/x86_64-unknown-linux-gnu/release/libscatto_sqlite_adapter.a --target x86_64-unknown-linux-gnu
+/cache/target/release/scatto-release package --compiler /cache/target/release/scatto --runtime /cache/target/release/libscatto_runtime.a --sqlite-adapter /cache/target/x86_64-unknown-linux-gnu/release/libscatto_sqlite_adapter.a --source-root /work/scatto --output /cache/package --source-commit 2e7b986f9054de59754a73723e032c53e043c909 --sbom-created 2026-12-03T00:00:00Z
+/cache/target/release/scatto-release smoke --archive /cache/package/scatto-0.1.0-x86_64-unknown-linux-gnu.tar.gz --work-dir /cache/release-smoke
+status=ok; extracted version/ABI/target matched; task-owned SQLite await-resume smoke passed.
+```
+
+Linux toolchain archive SHA-256: `6d0900e23092cda0593525b69112a2603bb5138c5acd6fd875c7c918f482e781` (22,764,095 bytes). Target kit SHA-256: `e41988b2761d82a973e95c68064c180efb8ba497d4df4c50b90686d075f38c5c` (13,761,083 bytes). The package manifest reports 314 SBOM entries, 16 `NOASSERTION`, and 281 unresolved notices of 286 (`complete=false`). This is emulated x86_64 on an ARM Mac, not native Linux hardware. No tag or GitHub Actions run was started.
+
 #### Extracted SQLite release smoke with task-owned connection
 
 The release packager was rebuilt after commit `8b2edd8` and generated the
