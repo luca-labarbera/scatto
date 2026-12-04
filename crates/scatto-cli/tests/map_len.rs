@@ -223,3 +223,64 @@ fn main() -> Unit effects [Console] {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "1\n0\n1\n");
     assert!(run.stderr.is_empty());
 }
+
+#[test]
+fn map_keys_returns_insertion_order_snapshots_under_gc_stress() {
+    let project = TempProject::new();
+    fs::write(
+        project.0.join("src/main.sctt"),
+        r#"import std.array as array
+import std.io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let empty = map.empty<String, Int>()
+    let empty_keys = map.keys(empty)
+    io.print_int(array.len(empty_keys))
+
+    let first = map.insert(empty, "z", 10)
+    let second = map.insert(first, "a", 20)
+    let replaced = map.insert(second, "z", 30)
+    let keys = map.keys(replaced)
+    io.print_int(array.len(keys))
+    let first_key = match array.get(keys, 0) {
+        Some(key) => key,
+        None => "missing",
+    }
+    let second_key = match array.get(keys, 1) {
+        Some(key) => key,
+        None => "missing",
+    }
+    io.print(first_key)
+    io.print(second_key)
+    io.print_int(map.len(replaced))
+
+    let integers = map.insert(map.insert(map.empty<Int, String>(), 9, "nine"), -2, "minus")
+    let integer_keys = map.keys(integers)
+    let first_integer = match array.get(integer_keys, 0) {
+        Some(key) => key,
+        None => 0,
+    }
+    let second_integer = match array.get(integer_keys, 1) {
+        Some(key) => key,
+        None => 0,
+    }
+    io.print_int(first_integer)
+    io.print_int(second_integer)
+}
+"#,
+    )
+    .expect("Map keys program is written");
+
+    let run = project.scatto(&["run"]);
+    assert!(
+        run.status.success(),
+        "Map keys fixture failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "0\n2\nz\na\n2\n9\n-2\n"
+    );
+    assert!(run.stderr.is_empty());
+}

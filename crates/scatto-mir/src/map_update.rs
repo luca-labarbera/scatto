@@ -229,6 +229,7 @@ fn proven_unique_maps(
                             )
                     }
                     Inst::MapLen { map, .. }
+                    | Inst::MapKeys { map, .. }
                     | Inst::MapGet { map, .. }
                     | Inst::MapContainsKey { map, .. } => map == result,
                     _ => false,
@@ -302,6 +303,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapLen { result, .. }
+        | Inst::MapKeys { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapRemove { result, .. }
@@ -433,6 +435,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::TimeMonotonicMs { .. } | Inst::TimeUnixMs { .. } => Vec::new(),
         Inst::ArrayLen { array, .. } => vec![*array],
         Inst::MapLen { map, .. } => vec![*map],
+        Inst::MapKeys { map, .. } => vec![*map],
         Inst::ArrayGet { array, index, .. } => vec![*array, *index],
         Inst::ArrayPush { array, value, .. } => vec![*array, *value],
         Inst::ArraySet {

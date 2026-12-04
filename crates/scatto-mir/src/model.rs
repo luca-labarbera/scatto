@@ -543,6 +543,10 @@ pub enum Inst {
         result: ValueId,
         map: ValueId,
     },
+    MapKeys {
+        result: ValueId,
+        map: ValueId,
+    },
     MapGet {
         result: ValueId,
         map: ValueId,

@@ -805,6 +805,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapLen { result, .. }
+        | Inst::MapKeys { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapRemove { result, .. }
@@ -946,6 +947,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::TimeMonotonicMs { .. } | Inst::TimeUnixMs { .. } => Vec::new(),
         Inst::ArrayLen { array, .. } => vec![*array],
         Inst::MapLen { map, .. } => vec![*map],
+        Inst::MapKeys { map, .. } => vec![*map],
         Inst::ArrayGet { array, index, .. } => vec![*array, *index],
         Inst::ArrayPush { array, value, .. } => vec![*array, *value],
         Inst::ArraySet {
@@ -1151,6 +1153,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         }
         Inst::ArrayLen { array, .. } => apply(array),
         Inst::MapLen { map, .. } => apply(map),
+        Inst::MapKeys { map, .. } => apply(map),
         Inst::ArrayGet { array, index, .. } => {
             apply(array);
             apply(index);

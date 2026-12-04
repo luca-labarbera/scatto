@@ -25,6 +25,7 @@ std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
+std.map.keys<K: Hash,V>(m: Map<K,V>) -> Array<K>
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
 std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
@@ -61,6 +62,11 @@ iteration, integer ranges and other collection APIs remain staged. The JSON
 array and scalar accessor signatures above are owner-approved under D173/D175.
 Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`, derived from the
 logical Map length and without an ABI change.
+Owner-authorized D177/ADR 0139 adds pure `std.map.keys`: it returns a new
+immutable Array containing keys in insertion order, preserving the source Map
+and its aliases. Managed String/Bytes keys remain live through GC because the
+result Array uses the exact key descriptor. This snapshots keys; it does not
+enable `for key in map` iteration.
 Remaining unlisted signatures in this document remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler
