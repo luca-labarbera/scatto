@@ -2470,6 +2470,51 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonArrayLen { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.array_len value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::IntJsonResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonArrayGet {
+            result,
+            value,
+            index,
+        } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.array_get value must be Value",
+                ));
+            }
+            if value_type(function, block, *index, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.array_get index must be Int",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::JsonValueResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonAsString { result, value } => {
             if value_type(function, block, *value, values)? != Type::JsonValue {
                 return Err(function_error(
@@ -2503,6 +2548,50 @@ fn verify_instruction(
                 values,
                 seen_values,
             )
+        }
+        Inst::JsonAsBool { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.as_bool value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BoolJsonResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonAsFloat { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.as_float value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::FloatJsonResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::JsonIsNull { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.is_null value must be Value",
+                ));
+            }
+            define_value(function, block, *result, Type::Bool, values, seen_values)
         }
         Inst::TestAssertEqInt {
             result,

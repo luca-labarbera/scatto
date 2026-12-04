@@ -6507,3 +6507,35 @@ with the release packager and project linker; and macOS arm64/Linux x86_64
 package smokes. X3.9 remains open. `cargo check --locked --offline -p
 scatto-cli --test cli` passes. The focused CLI validation test passes 1/1;
 archive architecture/ABI probes and broader manifest conformance remain open.
+
+## X3.13 JSON arrays and scalar decoding — IN PROGRESS
+
+Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
+Bool, finite Float and Null over the existing immutable JSON document. The
+array and scalar values remain shared/typed; wrong types, invalid indices and
+float overflow return path-aware `JsonError`s. Runtime ABIs 0.35.0 and 0.36.0
+add the corresponding native entries. JSON construction, typed record
+decoding and request-body generation remain open follow-ups.
+
+Targeted verification on macOS arm64:
+
+```text
+./scripts/cargo check --locked --offline -p scatto-cli --test cli
+passed
+
+./scripts/cargo test --locked --offline -p scatto-types --test m3_5 json_builtins
+2 passed, 0 failed
+
+./scripts/cargo test --locked --offline -p scatto-mir --test mir json_builtins
+1 passed, 0 failed
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli json_program_builds_runs_and_survives_gc_stress -- --exact
+1 passed, including normal execution and SCATTO_GC_STRESS=1
+
+./scripts/cargo clippy --locked --offline --all-targets -p scatto-abi -p scatto-hir -p scatto-types -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-build -p scatto-cli -- -D warnings
+passed
+```
+
+The earlier full-workspace attempt stopped at two skills-export integration
+failures, so no full-workspace pass is claimed. Release package and Linux
+hardware gates remain open.

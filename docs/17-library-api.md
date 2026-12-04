@@ -117,6 +117,11 @@ std.json.stringify(value: Value) -> Result<String, JsonError>
 std.json.field(value: Value, name: String) -> Result<Value, JsonError>
 std.json.as_string(value: Value) -> Result<String, JsonError>
 std.json.as_int(value: Value) -> Result<Int, JsonError>
+std.json.array_len(value: Value) -> Result<Int, JsonError>
+std.json.array_get(value: Value, index: Int) -> Result<Value, JsonError>
+std.json.as_bool(value: Value) -> Result<Bool, JsonError>
+std.json.as_float(value: Value) -> Result<Float, JsonError>
+std.json.is_null(value: Value) -> Bool
 await std.task.join2(a: Task<A>, b: Task<B>) -> Result<(A, B), TaskError>
 await std.task.try_join2(
     a: Task<Result<A, E>>,
@@ -138,7 +143,7 @@ terminal cleanup, and no arbitrary scope or N>1 parallelism is implied.
 
 ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error never empty fabricated result. FsError NotFound, Denied, Limit, InvalidPath, IO; atomic write temp in same directory then rename, sync durability separate documented policy. `read` limit enforced before allocation, negative limits error. `std.path` is pure: `/` is the only separator, backslash is ordinary data, empty/NUL input is `Invalid`, each input and result is capped at 1 MiB with `TooLong`, `..` is resolved lexically without crossing an absolute root, and no filesystem, cwd, symlink or environment state is consulted. Env missing vs denied distinct. Monotonic origin opaque, not persisted as timestamp. JSON Value as 09; JsonError path + kind (Syntax, MissingField, WrongType, Range, Limit, DuplicateKey); no secret-containing input body in error.
 
-The five `std.json` signatures above are implemented under provisional ADR
+The original five `std.json` signatures above are implemented under provisional ADR
 0028. `Value` is a built-in managed type but is opaque at the source boundary:
 there are no constructors, direct variants or field operations. The runtime
 stores one immutable flat document. `JsonError` carries an RFC 6901 path and
@@ -151,6 +156,16 @@ compact insertion-order JSON and preserves number tokens. Input and document
 size are capped at 64 MiB, nesting at 128 containers and document size at
 1,000,000 nodes. Typed codec descriptors and generic `decode<T>` remain
 deferred until a separate contract is approved.
+The owner-approved ADR 0135/D173 array accessors inspect only JSON array
+nodes. A wrong node type returns `WrongType` at the node path; negative and
+out-of-range indices return `MissingField` at the attempted child path. `array_get`
+returns a managed view of the existing immutable document and does not copy
+the selected subtree. Runtime ABI 0.35.0 adds their two native entries.
+ADR 0137/D175 adds strict `as_bool` and finite `as_float` decoding with
+path-aware `WrongType`/`Range` errors; the underlying document still preserves
+the original number token. `is_null` is a pure predicate. Runtime ABI 0.36.0
+adds three native entries. The signatures are implemented under the approved
+contracts.
 
 `RandomError` is closed: `Limit` rejects a negative or over-64-MiB length before
 allocation, while `Unavailable` reports a complete source failure. The

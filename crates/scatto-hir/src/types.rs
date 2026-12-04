@@ -116,6 +116,8 @@ impl Type {
     pub const SqliteOptionalStringDbResult: Self = Self(102);
     pub const SqliteOptionalBytesDbResult: Self = Self(103);
     pub const SqliteOptionalBoolDbResult: Self = Self(104);
+    pub const BoolJsonResult: Self = Self(105);
+    pub const FloatJsonResult: Self = Self(106);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -642,6 +644,14 @@ impl Default for TypeTable {
             (
                 Type::SqliteOptionalBoolDbResult,
                 TypeKind::Result(Type::OptionBool, Type::DbError),
+            ),
+            (
+                Type::BoolJsonResult,
+                TypeKind::Result(Type::Bool, Type::JsonError),
+            ),
+            (
+                Type::FloatJsonResult,
+                TypeKind::Result(Type::Float, Type::JsonError),
             ),
         ] {
             table.insert_fixed(id, kind);

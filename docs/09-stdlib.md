@@ -12,7 +12,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.fs`, `std.path` | M3 | typed path/handle; bounded read, atomic write, cleanup |
 | `std.env`, `std.process` | M3/4 | approved env/process, explicit args, no shell default |
 | `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
-| `std.json` | M3 | bounded parser/encoder over opaque `Value`, path-aware `JsonError`; typed codecs deferred |
+| `std.json` | M3 | bounded parser/encoder over opaque `Value`, path-aware `JsonError`, typed access to parsed object fields and arrays; construction and typed codecs deferred |
 | `std.log` | M3 | structured logs, redact secrets, Console effect |
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
 | `std.crypto` | M4 | hash/HMAC/secure random; mature native implementation, no homemade crypto |
@@ -60,7 +60,12 @@ closed `RandomError` variants `Limit` and `Unavailable`, and no non-cryptographi
 fallback. The `Random` effect is required but has no manifest capability in the
 closed permission table. ADR 0028 adds the five documented `std.json`
 functions over an opaque managed `Value`, with six path-carrying `JsonError`
-variants, RFC 6901 paths and fixed parse/serialization limits. ADR 0029 adds
+variants, RFC 6901 paths and fixed parse/serialization limits. Owner-approved
+ADR 0135/D173 adds read-only `array_len` and `array_get` access to parsed JSON
+arrays; they share the immutable document and report wrong-type/index failures
+with RFC 6901 paths. Owner-approved ADR 0137/D175 adds strict Bool/Float
+decoders and `is_null` under runtime ABI 0.36.0; construction and typed record
+decoding remain separate work. ADR 0029 adds
 `std.env.args` with an arguments-only manifest request, UTF-8-only bounded
 values and no environment-variable exposure. Other modules and signatures in
 this document remain staged contracts.

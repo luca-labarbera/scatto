@@ -1148,8 +1148,13 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonParse { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
+        | Inst::JsonArrayLen { result, .. }
+        | Inst::JsonArrayGet { result, .. }
         | Inst::JsonAsString { result, .. }
         | Inst::JsonAsInt { result, .. }
+        | Inst::JsonAsBool { result, .. }
+        | Inst::JsonAsFloat { result, .. }
+        | Inst::JsonIsNull { result, .. }
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. }
         | Inst::TaskCreate { result, .. }

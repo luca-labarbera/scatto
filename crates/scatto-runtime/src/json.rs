@@ -890,6 +890,38 @@ fn write_int_result(output: *mut u8, value: i64) {
     }
 }
 
+fn write_bool_result(output: *mut u8, value: bool) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    // SAFETY: this helper is called only with the writable 24-byte result slot
+    // guaranteed by the public JSON decoder's FFI contract.
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_OK,
+        );
+        ptr::write_unaligned(output.add(JSON_RESULT_PAYLOAD_OFFSET), u8::from(value));
+    }
+}
+
+fn write_float_result(output: *mut u8, value: f64) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    // SAFETY: this helper is called only with the writable 24-byte result slot
+    // guaranteed by the public JSON decoder's FFI contract.
+    unsafe {
+        ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
+        ptr::write_unaligned(
+            output.add(JSON_RESULT_TAG_OFFSET) as *mut u32,
+            JSON_RESULT_OK,
+        );
+        ptr::write_unaligned(output.add(JSON_RESULT_PAYLOAD_OFFSET) as *mut f64, value);
+    }
+}
+
 fn write_error_result(output: *mut u8, failure: JsonFailure) {
     if output.is_null() {
         runtime_failure("scatto runtime: null JSON result storage\n");
@@ -1016,6 +1048,81 @@ pub unsafe extern "C" fn scatto_rt_json_field(value: *const u8, name: *const u8,
     write_error_result(output, JsonFailure::new(ErrorKind::MissingField, missing));
 }
 
+/// Returns the number of items in a JSON array node.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`; `output` must point to at least 24
+/// writable bytes for `Result<Int, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_array_len(value: *const u8, output: *mut u8) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_ARRAY {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let length = document.refs(node).len();
+    let length = i64::try_from(length)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON array length overflow\n"));
+    write_int_result(output, length);
+}
+
+/// Returns a shared managed view of one JSON array item.
+///
+/// # Safety
+///
+/// Value must reference a live JSON Value, index readable Int storage, and
+/// output writable storage for Result<Value, JsonError>.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_array_get(
+    value: *const u8,
+    index: *const u8,
+    output: *mut u8,
+) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, value_index) = unsafe { read_value(value) };
+    if index.is_null() {
+        runtime_failure("scatto runtime: null JSON array index\n");
+    }
+    // SAFETY: after the null check, the FFI caller guarantees that `index`
+    // points to an initialized Scatto Int slot readable for this call.
+    let index = unsafe { ptr::read_unaligned(index as *const i64) };
+    let node = document.node(value_index);
+    let path = match document.path(value_index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_ARRAY {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let child = usize::try_from(index)
+        .ok()
+        .and_then(|index| document.array_child(node, index));
+    if let Some(child) = child {
+        write_json_value_result(output, document.payload, child);
+        return;
+    }
+    let mut missing = path;
+    missing.push('/');
+    missing.push_str(&index.to_string());
+    write_error_result(output, JsonFailure::new(ErrorKind::MissingField, missing));
+}
+
 /// Copies a JSON string value into managed `String`.
 ///
 /// # Safety
@@ -1073,6 +1180,76 @@ pub unsafe extern "C" fn scatto_rt_json_as_int(value: *const u8, output: *mut u8
         Ok(value) => write_int_result(output, value),
         Err(_) => write_error_result(output, JsonFailure::new(ErrorKind::Range, path)),
     }
+}
+
+/// Decodes a JSON Bool node without coercion.
+///
+/// # Safety
+///
+/// `value` must reference a live, rooted `Value`; `output` must point to at
+/// least 24 writable bytes for `Result<Bool, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_as_bool(value: *const u8, output: *mut u8) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_BOOL {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    write_bool_result(output, node.data_start == 1);
+}
+
+/// Decodes a finite JSON Number token as an IEEE-754 binary64 Float.
+///
+/// # Safety
+///
+/// `value` must reference a live, rooted `Value`; `output` must point to at
+/// least 24 writable bytes for `Result<Float, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_as_float(value: *const u8, output: *mut u8) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_NUMBER {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let token = str::from_utf8(document.data(node))
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON number is not ASCII\n"));
+    match token.parse::<f64>() {
+        Ok(value) if value.is_finite() => write_float_result(output, value),
+        _ => write_error_result(output, JsonFailure::new(ErrorKind::Range, path)),
+    }
+}
+
+/// Tests whether the selected JSON node is null.
+///
+/// # Safety
+///
+/// `value` must reference a live, rooted `Value`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_is_null(value: *const u8) -> u8 {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    u8::from(document.node(index).tag == JSON_NODE_NULL)
 }
 
 fn write_node(

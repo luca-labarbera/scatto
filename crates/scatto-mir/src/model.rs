@@ -647,11 +647,32 @@ pub enum Inst {
         value: ValueId,
         name: ValueId,
     },
+    JsonArrayLen {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonArrayGet {
+        result: ValueId,
+        value: ValueId,
+        index: ValueId,
+    },
     JsonAsString {
         result: ValueId,
         value: ValueId,
     },
     JsonAsInt {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonAsBool {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonAsFloat {
+        result: ValueId,
+        value: ValueId,
+    },
+    JsonIsNull {
         result: ValueId,
         value: ValueId,
     },

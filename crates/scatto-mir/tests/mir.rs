@@ -267,8 +267,13 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::JsonParse { result, .. }
                 | Inst::JsonStringify { result, .. }
                 | Inst::JsonField { result, .. }
+                | Inst::JsonArrayLen { result, .. }
+                | Inst::JsonArrayGet { result, .. }
                 | Inst::JsonAsString { result, .. }
                 | Inst::JsonAsInt { result, .. }
+                | Inst::JsonAsBool { result, .. }
+                | Inst::JsonAsFloat { result, .. }
+                | Inst::JsonIsNull { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. }
                 | Inst::SqliteCall { result, .. } => ids.push(*result),
@@ -814,6 +819,11 @@ fn inspect(value: Value) -> Result<Int, JsonError> {
     let field = json.field(value, \"n\")?
     let _text = json.as_string(field)?
     let _serialized = json.stringify(field)?
+    let length = json.array_len(field)?
+    let _item = json.array_get(field, length)?
+    let _bool = json.as_bool(field)?
+    let _float = json.as_float(field)?
+    let _null = json.is_null(field)
     return json.as_int(field)
 }
 
@@ -842,6 +852,31 @@ fn parse(text: String) -> Result<Value, JsonError> {
         instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::JsonField { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonArrayLen { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonArrayGet { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonAsBool { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonAsFloat { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonIsNull { .. }))
     );
     assert!(
         instructions

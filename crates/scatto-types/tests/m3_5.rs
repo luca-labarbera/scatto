@@ -395,6 +395,11 @@ fn json_builtins_are_pure_and_path_errors_are_exhaustive() {
                  Err(_) => \"field\",\n\
              }\n\
              let field = json.field(value, name)?\n\
+             let count = json.array_len(field)?\n\
+             let _item = json.array_get(field, count)?\n\
+             let _boolean = json.as_bool(field)?\n\
+             let _float = json.as_float(field)?\n\
+             let _null = json.is_null(field)\n\
              let number = match json.as_int(field) {\n\
                  Ok(_) => 1,\n\
                  Err(JsonError.Range(_)) => 2,\n\
@@ -476,8 +481,48 @@ fn json_builtins_reject_wrong_argument_types_and_arity() {
         error_codes(
             "import std.json\n\
              \n\
+             fn main(_value: Value) -> Result<Value, JsonError> {\n\
+                 return json.array_get(_value, \"0\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main(_value: Value) -> Result<Bool, JsonError> {\n\
+                 return json.as_bool(42)\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main(_value: Value) -> Result<Float, JsonError> {\n\
+                 return json.as_float(\"2.5\")\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2001]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
              fn main() -> Result<Value, JsonError> {\n\
                  return json.parse()\n\
+             }\n",
+        ),
+        [DiagnosticCode::E2006]
+    );
+    assert_eq!(
+        error_codes(
+            "import std.json\n\
+             \n\
+             fn main(_value: Value) -> Result<Int, JsonError> {\n\
+                 return json.array_len()\n\
              }\n",
         ),
         [DiagnosticCode::E2006]

@@ -829,8 +829,13 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonParse { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
+        | Inst::JsonArrayLen { result, .. }
+        | Inst::JsonArrayGet { result, .. }
         | Inst::JsonAsString { result, .. }
         | Inst::JsonAsInt { result, .. }
+        | Inst::JsonAsBool { result, .. }
+        | Inst::JsonAsFloat { result, .. }
+        | Inst::JsonIsNull { result, .. }
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. } => *result,
         Inst::StoreLocal { .. } => return None,
@@ -970,7 +975,13 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::JsonParse { input, .. } => vec![*input],
         Inst::JsonStringify { value, .. } => vec![*value],
         Inst::JsonField { value, name, .. } => vec![*value, *name],
-        Inst::JsonAsString { value, .. } | Inst::JsonAsInt { value, .. } => vec![*value],
+        Inst::JsonArrayLen { value, .. } => vec![*value],
+        Inst::JsonArrayGet { value, index, .. } => vec![*value, *index],
+        Inst::JsonAsString { value, .. }
+        | Inst::JsonAsInt { value, .. }
+        | Inst::JsonAsBool { value, .. }
+        | Inst::JsonAsFloat { value, .. }
+        | Inst::JsonIsNull { value, .. } => vec![*value],
         Inst::TestAssertEqInt {
             expected, actual, ..
         } => vec![*expected, *actual],
@@ -1196,7 +1207,16 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(value);
             apply(name);
         }
-        Inst::JsonAsString { value, .. } | Inst::JsonAsInt { value, .. } => apply(value),
+        Inst::JsonArrayLen { value, .. } => apply(value),
+        Inst::JsonArrayGet { value, index, .. } => {
+            apply(value);
+            apply(index);
+        }
+        Inst::JsonAsString { value, .. }
+        | Inst::JsonAsInt { value, .. }
+        | Inst::JsonAsBool { value, .. }
+        | Inst::JsonAsFloat { value, .. }
+        | Inst::JsonIsNull { value, .. } => apply(value),
         Inst::TestAssertEqInt {
             expected, actual, ..
         } => {

@@ -294,8 +294,13 @@ struct RuntimeIds {
     json_parse: FuncId,
     json_stringify: FuncId,
     json_field: FuncId,
+    json_array_len: FuncId,
+    json_array_get: FuncId,
     json_as_string: FuncId,
     json_as_int: FuncId,
+    json_as_bool: FuncId,
+    json_as_float: FuncId,
+    json_is_null: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
     task_new: FuncId,
@@ -385,8 +390,13 @@ struct RuntimeRefs {
     json_parse: FuncRef,
     json_stringify: FuncRef,
     json_field: FuncRef,
+    json_array_len: FuncRef,
+    json_array_get: FuncRef,
     json_as_string: FuncRef,
     json_as_int: FuncRef,
+    json_as_bool: FuncRef,
+    json_as_float: FuncRef,
+    json_is_null: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
     task_new: FuncRef,
@@ -799,8 +809,13 @@ fn define_async_poll(
             json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
             json_stringify: module.declare_func_in_func(runtime_ids.json_stringify, builder.func),
             json_field: module.declare_func_in_func(runtime_ids.json_field, builder.func),
+            json_array_len: module.declare_func_in_func(runtime_ids.json_array_len, builder.func),
+            json_array_get: module.declare_func_in_func(runtime_ids.json_array_get, builder.func),
             json_as_string: module.declare_func_in_func(runtime_ids.json_as_string, builder.func),
             json_as_int: module.declare_func_in_func(runtime_ids.json_as_int, builder.func),
+            json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
+            json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
+            json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -2004,13 +2019,18 @@ fn instruction_result_type(
         | Inst::PathStem { result, .. } => (*result, Type::PathOptionStringResult),
         Inst::PathIsAbsolute { result, .. } => (*result, Type::PathBoolResult),
         Inst::RandomSecureBytes { result, .. } => (*result, Type::BytesRandomResult),
-        Inst::JsonParse { result, .. } | Inst::JsonField { result, .. } => {
-            (*result, Type::JsonValueResult)
-        }
+        Inst::JsonParse { result, .. }
+        | Inst::JsonField { result, .. }
+        | Inst::JsonArrayGet { result, .. } => (*result, Type::JsonValueResult),
         Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
             (*result, Type::StringJsonResult)
         }
-        Inst::JsonAsInt { result, .. } => (*result, Type::IntJsonResult),
+        Inst::JsonAsInt { result, .. } | Inst::JsonArrayLen { result, .. } => {
+            (*result, Type::IntJsonResult)
+        }
+        Inst::JsonAsBool { result, .. } => (*result, Type::BoolJsonResult),
+        Inst::JsonAsFloat { result, .. } => (*result, Type::FloatJsonResult),
+        Inst::JsonIsNull { result, .. } => (*result, Type::Bool),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
         Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
@@ -2804,8 +2824,13 @@ fn define_mir_function(
             json_parse: module.declare_func_in_func(runtime_ids.json_parse, builder.func),
             json_stringify: module.declare_func_in_func(runtime_ids.json_stringify, builder.func),
             json_field: module.declare_func_in_func(runtime_ids.json_field, builder.func),
+            json_array_len: module.declare_func_in_func(runtime_ids.json_array_len, builder.func),
+            json_array_get: module.declare_func_in_func(runtime_ids.json_array_get, builder.func),
             json_as_string: module.declare_func_in_func(runtime_ids.json_as_string, builder.func),
             json_as_int: module.declare_func_in_func(runtime_ids.json_as_int, builder.func),
+            json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
+            json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
+            json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -5297,6 +5322,35 @@ impl FunctionEmitter<'_, '_> {
                     Type::JsonValueResult,
                 )
             }
+            Inst::JsonArrayLen { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::IntJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_array_len, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), Type::IntJsonResult)
+            }
+            Inst::JsonArrayGet {
+                result,
+                value,
+                index,
+            } => {
+                let value = self.aggregate_address(*value)?;
+                let index = self.value_address(*index)?;
+                let slot = self.text_result_slot(Type::JsonValueResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_array_get, &[value, index, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::JsonValueResult,
+                )
+            }
             Inst::JsonAsString { result, value } => {
                 let value = self.aggregate_address(*value)?;
                 let slot = self.text_result_slot(Type::StringJsonResult)?;
@@ -5320,6 +5374,43 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.json_as_int, &[value, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), Type::IntJsonResult)
+            }
+            Inst::JsonAsBool { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::BoolJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_as_bool, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::BoolJsonResult,
+                )
+            }
+            Inst::JsonAsFloat { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let slot = self.text_result_slot(Type::FloatJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_as_float, &[value, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::FloatJsonResult,
+                )
+            }
+            Inst::JsonIsNull { result, value } => {
+                let value = self.aggregate_address(*value)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.json_is_null, &[value]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Bool)
             }
             Inst::TimeMonotonicMs { result } => {
                 let call = self
@@ -7823,6 +7914,20 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64],
             None,
         )?,
+        json_array_len: import(
+            module,
+            scatto_abi::RUNTIME_JSON_ARRAY_LEN_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_array_get: import(
+            module,
+            scatto_abi::RUNTIME_JSON_ARRAY_GET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
         json_as_string: import(
             module,
             scatto_abi::RUNTIME_JSON_AS_STRING_SYMBOL,
@@ -7836,6 +7941,27 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64, types::I64],
             None,
+        )?,
+        json_as_bool: import(
+            module,
+            scatto_abi::RUNTIME_JSON_AS_BOOL_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_as_float: import(
+            module,
+            scatto_abi::RUNTIME_JSON_AS_FLOAT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        json_is_null: import(
+            module,
+            scatto_abi::RUNTIME_JSON_IS_NULL_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I8),
         )?,
         time_monotonic_ms: import(
             module,

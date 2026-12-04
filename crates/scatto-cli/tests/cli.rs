@@ -905,7 +905,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.34.0");
+    assert_eq!(object["abi"], "0.36.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1616,14 +1616,81 @@ fn json_program_builds_runs_and_survives_gc_stress() {
 import std.json
 
 fn exercise() -> Result<Unit, JsonError> effects [Console] {
-    let value = json.parse("{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,null,2.5]}")?
+    let value = json.parse("{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,false,null,2.5],\"empty\":[],\"nested\":[[7]]}")?
     let name_value = json.field(value, "name")?
     let name = json.as_string(name_value)?
     let count_value = json.field(value, "count")?
     let count = json.as_int(count_value)?
+    let items = json.field(value, "items")?
+    let item_count = json.array_len(items)?
+    let first_item = json.array_get(items, 0)?
+    let first_bool = json.as_bool(first_item)?
+    let second_item = json.array_get(items, 1)?
+    let second_bool = json.as_bool(second_item)?
+    let null_item = json.array_get(items, 2)?
+    let null_check = json.is_null(null_item)
+    let non_null_check = json.is_null(count_value)
+    let float_item = json.array_get(items, 3)?
+    let float_value = json.as_float(float_item)?
+    let empty_items = json.field(value, "empty")?
+    let empty_count = json.array_len(empty_items)?
+    let nested = json.field(value, "nested")?
+    let first_inner = json.array_get(nested, 0)?
+    let nested_item = json.array_get(first_inner, 0)?
+    let nested_serialized = json.stringify(nested_item)?
+    let nested_wrong_type_len = match json.array_len(first_item) {
+        Ok(_) => "unexpected",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong",
+    }
+    let nested_wrong_type_get = match json.array_get(first_item, 0) {
+        Ok(_) => "unexpected",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong",
+    }
+    let nested_missing = match json.array_get(first_inner, 1) {
+        Ok(_) => "unexpected",
+        Err(JsonError.MissingField(path)) => path,
+        Err(_) => "wrong",
+    }
     let serialized = json.stringify(value)?
     io.print(name)
     io.print_int(count)
+    io.print_int(item_count)
+    if first_bool {
+        io.print("bool-true")
+    } else {
+        io.print("bool-false")
+    }
+    if !second_bool {
+        io.print("bool-false")
+    }
+    if null_check {
+        io.print("null-ok")
+    }
+    if !non_null_check {
+        io.print("not-null-ok")
+    }
+    if float_value == 2.5 {
+        io.print("float-ok")
+    }
+    let wrong_bool_type = match json.as_bool(count_value) {
+        Ok(_) => "unexpected",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong",
+    }
+    io.print(wrong_bool_type)
+    let wrong_float_type = match json.as_float(name_value) {
+        Ok(_) => "unexpected",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong",
+    }
+    io.print(wrong_float_type)
+    io.print_int(empty_count)
+    io.print(nested_serialized)
+    io.print(nested_wrong_type_len)
+    io.print(nested_wrong_type_get)
+    io.print(nested_missing)
     io.print(serialized)
     return Ok(())
 }
@@ -1648,6 +1715,45 @@ fn main() -> Unit effects [Console] {
         Err(JsonError.DuplicateKey(_)) => "duplicate",
     }
     io.print(invalid_path)
+    let out_of_range = match json.parse("[1]") {
+        Ok(array) => match json.array_get(array, 1) {
+            Ok(_) => "unexpected",
+            Err(JsonError.MissingField(path)) => path,
+            Err(_) => "wrong",
+        },
+        Err(_) => "parse",
+    }
+    io.print(out_of_range)
+    let negative_index = match json.parse("[1]") {
+        Ok(array) => match json.array_get(array, -1) {
+            Ok(_) => "unexpected",
+            Err(JsonError.MissingField(path)) => path,
+            Err(_) => "wrong",
+        },
+        Err(_) => "parse",
+    }
+    io.print(negative_index)
+    let wrong_type = match json.parse("{\"count\":1}") {
+        Ok(value) => match json.array_len(value) {
+            Ok(_) => "unexpected",
+            Err(JsonError.WrongType(path)) => path,
+            Err(_) => "wrong",
+        },
+        Err(_) => "parse",
+    }
+    io.print(wrong_type)
+    let float_overflow_path = match json.parse("[1e9999]") {
+        Ok(array) => match json.array_get(array, 0) {
+            Ok(item) => match json.as_float(item) {
+                Ok(_) => "unexpected",
+                Err(JsonError.Range(path)) => path,
+                Err(_) => "wrong",
+            },
+            Err(_) => "array",
+        },
+        Err(_) => "parse",
+    }
+    io.print(float_overflow_path)
 }
 "#,
     );
@@ -1656,8 +1762,25 @@ fn main() -> Unit effects [Console] {
         "Ada\n",
         "Lovelace\n",
         "42\n",
-        "{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,null,2.5]}\n",
+        "4\n",
+        "bool-true\n",
+        "bool-false\n",
+        "null-ok\n",
+        "not-null-ok\n",
+        "float-ok\n",
+        "/count\n",
+        "/name\n",
+        "0\n",
+        "7\n",
+        "/items/0\n",
+        "/items/0\n",
+        "/nested/0/1\n",
+        "{\"name\":\"Ada\\nLovelace\",\"count\":42,\"items\":[true,false,null,2.5],\"empty\":[],\"nested\":[[7]]}\n",
         "/a\n",
+        "/1\n",
+        "/-1\n",
+        "\n",
+        "/0\n",
     );
 
     for environment in [&[][..], &[("SCATTO_GC_STRESS", "1")][..]] {
@@ -3262,7 +3385,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.34.0");
+    assert_eq!(report["compiler"]["abi"], "0.36.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

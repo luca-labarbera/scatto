@@ -1556,6 +1556,33 @@ impl<'a> FunctionLowerer<'a> {
                             name: *name,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonArrayLen) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.array_len requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonArrayLen {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonArrayGet) => {
+                        let [value, index] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.array_get requires a value and index",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonArrayGet {
+                            result,
+                            value: *value,
+                            index: *index,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::JsonAsString) => {
                         let [value] = values.as_slice() else {
                             return Err(self.invalid(
@@ -1578,6 +1605,45 @@ impl<'a> FunctionLowerer<'a> {
                         };
                         let result = self.new_value();
                         self.emit_value(Inst::JsonAsInt {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonAsBool) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.as_bool requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonAsBool {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonAsFloat) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.as_float requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonAsFloat {
+                            result,
+                            value: *value,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::JsonIsNull) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.is_null requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonIsNull {
                             result,
                             value: *value,
                         })
@@ -2984,8 +3050,13 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonParse { result, .. }
             | Inst::JsonStringify { result, .. }
             | Inst::JsonField { result, .. }
+            | Inst::JsonArrayLen { result, .. }
+            | Inst::JsonArrayGet { result, .. }
             | Inst::JsonAsString { result, .. }
             | Inst::JsonAsInt { result, .. }
+            | Inst::JsonAsBool { result, .. }
+            | Inst::JsonAsFloat { result, .. }
+            | Inst::JsonIsNull { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {

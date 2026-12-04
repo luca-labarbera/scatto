@@ -817,8 +817,13 @@ pub enum BuiltinFunction {
     JsonParse,
     JsonStringify,
     JsonField,
+    JsonArrayLen,
+    JsonArrayGet,
     JsonAsString,
     JsonAsInt,
+    JsonAsBool,
+    JsonAsFloat,
+    JsonIsNull,
     TextCharCount,
     TextFromUtf8,
     TextToUtf8,
@@ -949,8 +954,13 @@ impl BuiltinFunction {
         Self::JsonParse,
         Self::JsonStringify,
         Self::JsonField,
+        Self::JsonArrayLen,
+        Self::JsonArrayGet,
         Self::JsonAsString,
         Self::JsonAsInt,
+        Self::JsonAsBool,
+        Self::JsonAsFloat,
+        Self::JsonIsNull,
         Self::TextCharCount,
         Self::TextFromUtf8,
         Self::TextToUtf8,
@@ -1077,8 +1087,13 @@ impl BuiltinFunction {
             Self::JsonParse => "parse",
             Self::JsonStringify => "stringify",
             Self::JsonField => "field",
+            Self::JsonArrayLen => "array_len",
+            Self::JsonArrayGet => "array_get",
             Self::JsonAsString => "as_string",
             Self::JsonAsInt => "as_int",
+            Self::JsonAsBool => "as_bool",
+            Self::JsonAsFloat => "as_float",
+            Self::JsonIsNull => "is_null",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextToUtf8 => "to_utf8",
@@ -1203,8 +1218,11 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonStringify
             | Self::JsonField
+            | Self::JsonArrayLen
+            | Self::JsonArrayGet
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
+            Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
             Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
                 BuiltinModule::StdText
             }
@@ -1347,8 +1365,15 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse => &[Type::String],
-            Self::JsonStringify | Self::JsonAsString | Self::JsonAsInt => &[Type::JsonValue],
+            Self::JsonStringify
+            | Self::JsonAsString
+            | Self::JsonAsInt
+            | Self::JsonAsBool
+            | Self::JsonAsFloat
+            | Self::JsonIsNull
+            | Self::JsonArrayLen => &[Type::JsonValue],
             Self::JsonField => &[Type::JsonValue, Type::String],
+            Self::JsonArrayGet => &[Type::JsonValue, Type::Int],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextToUtf8 => &[Type::String],
@@ -1474,9 +1499,12 @@ impl BuiltinFunction {
             Self::NumericToI32 => Type::I32NumericResult,
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
-            Self::JsonParse | Self::JsonField => Type::JsonValueResult,
+            Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
             Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
-            Self::JsonAsInt => Type::IntJsonResult,
+            Self::JsonAsInt | Self::JsonArrayLen => Type::IntJsonResult,
+            Self::JsonAsBool => Type::BoolJsonResult,
+            Self::JsonAsFloat => Type::FloatJsonResult,
+            Self::JsonIsNull => Type::Bool,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
@@ -1618,8 +1646,13 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonStringify
             | Self::JsonField
+            | Self::JsonArrayLen
+            | Self::JsonArrayGet
             | Self::JsonAsString
-            | Self::JsonAsInt => &[],
+            | Self::JsonAsInt
+            | Self::JsonAsBool
+            | Self::JsonAsFloat
+            | Self::JsonIsNull => &[],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -1768,8 +1801,13 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
             (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
+            (BuiltinModule::StdJson, "array_len") => Some(Self::JsonArrayLen),
+            (BuiltinModule::StdJson, "array_get") => Some(Self::JsonArrayGet),
             (BuiltinModule::StdJson, "as_string") => Some(Self::JsonAsString),
             (BuiltinModule::StdJson, "as_int") => Some(Self::JsonAsInt),
+            (BuiltinModule::StdJson, "as_bool") => Some(Self::JsonAsBool),
+            (BuiltinModule::StdJson, "as_float") => Some(Self::JsonAsFloat),
+            (BuiltinModule::StdJson, "is_null") => Some(Self::JsonIsNull),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),

@@ -227,7 +227,7 @@ def main() -> None:
             "schema": "scatto-sqlite-threadlocal-registry-cache-ab-v1",
             "recorded_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "host": host_details(),
-            "runtime_abi": "0.34.0",
+            "runtime_abi": "0.36.0",
             "sqlite_adapter_abi": 3,
             "seed_database_sha256": seed_hash,
             "database_bytes": seed.stat().st_size,

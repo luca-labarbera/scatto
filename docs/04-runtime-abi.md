@@ -747,6 +747,28 @@ Scatto `Int`. The result is entry count, never spare entry or hash-table
 capacity. The call allocates nothing and introduces no effect or adapter ABI
 change.
 
+## JSON array accessors (ABI 0.35.0, owner-approved ADR 0135/D173)
+
+Runtime ABI `0.35.0` adds `scatto_rt_json_array_len(Value*, output)` and
+`scatto_rt_json_array_get(Value*, Int*, output)`. Both receive a selected
+managed `Value` view. Length returns `Result<Int, JsonError>`; item access
+returns `Result<Value, JsonError>` and shares the original document/root
+descriptor without copying. A non-array returns `WrongType` at the selected
+path. A negative or out-of-range index returns `MissingField` at the attempted
+child path, including the signed index. No new effect, adapter or object layout
+is introduced.
+
+## JSON scalar accessors (ABI 0.36.0, owner-approved ADR 0137/D175)
+
+Runtime ABI `0.36.0` adds `scatto_rt_json_as_bool(Value*, output)`,
+`scatto_rt_json_as_float(Value*, output)` and
+`scatto_rt_json_is_null(Value*) -> u8`. The first two return
+`Result<Bool, JsonError>` and `Result<Float, JsonError>`; wrong node kinds
+return `WrongType` at the selected path. Float overflow to a non-finite
+binary64 value returns `Range`, while the immutable document retains the
+original number token. The null predicate returns 1 only for a JSON Null node.
+All operations are pure and add no effect or adapter dependency.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.
