@@ -7999,6 +7999,31 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(keys, vec![first_key_root, last_key_root]);
 
+        // A final-key removal must produce a valid empty Map, not a stale
+        // length/table entry.
+        removed_root = unsafe {
+            scatto_rt_map_remove(
+                removed_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                first_key_root,
+            )
+        } as usize;
+        assert_eq!(unsafe { scatto_rt_map_len(removed_root as *const u8) }, 1);
+        removed_root = unsafe {
+            scatto_rt_map_remove(
+                removed_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                last_key_root,
+            )
+        } as usize;
+        assert_eq!(unsafe { scatto_rt_map_len(removed_root as *const u8) }, 0);
+        assert!(
+            unsafe { scatto_rt_map_get(removed_root as *const u8, KEY_KIND_STRING, last_key_root) }
+                .is_null()
+        );
+
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
@@ -8109,6 +8134,51 @@ mod tests {
             8
         );
 
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn map_remove_accepts_integer_keys_and_returns_empty_map() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut root = RootEntry {
+            address: &mut map_root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: root points to a live stack slot with the pointer descriptor.
+        unsafe { scatto_rt_roots_push(&mut root, 1) };
+        // SAFETY: descriptor describes Map<Int, Int> and stays alive here.
+        map_root = unsafe { scatto_rt_map_empty(descriptor_ptr) } as usize;
+        for (key, mut value) in [(7_i64, 70_i64), (9_i64, 90_i64)] {
+            // SAFETY: source map is rooted and value points to a readable Int.
+            map_root = unsafe {
+                scatto_rt_map_insert(
+                    map_root as *const u8,
+                    descriptor_ptr,
+                    KEY_KIND_I64,
+                    key as usize,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        // SAFETY: source map and descriptor are live; integer key is by value.
+        map_root =
+            unsafe { scatto_rt_map_remove(map_root as *const u8, descriptor_ptr, KEY_KIND_I64, 7) }
+                as usize;
+        assert_eq!(unsafe { scatto_rt_map_len(map_root as *const u8) }, 1);
+        assert!(unsafe { scatto_rt_map_get(map_root as *const u8, KEY_KIND_I64, 7) }.is_null());
+        let retained = unsafe { scatto_rt_map_get(map_root as *const u8, KEY_KIND_I64, 9) };
+        assert_eq!(unsafe { ptr::read_unaligned(retained as *const i64) }, 90);
+
+        // SAFETY: source map and descriptor are still live.
+        map_root =
+            unsafe { scatto_rt_map_remove(map_root as *const u8, descriptor_ptr, KEY_KIND_I64, 9) }
+                as usize;
+        assert_eq!(unsafe { scatto_rt_map_len(map_root as *const u8) }, 0);
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);

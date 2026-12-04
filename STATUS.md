@@ -42,7 +42,7 @@ Focused local checks on macOS arm64:
 1 passed.
 
 ./scripts/cargo test --locked --offline -p scatto-runtime map_remove
-2 passed.
+3 passed, including Int/String keys, removal to an empty map, and managed values under GC stress.
 
 ./scripts/cargo test --locked --offline -p scatto-cli --test map_len map_remove_preserves_source_and_missing_key_is_noop_under_gc_stress
 1 passed under GC stress.

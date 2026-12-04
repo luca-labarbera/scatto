@@ -157,6 +157,13 @@ fn main() -> Unit effects [Console] {
         None => "missing",
     }
     io.print(absent_value)
+    let emptied = map.remove(removed, "first")
+    io.print_int(map.len(emptied))
+    let after_last = match map.get(emptied, "first") {
+        Some(value) => value,
+        None => "empty",
+    }
+    io.print(after_last)
 }
 "#,
     )
@@ -170,7 +177,7 @@ fn main() -> Unit effects [Console] {
     );
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
-        "2\n1\nstill-in-source\nremoved\nkept\n2\nstill-in-source\n"
+        "2\n1\nstill-in-source\nremoved\nkept\n2\nstill-in-source\n0\nempty\n"
     );
     assert!(run.stderr.is_empty());
 }
