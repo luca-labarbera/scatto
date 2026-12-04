@@ -15,7 +15,7 @@ use scatto_db::WorkspaceState;
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
 use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSource, Type};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
-use scatto_link::SystemLinker;
+use scatto_link::{AdapterArchives, SystemLinker};
 use scatto_mir::lower_owned;
 use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{
@@ -258,6 +258,7 @@ pub struct CheckOutput {
     analysis: Arc<Analysis>,
     sources: Vec<ModuleSource>,
     local_paths: Vec<String>,
+    native_adapter_archives: Vec<PathBuf>,
     checked: Option<CheckedProgram>,
     holes: Vec<TypedHole>,
     interfaces: Option<PackageInterface>,
@@ -347,6 +348,7 @@ pub(crate) struct LoadedAnalysis {
     pub(crate) analysis: Arc<Analysis>,
     pub(crate) sources: Vec<ModuleSource>,
     pub(crate) local_paths: Vec<String>,
+    pub(crate) native_adapter_archives: Vec<PathBuf>,
     pub(crate) revision: String,
 }
 
@@ -401,6 +403,7 @@ impl Project {
             analysis,
             sources,
             local_paths,
+            native_adapter_archives,
             revision,
         } = self.load_analysis(include_tests)?;
         let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
@@ -422,6 +425,7 @@ impl Project {
             analysis,
             sources,
             local_paths,
+            native_adapter_archives,
             checked: checked.program,
             holes: checked.holes,
             interfaces,
@@ -443,6 +447,7 @@ impl Project {
         let packages = prepare_dependencies(&self.root, self.manifest.dependencies())
             .map_err(ProjectError::Package)?;
         let package_fingerprint = packages.fingerprint;
+        let native_adapter_archives = packages.native_adapter_archives;
         sources.extend(packages.sources);
         let interface_sources = sources.clone();
         let workspace = WorkspaceState::from_sources_with_scope_options(
@@ -469,6 +474,7 @@ impl Project {
             analysis,
             sources: interface_sources,
             local_paths: paths,
+            native_adapter_archives,
             revision,
         })
     }
@@ -556,6 +562,7 @@ impl Project {
             return Err(BuildError::Diagnostics(checked.report().clone()));
         }
         let revision = checked.revision().to_owned();
+        let native_adapter_archives = checked.native_adapter_archives.clone();
         let interfaces = checked
             .interfaces()
             .cloned()
@@ -587,7 +594,7 @@ impl Project {
 
         let cache_started = Instant::now();
         let cache = Cache::open(resolve_cache_root(options)).map_err(BuildError::Cache)?;
-        let cache_key = build_cache_key(options, &revision, &interfaces)?;
+        let cache_key = build_cache_key(options, &revision, &interfaces, &native_adapter_archives)?;
         let _cache_lock = cache
             .lock_key(CACHE_NAMESPACE, &cache_key)
             .map_err(BuildError::Cache)?;
@@ -653,12 +660,15 @@ impl Project {
         let sqlite_archive =
             select_sqlite_adapter_archive(requires_sqlite, options.sqlite_adapter_archive.clone())?;
         let link_started = Instant::now();
-        let link_result = SystemLinker::new(&options.linker).link_objects_with_sqlite_adapter(
+        let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter_set(
             &[&object_path],
             &options.runtime_archive,
-            adapter_archive.as_deref(),
-            http_server_archive.as_deref(),
-            sqlite_archive.as_deref(),
+            &AdapterArchives {
+                network: adapter_archive.as_deref(),
+                http_server: http_server_archive.as_deref(),
+                sqlite: sqlite_archive.as_deref(),
+                native: &native_adapter_archives,
+            },
             &artifact,
         );
         let _ = fs::remove_file(&object_path);
@@ -785,6 +795,7 @@ fn build_cache_key(
     options: &BuildOptions,
     revision: &str,
     interfaces: &PackageInterface,
+    native_adapter_archives: &[PathBuf],
 ) -> Result<String, BuildError> {
     let compiler = std::env::current_exe().map_err(|source| BuildError::Io {
         operation: "locate compiler for cache identity",
@@ -811,6 +822,10 @@ fn build_cache_key(
         .as_deref()
         .map(|path| hash_file(path, "hash SQLite adapter for cache identity"))
         .transpose()?;
+    let native_adapter_hashes = native_adapter_archives
+        .iter()
+        .map(|path| hash_file(path, "hash native adapter for cache identity"))
+        .collect::<Result<Vec<_>, _>>()?;
     let linker = linker_identity(&options.linker)?;
 
     let mut hasher = KeyHasher::new();
@@ -842,6 +857,10 @@ fn build_cache_key(
             .unwrap_or("missing")
             .as_bytes(),
     );
+    hasher.field(native_adapter_hashes.len().to_string().as_bytes());
+    for hash in &native_adapter_hashes {
+        hasher.field(hash.as_bytes());
+    }
     hasher.field(linker.as_bytes());
     hasher.field(interfaces.public_surface_hash.as_bytes());
     hasher.field(interfaces.private_code_hash.as_bytes());

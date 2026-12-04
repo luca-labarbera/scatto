@@ -39,8 +39,8 @@ pub use manifest::{
     Manifest, ManifestError, PackageManifest, validate_name,
 };
 pub use packages::{
-    add_dependency, fetch_dependencies, parse_add_argument, registry_root, remove_dependency,
-    update_dependencies,
+    add_dependency, fetch_dependencies, parse_add_argument, pin_native_adapter, registry_root,
+    remove_dependency, unpin_native_adapter, update_dependencies,
 };
 pub use permission::{PermissionError, Permissions, RunPolicy};
 pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};

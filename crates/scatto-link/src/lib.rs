@@ -15,6 +15,20 @@ pub enum LinkInputKind {
     AdapterArchive,
     HttpServerAdapterArchive,
     SqliteAdapterArchive,
+    NativeAdapterArchive,
+}
+
+/// Optional first-party and package adapter archives for one link operation.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AdapterArchives<'a> {
+    /// Network client adapter.
+    pub network: Option<&'a Path>,
+    /// HTTP server adapter.
+    pub http_server: Option<&'a Path>,
+    /// SQLite adapter.
+    pub sqlite: Option<&'a Path>,
+    /// Dependency-ordered, validated C-ABI package archives.
+    pub native: &'a [PathBuf],
 }
 
 impl fmt::Display for LinkInputKind {
@@ -25,6 +39,7 @@ impl fmt::Display for LinkInputKind {
             Self::AdapterArchive => formatter.write_str("network adapter archive"),
             Self::HttpServerAdapterArchive => formatter.write_str("HTTP server adapter archive"),
             Self::SqliteAdapterArchive => formatter.write_str("SQLite adapter archive"),
+            Self::NativeAdapterArchive => formatter.write_str("native adapter archive"),
         }
     }
 }
@@ -182,6 +197,29 @@ impl SystemLinker {
         sqlite_adapter_archive: Option<&Path>,
         output: &Path,
     ) -> Result<(), LinkError> {
+        self.link_objects_with_adapter_set(
+            objects,
+            runtime_archive,
+            &AdapterArchives {
+                network: adapter_archive,
+                http_server: http_server_archive,
+                sqlite: sqlite_adapter_archive,
+                native: &[],
+            },
+            output,
+        )
+    }
+
+    /// Links the base runtime, the existing first-party adapters and any
+    /// number of explicitly selected C-ABI package archives. Process adapters
+    /// are not link inputs and must be started by the process bridge.
+    pub fn link_objects_with_adapter_set(
+        &self,
+        objects: &[&Path],
+        runtime_archive: &Path,
+        adapters: &AdapterArchives<'_>,
+        output: &Path,
+    ) -> Result<(), LinkError> {
         if objects.is_empty() {
             return Err(LinkError::EmptyObjects);
         }
@@ -189,14 +227,17 @@ impl SystemLinker {
             require_file(LinkInputKind::Object, object)?;
         }
         require_file(LinkInputKind::RuntimeArchive, runtime_archive)?;
-        if let Some(adapter_archive) = adapter_archive {
+        if let Some(adapter_archive) = adapters.network {
             require_file(LinkInputKind::AdapterArchive, adapter_archive)?;
         }
-        if let Some(http_server_archive) = http_server_archive {
+        if let Some(http_server_archive) = adapters.http_server {
             require_file(LinkInputKind::HttpServerAdapterArchive, http_server_archive)?;
         }
-        if let Some(sqlite_adapter_archive) = sqlite_adapter_archive {
+        if let Some(sqlite_adapter_archive) = adapters.sqlite {
             require_file(LinkInputKind::SqliteAdapterArchive, sqlite_adapter_archive)?;
+        }
+        for archive in adapters.native {
+            require_file(LinkInputKind::NativeAdapterArchive, archive)?;
         }
         // On Linux, Command may report a missing executable as an exit-127
         // child instead of a spawn error. Preflight so this diagnostic is
@@ -228,13 +269,11 @@ impl SystemLinker {
 
         let _ = fs::remove_file(&temporary_output);
         let mut command = Command::new(&self.executable);
-        configure_linker_command(
+        configure_linker_command_with_native_adapters(
             &mut command,
             objects,
             runtime_archive,
-            adapter_archive,
-            http_server_archive,
-            sqlite_adapter_archive,
+            adapters,
             &temporary_output,
         );
         let result = command.output().map_err(|source| LinkError::CannotStart {
@@ -262,6 +301,7 @@ impl SystemLinker {
     }
 }
 
+#[cfg(test)]
 fn configure_linker_command(
     command: &mut Command,
     objects: &[&Path],
@@ -269,6 +309,27 @@ fn configure_linker_command(
     adapter_archive: Option<&Path>,
     http_server_archive: Option<&Path>,
     sqlite_adapter_archive: Option<&Path>,
+    output: &Path,
+) {
+    configure_linker_command_with_native_adapters(
+        command,
+        objects,
+        runtime_archive,
+        &AdapterArchives {
+            network: adapter_archive,
+            http_server: http_server_archive,
+            sqlite: sqlite_adapter_archive,
+            native: &[],
+        },
+        output,
+    );
+}
+
+fn configure_linker_command_with_native_adapters(
+    command: &mut Command,
+    objects: &[&Path],
+    runtime_archive: &Path,
+    adapters: &AdapterArchives<'_>,
     output: &Path,
 ) {
     #[cfg(target_os = "macos")]
@@ -282,15 +343,16 @@ fn configure_linker_command(
         .args(objects)
         .arg(runtime_archive);
 
-    if let Some(adapter_archive) = adapter_archive {
+    if let Some(adapter_archive) = adapters.network {
         command.arg(adapter_archive);
     }
-    if let Some(http_server_archive) = http_server_archive {
+    if let Some(http_server_archive) = adapters.http_server {
         command.arg(http_server_archive);
     }
-    if let Some(sqlite_adapter_archive) = sqlite_adapter_archive {
+    if let Some(sqlite_adapter_archive) = adapters.sqlite {
         command.arg(sqlite_adapter_archive);
     }
+    command.args(adapters.native);
 
     #[cfg(target_os = "linux")]
     command.args([

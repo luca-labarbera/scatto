@@ -130,6 +130,8 @@ const COMMAND_VERIFY: &str = "verify";
 const COMMAND_CONTRACT: &str = "contract";
 const COMMAND_ADAPTER: &str = "adapter";
 const COMMAND_VALIDATE: &str = "validate";
+const COMMAND_PIN: &str = "pin";
+const COMMAND_UNPIN: &str = "unpin";
 const ARG_OLD_CONTRACT: &str = "old-contract";
 const ARG_NEW_CONTRACT: &str = "new-contract";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
@@ -571,7 +573,7 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_ADAPTER)
-                .about("Validate a pinned native adapter manifest and artifact offline")
+                .about("Validate a native adapter manifest or pin it to the project lock")
                 .subcommand_required(true)
                 .arg_required_else_help(true)
                 .subcommand(
@@ -599,6 +601,49 @@ pub fn command() -> Command {
                                 .long(ARG_BRIDGE_ABI)
                                 .value_parser(clap::value_parser!(u32))
                                 .value_name("VERSION"),
+                        ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_PIN)
+                        .about("Pin a validated native adapter from an installed package")
+                        .arg(
+                            Arg::new(ARG_PACKAGE)
+                                .long(ARG_PACKAGE)
+                                .required(true)
+                                .value_name("SCOPE/NAME")
+                                .help("Direct package dependency already present in the local cache"),
+                        )
+                        .arg(
+                            Arg::new(ARG_MANIFEST)
+                                .long(ARG_MANIFEST)
+                                .required(true)
+                                .value_name("RELATIVE_PATH")
+                                .help("Native adapter manifest path inside the package"),
+                        )
+                        .arg(
+                            Arg::new(ARG_TARGET)
+                                .long(ARG_TARGET)
+                                .required(true)
+                                .value_name("TRIPLE")
+                                .help("Expected native target triple"),
+                        )
+                        .arg(
+                            Arg::new(ARG_BRIDGE_ABI)
+                                .long(ARG_BRIDGE_ABI)
+                                .value_parser(clap::value_parser!(u32))
+                                .value_name("VERSION")
+                                .help("Expected C-ABI version; omit for process adapters"),
+                        ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_UNPIN)
+                        .about("Remove a native adapter pin while keeping the package dependency")
+                        .arg(
+                            Arg::new(ARG_PACKAGE)
+                                .long(ARG_PACKAGE)
+                                .required(true)
+                                .value_name("SCOPE/NAME")
+                                .help("Direct package dependency with a native adapter pin"),
                         ),
                 ),
         )
@@ -1037,6 +1082,31 @@ where
                 stdout,
                 stderr,
             ),
+            Some((COMMAND_PIN, matches)) => {
+                let Some(project) = open_project(stderr)? else {
+                    return Ok(EXIT_USAGE);
+                };
+                adapter::pin(
+                    project.root(),
+                    matches.get_one::<String>(ARG_PACKAGE).map(String::as_str),
+                    matches.get_one::<String>(ARG_MANIFEST).map(String::as_str),
+                    matches.get_one::<String>(ARG_TARGET).map(String::as_str),
+                    matches.get_one::<u32>(ARG_BRIDGE_ABI).copied(),
+                    stdout,
+                    stderr,
+                )
+            }
+            Some((COMMAND_UNPIN, matches)) => {
+                let Some(project) = open_project(stderr)? else {
+                    return Ok(EXIT_USAGE);
+                };
+                adapter::unpin(
+                    project.root(),
+                    matches.get_one::<String>(ARG_PACKAGE).map(String::as_str),
+                    stdout,
+                    stderr,
+                )
+            }
             _ => {
                 command().write_help(stderr)?;
                 Ok(EXIT_USAGE)

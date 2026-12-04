@@ -17,7 +17,11 @@ pub use dependency::{
 };
 pub use error::PackageError;
 pub use id::{PackageId, validate_alias};
-pub use lock::{LOCK_FILE_NAME, LOCK_SCHEMA_VERSION, LockedPackage, Lockfile};
+pub use lock::{
+    LOCK_FILE_NAME, LOCK_SCHEMA_VERSION, LockedNativeAdapter, LockedNativeAdapterBridge,
+    LockedNativeAdapterDependency, LockedNativeAdapterProtocol, LockedNativeAdapterTarget,
+    LockedPackage, Lockfile,
+};
 pub use registry::{
     REGISTRY_INDEX_FILE, REGISTRY_SCHEMA_VERSION, Registry, RegistryPackage, ResolverEnvironment,
 };
