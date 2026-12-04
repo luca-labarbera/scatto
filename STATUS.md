@@ -164,16 +164,17 @@ exit 0.
 python3 scripts/check_markdown_links.py
 exit 0; 269 repository files checked.
 
-## JSON object field presence (D178 / ADR 0140; verified, integration pending)
+## JSON object field presence (D178 / ADR 0140; verified and integrated)
 
 Owner-authorized `std.json.has_field(Value, String)` returns `Result<Bool,
 JsonError>`: exact decoded-key membership on objects, false for absence, and
 path-aware `WrongType` for non-object Values. The runtime, HIR/checker, MIR,
 Cranelift, ABI inventory, docs, checker span cases and CLI GC-stress fixture
-are implemented in commit `1c7a4ef` on SSD branch
-`feat/d178-json-has-field`, rebased onto D177 commit `87cb3a0` and the
-latest `main` changes. Runtime ABI is 0.39.0 after D177's ABI 0.38.0 Map-key
-extraction.
+are implemented in commit `368e9fd` (rebased from `1c7a4ef`) on SSD branch
+`feat/d178-json-has-field`, based on `main` `49e598e`. Runtime ABI is 0.39.0
+after D177's ABI 0.38.0 Map-key extraction. The D172 discovery-catalog fix is
+in separate commit `92971c6`; commit `bca6958` makes the parallel Map CLI tests
+use unique temporary project paths.
 
 Focused local gates on the rebased branch, macOS arm64 with Rust 1.97.1 and SSD-local Cargo
 cache/target (`CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo`,
@@ -221,11 +222,12 @@ exit 0.
 ```
 
 P7 inventory and classification list 105 unique runtime symbols and match ABI
-`0.39.0`. D177's workspace, Clippy, formatter and link gates pass on macOS
-arm64; D178's combined workspace and targeted gates now pass on macOS arm64 as
-well. No Linux target validation or hosted CI was run. D177 closes only the
-key snapshot; Map iteration and other BE-03 APIs remain open. No release or
-CI job was modified.
+`0.39.0`. D178 (`368e9fd`), D172 discovery (`92971c6`) and the temporary-project
+race fix (`bca6958`) are integrated on `main`. The workspace all-targets suite
+passes on macOS arm64 with the optional HTTP server archive supplied; workspace
+Clippy, focused Map Clippy, formatter, link check and diff check pass. Linux
+target validation and hosted CI were not run. No release or CI job was
+modified.
 
 ## BE-03 Array iteration and emptiness
 
