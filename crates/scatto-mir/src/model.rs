@@ -553,6 +553,11 @@ pub enum Inst {
         map: ValueId,
         key: ValueId,
     },
+    MapRemove {
+        result: ValueId,
+        map: ValueId,
+        key: ValueId,
+    },
     MapInsert {
         result: ValueId,
         map: ValueId,

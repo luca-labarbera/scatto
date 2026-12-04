@@ -1126,6 +1126,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::MapLen { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
+        | Inst::MapRemove { result, .. }
         | Inst::MapInsert { result, .. }
         | Inst::MapInsertUnique { result, .. }
         | Inst::FsOpen { result, .. }

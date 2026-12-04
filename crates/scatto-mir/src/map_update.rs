@@ -304,6 +304,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::MapLen { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
+        | Inst::MapRemove { result, .. }
         | Inst::MapInsert { result, .. }
         | Inst::MapInsertUnique { result, .. }
         | Inst::FsOpen { result, .. }
@@ -442,6 +443,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         } => vec![*array, *index, *value],
         Inst::MapGet { map, key, .. } => vec![*map, *key],
         Inst::MapContainsKey { map, key, .. } => vec![*map, *key],
+        Inst::MapRemove { map, key, .. } => vec![*map, *key],
         Inst::MapInsert {
             map, key, value, ..
         } => vec![*map, *key, *value],

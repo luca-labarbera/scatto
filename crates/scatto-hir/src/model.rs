@@ -839,6 +839,7 @@ pub enum BuiltinFunction {
     MapGet,
     MapContainsKey,
     MapInsert,
+    MapRemove,
     FsOpen,
     FsRead,
     FsReadChunk,
@@ -976,6 +977,7 @@ impl BuiltinFunction {
         Self::MapGet,
         Self::MapContainsKey,
         Self::MapInsert,
+        Self::MapRemove,
         Self::FsOpen,
         Self::FsRead,
         Self::FsReadChunk,
@@ -1107,6 +1109,7 @@ impl BuiltinFunction {
             Self::ArrayPush => "push",
             Self::ArraySet => "set",
             Self::MapInsert => "insert",
+            Self::MapRemove => "remove",
             Self::FsOpen => "open",
             Self::FsRead => "read",
             Self::FsReadChunk => "read_chunk",
@@ -1236,7 +1239,8 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapGet
             | Self::MapContainsKey
-            | Self::MapInsert => BuiltinModule::StdMap,
+            | Self::MapInsert
+            | Self::MapRemove => BuiltinModule::StdMap,
             Self::FsOpen
             | Self::FsRead
             | Self::FsReadChunk
@@ -1388,7 +1392,8 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapGet
             | Self::MapContainsKey
-            | Self::MapInsert => &[],
+            | Self::MapInsert
+            | Self::MapRemove => &[],
             Self::FsOpen => &[Type::String],
             Self::FsRead => &[Type::String, Type::Int],
             Self::FsReadChunk => &[Type::ReadFile, Type::Int],
@@ -1518,7 +1523,8 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapGet
             | Self::MapContainsKey
-            | Self::MapInsert => Type::Error,
+            | Self::MapInsert
+            | Self::MapRemove => Type::Error,
             Self::FsOpen => Type::ReadFileResult,
             Self::FsRead => Type::BytesFsResult,
             Self::FsReadChunk => Type::BytesFsResult,
@@ -1624,6 +1630,7 @@ impl BuiltinFunction {
             | Self::MapGet
             | Self::MapContainsKey
             | Self::MapInsert
+            | Self::MapRemove
             | Self::PathNormalize
             | Self::PathJoin
             | Self::PathParent
@@ -1823,6 +1830,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
             (BuiltinModule::StdMap, "contains_key") => Some(Self::MapContainsKey),
             (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
+            (BuiltinModule::StdMap, "remove") => Some(Self::MapRemove),
             (BuiltinModule::StdFs, "open") => Some(Self::FsOpen),
             (BuiltinModule::StdFs, "read") => Some(Self::FsRead),
             (BuiltinModule::StdFs, "read_chunk") => Some(Self::FsReadChunk),
@@ -1996,6 +2004,7 @@ impl BuiltinFunction {
                 | Self::MapGet
                 | Self::MapContainsKey
                 | Self::MapInsert
+                | Self::MapRemove
         )
     }
 }
@@ -2610,6 +2619,19 @@ mod map_len_builtin_tests {
         assert!(builtin.effects().is_empty());
         assert_eq!(builtin.module(), BuiltinModule::StdMap);
         assert_eq!(builtin.name(), "len");
+        assert!(builtin.is_generic_container());
+    }
+
+    #[test]
+    fn map_remove_is_a_pure_generic_container_builtin() {
+        let builtin = BuiltinFunction::from_member(BuiltinModule::StdMap, "remove").unwrap();
+        assert_eq!(builtin, BuiltinFunction::MapRemove);
+        assert!(builtin.parameter_types().is_empty());
+        assert!(builtin.parameter_modes().is_empty());
+        assert_eq!(builtin.return_type(), Type::Error);
+        assert!(builtin.effects().is_empty());
+        assert_eq!(builtin.module(), BuiltinModule::StdMap);
+        assert_eq!(builtin.name(), "remove");
         assert!(builtin.is_generic_container());
     }
 }

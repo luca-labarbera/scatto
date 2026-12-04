@@ -119,3 +119,58 @@ fn main() -> Unit {
     );
     assert!(check.stderr.is_empty());
 }
+
+#[test]
+fn map_remove_preserves_source_and_missing_key_is_noop_under_gc_stress() {
+    let project = TempProject::new();
+    fs::write(
+        project.0.join("src/main.sctt"),
+        r#"import std.io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let empty = map.empty<String, String>()
+    let first = map.insert(empty, "first", "kept")
+    let original = map.insert(first, "remove", "still-in-source")
+    let removed = map.remove(original, "remove")
+    io.print_int(map.len(original))
+    io.print_int(map.len(removed))
+    let original_value = match map.get(original, "remove") {
+        Some(value) => value,
+        None => "missing",
+    }
+    io.print(original_value)
+    let removed_value = match map.get(removed, "remove") {
+        Some(value) => value,
+        None => "removed",
+    }
+    io.print(removed_value)
+    let kept_value = match map.get(removed, "first") {
+        Some(value) => value,
+        None => "missing",
+    }
+    io.print(kept_value)
+    let absent = map.remove(original, "absent")
+    io.print_int(map.len(absent))
+    let absent_value = match map.get(absent, "remove") {
+        Some(value) => value,
+        None => "missing",
+    }
+    io.print(absent_value)
+}
+"#,
+    )
+    .expect("Map removal program is written");
+
+    let run = project.scatto(&["run"]);
+    assert!(
+        run.status.success(),
+        "Map removal fixture failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "2\n1\nstill-in-source\nremoved\nkept\n2\nstill-in-source\n"
+    );
+    assert!(run.stderr.is_empty());
+}

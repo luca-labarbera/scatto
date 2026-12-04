@@ -5401,7 +5401,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             BuiltinFunction::MapGet
             | BuiltinFunction::MapLen
             | BuiltinFunction::MapContainsKey
-            | BuiltinFunction::MapInsert => {
+            | BuiltinFunction::MapInsert
+            | BuiltinFunction::MapRemove => {
                 let arity = if function == BuiltinFunction::MapInsert {
                     3
                 } else if function == BuiltinFunction::MapLen {
@@ -5463,6 +5464,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     let expected = match (function, index) {
                         (BuiltinFunction::MapGet, 1)
                         | (BuiltinFunction::MapContainsKey, 1)
+                        | (BuiltinFunction::MapRemove, 1)
                         | (BuiltinFunction::MapInsert, 1) => Some(Ty::Known(key)),
                         (BuiltinFunction::MapInsert, 2) => Some(Ty::Known(value)),
                         _ => None,

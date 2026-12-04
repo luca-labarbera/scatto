@@ -276,6 +276,7 @@ struct RuntimeIds {
     map_get_trusted: Option<FuncId>,
     map_insert: FuncId,
     map_insert_unique: FuncId,
+    map_remove: FuncId,
     fs_open: FuncId,
     fs_read: FuncId,
     fs_read_chunk: FuncId,
@@ -372,6 +373,7 @@ struct RuntimeRefs {
     map_get_trusted: Option<FuncRef>,
     map_insert: FuncRef,
     map_insert_unique: FuncRef,
+    map_remove: FuncRef,
     fs_open: FuncRef,
     fs_read: FuncRef,
     fs_read_chunk: FuncRef,
@@ -789,6 +791,7 @@ fn define_async_poll(
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
             map_insert_unique: module
                 .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
+            map_remove: module.declare_func_in_func(runtime_ids.map_remove, builder.func),
             fs_open: module.declare_func_in_func(runtime_ids.fs_open, builder.func),
             fs_read: module.declare_func_in_func(runtime_ids.fs_read, builder.func),
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
@@ -2003,6 +2006,12 @@ fn instruction_result_type(
             })?;
             (*result, ty)
         }
+        Inst::MapRemove { result, map, .. } => {
+            let ty = values.get(map).copied().ok_or_else(|| {
+                CodegenError::Internal("map.remove argument has no inferred type".to_owned())
+            })?;
+            (*result, ty)
+        }
         Inst::FsOpen { result, .. } => (*result, Type::ReadFileResult),
         Inst::FsRead { result, .. } => (*result, Type::BytesFsResult),
         Inst::FsReadChunk { result, .. } => (*result, Type::BytesFsResult),
@@ -2804,6 +2813,7 @@ fn define_mir_function(
             map_insert: module.declare_func_in_func(runtime_ids.map_insert, builder.func),
             map_insert_unique: module
                 .declare_func_in_func(runtime_ids.map_insert_unique, builder.func),
+            map_remove: module.declare_func_in_func(runtime_ids.map_remove, builder.func),
             fs_open: module.declare_func_in_func(runtime_ids.fs_open, builder.func),
             fs_read: module.declare_func_in_func(runtime_ids.fs_read, builder.func),
             fs_read_chunk: module.declare_func_in_func(runtime_ids.fs_read_chunk, builder.func),
@@ -4931,6 +4941,25 @@ impl FunctionEmitter<'_, '_> {
                 let call = self.builder.ins().call(self.runtime_refs.map_len, &[map]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Int)
+            }
+            Inst::MapRemove { result, map, key } => {
+                let map_ty = self.value_type(*map)?;
+                let TypeKind::Map(key_ty, _) = self.program.types.kind(map_ty) else {
+                    return Err(CodegenError::Internal(
+                        "map.remove argument is not a map".to_owned(),
+                    ));
+                };
+                let key_kind = map_key_kind(self.program, *key_ty)?;
+                let map_value = self.scalar(*map)?;
+                let descriptor = self.container_descriptor(map_ty)?;
+                let key_word = self.scalar_as_i64(*key)?;
+                let key_kind = self.builder.ins().iconst(types::I32, i64::from(key_kind));
+                let call = self.builder.ins().call(
+                    self.runtime_refs.map_remove,
+                    &[map_value, descriptor, key_kind, key_word],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), map_ty)
             }
             Inst::MapGet { result, map, key } => {
                 let map_ty = self.value_type(*map)?;
@@ -7786,6 +7815,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I32, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        map_remove: import(
+            module,
+            scatto_abi::RUNTIME_MAP_REMOVE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I32, types::I64],
             Some(types::I64),
         )?,
         fs_open: import(

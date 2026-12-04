@@ -769,6 +769,17 @@ binary64 value returns `Range`, while the immutable document retains the
 original number token. The null predicate returns 1 only for a JSON Null node.
 All operations are pure and add no effect or adapter dependency.
 
+## Map removal (ABI 0.37.0, owner-approved ADR 0136/D174)
+
+Runtime ABI `0.37.0` adds
+`scatto_rt_map_remove(map, descriptor, key_kind, key_word) -> map`. The
+runtime validates the managed Map descriptor and geometry, then returns the
+source pointer unchanged when the key is absent. When present, it copies the
+remaining entries in insertion order into a new managed Map and rebuilds the
+hash table. Generated code passes the exact descriptor and key kind; the
+source Map remains rooted across allocation. The Map layout and adapter ABIs
+do not change.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.

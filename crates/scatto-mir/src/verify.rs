@@ -2160,6 +2160,31 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Bool, values, seen_values)
         }
+        Inst::MapRemove { result, map, key } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, _) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("map.remove argument must be Map, found {map_type:?}"),
+                ));
+            };
+            if value_type(function, block, *key, values)? != *key_type {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.remove key type does not match the map key type",
+                ));
+            }
+            if !is_hash_capable(program, *key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.remove key type is not Hash-capable",
+                ));
+            }
+            define_value(function, block, *result, map_type, values, seen_values)
+        }
         Inst::MapInsert {
             result,
             map,

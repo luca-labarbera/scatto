@@ -29,7 +29,7 @@ initial `std.text` subset, the testing-only `std.test` assertions, the five
 available. The text subset is `char_count`, `slice_bytes`, `from_utf8` and
 `to_utf8`, with the fixed `TextError` variants under ADR 0016. The collection
 subset is `array.empty`/`len`/`get`/`push`/`set` and
-`map.empty`/`len`/`get`/`insert`, with persistent semantics, checked indices, the
+`map.empty`/`len`/`get`/`insert`/`remove`, with persistent semantics, checked indices, the
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
 available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
@@ -308,5 +308,9 @@ under ADR 0096/D134. It shares the checked native lookup with `map.get`, returns
 only membership and adds no runtime ABI symbol. D171/ADR 0133 adds
 `std.map.len<K: Hash,V>(m: Map<K,V>) -> Int`; it returns distinct-key count,
 not capacity. Replacing a value keeps the count unchanged. It is pure and
-non-allocating, backed by runtime ABI 0.34.0. Map iteration/removal and other
-staged collection APIs remain unavailable.
+non-allocating, backed by runtime ABI 0.34.0. Owner-approved D174/ADR 0136
+adds pure `std.map.remove`: it leaves the source unchanged, preserves the
+relative order of remaining entries, and returns the original Map without
+allocation when the key is absent. Runtime ABI 0.37.0 adds its checked native
+entry; Map layout is unchanged. Map iteration and other collection APIs
+remain staged.

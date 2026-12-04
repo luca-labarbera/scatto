@@ -24,6 +24,38 @@ String keys under GC stress, and the runtime map path validates table geometry.
 Build and test execution were intentionally skipped in this implementation
 pass; integration evidence is still pending. BE-03 remains open.
 
+## BE-03 Map removal (D174 / ADR 0136)
+
+Owner-approved `std.map.remove<K: Hash,V>(Map<K,V>, K) -> Map<K,V>` is wired
+through the type checker, MIR, Cranelift and base runtime ABI 0.37.0. A missing
+key returns the original map without allocation. A present key returns a new
+map with remaining entries in insertion order; the source remains unchanged.
+Runtime GC-stress coverage includes managed String keys and String values.
+
+Focused local checks on macOS arm64:
+
+```text
+./scripts/cargo test --locked --offline -p scatto-types --test m3_2 map_remove
+2 passed.
+
+./scripts/cargo test --locked --offline -p scatto-mir --test mir map_remove
+1 passed.
+
+./scripts/cargo test --locked --offline -p scatto-runtime map_remove
+2 passed.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test map_len map_remove_preserves_source_and_missing_key_is_noop_under_gc_stress
+1 passed under GC stress.
+
+./scripts/cargo test --locked --offline -p scatto-abi runtime_symbol_inventory_matches_docs_22
+1 passed.
+
+./scripts/cargo clippy --locked --offline --all-targets -p scatto-abi -p scatto-hir -p scatto-types -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-cli -- -D warnings
+passed.
+```
+
+BE-03 remains open for Map iteration, ranges and other collection APIs.
+
 ## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized

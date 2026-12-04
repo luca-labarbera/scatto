@@ -3957,6 +3957,122 @@ pub unsafe extern "C" fn scatto_rt_map_insert(
     destination as *mut u8
 }
 
+#[unsafe(no_mangle)]
+/// Removes one key from a managed Map, preserving the remaining entry order.
+///
+/// An absent key returns the original map without allocation. A present key
+/// produces a new managed map and leaves the source value unchanged.
+///
+/// # Safety
+///
+/// `value` must be a live, rooted Map pointer. `descriptor` must be the exact
+/// descriptor used to allocate it, and `key_word` must be valid for
+/// `key_kind`. Generated callers keep the source map and managed key rooted
+/// for the call.
+pub unsafe extern "C" fn scatto_rt_map_remove(
+    value: *const u8,
+    descriptor: *const ObjectDescriptor,
+    key_kind: u32,
+    key_word: usize,
+) -> *mut u8 {
+    if descriptor.is_null() {
+        runtime_failure("scatto runtime: null map descriptor\n");
+    }
+    // SAFETY: the FFI contract requires a live, readable static Map descriptor.
+    let descriptor = unsafe { &*descriptor };
+    let source = value as usize;
+    let source_view = object_view(source);
+    if !std::ptr::eq(source_view.descriptor, descriptor) {
+        runtime_failure("scatto runtime: map descriptor mismatch\n");
+    }
+
+    let layout = map_layout(descriptor);
+    let (_, value_offset, value_stride, descriptor_kind, value_size) = layout;
+    if key_kind != descriptor_kind {
+        runtime_failure("scatto runtime: map key kind mismatch\n");
+    }
+    if value_offset > value_stride || value_size > value_stride - value_offset {
+        runtime_failure("scatto runtime: invalid map value layout\n");
+    }
+    let source_header = map_geometry_with_layout(source, source_view.payload_size, layout);
+    let _ = map_table_bounds(source, source_view.payload_size, &source_header);
+    let entry_capacity = map_entry_capacity(&source_header);
+    if source_header.length > entry_capacity
+        || source_header.table_capacity != table_capacity_for(entry_capacity)
+    {
+        runtime_failure("scatto runtime: invalid map geometry\n");
+    }
+
+    let normalized_key = normalize_key_word(key_kind, key_word);
+    let hash = hash_key(key_kind, normalized_key, source_header.seed);
+    let Some(removed_index) = map_find_slot(
+        source,
+        source_view.payload_size,
+        &source_header,
+        hash,
+        key_kind,
+        normalized_key,
+    ) else {
+        return value as *mut u8;
+    };
+
+    let new_length = source_header
+        .length
+        .checked_sub(1)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: invalid removed map index\n"));
+    let destination = allocate_map(descriptor, new_length);
+    let destination_view = object_view(destination);
+    let destination_header =
+        map_geometry_with_layout(destination, destination_view.payload_size, layout);
+    let mut destination_index = 0usize;
+    for source_index in 0..source_header.length {
+        if source_index == removed_index {
+            continue;
+        }
+        if destination_index >= new_length {
+            runtime_failure("scatto runtime: map remove copied too many entries\n");
+        }
+        let source_entry = source
+            .checked_add(map_entry_offset(&source_header, source_index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: source map entry overflow\n"));
+        let destination_entry = destination
+            .checked_add(map_entry_offset(&destination_header, destination_index))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: destination map entry overflow\n"));
+        // SAFETY: `map_entry_offset` and validated geometry bound both entries;
+        // the source map is rooted across allocation, and the destination is a
+        // distinct fresh Map with the same validated descriptor/layout.
+        unsafe {
+            let stored_key = ptr::read_unaligned(source_entry as *const usize);
+            ptr::write_unaligned(destination_entry as *mut usize, stored_key);
+            if value_size != 0 {
+                ptr::copy_nonoverlapping(
+                    source_entry.checked_add(value_offset).unwrap_or_else(|| {
+                        runtime_failure("scatto runtime: source map value overflow\n")
+                    }) as *const u8,
+                    destination_entry
+                        .checked_add(value_offset)
+                        .unwrap_or_else(|| {
+                            runtime_failure("scatto runtime: destination map value overflow\n")
+                        }) as *mut u8,
+                    value_size,
+                );
+            }
+        }
+        destination_index += 1;
+    }
+    if destination_index != new_length {
+        runtime_failure("scatto runtime: invalid map entry layout during removal\n");
+    }
+
+    map_rebuild_table(
+        destination,
+        destination_view.payload_size,
+        layout,
+        destination_header,
+    );
+    destination as *mut u8
+}
+
 /// Replaces an existing scalar value in a proven-unique local Map.
 ///
 /// The compiler emits this only after proving that the source local has no
@@ -5254,6 +5370,37 @@ mod tests {
             magic: ROOT_DESCRIPTOR_MAGIC,
             version: ROOT_DESCRIPTOR_VERSION,
             kind: ROOT_KIND_SCALAR,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
+    const STRING_STRING_MAP_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_MAP,
+            size: 8,
+            align: 8,
+            tag_offset: KEY_KIND_STRING,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_POINTER,
             size: 8,
             align: 8,
             tag_offset: 0,
@@ -7705,6 +7852,263 @@ mod tests {
         let value = unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 2) };
         assert_eq!(unsafe { ptr::read_unaligned(value as *const i64) }, 200);
         assert!(unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 99) }.is_null());
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn map_remove_preserves_source_order_and_managed_entries_under_gc_stress() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut source_root = 0usize;
+        let mut removed_root = 0usize;
+        let mut first_key_root = 0usize;
+        let mut middle_key_root = 0usize;
+        let mut last_key_root = 0usize;
+        let mut absent_key_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut source_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut removed_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut first_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut middle_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut last_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut absent_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: each root entry points to a live stack slot with the pointer
+        // descriptor used by the runtime test harness.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+
+        // SAFETY: descriptor is live and describes Map<String, Int>.
+        source_root = unsafe { scatto_rt_map_empty(descriptor_ptr) } as usize;
+        // SAFETY: each byte slice is readable for the supplied length and the
+        // returned managed handle is written to a registered root slot.
+        first_key_root = unsafe { scatto_rt_string_new(b"first".as_ptr(), 5) } as usize;
+        middle_key_root = unsafe { scatto_rt_string_new(b"middle".as_ptr(), 6) } as usize;
+        last_key_root = unsafe { scatto_rt_string_new(b"last".as_ptr(), 4) } as usize;
+        for (key, value) in [
+            (first_key_root, 10_i64),
+            (middle_key_root, 20_i64),
+            (last_key_root, 30_i64),
+        ] {
+            let mut value = value;
+            // SAFETY: the source Map and managed key are rooted, and value is
+            // readable for the Map<String, Int> descriptor.
+            source_root = unsafe {
+                scatto_rt_map_insert(
+                    source_root as *const u8,
+                    descriptor_ptr,
+                    KEY_KIND_STRING,
+                    key,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        scatto_rt_gc_collect();
+
+        // SAFETY: bytes are readable, and the returned handle is immediately
+        // published into its registered root slot.
+        absent_key_root = unsafe { scatto_rt_string_new(b"absent".as_ptr(), 6) } as usize;
+        scatto_rt_gc_collect();
+        let before_absent_remove = scatto_rt_gc_live_bytes();
+        // SAFETY: source Map and absent key are live in the active root frame.
+        let absent_result = unsafe {
+            scatto_rt_map_remove(
+                source_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                absent_key_root,
+            )
+        };
+        assert_eq!(absent_result as usize, source_root);
+        assert_eq!(scatto_rt_gc_live_bytes(), before_absent_remove);
+
+        // SAFETY: source Map and middle key remain live across the allocation.
+        removed_root = unsafe {
+            scatto_rt_map_remove(
+                source_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                middle_key_root,
+            )
+        } as usize;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+
+        // SAFETY: both returned maps are rooted and these queries do not allocate.
+        assert_eq!(unsafe { scatto_rt_map_len(source_root as *const u8) }, 3);
+        assert_eq!(unsafe { scatto_rt_map_len(removed_root as *const u8) }, 2);
+        let source_middle = unsafe {
+            scatto_rt_map_get(source_root as *const u8, KEY_KIND_STRING, middle_key_root)
+        };
+        assert!(!source_middle.is_null());
+        // SAFETY: map_get returned a non-null address to a descriptor-bounded
+        // Int payload in the rooted source Map.
+        assert_eq!(
+            unsafe { ptr::read_unaligned(source_middle as *const i64) },
+            20
+        );
+        assert!(
+            unsafe {
+                scatto_rt_map_get(removed_root as *const u8, KEY_KIND_STRING, middle_key_root)
+            }
+            .is_null()
+        );
+        // SAFETY: each returned value address points to a descriptor-bounded
+        // Int payload in the rooted destination Map.
+        for (key, expected) in [(first_key_root, 10_i64), (last_key_root, 30_i64)] {
+            let value =
+                unsafe { scatto_rt_map_get(removed_root as *const u8, KEY_KIND_STRING, key) };
+            assert!(!value.is_null());
+            assert_eq!(
+                unsafe { ptr::read_unaligned(value as *const i64) },
+                expected
+            );
+        }
+
+        // SAFETY: the destination root identifies a live Map object; verified
+        // geometry bounds each key word read below.
+        let payload = removed_root;
+        let object_descriptor = validate_object_descriptor(object_header(payload).1.descriptor);
+        let header = map_geometry(payload, object_payload_size(payload), object_descriptor);
+        let keys = (0..header.length)
+            .map(|index| unsafe {
+                ptr::read_unaligned((payload + map_entry_offset(&header, index)) as *const usize)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keys, vec![first_key_root, last_key_root]);
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC reads root-slot updates through the raw RootEntry pointers"
+    )]
+    fn map_remove_keeps_managed_values_alive_in_the_result_under_gc_stress() {
+        let _guard = test_lock();
+        let descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_STRING_MAP_BLOB);
+        let descriptor_ptr = &descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut source_root = 0usize;
+        let mut removed_root = 0usize;
+        let mut removed_key_root = 0usize;
+        let mut kept_key_root = 0usize;
+        let mut removed_value_root = 0usize;
+        let mut kept_value_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut source_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut removed_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut removed_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut kept_key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut removed_value_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut kept_value_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: all entries point to live pointer slots, registered for this
+        // runtime test's GC root frame.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+
+        // SAFETY: the live descriptor describes Map<String, String>.
+        source_root = unsafe { scatto_rt_map_empty(descriptor_ptr) } as usize;
+        // SAFETY: the input slices are readable and returned handles are stored
+        // immediately in their registered root slots.
+        removed_key_root = unsafe { scatto_rt_string_new(b"remove".as_ptr(), 6) } as usize;
+        kept_key_root = unsafe { scatto_rt_string_new(b"keep".as_ptr(), 4) } as usize;
+        removed_value_root = unsafe { scatto_rt_string_new(b"discarded".as_ptr(), 9) } as usize;
+        kept_value_root = unsafe { scatto_rt_string_new(b"survivor".as_ptr(), 8) } as usize;
+
+        source_root = unsafe {
+            scatto_rt_map_insert(
+                source_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                removed_key_root,
+                (&removed_value_root as *const usize).cast(),
+            )
+        } as usize;
+        source_root = unsafe {
+            scatto_rt_map_insert(
+                source_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                kept_key_root,
+                (&kept_value_root as *const usize).cast(),
+            )
+        } as usize;
+        scatto_rt_gc_collect();
+
+        // SAFETY: source, descriptor and managed key are live throughout the
+        // allocation; the returned Map is immediately stored in a root slot.
+        removed_root = unsafe {
+            scatto_rt_map_remove(
+                source_root as *const u8,
+                descriptor_ptr,
+                KEY_KIND_STRING,
+                removed_key_root,
+            )
+        } as usize;
+        source_root = 0;
+        removed_key_root = 0;
+        removed_value_root = 0;
+        kept_value_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+
+        assert_eq!(unsafe { scatto_rt_map_len(removed_root as *const u8) }, 1);
+        // SAFETY: the result Map and lookup key are rooted; map_get returns an
+        // address within the validated entry holding a managed String handle.
+        let value =
+            unsafe { scatto_rt_map_get(removed_root as *const u8, KEY_KIND_STRING, kept_key_root) };
+        assert!(!value.is_null());
+        let retained_string = unsafe { ptr::read_unaligned(value as *const usize) };
+        assert_eq!(
+            unsafe { scatto_rt_text_char_count(retained_string as *const u8) },
+            8
+        );
+
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);

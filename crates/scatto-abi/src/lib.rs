@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.36.0";
+pub const ABI_VERSION: &str = "0.37.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -68,6 +68,7 @@ pub const RUNTIME_MAP_INSERT_SYMBOL: &str = "scatto_rt_map_insert";
 /// Internal fast path emitted only when MIR proves the source Map is unique.
 pub const RUNTIME_MAP_INSERT_UNIQUE_SYMBOL: &str = "scatto_rt_map_insert_unique";
 pub const RUNTIME_MAP_LEN_SYMBOL: &str = "scatto_rt_map_len";
+pub const RUNTIME_MAP_REMOVE_SYMBOL: &str = "scatto_rt_map_remove";
 pub const RUNTIME_FS_OPEN_SYMBOL: &str = "scatto_rt_fs_open";
 pub const RUNTIME_FS_READ_SYMBOL: &str = "scatto_rt_fs_read";
 pub const RUNTIME_FS_READ_CHUNK_SYMBOL: &str = "scatto_rt_fs_read_chunk";
@@ -329,7 +330,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.36.0`.
+/// Complete native runtime entry-point inventory for ABI `0.37.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -405,6 +406,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_INSERT_SYMBOL,
     RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_MAP_LEN_SYMBOL,
+    RUNTIME_MAP_REMOVE_SYMBOL,
     RUNTIME_PATH_EXTENSION_SYMBOL,
     RUNTIME_PATH_FILE_NAME_SYMBOL,
     RUNTIME_PATH_IS_ABSOLUTE_SYMBOL,
@@ -563,6 +565,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_MAP_INSERT_SYMBOL,
     RUNTIME_MAP_INSERT_UNIQUE_SYMBOL,
     RUNTIME_MAP_LEN_SYMBOL,
+    RUNTIME_MAP_REMOVE_SYMBOL,
     RUNTIME_FS_OPEN_SYMBOL,
     RUNTIME_FS_READ_SYMBOL,
     RUNTIME_FS_READ_CHUNK_SYMBOL,

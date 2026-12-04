@@ -27,6 +27,7 @@ std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
 std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
+std.map.remove<K: Hash,V>(m: Map<K,V>, key: K) -> Map<K,V>
 ```
 
 Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
@@ -52,7 +53,12 @@ enabled in this milestone. ADR 0093 enables source-level iteration over
 remain staged. D171/ADR 0133 adds `std.map.len`: it returns the logical number
 of distinct keys, is pure and non-allocating, and does not expose hash-table
 capacity. Runtime ABI advances to `0.34.0` for its checked native entry point.
-All remaining signatures in this document remain design contracts.
+Owner-approved D174/ADR 0136 adds pure `std.map.remove`: it preserves the
+source and insertion order, and a missing key returns an observationally
+equal Map without allocating. Its checked runtime entry is ABI `0.37.0`;
+iteration, integer ranges and other collection APIs remain staged. The JSON
+array and scalar accessor signatures above are owner-approved under D173/D175.
+Remaining unlisted signatures in this document remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler
 builtins with a generation-safe opaque `ReadFile` handle under provisional ADR

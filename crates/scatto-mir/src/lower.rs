@@ -1348,6 +1348,20 @@ impl<'a> FunctionLowerer<'a> {
                             key: *key,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::MapRemove) => {
+                        let [map, key] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "map.remove requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::MapRemove {
+                            result,
+                            map: *map,
+                            key: *key,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::MapLen) => {
                         let [map] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3028,6 +3042,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::MapGet { result, .. }
             | Inst::MapLen { result, .. }
             | Inst::MapContainsKey { result, .. }
+            | Inst::MapRemove { result, .. }
             | Inst::MapInsert { result, .. }
             | Inst::MapInsertUnique { result, .. }
             | Inst::FsOpen { result, .. }
