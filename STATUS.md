@@ -98,6 +98,77 @@ exit 0.
 
 D176 adds no Map iteration or other staged BE-03 operations.
 
+## BE-03 Map key snapshots (D177 / ADR 0139)
+
+`std.map.keys<K: Hash,V>(Map<K,V>) -> Array<K>` returns a new immutable Array
+of distinct keys in Map insertion order. It retains the source Map and all
+aliases unchanged; replacing a value retains the original key and entry
+position. Runtime ABI `0.38.0` adds `scatto_rt_map_keys`. Cranelift passes the
+exact Map and Array descriptors. The runtime validates Map geometry and
+managed String/Bytes keys, allocates a zero-initialized output Array, copies
+each key representation into its typed slot, and keeps the source Map rooted
+across the allocation so GC preserves managed keys. No adapter ABI or language
+effect changes.
+
+Focused gates on macOS arm64 with Rust 1.97.1 and SSD-local Cargo caches
+(`SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache`,
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target`):
+
+```text
+./scripts/cargo test --locked --offline -p scatto-hir map_keys
+1 passed.
+
+./scripts/cargo test --locked --offline -p scatto-types --test map_keys
+2 passed; inferred/explicit types, return Array<K>, and exact E2001/E2006/E2021 spans.
+
+./scripts/cargo test --locked --offline -p scatto-mir --test mir map_keys
+1 passed; instruction verifies Map operand and Array<K> result.
+
+./scripts/cargo test --locked --offline -p scatto-runtime --lib map_keys
+7 passed, 2 child-only fixtures ignored by the parent suite; covers empty and
+scalar keys, Bool subword slots, managed String/Bytes order and replacement,
+rooted keys after source collection, descriptor mismatch and malformed
+geometry.
+
+./scripts/cargo test --locked --offline -p scatto-abi --lib runtime_symbol_inventory_matches_docs_22
+1 passed.
+
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+3 passed; P7 classification contains all 104 runtime symbols exactly once and
+the inventory and classification both match runtime ABI 0.38.0.
+
+./scripts/cargo test --locked --offline -p scatto-cli --test map_len map_keys_returns_insertion_order_snapshots_under_gc_stress
+1 passed under GC stress for String and Int keys.
+```
+
+Full integration gates on macOS arm64 with Rust 1.97.1 and SSD-local Cargo
+caches (`SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache`,
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target`):
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target ./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+exit 0.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/d177-map-keys/target/debug/libscatto_http_server_adapter.a ./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; optional HTTP server archive supplied for native server conformance.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target ./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d177-map-keys/target ./scripts/cargo fmt --all -- --check
+exit 0.
+
+python3 scripts/check_markdown_links.py
+exit 0; 269 repository files checked.
+
+git diff --check
+exit 0.
+```
+
+P7 inventory and classification both list 104 unique runtime symbols and
+match ABI `0.38.0`. No Linux target validation or hosted CI was run. D177
+closes only the key snapshot; Map iteration and other BE-03 APIs remain open.
+
 ## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized

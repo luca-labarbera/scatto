@@ -315,3 +315,6 @@ allocation when the key is absent. Runtime ABI 0.37.0 adds its checked native
 entry; Map layout is unchanged. Map iteration and other collection APIs
 remain staged. Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`
 using the existing logical length operation, without a new runtime ABI symbol.
+D177/ADR 0139 adds pure `std.map.keys`, returning a managed Array snapshot in
+insertion order. Runtime ABI 0.38.0 validates both descriptors and preserves
+managed key liveness during the copy. Public Map iteration remains staged.

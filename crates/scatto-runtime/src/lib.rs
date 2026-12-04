@@ -2740,6 +2740,16 @@ fn normalize_key_word(kind: u32, word: usize) -> usize {
     }
 }
 
+fn map_key_storage_layout(kind: u32) -> (usize, usize) {
+    match kind {
+        KEY_KIND_BOOL | KEY_KIND_I8 | KEY_KIND_U8 => (1, 1),
+        KEY_KIND_I16 | KEY_KIND_U16 => (2, 2),
+        KEY_KIND_I32 | KEY_KIND_U32 => (4, 4),
+        KEY_KIND_I64 | KEY_KIND_U64 | KEY_KIND_STRING | KEY_KIND_BYTES => (8, 8),
+        _ => runtime_failure("scatto runtime: invalid map key kind\n"),
+    }
+}
+
 fn mix64(mut value: u64) -> u64 {
     value ^= value >> 30;
     value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -3748,6 +3758,138 @@ pub unsafe extern "C" fn scatto_rt_map_len(value: *const u8) -> i64 {
     }
     i64::try_from(header.length)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: map length exceeds i64\n"))
+}
+
+#[unsafe(no_mangle)]
+/// Copies a managed Map's keys into a new managed Array in insertion order.
+///
+/// # Safety
+///
+/// `value` must be a live rooted Map described by `map_descriptor`, and
+/// `array_descriptor` must describe an Array whose element representation
+/// matches the Map key kind. Generated code supplies exact static descriptors.
+pub unsafe extern "C" fn scatto_rt_map_keys(
+    value: *const u8,
+    map_descriptor: *const ObjectDescriptor,
+    array_descriptor: *const ObjectDescriptor,
+) -> *mut u8 {
+    if map_descriptor.is_null() || array_descriptor.is_null() {
+        runtime_failure("scatto runtime: null map.keys descriptor\n");
+    }
+    // SAFETY: both descriptor pointers are required by the ABI contract to
+    // reference live compiler-emitted descriptors for this synchronous call.
+    let map_descriptor = unsafe { &*map_descriptor };
+    // SAFETY: same descriptor lifetime and validity contract as above.
+    let array_descriptor = unsafe { &*array_descriptor };
+    let source = value as usize;
+    let source_view = object_view(source);
+    if !std::ptr::eq(source_view.descriptor, map_descriptor) {
+        runtime_failure("scatto runtime: map.keys descriptor mismatch\n");
+    }
+    let layout = map_layout(map_descriptor);
+    let (entries_offset, _, entry_stride, key_kind, _) = layout;
+    let (expected_key_size, expected_key_align) = map_key_storage_layout(key_kind);
+    let (data_offset, key_size, key_align, key_stride) = array_layout(array_descriptor);
+    if key_size != expected_key_size || key_align != expected_key_align {
+        runtime_failure("scatto runtime: map.keys array element layout mismatch\n");
+    }
+
+    let header = map_geometry_with_layout(source, source_view.payload_size, layout);
+    let _ = map_table_bounds(source, source_view.payload_size, &header);
+    let entry_capacity = map_entry_capacity(&header);
+    if header.length > entry_capacity || header.table_capacity != table_capacity_for(entry_capacity)
+    {
+        runtime_failure("scatto runtime: invalid map geometry\n");
+    }
+    let entries_bytes = header
+        .length
+        .checked_mul(entry_stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map.keys entry size overflow\n"));
+    let entries_end = entries_offset
+        .checked_add(entries_bytes)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map.keys entry bounds overflow\n"));
+    if entries_end > header.table_offset || entries_end > source_view.payload_size {
+        runtime_failure("scatto runtime: map.keys entries exceed validated geometry\n");
+    }
+
+    // Validate managed key objects before publishing a copied Array. The source
+    // Map remains rooted by the generated caller during the allocation below.
+    if matches!(key_kind, KEY_KIND_STRING | KEY_KIND_BYTES) {
+        let expected_kind = if key_kind == KEY_KIND_STRING {
+            OBJECT_KIND_STRING
+        } else {
+            OBJECT_KIND_BYTES
+        };
+        for index in 0..header.length {
+            let entry = source
+                .checked_add(map_entry_offset(&header, index))
+                .unwrap_or_else(|| {
+                    runtime_failure("scatto runtime: map.keys entry address overflow\n")
+                });
+            // SAFETY: validated Map geometry places an initialized key word
+            // at the start of every fixed-stride entry.
+            let key = unsafe { ptr::read_unaligned(entry as *const usize) };
+            let _ = validate_text_object(key, expected_kind);
+        }
+    }
+
+    // This is the only managed allocation in the function. `source` is rooted
+    // by the compiler's live Map operand, and managed keys remain reachable
+    // through the validated source Map descriptor during collection.
+    let destination = allocate_array(array_descriptor, header.length);
+    let (destination_header, destination_data_offset, destination_key_size, destination_stride) =
+        array_header(destination, array_descriptor);
+    if destination_header.length != header.length
+        || destination_data_offset != data_offset
+        || destination_key_size != key_size
+        || destination_stride != key_stride
+    {
+        runtime_failure("scatto runtime: map.keys output Array geometry mismatch\n");
+    }
+
+    for index in 0..header.length {
+        let source_entry = source
+            .checked_add(map_entry_offset(&header, index))
+            .unwrap_or_else(|| {
+                runtime_failure("scatto runtime: map.keys source address overflow\n")
+            });
+        // SAFETY: validated Map geometry places an initialized key word at
+        // the start of every source entry.
+        let key = unsafe { ptr::read_unaligned(source_entry as *const usize) };
+        let key_bytes = key.to_ne_bytes();
+        let key_byte_offset = if cfg!(target_endian = "little") {
+            0
+        } else {
+            key_bytes.len().checked_sub(key_size).unwrap_or_else(|| {
+                runtime_failure("scatto runtime: map key is wider than its storage word\n")
+            })
+        };
+        let key_storage = key_bytes
+            .get(key_byte_offset..key_byte_offset + key_size)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map key storage is invalid\n"));
+        let destination_offset = destination
+            .checked_add(destination_data_offset)
+            .and_then(|base| {
+                index
+                    .checked_mul(destination_stride)
+                    .and_then(|offset| base.checked_add(offset))
+            })
+            .unwrap_or_else(|| {
+                runtime_failure("scatto runtime: map.keys output offset overflow\n")
+            });
+        // SAFETY: the source key word is initialized, and the destination slot
+        // lies within the zero-initialized Array allocation returned above.
+        // Copy only the key's concrete layout size so element padding remains
+        // initialized and no adjacent slot is overwritten.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                key_storage.as_ptr(),
+                destination_offset as *mut u8,
+                key_size,
+            );
+        }
+    }
+    destination as *mut u8
 }
 
 #[unsafe(no_mangle)]
@@ -5289,6 +5431,37 @@ mod tests {
         },
     };
 
+    const BOOL_ARRAY_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_ARRAY,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_SCALAR,
+            size: 1,
+            align: 1,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
     const STRING_ARRAY_BLOB: ContainerBlob = ContainerBlob {
         wrapper: TestRootDescriptor {
             magic: ROOT_DESCRIPTOR_MAGIC,
@@ -5328,6 +5501,37 @@ mod tests {
             size: 8,
             align: 8,
             tag_offset: KEY_KIND_I64,
+            field_count: 1,
+            fields_offset: ROOT_HEADER_SIZE as u32,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+        child: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_SCALAR,
+            size: 8,
+            align: 8,
+            tag_offset: 0,
+            field_count: 0,
+            fields_offset: 0,
+            variant_count: 0,
+            variants_offset: 0,
+            blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+            reserved: [0; 8],
+        },
+    };
+
+    const BOOL_MAP_BLOB: ContainerBlob = ContainerBlob {
+        wrapper: TestRootDescriptor {
+            magic: ROOT_DESCRIPTOR_MAGIC,
+            version: ROOT_DESCRIPTOR_VERSION,
+            kind: ROOT_KIND_MAP,
+            size: 8,
+            align: 8,
+            tag_offset: KEY_KIND_BOOL,
             field_count: 1,
             fields_offset: ROOT_HEADER_SIZE as u32,
             variant_count: 0,
@@ -6723,6 +6927,26 @@ mod tests {
     }
 
     #[test]
+    fn map_keys_rejects_a_logical_length_past_entry_capacity() {
+        let output = run_fatal_child("tests::map_keys_malformed_length_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: invalid map geometry")
+        );
+    }
+
+    #[test]
+    fn map_keys_rejects_a_non_array_output_descriptor() {
+        let output = run_fatal_child("tests::map_keys_wrong_output_descriptor_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: array descriptor kind mismatch")
+        );
+    }
+
+    #[test]
     fn malformed_utf8_fails_with_exit_70() {
         let output = run_fatal_child("tests::malformed_utf8_child");
         assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
@@ -6971,6 +7195,67 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "spawned by the malformed Map keys regression test"]
+    fn map_keys_malformed_length_child() {
+        let _guard = test_lock();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let array_descriptor_ptr =
+            &array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut root = RootEntry {
+            address: &mut map_root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the root entry points to writable stack storage and a stable
+        // pointer-root descriptor for this child process.
+        unsafe { scatto_rt_roots_push(&mut root, 1) };
+        // SAFETY: the descriptor stays live and the returned Map is immediately
+        // published to its active root slot.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        let map = map_root as *mut u8;
+        // SAFETY: `map` is a live allocation and this child intentionally
+        // changes its initialized header before invoking the validator.
+        let mut header = unsafe { ptr::read_unaligned(map as *const MapHeader) };
+        header.length = 1;
+        // SAFETY: write stays within the live Map's initialized header.
+        unsafe { ptr::write_unaligned(map as *mut MapHeader, header) };
+        // SAFETY: input and static test descriptors are valid; the Map length
+        // is the intentionally malformed property under test.
+        // SAFETY: source Map is rooted, descriptors are valid, and malformed
+        // length is intentionally passed to the fail-closed validator.
+        unsafe {
+            scatto_rt_map_keys(map, map_descriptor_ptr, array_descriptor_ptr);
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned by the map.keys output-descriptor regression test"]
+    fn map_keys_wrong_output_descriptor_child() {
+        let _guard = test_lock();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut root = RootEntry {
+            address: &mut map_root as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the root entry points to writable stack storage and a stable
+        // pointer-root descriptor for this child process.
+        unsafe { scatto_rt_roots_push(&mut root, 1) };
+        // SAFETY: the matching Map descriptor is valid and the returned Map is
+        // immediately published into its active root slot.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        let map = map_root as *const u8;
+        // SAFETY: the live Map and both descriptors remain valid; deliberately
+        // pass a Map descriptor where map.keys requires an Array descriptor.
+        unsafe { scatto_rt_map_keys(map, map_descriptor_ptr, map_descriptor_ptr) };
+    }
+
+    #[test]
     #[ignore = "spawned by the malformed-UTF-8 regression test"]
     fn malformed_utf8_child() {
         let _guard = test_lock();
@@ -7075,6 +7360,72 @@ mod tests {
             root_blob: blob as *const ContainerBlob as usize,
             root_offset: 0,
             reserved: 0,
+        }
+    }
+
+    fn pointer_array_blob() -> ContainerBlob {
+        ContainerBlob {
+            wrapper: TestRootDescriptor {
+                magic: ROOT_DESCRIPTOR_MAGIC,
+                version: ROOT_DESCRIPTOR_VERSION,
+                kind: ROOT_KIND_ARRAY,
+                size: 8,
+                align: 8,
+                tag_offset: 0,
+                field_count: 1,
+                fields_offset: ROOT_HEADER_SIZE as u32,
+                variant_count: 0,
+                variants_offset: 0,
+                blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+                reserved: [0; 8],
+            },
+            child: TestRootDescriptor {
+                magic: ROOT_DESCRIPTOR_MAGIC,
+                version: ROOT_DESCRIPTOR_VERSION,
+                kind: ROOT_KIND_POINTER,
+                size: 8,
+                align: 8,
+                tag_offset: 0,
+                field_count: 0,
+                fields_offset: 0,
+                variant_count: 0,
+                variants_offset: 0,
+                blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+                reserved: [0; 8],
+            },
+        }
+    }
+
+    fn bytes_int_map_blob() -> ContainerBlob {
+        ContainerBlob {
+            wrapper: TestRootDescriptor {
+                magic: ROOT_DESCRIPTOR_MAGIC,
+                version: ROOT_DESCRIPTOR_VERSION,
+                kind: ROOT_KIND_MAP,
+                size: 8,
+                align: 8,
+                tag_offset: KEY_KIND_BYTES,
+                field_count: 1,
+                fields_offset: ROOT_HEADER_SIZE as u32,
+                variant_count: 0,
+                variants_offset: 0,
+                blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+                reserved: [0; 8],
+            },
+            child: TestRootDescriptor {
+                magic: ROOT_DESCRIPTOR_MAGIC,
+                version: ROOT_DESCRIPTOR_VERSION,
+                kind: ROOT_KIND_SCALAR,
+                size: 8,
+                align: 8,
+                tag_offset: 0,
+                field_count: 0,
+                fields_offset: 0,
+                variant_count: 0,
+                variants_offset: 0,
+                blob_size: (ROOT_HEADER_SIZE * 2) as u32,
+                reserved: [0; 8],
+            },
         }
     }
 
@@ -7852,6 +8203,372 @@ mod tests {
         let value = unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 2) };
         assert_eq!(unsafe { ptr::read_unaligned(value as *const i64) }, 200);
         assert!(unsafe { scatto_rt_map_get(map, KEY_KIND_I64, 99) }.is_null());
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes map and Array root updates through raw root slots"
+    )]
+    fn map_keys_preserves_scalar_insertion_order_under_gc_stress() {
+        let _guard = test_lock();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &INT_MAP_BLOB);
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let array_descriptor_ptr =
+            &array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut array_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut map_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: both entries point to writable stack root slots and the
+        // pointer descriptor is valid for this test's entire lifetime.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+
+        // SAFETY: the Map descriptor matches the requested empty Map type.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        // SAFETY: the Map stays rooted during the output allocation and the
+        // Array descriptor is the exact Int element layout.
+        array_root = unsafe {
+            scatto_rt_map_keys(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                array_descriptor_ptr,
+            )
+        } as usize;
+        assert_eq!(unsafe { scatto_rt_array_len(array_root as *const u8) }, 0);
+
+        for key in [-12_i64, 0, 9] {
+            let mut value = key * 10;
+            // SAFETY: the input Map stays rooted and the scalar key/value
+            // words match the IntMap descriptor.
+            map_root = unsafe {
+                scatto_rt_map_insert(
+                    map_root as *const u8,
+                    map_descriptor_ptr,
+                    KEY_KIND_I64,
+                    key as usize,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        // SAFETY: the source Map is rooted across the one managed allocation;
+        // the output descriptor is precisely Array<Int>.
+        array_root = unsafe {
+            scatto_rt_map_keys(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                array_descriptor_ptr,
+            )
+        } as usize;
+        map_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+
+        let array = array_root as *const u8;
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, 3);
+        let mut copied = Vec::new();
+        for index in 0..3 {
+            let element = unsafe { scatto_rt_array_get(array, index) };
+            assert!(!element.is_null());
+            // SAFETY: Array<Int>'s checked index returns one initialized i64
+            // slot in the registered, live output Array.
+            copied.push(unsafe { ptr::read_unaligned(element as *const i64) });
+        }
+        assert_eq!(copied, vec![-12, 0, 9]);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes map and Array root updates through raw root slots"
+    )]
+    fn map_keys_copies_subword_boolean_keys_without_overwriting_array_slots() {
+        let _guard = test_lock();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &BOOL_MAP_BLOB);
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &BOOL_ARRAY_BLOB);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let array_descriptor_ptr =
+            &array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut array_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut map_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: both entries point to writable stack root slots and the
+        // pointer descriptor is valid for this test's entire lifetime.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+        // SAFETY: the descriptor matches Map<Bool, Int>; the returned Map is
+        // immediately published into its active root slot.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        for (key, value) in [(true, 11_i64), (false, 22_i64)] {
+            let mut value = value;
+            let word = if key { 1usize } else { 0usize };
+            // SAFETY: Map is rooted and the scalar Bool key and Int value use
+            // the exact descriptor representations.
+            map_root = unsafe {
+                scatto_rt_map_insert(
+                    map_root as *const u8,
+                    map_descriptor_ptr,
+                    KEY_KIND_BOOL,
+                    word,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        // SAFETY: source Map is rooted across allocation, and the destination
+        // descriptor describes an Array whose elements are one-byte Bools.
+        array_root = unsafe {
+            scatto_rt_map_keys(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                array_descriptor_ptr,
+            )
+        } as usize;
+        map_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+        let array = array_root as *const u8;
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, 2);
+        let first = unsafe { scatto_rt_array_get(array, 0) };
+        let second = unsafe { scatto_rt_array_get(array, 1) };
+        assert!(!first.is_null() && !second.is_null());
+        // SAFETY: checked Array indices identify one initialized Bool byte per
+        // element; the roots keep the Array alive through the reads.
+        assert_eq!(unsafe { ptr::read_unaligned(first as *const u8) }, 1);
+        // SAFETY: same checked element-slot guarantee as above.
+        assert_eq!(unsafe { ptr::read_unaligned(second as *const u8) }, 0);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes the managed handles through raw root slots"
+    )]
+    fn map_keys_roots_managed_string_keys_after_source_collection() {
+        let _guard = test_lock();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &STRING_MAP_BLOB);
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &STRING_ARRAY_BLOB);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let array_descriptor_ptr =
+            &array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut array_root = 0usize;
+        let mut alpha_root = 0usize;
+        let mut beta_root = 0usize;
+        let mut equal_alpha_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut map_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut alpha_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut beta_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut equal_alpha_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: each entry points to a live writable stack slot and the
+        // static pointer descriptor remains valid throughout the test.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+
+        // SAFETY: the descriptor matches Map<String, Int>.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        // SAFETY: these byte literals are readable and returned handles are
+        // immediately stored in registered pointer-root slots.
+        alpha_root = unsafe { scatto_rt_string_new(b"alpha".as_ptr(), 5) } as usize;
+        // SAFETY: same rooted literal-copy contract as alpha above.
+        beta_root = unsafe { scatto_rt_string_new(b"beta".as_ptr(), 4) } as usize;
+        for (key, value) in [(alpha_root, 1_i64), (beta_root, 2_i64)] {
+            let mut value = value;
+            // SAFETY: Map and managed key are rooted, and the value points to
+            // one readable i64 for this synchronous insertion.
+            map_root = unsafe {
+                scatto_rt_map_insert(
+                    map_root as *const u8,
+                    map_descriptor_ptr,
+                    KEY_KIND_STRING,
+                    key,
+                    (&mut value as *mut i64).cast(),
+                )
+            } as usize;
+        }
+        // SAFETY: readable bytes are copied into a managed String and the
+        // returned handle is immediately stored in a registered root slot.
+        equal_alpha_root = unsafe { scatto_rt_string_new(b"alpha".as_ptr(), 5) } as usize;
+        let mut replacement = 3_i64;
+        // SAFETY: the equal-but-distinct key and source Map are rooted; an
+        // immutable replacement keeps the original insertion key in place.
+        map_root = unsafe {
+            scatto_rt_map_insert(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                KEY_KIND_STRING,
+                equal_alpha_root,
+                (&mut replacement as *mut i64).cast(),
+            )
+        } as usize;
+        // SAFETY: the source Map is rooted across the allocation and the
+        // output descriptor is the exact managed String Array layout.
+        array_root = unsafe {
+            scatto_rt_map_keys(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                array_descriptor_ptr,
+            )
+        } as usize;
+        map_root = 0;
+        alpha_root = 0;
+        beta_root = 0;
+        equal_alpha_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+
+        let array = array_root as *const u8;
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, 2);
+        let mut copied = Vec::new();
+        for index in 0..2 {
+            let slot = unsafe { scatto_rt_array_get(array, index) };
+            assert!(!slot.is_null());
+            // SAFETY: the live Array descriptor marks initialized String
+            // handles and the checked index returns an in-bounds pointer slot.
+            let text = unsafe { ptr::read_unaligned(slot as *const usize) };
+            copied.push(
+                str::from_utf8(validate_text_object(text, OBJECT_KIND_STRING))
+                    .expect("copied String key stays valid")
+                    .to_owned(),
+            );
+        }
+        assert_eq!(copied, vec!["alpha", "beta"]);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    #[expect(
+        unused_assignments,
+        reason = "the GC observes the managed handles through raw root slots"
+    )]
+    fn map_keys_roots_managed_bytes_keys_after_source_collection() {
+        let _guard = test_lock();
+        let map_blob = bytes_int_map_blob();
+        let array_blob = pointer_array_blob();
+        let map_descriptor = container_descriptor(OBJECT_KIND_MAP, &map_blob);
+        let array_descriptor = container_descriptor(OBJECT_KIND_ARRAY, &array_blob);
+        let map_descriptor_ptr =
+            &map_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let array_descriptor_ptr =
+            &array_descriptor as *const TestObjectDescriptor as *const ObjectDescriptor;
+        let mut map_root = 0usize;
+        let mut array_root = 0usize;
+        let mut key_root = 0usize;
+        let pointer_descriptor = &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize;
+        let mut roots = [
+            RootEntry {
+                address: &mut map_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut array_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+            RootEntry {
+                address: &mut key_root as *mut usize as usize,
+                descriptor: pointer_descriptor,
+            },
+        ];
+        // SAFETY: each entry points to a live writable stack slot and the
+        // static pointer descriptor remains valid throughout the test.
+        unsafe { scatto_rt_roots_push(roots.as_mut_ptr(), roots.len()) };
+        scatto_rt_gc_stress(1);
+
+        // SAFETY: descriptors remain live and the returned Map is immediately
+        // published to its active root slot.
+        map_root = unsafe { scatto_rt_map_empty(map_descriptor_ptr) } as usize;
+        let key_bytes = [0, 0xff, b'k'];
+        // SAFETY: the source slice is readable for its length and the returned
+        // Bytes handle is immediately stored in a registered root slot.
+        key_root = unsafe { scatto_rt_bytes_new(key_bytes.as_ptr(), key_bytes.len()) } as usize;
+        let mut value = 99_i64;
+        // SAFETY: Map and Bytes key remain rooted, and value points to one
+        // readable i64 for this synchronous insertion.
+        map_root = unsafe {
+            scatto_rt_map_insert(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                KEY_KIND_BYTES,
+                key_root,
+                (&mut value as *mut i64).cast(),
+            )
+        } as usize;
+        // SAFETY: source Map is rooted over the single Array allocation and
+        // the descriptor matches Array<Bytes>.
+        array_root = unsafe {
+            scatto_rt_map_keys(
+                map_root as *const u8,
+                map_descriptor_ptr,
+                array_descriptor_ptr,
+            )
+        } as usize;
+        map_root = 0;
+        key_root = 0;
+        scatto_rt_gc_collect();
+        scatto_rt_gc_stress(0);
+
+        let array = array_root as *const u8;
+        assert_eq!(unsafe { scatto_rt_array_len(array) }, 1);
+        let slot = unsafe { scatto_rt_array_get(array, 0) };
+        assert!(!slot.is_null());
+        // SAFETY: Array<Bytes>'s root descriptor keeps this initialized handle
+        // live after the source Map and temporary key roots were cleared.
+        let bytes = unsafe { ptr::read_unaligned(slot as *const usize) };
+        assert_eq!(validate_text_object(bytes, OBJECT_KIND_BYTES), key_bytes);
+
         scatto_rt_roots_pop();
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);

@@ -5400,6 +5400,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             }
             BuiltinFunction::MapGet
             | BuiltinFunction::MapLen
+            | BuiltinFunction::MapKeys
             | BuiltinFunction::MapIsEmpty
             | BuiltinFunction::MapContainsKey
             | BuiltinFunction::MapInsert
@@ -5408,7 +5409,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     3
                 } else if matches!(
                     function,
-                    BuiltinFunction::MapLen | BuiltinFunction::MapIsEmpty
+                    BuiltinFunction::MapLen
+                        | BuiltinFunction::MapKeys
+                        | BuiltinFunction::MapIsEmpty
                 ) {
                     1
                 } else {
@@ -5490,6 +5493,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     Type::Int
                 } else if function == BuiltinFunction::MapIsEmpty {
                     Type::Bool
+                } else if function == BuiltinFunction::MapKeys {
+                    self.types.array(key)
                 } else if function == BuiltinFunction::MapGet {
                     self.types.option(value)
                 } else if function == BuiltinFunction::MapContainsKey {

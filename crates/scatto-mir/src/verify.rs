@@ -2103,6 +2103,31 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Int, values, seen_values)
         }
+        Inst::MapKeys { result, map } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key_type, _) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!("map.keys argument must be Map, found {map_type:?}"),
+                ));
+            };
+            if !is_hash_capable(program, *key_type) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.keys key type is not Hash-capable",
+                ));
+            }
+            let array_type = program.types.array_type(*key_type).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "map.keys result Array type is not registered",
+                )
+            })?;
+            define_value(function, block, *result, array_type, values, seen_values)
+        }
         Inst::MapGet { result, map, key } => {
             let map_type = value_type(function, block, *map, values)?;
             let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {

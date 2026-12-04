@@ -1,0 +1,101 @@
+use scatto_diagnostics::{Diagnostic, DiagnosticCode, Severity};
+use scatto_hir::{ModuleSource, Type, TypeKind, analyze};
+use scatto_types::{CheckResult, check};
+
+fn check_one(source: &str) -> CheckResult {
+    check(&analyze([ModuleSource::new("src/main.sctt", source)]))
+}
+
+fn assert_error_at(source: &str, result: &CheckResult, code: DiagnosticCode, needle: &str) {
+    let start = source
+        .find(needle)
+        .expect("source contains diagnostic marker");
+    let end = start + needle.len();
+    assert!(
+        result.diagnostics.iter().any(|diagnostic: &Diagnostic| {
+            diagnostic.severity == Severity::Error
+                && diagnostic.code == code
+                && diagnostic
+                    .primary
+                    .as_ref()
+                    .is_some_and(|span| span.start_byte() == start && span.end_byte() == end)
+        }),
+        "expected {code} at {needle:?}, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn map_keys_infers_element_type_and_returns_array_in_source_type() {
+    let source = "\
+import std.map as map
+fn inferred(m: Map<String, Int>) -> Array<String> {
+    return map.keys(m)
+}
+fn explicit(m: Map<Int, String>) -> Array<Int> {
+    return map.keys<Int, String>(m)
+}
+fn main() -> Unit {}
+";
+    let result = check_one(source);
+
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let program = result.program.expect("checked program");
+    let module = program
+        .module_by_source_path("src/main.sctt")
+        .expect("source module");
+    let inferred = module.function("inferred").expect("inferred function");
+    let explicit = module.function("explicit").expect("explicit function");
+    assert!(matches!(
+        program.types.kind(inferred.signature.return_type),
+        TypeKind::Array(Type::String)
+    ));
+    assert!(matches!(
+        program.types.kind(explicit.signature.return_type),
+        TypeKind::Array(Type::Int)
+    ));
+}
+
+#[test]
+fn map_keys_rejects_non_maps_wrong_arity_and_non_hash_keys_at_exact_spans() {
+    let non_map = "\
+import std.array as array
+import std.map as map
+fn main() -> Unit {
+    let _keys = map.keys(array.empty<Int>())
+}
+";
+    let result = check_one(non_map);
+    assert_error_at(
+        non_map,
+        &result,
+        DiagnosticCode::E2001,
+        "array.empty<Int>()",
+    );
+
+    let wrong_arity = "\
+import std.map as map
+fn main() -> Unit {
+    let m = map.empty<Int, Int>()
+    let _keys = map.keys(m, 1)
+}
+";
+    let result = check_one(wrong_arity);
+    assert_error_at(
+        wrong_arity,
+        &result,
+        DiagnosticCode::E2006,
+        "map.keys(m, 1)",
+    );
+
+    let non_hash = "\
+import std.map as map
+struct Key { value: Int, }
+fn keys(m: Map<Key, Int>) -> Array<Key> {
+    return map.keys(m)
+}
+fn main() -> Unit {}
+";
+    let result = check_one(non_hash);
+    assert_error_at(non_hash, &result, DiagnosticCode::E2021, " Map<Key, Int>");
+}

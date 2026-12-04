@@ -272,6 +272,7 @@ struct RuntimeIds {
     array_set_unique: FuncId,
     map_empty: FuncId,
     map_len: FuncId,
+    map_keys: FuncId,
     map_get: FuncId,
     map_get_trusted: Option<FuncId>,
     map_insert: FuncId,
@@ -369,6 +370,7 @@ struct RuntimeRefs {
     array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_len: FuncRef,
+    map_keys: FuncRef,
     map_get: FuncRef,
     map_get_trusted: Option<FuncRef>,
     map_insert: FuncRef,
@@ -784,6 +786,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_len: module.declare_func_in_func(runtime_ids.map_len, builder.func),
+            map_keys: module.declare_func_in_func(runtime_ids.map_keys, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -1194,6 +1197,9 @@ fn declare_managed_descriptors(
         }
         for local in &function.locals {
             collect_container_types(program, layouts, local.ty, &mut all_types, 0)?;
+        }
+        for ty in managed_value_types(program, layouts, function)?.into_values() {
+            collect_container_types(program, layouts, ty, &mut all_types, 0)?;
         }
     }
 
@@ -1984,6 +1990,20 @@ fn instruction_result_type(
             (*result, ty)
         }
         Inst::MapLen { result, .. } => (*result, Type::Int),
+        Inst::MapKeys { result, map } => {
+            let map_ty = values.get(map).copied().ok_or_else(|| {
+                CodegenError::Internal("map.keys argument has no inferred type".to_owned())
+            })?;
+            let TypeKind::Map(key, _) = program.types.kind(map_ty) else {
+                return Err(CodegenError::Internal(
+                    "map.keys argument is not a map".to_owned(),
+                ));
+            };
+            let array_ty = program.types.array_type(*key).ok_or_else(|| {
+                CodegenError::Internal("map.keys result Array type is not registered".to_owned())
+            })?;
+            (*result, array_ty)
+        }
         Inst::MapGet { result, map, .. } => {
             let map_ty = values.get(map).copied().ok_or_else(|| {
                 CodegenError::Internal("map.get argument has no inferred type".to_owned())
@@ -2806,6 +2826,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
             map_len: module.declare_func_in_func(runtime_ids.map_len, builder.func),
+            map_keys: module.declare_func_in_func(runtime_ids.map_keys, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -4941,6 +4962,28 @@ impl FunctionEmitter<'_, '_> {
                 let call = self.builder.ins().call(self.runtime_refs.map_len, &[map]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Int)
+            }
+            Inst::MapKeys { result, map } => {
+                let map_ty = self.value_type(*map)?;
+                let TypeKind::Map(key_ty, _) = self.program.types.kind(map_ty) else {
+                    return Err(CodegenError::Internal(
+                        "map.keys argument is not a map".to_owned(),
+                    ));
+                };
+                let array_ty = self.program.types.array_type(*key_ty).ok_or_else(|| {
+                    CodegenError::Internal(
+                        "map.keys result Array type is not registered".to_owned(),
+                    )
+                })?;
+                let map_descriptor = self.container_descriptor(map_ty)?;
+                let array_descriptor = self.container_descriptor(array_ty)?;
+                let map = self.scalar(*map)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.map_keys,
+                    &[map, map_descriptor, array_descriptor],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), array_ty)
             }
             Inst::MapRemove { result, map, key } => {
                 let map_ty = self.value_type(*map)?;
@@ -7783,6 +7826,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_MAP_LEN_SYMBOL,
             call_conv,
             &[types::I64],
+            Some(types::I64),
+        )?,
+        map_keys: import(
+            module,
+            scatto_abi::RUNTIME_MAP_KEYS_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
             Some(types::I64),
         )?,
         map_get: import(

@@ -243,6 +243,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ArraySet { result, .. }
                 | Inst::MapEmpty { result, .. }
                 | Inst::MapLen { result, .. }
+                | Inst::MapKeys { result, .. }
                 | Inst::MapGet { result, .. }
                 | Inst::MapContainsKey { result, .. }
                 | Inst::MapRemove { result, .. }
@@ -416,6 +417,31 @@ fn main() -> Unit {}
             .any(|instruction| matches!(instruction, Inst::MapRemove { .. }))
     );
     verify(&program).expect("Map removal preserves the verified Map type");
+}
+
+#[test]
+fn map_keys_lowers_to_verified_managed_array_instruction() {
+    let program = lower_source(
+        "\
+import std.map as map
+fn keys(m: Map<String, Int>) -> Array<String> {
+    return map.keys(m)
+}
+fn main() -> Unit {}
+",
+    );
+    let keys = function(&program, "keys");
+    assert!(matches!(
+        program.types.kind(keys.signature.return_type),
+        scatto_hir::TypeKind::Array(scatto_hir::Type::String)
+    ));
+    assert!(
+        keys.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(instruction, Inst::MapKeys { .. }))
+    );
+    verify(&program).expect("Map key copy preserves its exact Array key type");
 }
 
 #[test]

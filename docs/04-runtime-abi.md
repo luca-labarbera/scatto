@@ -780,6 +780,17 @@ hash table. Generated code passes the exact descriptor and key kind; the
 source Map remains rooted across allocation. The Map layout and adapter ABIs
 do not change.
 
+## Map key snapshots (ABI 0.38.0, owner-authorized ADR 0139/D177)
+
+Runtime ABI `0.38.0` adds
+`scatto_rt_map_keys(Map*, map_descriptor*, array_descriptor*) -> Array*` for
+`std.map.keys`. It validates the source object and both exact compiler-emitted
+descriptors, copies the keys in insertion order into a new managed Array, and
+returns the immutable snapshot. The source Map must remain rooted across the
+Array allocation; managed String/Bytes keys are validated and copied as
+handles, and the result descriptor makes the collector scan those elements.
+The call adds no language effect or adapter ABI change.
+
 `SqliteStatementHandle` is a copied opaque `u64` token carrying a slot and
 generation, never a native pointer. The adapter owns the copied SQL and
 resolves the statement against its live parent connection for every call.
