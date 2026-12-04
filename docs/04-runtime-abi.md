@@ -944,3 +944,13 @@ preserve the checked arithmetic/runtime contract and add no ABI symbols or
 layouts. `SCATTO_OPT_LOCAL_SSA` and `SCATTO_OPT_CONDITION` control their
 respective internal experiments; resolved values are part of build-cache
 identity. ADRs 0121 and 0122 define their fallback scopes.
+
+## JSON object field presence (ABI 0.39.0, owner-authorized ADR 0140/D178)
+
+Runtime ABI `0.39.0` adds
+`scatto_rt_json_has_field(Value*, String*, output)` for
+`std.json.has_field(Value, String) -> Result<Bool, JsonError>`. The runtime
+checks the selected node's path, rejects non-objects with `WrongType`, and
+returns false for an absent exact decoded key. It scans the existing immutable
+object table and allocates no managed JSON node. The document layout, `field`
+missing-member behavior, effects and adapter ABIs remain unchanged.

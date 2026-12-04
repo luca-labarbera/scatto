@@ -94,6 +94,9 @@ exit 0.
 
 git diff --check
 exit 0.
+
+python3 scripts/check_markdown_links.py
+Checked repository-local Markdown links in 269 files.
 ```
 
 D176 adds no Map iteration or other staged BE-03 operations.
@@ -161,13 +164,68 @@ exit 0.
 python3 scripts/check_markdown_links.py
 exit 0; 269 repository files checked.
 
+## JSON object field presence (D178 / ADR 0140; verified, integration pending)
+
+Owner-authorized `std.json.has_field(Value, String)` returns `Result<Bool,
+JsonError>`: exact decoded-key membership on objects, false for absence, and
+path-aware `WrongType` for non-object Values. The runtime, HIR/checker, MIR,
+Cranelift, ABI inventory, docs, checker span cases and CLI GC-stress fixture
+are implemented in commit `1c7a4ef` on SSD branch
+`feat/d178-json-has-field`, rebased onto D177 commit `87cb3a0` and the
+latest `main` changes. Runtime ABI is 0.39.0 after D177's ABI 0.38.0 Map-key
+extraction.
+
+Focused local gates on the rebased branch, macOS arm64 with Rust 1.97.1 and SSD-local Cargo
+cache/target (`CARGO_HOME=/Volumes/SSD/Codex/scatto/.cache/cargo`,
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-d178-json-has-field`):
+
+```text
+cargo test --locked --offline -p scatto-hir --lib json_has_field_builtin_tests
+1 passed.
+
+cargo test --locked --offline -p scatto-types --test json_has_field
+3 passed; E2001/E2006 codes and exact spans verified.
+
+cargo test --locked --offline -p scatto-cli --test json_has_field
+1 passed under GC stress, including exact decoded-key behavior and nested WrongType path.
+
+cargo test --locked --offline -p scatto-abi --lib runtime_symbol_inventory_matches_docs_22
+1 passed.
+
+cargo test --locked --offline -p scatto-cli --test cli json
+10 passed, including version/doctor ABI and JSON CLI checks.
+
+cargo build --locked --offline -p scatto-http-server-adapter
+exit 0.
+
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/target-d178-json-has-field/debug/libscatto_http_server_adapter.a cargo test --locked --offline -p scatto-conformance
+exit 0; optional HTTP server adapter supplied for server conformance.
+
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/target-d178-json-has-field/debug/libscatto_http_server_adapter.a cargo test --workspace --all-targets --locked --offline
+exit 0.
+
+python3 scripts/test_prepare_release_assets.py
+3 passed.
+
+cargo clippy --locked --offline -p scatto-cli -p scatto-runtime -p scatto-types -p scatto-hir -p scatto-mir -p scatto-cranelift -p scatto-abi --all-targets -- -D warnings
+exit 0.
+
+cargo fmt --all -- --check
+exit 0.
+
+python3 scripts/check_markdown_links.py
+Checked repository-local Markdown links in 270 files.
+
 git diff --check
 exit 0.
 ```
 
-P7 inventory and classification both list 104 unique runtime symbols and
-match ABI `0.38.0`. No Linux target validation or hosted CI was run. D177
-closes only the key snapshot; Map iteration and other BE-03 APIs remain open.
+P7 inventory and classification list 105 unique runtime symbols and match ABI
+`0.39.0`. D177's workspace, Clippy, formatter and link gates pass on macOS
+arm64; D178's combined workspace and targeted gates now pass on macOS arm64 as
+well. No Linux target validation or hosted CI was run. D177 closes only the
+key snapshot; Map iteration and other BE-03 APIs remain open. No release or
+CI job was modified.
 
 ## BE-03 Array iteration and emptiness
 

@@ -1603,6 +1603,20 @@ impl<'a> FunctionLowerer<'a> {
                             name: *name,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonHasField) => {
+                        let [value, name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.has_field requires a value and name",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonHasField {
+                            result,
+                            value: *value,
+                            name: *name,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::JsonArrayLen) => {
                         let [value] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3099,6 +3113,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonParse { result, .. }
             | Inst::JsonStringify { result, .. }
             | Inst::JsonField { result, .. }
+            | Inst::JsonHasField { result, .. }
             | Inst::JsonArrayLen { result, .. }
             | Inst::JsonArrayGet { result, .. }
             | Inst::JsonAsString { result, .. }

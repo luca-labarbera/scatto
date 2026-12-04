@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.38.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.39.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -106,6 +106,7 @@ options setter that the API contract does not define.
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
+| `scatto_rt_json_has_field` | H | C+A | read/create | pure | ABI 0.39.0: exact decoded object-key presence with path-aware WrongType |
 | `scatto_rt_json_as_string` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
 | `scatto_rt_json_as_int` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |
 | `scatto_rt_json_as_bool` | H | C+A | read/create | pure | ABI 0.36.0: exact Bool-node decoder; path-aware WrongType |

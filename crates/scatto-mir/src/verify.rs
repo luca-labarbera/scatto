@@ -2520,6 +2520,34 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonHasField {
+            result,
+            value,
+            name,
+        } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.has_field value must be Value",
+                ));
+            }
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.has_field name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BoolJsonResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonArrayLen { result, value } => {
             if value_type(function, block, *value, values)? != Type::JsonValue {
                 return Err(function_error(

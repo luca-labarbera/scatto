@@ -1150,6 +1150,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonParse { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
+        | Inst::JsonHasField { result, .. }
         | Inst::JsonArrayLen { result, .. }
         | Inst::JsonArrayGet { result, .. }
         | Inst::JsonAsString { result, .. }

@@ -294,6 +294,14 @@ compact JSON, preserves object insertion order and number tokens, and escapes
 the required JSON control characters. No sorted-mode argument is added because
 no documented signature accepts one.
 
+Owner-authorized D178/ADR 0140 adds
+`std.json.has_field(value: Value, name: String) -> Result<Bool, JsonError>`.
+It returns `Ok(false)` for an absent member, `Ok(true)` for an exact decoded
+key, and `WrongType` at the selected RFC 6901 path when the value is not an
+object. It reads the existing document; it does not allocate a JSON node or
+change the missing-field behavior of `json.field`. Runtime ABI advances to
+`0.39.0` after D177's Map key API.
+
 Typed codec descriptors, source-level `Value` construction, object iteration
 and generic `json.decode<T>` remain deferred. They require a separate
 owner-approved contract and must not be inferred from this dynamic slice. No

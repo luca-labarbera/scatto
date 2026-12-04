@@ -817,6 +817,7 @@ pub enum BuiltinFunction {
     JsonParse,
     JsonStringify,
     JsonField,
+    JsonHasField,
     JsonArrayLen,
     JsonArrayGet,
     JsonAsString,
@@ -957,6 +958,7 @@ impl BuiltinFunction {
         Self::JsonParse,
         Self::JsonStringify,
         Self::JsonField,
+        Self::JsonHasField,
         Self::JsonArrayLen,
         Self::JsonArrayGet,
         Self::JsonAsString,
@@ -1093,6 +1095,7 @@ impl BuiltinFunction {
             Self::JsonParse => "parse",
             Self::JsonStringify => "stringify",
             Self::JsonField => "field",
+            Self::JsonHasField => "has_field",
             Self::JsonArrayLen => "array_len",
             Self::JsonArrayGet => "array_get",
             Self::JsonAsString => "as_string",
@@ -1227,6 +1230,7 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonStringify
             | Self::JsonField
+            | Self::JsonHasField
             | Self::JsonArrayLen
             | Self::JsonArrayGet
             | Self::JsonAsString
@@ -1385,6 +1389,7 @@ impl BuiltinFunction {
             | Self::JsonIsNull
             | Self::JsonArrayLen => &[Type::JsonValue],
             Self::JsonField => &[Type::JsonValue, Type::String],
+            Self::JsonHasField => &[Type::JsonValue, Type::String],
             Self::JsonArrayGet => &[Type::JsonValue, Type::Int],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
@@ -1515,6 +1520,7 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
+            Self::JsonHasField => Type::BoolJsonResult,
             Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
             Self::JsonAsInt | Self::JsonArrayLen => Type::IntJsonResult,
             Self::JsonAsBool => Type::BoolJsonResult,
@@ -1667,6 +1673,7 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonStringify
             | Self::JsonField
+            | Self::JsonHasField
             | Self::JsonArrayLen
             | Self::JsonArrayGet
             | Self::JsonAsString
@@ -1822,6 +1829,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
             (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
+            (BuiltinModule::StdJson, "has_field") => Some(Self::JsonHasField),
             (BuiltinModule::StdJson, "array_len") => Some(Self::JsonArrayLen),
             (BuiltinModule::StdJson, "array_get") => Some(Self::JsonArrayGet),
             (BuiltinModule::StdJson, "as_string") => Some(Self::JsonAsString),
@@ -2677,5 +2685,23 @@ mod map_len_builtin_tests {
         assert_eq!(builtin.module(), BuiltinModule::StdMap);
         assert_eq!(builtin.name(), "remove");
         assert!(builtin.is_generic_container());
+    }
+}
+
+#[cfg(test)]
+mod json_has_field_builtin_tests {
+    use super::{BuiltinFunction, BuiltinModule};
+    use crate::Type;
+
+    #[test]
+    fn has_field_is_a_pure_typed_json_builtin() {
+        let builtin = BuiltinFunction::from_member(BuiltinModule::StdJson, "has_field").unwrap();
+        assert_eq!(builtin, BuiltinFunction::JsonHasField);
+        assert_eq!(builtin.parameter_types(), &[Type::JsonValue, Type::String]);
+        assert!(builtin.parameter_modes().is_empty());
+        assert_eq!(builtin.return_type(), Type::BoolJsonResult);
+        assert!(builtin.effects().is_empty());
+        assert_eq!(builtin.module(), BuiltinModule::StdJson);
+        assert_eq!(builtin.name(), "has_field");
     }
 }

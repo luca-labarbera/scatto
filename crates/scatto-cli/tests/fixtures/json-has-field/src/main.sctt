@@ -1,0 +1,59 @@
+import std.io
+import std.json as json
+
+fn main() -> Unit effects [Console] {
+    let _result = inspect()
+}
+
+fn inspect() -> Result<Unit, JsonError> effects [Console] {
+    let root = json.parse("{\"present\":null,\"count\":7,\"nested\":{\"inside\":true},\"slash\\/key\":false}")?
+
+    let present = match json.has_field(root, "present") {
+        Ok(value) => value,
+        Err(_) => false,
+    }
+    let absent = match json.has_field(root, "missing") {
+        Ok(value) => value,
+        Err(_) => true,
+    }
+    let escaped_exact = match json.has_field(root, "slash/key") {
+        Ok(value) => value,
+        Err(_) => false,
+    }
+    let escaped_spelling_is_not_decoded = match json.has_field(root, "slash~1key") {
+        Ok(value) => value,
+        Err(_) => true,
+    }
+    if present {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    if absent {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    if escaped_exact {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    if escaped_spelling_is_not_decoded {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+
+    let count = json.field(root, "count")?
+    let _wrong_type = match json.has_field(count, "anything") {
+        Ok(_) => io.print("wrong-type-missed"),
+        Err(JsonError.WrongType(path)) => io.print(path),
+        Err(JsonError.Syntax(_)) => io.print("wrong-error"),
+        Err(JsonError.MissingField(_)) => io.print("wrong-error"),
+        Err(JsonError.Range(_)) => io.print("wrong-error"),
+        Err(JsonError.Limit(_)) => io.print("wrong-error"),
+        Err(JsonError.DuplicateKey(_)) => io.print("wrong-error"),
+    }
+    return Ok(())
+}

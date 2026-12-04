@@ -656,6 +656,11 @@ pub enum Inst {
         value: ValueId,
         name: ValueId,
     },
+    JsonHasField {
+        result: ValueId,
+        value: ValueId,
+        name: ValueId,
+    },
     JsonArrayLen {
         result: ValueId,
         value: ValueId,

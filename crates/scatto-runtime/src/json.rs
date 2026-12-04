@@ -1048,6 +1048,46 @@ pub unsafe extern "C" fn scatto_rt_json_field(value: *const u8, name: *const u8,
     write_error_result(output, JsonFailure::new(ErrorKind::MissingField, missing));
 }
 
+/// Checks whether an object has an exact decoded member name.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`, `name` a live managed `String`, and
+/// `output` at least 24 writable bytes for `Result<Bool, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_has_field(
+    value: *const u8,
+    name: *const u8,
+    output: *mut u8,
+) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    if name.is_null() {
+        runtime_failure("scatto runtime: null JSON field name\n");
+    }
+    let name = validate_text_object(name as usize, OBJECT_KIND_STRING);
+    let node = document.node(index);
+    let path = match document.path(index) {
+        Ok(path) => path,
+        Err(failure) => {
+            write_error_result(output, failure);
+            return;
+        }
+    };
+    if node.tag != JSON_NODE_OBJECT {
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let present = (0..document.object_len(node)).any(|entry| {
+        let (key, _) = document
+            .object_entry(node, entry)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON object entry missing\n"));
+        key == name
+    });
+    write_bool_result(output, present);
+}
+
 /// Returns the number of items in a JSON array node.
 ///
 /// # Safety

@@ -329,6 +329,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonParse { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
+        | Inst::JsonHasField { result, .. }
         | Inst::JsonArrayLen { result, .. }
         | Inst::JsonArrayGet { result, .. }
         | Inst::JsonAsString { result, .. }
@@ -471,6 +472,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::JsonParse { input, .. } => vec![*input],
         Inst::JsonStringify { value, .. } => vec![*value],
         Inst::JsonField { value, name, .. } => vec![*value, *name],
+        Inst::JsonHasField { value, name, .. } => vec![*value, *name],
         Inst::JsonArrayLen { value, .. } => vec![*value],
         Inst::JsonArrayGet { value, index, .. } => vec![*value, *index],
         Inst::JsonAsString { value, .. }
