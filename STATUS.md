@@ -221,13 +221,51 @@ git diff --check
 exit 0.
 ```
 
-P7 inventory and classification list 105 unique runtime symbols and match ABI
-`0.39.0`. D178 (`368e9fd`), D172 discovery (`92971c6`) and the temporary-project
-race fix (`bca6958`) are integrated on `main`. The workspace all-targets suite
-passes on macOS arm64 with the optional HTTP server archive supplied; workspace
-Clippy, focused Map Clippy, formatter, link check and diff check pass. Linux
-target validation and hosted CI were not run. No release or CI job was
-modified.
+At the D178 gate, P7 inventory and classification listed 105 unique runtime
+symbols for ABI `0.39.0`. D178 (`368e9fd`), D172 discovery (`92971c6`) and the
+temporary-project race fix (`bca6958`) are integrated on `main`. The workspace
+all-targets suite passes on macOS arm64 with the optional HTTP server archive
+supplied; workspace Clippy, focused Map Clippy, formatter, link check and diff
+check pass. Linux target validation and hosted CI were not run. No release or
+CI job was modified.
+
+## JSON object length (D179 / ADR 0141; verified and integrated)
+
+Owner-authorized `std.json.object_len(Value) -> Result<Int, JsonError>` counts
+members directly from the immutable document, returns zero for empty objects,
+and reports path-aware `WrongType` for non-objects. Commit `cc5c110` adds the
+HIR/checker, MIR, runtime, Cranelift and ABI `0.40.0` implementation plus
+checker, runtime path/liveness, MIR and CLI GC-stress coverage. Object keys and
+iteration remain outside this slice.
+
+Verified on macOS arm64 with Rust 1.97.1 and the SSD-local Cargo target:
+
+```text
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-d178-json-has-field \
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/target-d178-json-has-field/debug/libscatto_http_server_adapter.a \
+./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; includes ABI inventory, CLI JSON object length and P7 native HTTP server tests.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-d178-json-has-field \
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0.
+
+CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-d178-json-has-field \
+./scripts/cargo fmt --all -- --check
+exit 0.
+
+python3 scripts/test_prepare_release_assets.py
+3 passed.
+
+python3 scripts/check_markdown_links.py
+271 repository files checked.
+
+git diff --check
+exit 0.
+```
+
+The implementation is integrated on `main` as `cc5c110`. Linux hardware and
+hosted CI were not run; no release or CI workflow was started.
 
 ## BE-03 Array iteration and emptiness
 
