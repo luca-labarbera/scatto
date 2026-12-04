@@ -419,6 +419,52 @@ fn main() -> Unit {}
 }
 
 #[test]
+fn map_is_empty_lowers_to_map_length_and_integer_comparison() {
+    let program = lower_source(
+        "\
+import std.map as map
+fn is_empty(m: Map<String, Int>) -> Bool {
+    return map.is_empty(m)
+}
+fn main() -> Unit {}
+",
+    );
+    let is_empty = function(&program, "is_empty");
+    let instructions = is_empty
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        instructions
+            .iter()
+            .filter(|instruction| matches!(instruction, Inst::MapLen { .. }))
+            .count(),
+        1,
+        "map.is_empty reads the logical length exactly once"
+    );
+    assert!(instructions.iter().any(|instruction| matches!(
+        instruction,
+        Inst::Binary {
+            operator: BinaryOp::Equal,
+            ..
+        }
+    )));
+    assert!(instructions.iter().any(|instruction| matches!(
+        instruction,
+        Inst::Const {
+            value: Constant::Integer {
+                value: 0,
+                ty: Type::Int,
+            },
+            ..
+        }
+    )));
+    verify(&program).expect("Map emptiness lowers to existing verified operations");
+}
+
+#[test]
 fn loops_mutation_and_branch_edges_form_a_verified_cfg() {
     let program = lower_source(
         "\

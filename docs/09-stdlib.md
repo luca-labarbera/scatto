@@ -313,4 +313,5 @@ adds pure `std.map.remove`: it leaves the source unchanged, preserves the
 relative order of remaining entries, and returns the original Map without
 allocation when the key is absent. Runtime ABI 0.37.0 adds its checked native
 entry; Map layout is unchanged. Map iteration and other collection APIs
-remain staged.
+remain staged. Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`
+using the existing logical length operation, without a new runtime ABI symbol.

@@ -24,6 +24,7 @@ std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
+std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
 std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
@@ -58,6 +59,8 @@ source and insertion order, and a missing key returns an observationally
 equal Map without allocating. Its checked runtime entry is ABI `0.37.0`;
 iteration, integer ranges and other collection APIs remain staged. The JSON
 array and scalar accessor signatures above are owner-approved under D173/D175.
+Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`, derived from the
+logical Map length and without an ABI change.
 Remaining unlisted signatures in this document remain design contracts.
 
 M3.4 implements the three `std.fs` resource functions shown below as compiler

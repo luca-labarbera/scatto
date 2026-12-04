@@ -56,6 +56,48 @@ passed.
 
 BE-03 remains open for Map iteration, ranges and other collection APIs.
 
+## BE-03 Map emptiness (D176 / ADR 0138)
+
+`std.map.is_empty<K: Hash,V>(Map<K,V>) -> Bool` is a pure source predicate
+derived from the existing logical Map length. Lowering emits one `MapLen` and
+compares it with zero; no runtime symbol, ABI change, Map allocation or
+language effect is added. The argument is evaluated once.
+
+Focused gates on macOS arm64 with Rust 1.97.1 and SSD-local Cargo caches
+(`SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache`,
+`CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target`):
+
+```text
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo test --locked --offline -p scatto-hir map_is_empty
+1 passed.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo test --locked --offline -p scatto-types --test map_is_empty
+2 passed; inferred/explicit generics and E2001/E2006/E2021 spans verified.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo test --locked --offline -p scatto-mir --test mir map_is_empty
+1 passed; the MIR contains one MapLen and compares against integer zero.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo test --locked --offline -p scatto-cli --test map_len map_is_empty_matches_empty_and_populated_maps_under_gc_stress
+1 passed under GC stress for empty, populated and post-removal Maps.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+exit 0.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target/debug/libscatto_http_server_adapter.a ./scripts/cargo test --workspace --all-targets --locked --offline
+exit 0; optional HTTP server archive supplied explicitly for native server tests.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+exit 0.
+
+SCATTO_CACHE_ROOT=/Volumes/SSD/Codex/scatto/.cache CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/d176-map-is-empty/target ./scripts/cargo fmt --all -- --check
+exit 0.
+
+git diff --check
+exit 0.
+```
+
+D176 adds no Map iteration or other staged BE-03 operations.
+
 ## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized

@@ -1362,15 +1362,38 @@ impl<'a> FunctionLowerer<'a> {
                             key: *key,
                         })
                     }
-                    CallTarget::Builtin(BuiltinFunction::MapLen) => {
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::MapLen | BuiltinFunction::MapIsEmpty),
+                    ) => {
                         let [map] = values.as_slice() else {
                             return Err(self.invalid(
-                                "map.len requires exactly one checked argument",
+                                "map length predicate requires one checked argument",
                                 Some(expression.span.clone()),
                             ));
                         };
+                        let length = self.new_value();
+                        self.emit_value(Inst::MapLen {
+                            result: length,
+                            map: *map,
+                        })?;
+                        if *builtin == BuiltinFunction::MapLen {
+                            return Ok(length);
+                        }
+                        let zero = self.new_value();
+                        self.emit_value(Inst::Const {
+                            result: zero,
+                            value: Constant::Integer {
+                                value: 0,
+                                ty: Type::Int,
+                            },
+                        })?;
                         let result = self.new_value();
-                        self.emit_value(Inst::MapLen { result, map: *map })
+                        self.emit_value(Inst::Binary {
+                            result,
+                            operator: BinaryOp::Equal,
+                            left: length,
+                            right: zero,
+                        })
                     }
                     CallTarget::Builtin(BuiltinFunction::MapInsert) => {
                         let [map, key, value] = values.as_slice() else {

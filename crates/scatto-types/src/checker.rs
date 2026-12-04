@@ -5400,12 +5400,16 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             }
             BuiltinFunction::MapGet
             | BuiltinFunction::MapLen
+            | BuiltinFunction::MapIsEmpty
             | BuiltinFunction::MapContainsKey
             | BuiltinFunction::MapInsert
             | BuiltinFunction::MapRemove => {
                 let arity = if function == BuiltinFunction::MapInsert {
                     3
-                } else if function == BuiltinFunction::MapLen {
+                } else if matches!(
+                    function,
+                    BuiltinFunction::MapLen | BuiltinFunction::MapIsEmpty
+                ) {
                     1
                 } else {
                     2
@@ -5484,6 +5488,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 let map_type = self.types.map(key, value);
                 let return_type = if function == BuiltinFunction::MapLen {
                     Type::Int
+                } else if function == BuiltinFunction::MapIsEmpty {
+                    Type::Bool
                 } else if function == BuiltinFunction::MapGet {
                     self.types.option(value)
                 } else if function == BuiltinFunction::MapContainsKey {

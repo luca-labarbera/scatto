@@ -174,3 +174,45 @@ fn main() -> Unit effects [Console] {
     );
     assert!(run.stderr.is_empty());
 }
+
+#[test]
+fn map_is_empty_matches_empty_and_populated_maps_under_gc_stress() {
+    let project = TempProject::new();
+    fs::write(
+        project.0.join("src/main.sctt"),
+        r#"import std.io
+import std.map as map
+
+fn main() -> Unit effects [Console] {
+    let empty = map.empty<Int, String>()
+    if map.is_empty<Int, String>(empty) {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    let populated = map.insert(empty, 7, "value")
+    if map.is_empty(populated) {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    let emptied = map.remove(populated, 7)
+    if map.is_empty(emptied) {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+}
+"#,
+    )
+    .expect("Map emptiness program is written");
+
+    let run = project.scatto(&["run"]);
+    assert!(
+        run.status.success(),
+        "Map emptiness fixture failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "1\n0\n1\n");
+    assert!(run.stderr.is_empty());
+}

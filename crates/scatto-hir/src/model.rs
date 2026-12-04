@@ -836,6 +836,7 @@ pub enum BuiltinFunction {
     ArraySet,
     MapEmpty,
     MapLen,
+    MapIsEmpty,
     MapGet,
     MapContainsKey,
     MapInsert,
@@ -974,6 +975,7 @@ impl BuiltinFunction {
         Self::ArraySet,
         Self::MapEmpty,
         Self::MapLen,
+        Self::MapIsEmpty,
         Self::MapGet,
         Self::MapContainsKey,
         Self::MapInsert,
@@ -1104,6 +1106,7 @@ impl BuiltinFunction {
             Self::ArrayLen => "len",
             Self::MapLen => "len",
             Self::ArrayIsEmpty => "is_empty",
+            Self::MapIsEmpty => "is_empty",
             Self::ArrayGet | Self::MapGet => "get",
             Self::MapContainsKey => "contains_key",
             Self::ArrayPush => "push",
@@ -1237,6 +1240,7 @@ impl BuiltinFunction {
             | Self::ArraySet => BuiltinModule::StdArray,
             Self::MapEmpty
             | Self::MapLen
+            | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
             | Self::MapInsert
@@ -1390,6 +1394,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapLen
+            | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
             | Self::MapInsert
@@ -1521,6 +1526,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapLen
+            | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
             | Self::MapInsert
@@ -1627,6 +1633,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::MapEmpty
             | Self::MapLen
+            | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
             | Self::MapInsert
@@ -1827,6 +1834,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
             (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
             (BuiltinModule::StdMap, "len") => Some(Self::MapLen),
+            (BuiltinModule::StdMap, "is_empty") => Some(Self::MapIsEmpty),
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
             (BuiltinModule::StdMap, "contains_key") => Some(Self::MapContainsKey),
             (BuiltinModule::StdMap, "insert") => Some(Self::MapInsert),
@@ -2001,6 +2009,7 @@ impl BuiltinFunction {
                 | Self::ArraySet
                 | Self::MapEmpty
                 | Self::MapLen
+                | Self::MapIsEmpty
                 | Self::MapGet
                 | Self::MapContainsKey
                 | Self::MapInsert
@@ -2619,6 +2628,19 @@ mod map_len_builtin_tests {
         assert!(builtin.effects().is_empty());
         assert_eq!(builtin.module(), BuiltinModule::StdMap);
         assert_eq!(builtin.name(), "len");
+        assert!(builtin.is_generic_container());
+    }
+
+    #[test]
+    fn map_is_empty_is_a_pure_generic_unary_builtin() {
+        let builtin = BuiltinFunction::from_member(BuiltinModule::StdMap, "is_empty").unwrap();
+        assert_eq!(builtin, BuiltinFunction::MapIsEmpty);
+        assert!(builtin.parameter_types().is_empty());
+        assert!(builtin.parameter_modes().is_empty());
+        assert_eq!(builtin.return_type(), Type::Error);
+        assert!(builtin.effects().is_empty());
+        assert_eq!(builtin.module(), BuiltinModule::StdMap);
+        assert_eq!(builtin.name(), "is_empty");
         assert!(builtin.is_generic_container());
     }
 
