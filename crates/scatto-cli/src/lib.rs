@@ -576,7 +576,7 @@ pub fn command() -> Command {
                 .arg_required_else_help(true)
                 .subcommand(
                     Command::new(COMMAND_VALIDATE)
-                        .about("Check manifest shape, target, bridge ABI, path and SHA-256")
+                        .about("Check manifest, target, bridge ABI, binary format, symbols and SHA-256")
                         .arg(
                             Arg::new(ARG_MANIFEST)
                                 .required(true)

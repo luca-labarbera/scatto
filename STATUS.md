@@ -6570,17 +6570,30 @@ The v1 JSON Schema is
 `scatto-build` validator rejects unknown fields, invalid target/bridge fields,
 bad versions/digests, unsafe artifact paths, symlink components, oversized
 files and SHA-256 mismatches. It checks declared symbols, ownership/error and
-threading metadata, process limits, effects and permission syntax; process
-artifacts must be executable. `scatto adapter validate MANIFEST
---package-root DIR --target TRIPLE [--bridge-abi VERSION]` exposes this check
-without linking, loading or launching the artifact.
+threading metadata, process limits, effects and permission syntax. C-ABI
+archives must be static and non-thin; every member is parsed and checked for
+the declared target, and each declared C symbol must be a global definition.
+Process artifacts must be executable target binaries. `scatto adapter validate`
+exposes these checks offline without linking, loading or launching the artifact.
 
-Remaining gates: schema/validator conformance fixtures; ABI-specific archive
-architecture and exported-symbol probes; dependency resolution; integration
-with the release packager and project linker; and macOS arm64/Linux x86_64
-package smokes. X3.9 remains open. `cargo check --locked --offline -p
-scatto-cli --test cli` passes. The focused CLI validation test passes 1/1;
-archive architecture/ABI probes and broader manifest conformance remain open.
+Focused checks on macOS arm64:
+
+```text
+./scripts/cargo check --locked --offline -p scatto-cli --test cli
+passed
+
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_validate_checks_offline_manifest_and_artifact_integrity -- --exact
+1 passed: real C archive and process binary accepted; both manifests match the JSON Schema; wrong target and bridge ABI, wrong binary architecture, missing global symbol, digest mismatch, non-normalized path and unknown fields are rejected.
+
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli --all-targets -- -D warnings
+passed
+```
+
+Remaining gates: broader JSON-Schema/validator conformance matrix, C ABI
+signature/layout probes, dependency resolution, release-packager/project-linker
+integration, and extracted macOS arm64/Linux x86_64 package smokes. The current
+probe verifies target format/architecture and global symbol presence but cannot
+prove that declared signatures match machine layouts. X3.9 remains open.
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 

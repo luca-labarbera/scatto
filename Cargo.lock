@@ -1986,6 +1986,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "libc",
+ "object",
  "scatto-abi",
  "scatto-cache",
  "scatto-cranelift",

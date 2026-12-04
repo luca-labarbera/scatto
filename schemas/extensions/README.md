@@ -49,6 +49,12 @@ separately.
 `native-adapter-manifest.schema.json` defines the v1 metadata contract for
 target-specific C-ABI and process adapters under ADR 0134. The local
 `scatto adapter validate` command validates closed metadata, target/bridge ABI,
-package-contained artifact paths and SHA-256 offline. Archive architecture and
-symbol inspection, dependency resolution, linking and process launch remain
-separate implementation gates.
+package-contained artifact paths and SHA-256 offline. It also checks every
+static non-thin C-ABI archive member's object format/architecture, verifies
+declared symbols are global definitions, and checks process binary format,
+architecture and executable permission. Signature/layout probes, dependency
+resolution, linking and process launch remain separate implementation gates;
+the parser does not prove declared C signatures match machine layouts. A
+focused CLI fixture validates one manifest for each bridge and checks that
+wrong target/ABI/architecture, missing symbols, bad hashes and unknown fields
+are rejected.

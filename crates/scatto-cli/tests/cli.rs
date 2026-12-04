@@ -16,6 +16,54 @@ fn scatto(args: &[&str]) -> Output {
         .expect("scatto process must start")
 }
 
+fn build_adapter_fixture_archive(package_root: &Path) -> PathBuf {
+    let artifacts = package_root.join("artifacts");
+    fs::create_dir_all(&artifacts).expect("adapter artifacts directory is created");
+    let source = artifacts.join("adapter.c");
+    let object = artifacts.join("adapter.o");
+    let archive = artifacts.join("libadapter.a");
+    fs::write(&source, "int transform(int value) { return value + 1; }\n")
+        .expect("adapter C fixture is written");
+
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let compiled = Command::new(compiler)
+        .args(["-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .expect("C compiler starts for adapter object fixture");
+    assert!(
+        compiled.status.success(),
+        "compile native adapter fixture failed:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+
+    let archiver = std::env::var_os("AR").unwrap_or_else(|| "ar".into());
+    let archived = Command::new(archiver)
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object)
+        .output()
+        .expect("ar starts for adapter archive fixture");
+    assert!(
+        archived.status.success(),
+        "create native adapter archive failed:\n{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    archive
+}
+
+fn host_native_adapter_target() -> (&'static str, &'static str) {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+    } else {
+        panic!("native adapter object fixture supports macOS arm64 and Linux x86_64")
+    }
+}
+
 #[test]
 fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sqlite-basic");
@@ -57,17 +105,17 @@ fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
 #[test]
 fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
     let package = TempProject::new("adapter-validate");
-    fs::create_dir_all(package.root.join("artifacts")).unwrap();
-    let artifact = b"fixture native adapter archive";
-    fs::write(package.root.join("artifacts/libadapter.a"), artifact).unwrap();
-    let digest = format!("{:x}", Sha256::digest(artifact));
+    let (target, other_target) = host_native_adapter_target();
+    let artifact_path = build_adapter_fixture_archive(&package.root);
+    let artifact = fs::read(&artifact_path).expect("native adapter archive is readable");
+    let digest = format!("{:x}", Sha256::digest(&artifact));
     let manifest = serde_json::json!({
         "schema": 1,
         "id": "fixture-adapter",
         "version": "1.2.3",
         "bridge": "c-abi",
         "bridge_abi": 7,
-        "target": "aarch64-apple-darwin",
+        "target": target,
         "artifact": "artifacts/libadapter.a",
         "sha256": digest,
         "license": "MIT",
@@ -75,7 +123,7 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         "permissions": ["native.library"],
         "symbols": [{
             "name": "transform",
-            "signature": "(Bytes) -> Result<Bytes, Error>",
+            "signature": "(Int) -> Int",
             "ownership": {"parameters": ["copy-in"], "result": "copy-out"},
             "error_convention": "status32",
             "error_tags": ["invalid_argument"],
@@ -85,6 +133,21 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
             "max_output_bytes": 4096
         }]
     });
+    let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/extensions/native-adapter-manifest.schema.json");
+    let schema: serde_json::Value =
+        serde_json::from_slice(&fs::read(schema_path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(
+        validator.is_valid(&manifest),
+        "C-ABI manifest matches schema"
+    );
+    let mut dot_path = manifest.clone();
+    dot_path["artifact"] = serde_json::Value::String("artifacts/./libadapter.a".to_owned());
+    assert!(
+        !validator.is_valid(&dot_path),
+        "non-normalized artifact path is rejected by schema"
+    );
     package.write("adapter.json", &manifest.to_string());
 
     let valid = package.command(&[
@@ -94,7 +157,7 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         "--package-root",
         package.root.to_str().unwrap(),
         "--target",
-        "aarch64-apple-darwin",
+        target,
         "--bridge-abi",
         "7",
     ]);
@@ -107,6 +170,20 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         String::from_utf8_lossy(&valid.stdout).contains("validated adapter fixture-adapter@1.2.3")
     );
 
+    let wrong_abi = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        target,
+        "--bridge-abi",
+        "8",
+    ]);
+    assert_eq!(wrong_abi.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong_abi.stderr).contains("does not match expected ABI"));
+
     let wrong_target = package.command(&[
         "adapter",
         "validate",
@@ -114,7 +191,7 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         "--package-root",
         package.root.to_str().unwrap(),
         "--target",
-        "x86_64-unknown-linux-gnu",
+        other_target,
         "--bridge-abi",
         "7",
     ]);
@@ -122,6 +199,40 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
     assert!(
         String::from_utf8_lossy(&wrong_target.stderr).contains("does not match requested target")
     );
+
+    let mut wrong_architecture = manifest.clone();
+    wrong_architecture["target"] = serde_json::Value::String(other_target.to_owned());
+    package.write("adapter.json", &wrong_architecture.to_string());
+    let rejected_architecture = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        other_target,
+        "--bridge-abi",
+        "7",
+    ]);
+    assert_eq!(rejected_architecture.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected_architecture.stderr).contains("incompatible"));
+
+    let mut missing_symbol = manifest.clone();
+    missing_symbol["symbols"][0]["name"] = serde_json::Value::String("not_exported".to_owned());
+    package.write("adapter.json", &missing_symbol.to_string());
+    let rejected_symbol = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        target,
+        "--bridge-abi",
+        "7",
+    ]);
+    assert_eq!(rejected_symbol.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected_symbol.stderr).contains("not a global definition"));
 
     let mut bad_digest = manifest.clone();
     bad_digest["sha256"] = serde_json::Value::String("0".repeat(64));
@@ -133,7 +244,7 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         "--package-root",
         package.root.to_str().unwrap(),
         "--target",
-        "aarch64-apple-darwin",
+        target,
         "--bridge-abi",
         "7",
     ]);
@@ -150,12 +261,55 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         "--package-root",
         package.root.to_str().unwrap(),
         "--target",
-        "aarch64-apple-darwin",
+        target,
         "--bridge-abi",
         "7",
     ]);
     assert_eq!(rejected.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown field"));
+
+    let executable = package.root.join("artifacts/worker");
+    fs::copy(std::env::current_exe().unwrap(), &executable)
+        .expect("test executable is copied as a process-adapter fixture");
+    let executable_bytes = fs::read(&executable).expect("process adapter fixture is readable");
+    let process_manifest = serde_json::json!({
+        "schema": 1,
+        "id": "fixture-worker",
+        "version": "1.0.0",
+        "bridge": "process",
+        "target": target,
+        "artifact": "artifacts/worker",
+        "sha256": format!("{:x}", Sha256::digest(&executable_bytes)),
+        "license": "MIT",
+        "effects": ["Process"],
+        "permissions": ["process.exec"],
+        "process": {
+            "protocol": "bytes-v1",
+            "max_stdin_bytes": 4096,
+            "max_stdout_bytes": 4096,
+            "max_stderr_bytes": 4096,
+            "timeout_ms": 1000
+        }
+    });
+    assert!(
+        validator.is_valid(&process_manifest),
+        "process manifest matches schema"
+    );
+    package.write("process-adapter.json", &process_manifest.to_string());
+    let process = package.command(&[
+        "adapter",
+        "validate",
+        "process-adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        target,
+    ]);
+    assert!(
+        process.status.success(),
+        "valid process adapter manifest should pass: {}",
+        String::from_utf8_lossy(&process.stderr)
+    );
 }
 
 #[test]

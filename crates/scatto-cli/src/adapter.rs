@@ -42,7 +42,7 @@ pub fn validate(
     };
     writeln!(
         stdout,
-        "validated adapter {}@{} ({bridge}, target {}, sha256 {})",
+        "validated adapter {}@{} ({bridge}, target {}, format/symbols verified, sha256 {})",
         manifest.id, manifest.version, manifest.target, manifest.sha256
     )?;
     Ok(0)

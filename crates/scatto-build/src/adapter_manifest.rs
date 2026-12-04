@@ -7,6 +7,9 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use object::read::archive::ArchiveFile;
+use object::read::{Object, ObjectSymbol};
+use object::{Architecture, BinaryFormat, ObjectKind};
 use scatto_effects::Effect;
 use semver::Version;
 use serde::Deserialize;
@@ -145,6 +148,7 @@ pub enum NativeAdapterManifestError {
     ArtifactNotExecutable(PathBuf),
     UnsafeArtifactPath(PathBuf),
     ArtifactDigestMismatch { expected: String, actual: String },
+    ArtifactFormat { path: PathBuf, reason: String },
     Validation(NativeAdapterManifestValidationError),
 }
 
@@ -250,6 +254,11 @@ impl fmt::Display for NativeAdapterManifestError {
             Self::ArtifactDigestMismatch { expected, actual } => write!(
                 formatter,
                 "native adapter artifact SHA-256 mismatch: expected {expected}, found {actual}"
+            ),
+            Self::ArtifactFormat { path, reason } => write!(
+                formatter,
+                "native adapter artifact has an invalid or incompatible object format at {}: {reason}",
+                path.display()
             ),
             Self::Validation(error) => error.fmt(formatter),
         }
@@ -369,20 +378,163 @@ pub fn validate_native_adapter_manifest(
 
     let manifest = validate_metadata(raw, expected_target, expected_bridge_abi)?;
     let artifact_path = contained_relative_artifact(&root, &manifest.artifact)?;
-    let actual_digest = sha256_file(&artifact_path)?;
+    let artifact_bytes = read_artifact_bounded(&artifact_path)?;
+    let actual_digest = sha256_bytes(&artifact_bytes);
     if actual_digest != manifest.sha256 {
         return Err(NativeAdapterManifestError::ArtifactDigestMismatch {
             expected: manifest.sha256,
             actual: actual_digest,
         });
     }
-    if matches!(manifest.bridge, NativeAdapterBridge::Process { .. }) {
-        require_executable(&artifact_path)?;
+    match &manifest.bridge {
+        NativeAdapterBridge::CAbi { symbols, .. } => {
+            validate_c_abi_archive(&artifact_path, &artifact_bytes, manifest.target, symbols)?;
+        }
+        NativeAdapterBridge::Process { .. } => {
+            require_executable(&artifact_path)?;
+            validate_process_binary(&artifact_path, &artifact_bytes, manifest.target)?;
+        }
     }
     Ok(NativeAdapterManifest {
         artifact_path,
         ..manifest
     })
+}
+
+fn validate_c_abi_archive(
+    path: &Path,
+    bytes: &[u8],
+    target: NativeAdapterTarget,
+    declared_symbols: &[NativeAdapterSymbol],
+) -> Result<(), NativeAdapterManifestError> {
+    let archive = ArchiveFile::parse(bytes).map_err(|error| artifact_format(path, error))?;
+    if archive.is_thin() {
+        return Err(artifact_format(
+            path,
+            "thin archives are not self-contained",
+        ));
+    }
+
+    let (expected_format, expected_architecture) = target_object_properties(target);
+    let mut found_symbols = BTreeSet::new();
+    let mut member_count = 0_usize;
+    for member in archive.members() {
+        let member = member.map_err(|error| artifact_format(path, error))?;
+        let member_name = String::from_utf8_lossy(member.name());
+        let object_bytes = member
+            .data(bytes)
+            .map_err(|error| artifact_format(path, error))?;
+        let object = object::File::parse(object_bytes).map_err(|error| {
+            artifact_format(path, format!("archive member {member_name:?}: {error}"))
+        })?;
+        if object.kind() != ObjectKind::Relocatable
+            || object.format() != expected_format
+            || object.architecture() != expected_architecture
+        {
+            return Err(artifact_format(
+                path,
+                format!(
+                    "archive member {member_name:?} is {:?}/{:?}/{:?}; expected relocatable {expected_format:?}/{expected_architecture:?}",
+                    object.kind(),
+                    object.format(),
+                    object.architecture()
+                ),
+            ));
+        }
+        member_count += 1;
+        for symbol in object.symbols() {
+            if !symbol.is_global() || !symbol.is_definition() {
+                continue;
+            }
+            let Ok(name) = symbol.name() else {
+                continue;
+            };
+            found_symbols.insert(name.to_owned());
+            if object.format() == BinaryFormat::MachO
+                && let Some(name) = name.strip_prefix('_')
+            {
+                found_symbols.insert(name.to_owned());
+            }
+        }
+    }
+    if member_count == 0 {
+        return Err(artifact_format(path, "archive contains no object members"));
+    }
+    if let Some(missing) = declared_symbols
+        .iter()
+        .find(|symbol| !found_symbols.contains(&symbol.name))
+    {
+        return Err(artifact_format(
+            path,
+            format!(
+                "declared C-ABI symbol {:?} is not a global definition",
+                missing.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_process_binary(
+    path: &Path,
+    bytes: &[u8],
+    target: NativeAdapterTarget,
+) -> Result<(), NativeAdapterManifestError> {
+    let binary = object::File::parse(bytes).map_err(|error| {
+        artifact_format(path, format!("not a supported executable object: {error}"))
+    })?;
+    let (expected_format, expected_architecture) = target_object_properties(target);
+    if binary.kind() != ObjectKind::Executable
+        || binary.format() != expected_format
+        || binary.architecture() != expected_architecture
+    {
+        return Err(artifact_format(
+            path,
+            format!(
+                "process binary is {:?}/{:?}/{:?}; expected executable {expected_format:?}/{expected_architecture:?}",
+                binary.kind(),
+                binary.format(),
+                binary.architecture()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn target_object_properties(target: NativeAdapterTarget) -> (BinaryFormat, Architecture) {
+    match target {
+        NativeAdapterTarget::Aarch64AppleDarwin => (BinaryFormat::MachO, Architecture::Aarch64),
+        NativeAdapterTarget::X86_64UnknownLinuxGnu => (BinaryFormat::Elf, Architecture::X86_64),
+    }
+}
+
+fn read_artifact_bounded(path: &Path) -> Result<Vec<u8>, NativeAdapterManifestError> {
+    let mut file = File::open(path).map_err(|source| NativeAdapterManifestError::ArtifactIo {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(MAX_NATIVE_ADAPTER_ARTIFACT_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| NativeAdapterManifestError::ArtifactIo {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if bytes.len() as u64 > MAX_NATIVE_ADAPTER_ARTIFACT_BYTES {
+        return Err(NativeAdapterManifestError::ArtifactTooLarge {
+            path: path.to_path_buf(),
+            limit: MAX_NATIVE_ADAPTER_ARTIFACT_BYTES,
+        });
+    }
+    Ok(bytes)
+}
+
+fn artifact_format(path: &Path, reason: impl fmt::Display) -> NativeAdapterManifestError {
+    NativeAdapterManifestError::ArtifactFormat {
+        path: path.to_path_buf(),
+        reason: reason.to_string(),
+    }
 }
 
 fn validate_metadata(
@@ -827,34 +979,10 @@ fn read_bounded(
     Ok(bytes)
 }
 
-fn sha256_file(path: &Path) -> Result<String, NativeAdapterManifestError> {
-    let mut file = File::open(path).map_err(|source| NativeAdapterManifestError::ArtifactIo {
-        path: path.to_path_buf(),
-        source,
-    })?;
+fn sha256_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut total = 0_u64;
-    loop {
-        let count =
-            file.read(&mut buffer)
-                .map_err(|source| NativeAdapterManifestError::ArtifactIo {
-                    path: path.to_path_buf(),
-                    source,
-                })?;
-        if count == 0 {
-            break;
-        }
-        total = total.saturating_add(count as u64);
-        if total > MAX_NATIVE_ADAPTER_ARTIFACT_BYTES {
-            return Err(NativeAdapterManifestError::ArtifactTooLarge {
-                path: path.to_path_buf(),
-                limit: MAX_NATIVE_ADAPTER_ARTIFACT_BYTES,
-            });
-        }
-        hasher.update(&buffer[..count]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
 }
 
 fn valid_identifier(value: &str) -> bool {
