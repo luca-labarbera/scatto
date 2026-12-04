@@ -271,6 +271,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::JsonField { result, .. }
                 | Inst::JsonHasField { result, .. }
                 | Inst::JsonArrayLen { result, .. }
+                | Inst::JsonObjectLen { result, .. }
                 | Inst::JsonArrayGet { result, .. }
                 | Inst::JsonAsString { result, .. }
                 | Inst::JsonAsInt { result, .. }
@@ -917,6 +918,7 @@ fn inspect(value: Value) -> Result<Int, JsonError> {
     let _text = json.as_string(field)?
     let _serialized = json.stringify(field)?
     let length = json.array_len(field)?
+    let _members = json.object_len(field)?
     let _item = json.array_get(field, length)?
     let _bool = json.as_bool(field)?
     let _float = json.as_float(field)?
@@ -954,6 +956,11 @@ fn parse(text: String) -> Result<Value, JsonError> {
         instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::JsonArrayLen { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::JsonObjectLen { .. }))
     );
     assert!(
         instructions

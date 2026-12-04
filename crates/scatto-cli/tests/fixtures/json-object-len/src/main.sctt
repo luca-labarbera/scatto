@@ -1,0 +1,26 @@
+import std.io
+import std.json as json
+
+fn main() -> Unit effects [Console] {
+    let _result = inspect()
+}
+
+fn inspect() -> Result<Unit, JsonError> effects [Console] {
+    let root = json.parse("{\"empty\":{},\"nested\":{\"a\":1,\"b\":2},\"array\":[1]}")?
+    io.print_int(json.object_len(root)?)
+
+    let empty = json.field(root, "empty")?
+    io.print_int(json.object_len(empty)?)
+
+    let nested = json.field(root, "nested")?
+    io.print_int(json.object_len(nested)?)
+
+    let array = json.field(root, "array")?
+    let wrong_type = match json.object_len(array) {
+        Ok(_) => "wrong-type-missed",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong-error",
+    }
+    io.print(wrong_type)
+    return Ok(())
+}

@@ -2565,6 +2565,23 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonObjectLen { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.object_len value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::IntJsonResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonArrayGet {
             result,
             value,

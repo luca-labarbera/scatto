@@ -4362,7 +4362,7 @@ mod tests {
     use super::*;
     use crate::json::{
         scatto_rt_json_as_int, scatto_rt_json_as_string, scatto_rt_json_field,
-        scatto_rt_json_parse, scatto_rt_json_stringify,
+        scatto_rt_json_object_len, scatto_rt_json_parse, scatto_rt_json_stringify,
     };
     use std::path::PathBuf;
 
@@ -5715,6 +5715,10 @@ mod tests {
         unsafe { scatto_rt_roots_push(&mut value_entry, 1) };
         scatto_rt_gc_collect();
 
+        let object_length = json_object_len_result(&value);
+        assert_eq!(json_result_tag(&object_length), 1);
+        assert_eq!(object_length[1] as i64, 4);
+
         let mut name = managed_string(b"name") as usize;
         let mut name_entry = RootEntry {
             address: &mut name as *mut usize as usize,
@@ -5737,6 +5741,9 @@ mod tests {
         let nested = json_field_result(&value, nested_name);
         assert_eq!(json_result_tag(&nested), 1);
         let nested_value = json_value(json_result_document(&nested), json_result_index(&nested));
+        let nested_length = json_object_len_result(&nested_value);
+        assert_eq!(json_result_tag(&nested_length), 1);
+        assert_eq!(nested_length[1] as i64, 1);
         let escaped_key = managed_string(b"a/b~c");
         let escaped = json_field_result(&nested_value, escaped_key);
         assert_eq!(json_result_tag(&escaped), 1);
@@ -5748,6 +5755,10 @@ mod tests {
         assert_eq!(json_result_tag(&wrong_type), 0);
         assert_eq!(json_error_kind(&wrong_type), 2);
         assert_eq!(json_error_path(&wrong_type), b"/name");
+        let wrong_object_type = json_object_len_result(&field_value);
+        assert_eq!(json_result_tag(&wrong_object_type), 0);
+        assert_eq!(json_error_kind(&wrong_object_type), 2);
+        assert_eq!(json_error_path(&wrong_object_type), b"/name");
 
         let missing_name = managed_string(b"missing");
         let missing = json_field_result(&value, missing_name);
@@ -6422,6 +6433,14 @@ mod tests {
                 name,
                 result.as_mut_ptr() as *mut u8,
             );
+        }
+        result
+    }
+
+    fn json_object_len_result(value: &[u64; 2]) -> [u64; 3] {
+        let mut result = [u64::MAX; 3];
+        unsafe {
+            scatto_rt_json_object_len(value.as_ptr() as *const u8, result.as_mut_ptr() as *mut u8);
         }
         result
     }

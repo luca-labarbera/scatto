@@ -131,6 +131,7 @@ std.json.parse(input: String) -> Result<Value, JsonError>
 std.json.stringify(value: Value) -> Result<String, JsonError>
 std.json.field(value: Value, name: String) -> Result<Value, JsonError>
 std.json.has_field(value: Value, name: String) -> Result<Bool, JsonError>
+std.json.object_len(value: Value) -> Result<Int, JsonError>
 std.json.as_string(value: Value) -> Result<String, JsonError>
 std.json.as_int(value: Value) -> Result<Int, JsonError>
 std.json.array_len(value: Value) -> Result<Int, JsonError>
@@ -170,8 +171,10 @@ and `DuplicateKey`. `parse` accepts one complete UTF-8 value and rejects
 duplicate decoded object keys; `field` requires an object and returns a value
 sharing the source document; `has_field` returns false for an absent exact
 decoded key and reports `WrongType` with the selected path for a non-object;
-`as_string` copies a JSON string; `as_int`
-accepts only exact signed 64-bit base-10 integer tokens; `stringify` emits
+`object_len` returns an object's member count and reports the selected path for
+a non-object without exposing its keys;
+`as_string` copies a JSON string; `as_int` accepts only exact signed 64-bit
+base-10 integer tokens; `stringify` emits
 compact insertion-order JSON and preserves number tokens. Input and document
 size are capped at 64 MiB, nesting at 128 containers and document size at
 1,000,000 nodes. Typed codec descriptors and generic `decode<T>` remain

@@ -954,3 +954,11 @@ checks the selected node's path, rejects non-objects with `WrongType`, and
 returns false for an absent exact decoded key. It scans the existing immutable
 object table and allocates no managed JSON node. The document layout, `field`
 missing-member behavior, effects and adapter ABIs remain unchanged.
+
+## JSON object length (ABI 0.40.0, owner-authorized ADR 0141/D179)
+
+Runtime ABI `0.40.0` adds `scatto_rt_json_object_len(Value*, output)` for
+`std.json.object_len(Value) -> Result<Int, JsonError>`. It returns the member
+count for an object, including zero for an empty object; a non-object returns
+`WrongType` at the selected RFC 6901 path. The runtime reads the immutable
+document and does not expose keys, copy a subtree or allocate on success.

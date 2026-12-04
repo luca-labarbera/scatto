@@ -65,8 +65,9 @@ ADR 0135/D173 adds read-only `array_len` and `array_get` access to parsed JSON
 arrays; they share the immutable document and report wrong-type/index failures
 with RFC 6901 paths. Owner-approved ADR 0137/D175 adds strict Bool/Float
 decoders and `is_null` under runtime ABI 0.36.0; construction and typed record
-decoding remain separate work. ADR 0029 adds
-`std.env.args` with an arguments-only manifest request, UTF-8-only bounded
+decoding remain separate work. Owner-authorized ADR 0140/D178 adds object-key
+presence; ADR 0141/D179 adds object length under runtime ABI 0.40.0. ADR 0029
+adds `std.env.args` with an arguments-only manifest request, UTF-8-only bounded
 values and no environment-variable exposure. Other modules and signatures in
 this document remain staged contracts.
 
@@ -301,6 +302,13 @@ key, and `WrongType` at the selected RFC 6901 path when the value is not an
 object. It reads the existing document; it does not allocate a JSON node or
 change the missing-field behavior of `json.field`. Runtime ABI advances to
 `0.39.0` after D177's Map key API.
+
+Owner-authorized D179/ADR 0141 adds
+`std.json.object_len(value: Value) -> Result<Int, JsonError>`. It returns the
+number of members for an object, including zero for an empty object, and
+returns path-aware `WrongType` for any other JSON node. The runtime reads the
+same immutable document without constructing a node or exposing object keys;
+runtime ABI advances to `0.40.0`.
 
 Typed codec descriptors, source-level `Value` construction, object iteration
 and generic `json.decode<T>` remain deferred. They require a separate

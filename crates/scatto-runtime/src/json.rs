@@ -1117,6 +1117,35 @@ pub unsafe extern "C" fn scatto_rt_json_array_len(value: *const u8, output: *mut
     write_int_result(output, length);
 }
 
+/// Returns the number of members in a JSON object node.
+///
+/// # Safety
+///
+/// `value` must reference a live `Value`; `output` must point to at least 24
+/// writable bytes for `Result<Int, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_object_len(value: *const u8, output: *mut u8) {
+    // SAFETY: the generated caller passes a live, rooted `Value` storage slot
+    // as required by this function's FFI contract.
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    if node.tag != JSON_NODE_OBJECT {
+        let path = match document.path(index) {
+            Ok(path) => path,
+            Err(failure) => {
+                write_error_result(output, failure);
+                return;
+            }
+        };
+        write_error_result(output, JsonFailure::new(ErrorKind::WrongType, path));
+        return;
+    }
+    let length = document.object_len(node);
+    let length = i64::try_from(length)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON object length overflow\n"));
+    write_int_result(output, length);
+}
+
 /// Returns a shared managed view of one JSON array item.
 ///
 /// # Safety
