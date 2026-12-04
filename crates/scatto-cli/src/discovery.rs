@@ -149,6 +149,36 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["adapter", "pin"],
+        keywords: &[
+            "native adapter",
+            "pin",
+            "lock",
+            "manifest",
+            "artifact",
+            "target",
+            "bridge abi",
+            "sha256",
+            "package",
+        ],
+        aliases: &[
+            "pin a reviewed native adapter to a direct package",
+            "record a native adapter manifest and target in the lock",
+            "blocca un adapter nativo per il package",
+        ],
+        side_effects: &["writes_project"],
+    },
+    CatalogEntry {
+        path: &["adapter", "unpin"],
+        keywords: &["native adapter", "unpin", "remove", "lock", "package"],
+        aliases: &[
+            "remove a native adapter pin while keeping the package",
+            "unpin a native adapter from the project lock",
+            "rimuovi il pin di un adapter nativo",
+        ],
+        side_effects: &["writes_project"],
+    },
+    CatalogEntry {
         path: &["contract", "hash"],
         keywords: &[
             "sha256",

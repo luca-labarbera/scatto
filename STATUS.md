@@ -6704,6 +6704,14 @@ archives must be static and non-thin; every member is parsed and checked for
 the declared target, and each declared C symbol must be a global definition.
 Process artifacts must be executable target binaries. `scatto adapter validate`
 exposes these checks offline without linking, loading or launching the artifact.
+The D172 `adapter pin` and `adapter unpin` commands are also registered in the
+agent command-discovery catalog as `writes_project`; the catalog regression
+ensures every visible leaf command has a discoverable entry.
+
+```text
+cargo test --locked --offline -p scatto-cli --lib catalog_covers_every_visible_leaf_command
+1 passed; adapter pin/unpin are present in the discoverable command catalog.
+```
 
 Focused checks on macOS arm64:
 
