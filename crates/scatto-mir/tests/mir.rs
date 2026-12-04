@@ -245,6 +245,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::MapLen { result, .. }
                 | Inst::MapGet { result, .. }
                 | Inst::MapContainsKey { result, .. }
+                | Inst::MapRemove { result, .. }
                 | Inst::MapInsert { result, .. }
                 | Inst::MapInsertUnique { result, .. }
                 | Inst::FsOpen { result, .. }
@@ -392,6 +393,29 @@ fn main() -> Int {
         [BlockId::new(0), BlockId::new(0)]
     );
     assert!(first.functions.iter().all(has_contiguous_function_values));
+}
+
+#[test]
+fn map_remove_lowers_to_verified_persistent_map_instruction() {
+    let program = lower_source(
+        "\
+import std.map as map
+fn remove_one(m: Map<String, Int>, key: String) -> Map<String, Int> {
+    return map.remove(m, key)
+}
+fn main() -> Unit {}
+",
+    );
+    let remove_one = function(&program, "remove_one");
+
+    assert!(
+        remove_one
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(instruction, Inst::MapRemove { .. }))
+    );
+    verify(&program).expect("Map removal preserves the verified Map type");
 }
 
 #[test]
