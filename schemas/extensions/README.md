@@ -46,3 +46,9 @@ to the automatic fixture matrix; GO-002 expected results are typed success
 values or exact sentinel errors. Fixture data cannot provide expressions or
 executable source. The output report marks automatic and custom case counts
 separately.
+`native-adapter-manifest.schema.json` defines the v1 metadata contract for
+target-specific C-ABI and process adapters under ADR 0134. The local
+`scatto adapter validate` command validates closed metadata, target/bridge ABI,
+package-contained artifact paths and SHA-256 offline. Archive architecture and
+symbol inspection, dependency resolution, linking and process launch remain
+separate implementation gates.

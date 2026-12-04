@@ -23,6 +23,21 @@ Scatto is a strictly typed language that compiles `.sctt` programs to native exe
 
 ## Build and run from source
 
+### Install Scatto 0.1.0
+
+On macOS ARM64 or glibc-based Linux x86_64, install the published toolchain
+without Rust or Cargo:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/luca-labarbera/scatto/main/scripts/install.sh | sh
+```
+
+The installer verifies the release archive's SHA-256 sidecar and installs under
+`~/.local` without `sudo`. It prints a `PATH` command if `~/.local/bin` is not
+already available. Other operating systems and architectures are unsupported.
+
+### Build a project from source
+
 Scatto currently supports macOS ARM64 and glibc-based Linux x86_64. Building the compiler requires Rustup with Rust `1.97.1` and a native C compiler. The repository's `scripts/cargo` wrapper selects the pinned toolchain.
 
 From the repository root:

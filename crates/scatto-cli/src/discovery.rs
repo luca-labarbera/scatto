@@ -127,6 +127,25 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["adapter", "validate"],
+        keywords: &[
+            "native adapter",
+            "manifest",
+            "artifact",
+            "sha256",
+            "target",
+            "bridge abi",
+            "offline",
+            "integrity",
+        ],
+        aliases: &[
+            "validate a native adapter manifest and artifact",
+            "check adapter target bridge abi and hash",
+            "verifica manifest e hash di un adapter nativo",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["contract", "hash"],
         keywords: &[
             "sha256",

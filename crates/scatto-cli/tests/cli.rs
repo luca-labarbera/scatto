@@ -55,6 +55,110 @@ fn sqlite_source_fixture_checks_and_requires_optional_adapter() {
 }
 
 #[test]
+fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
+    let package = TempProject::new("adapter-validate");
+    fs::create_dir_all(package.root.join("artifacts")).unwrap();
+    let artifact = b"fixture native adapter archive";
+    fs::write(package.root.join("artifacts/libadapter.a"), artifact).unwrap();
+    let digest = format!("{:x}", Sha256::digest(artifact));
+    let manifest = serde_json::json!({
+        "schema": 1,
+        "id": "fixture-adapter",
+        "version": "1.2.3",
+        "bridge": "c-abi",
+        "bridge_abi": 7,
+        "target": "aarch64-apple-darwin",
+        "artifact": "artifacts/libadapter.a",
+        "sha256": digest,
+        "license": "MIT",
+        "effects": ["Native"],
+        "permissions": ["native.library"],
+        "symbols": [{
+            "name": "transform",
+            "signature": "(Bytes) -> Result<Bytes, Error>",
+            "ownership": {"parameters": ["copy-in"], "result": "copy-out"},
+            "error_convention": "status32",
+            "error_tags": ["invalid_argument"],
+            "threading": "caller-thread",
+            "may_block": false,
+            "max_input_bytes": 4096,
+            "max_output_bytes": 4096
+        }]
+    });
+    package.write("adapter.json", &manifest.to_string());
+
+    let valid = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        "aarch64-apple-darwin",
+        "--bridge-abi",
+        "7",
+    ]);
+    assert!(
+        valid.status.success(),
+        "valid adapter manifest should pass: {}",
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&valid.stdout).contains("validated adapter fixture-adapter@1.2.3")
+    );
+
+    let wrong_target = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--bridge-abi",
+        "7",
+    ]);
+    assert_eq!(wrong_target.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&wrong_target.stderr).contains("does not match requested target")
+    );
+
+    let mut bad_digest = manifest.clone();
+    bad_digest["sha256"] = serde_json::Value::String("0".repeat(64));
+    package.write("adapter.json", &bad_digest.to_string());
+    let mismatch = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        "aarch64-apple-darwin",
+        "--bridge-abi",
+        "7",
+    ]);
+    assert_eq!(mismatch.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("SHA-256 mismatch"));
+
+    let mut unknown_field = manifest;
+    unknown_field["build_script"] = serde_json::Value::String("run-me".to_owned());
+    package.write("adapter.json", &unknown_field.to_string());
+    let rejected = package.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        "aarch64-apple-darwin",
+        "--bridge-abi",
+        "7",
+    ]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown field"));
+}
+
+#[test]
 fn sqlite_explicit_row_decoder_checks_projection_and_tags() {
     let project = TempProject::new("sqlite-row-decoder");
     let fixture_source =

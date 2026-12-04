@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:scatto:schema:native-adapter-manifest:1",
+  "title": "Scatto native adapter manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "bridge",
+    "target",
+    "artifact",
+    "sha256",
+    "license",
+    "effects",
+    "permissions"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+      "maxLength": 80
+    },
+    "bridge": {
+      "enum": ["c-abi", "process"]
+    },
+    "bridge_abi": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "target": {
+      "enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+    },
+    "artifact": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "dependencies": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "sha256"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "maxLength": 80
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+            "maxLength": 80
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "effects": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "Console",
+          "Network",
+          "FileRead",
+          "FileWrite",
+          "Database",
+          "Process",
+          "Clock",
+          "Random",
+          "Env",
+          "Trap",
+          "Native",
+          "Task"
+        ]
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9._-]{0,79}$"
+      }
+    },
+    "symbols": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "signature",
+          "ownership",
+          "error_convention",
+          "error_tags",
+          "threading",
+          "may_block",
+          "max_input_bytes",
+          "max_output_bytes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "maxLength": 96
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "ownership": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["parameters", "result"],
+            "properties": {
+              "parameters": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "enum": ["value", "copy-in", "borrow-handle", "consume-handle"]
+                }
+              },
+              "result": {
+                "enum": ["unit", "value", "copy-out", "new-handle"]
+              }
+            }
+          },
+          "error_convention": {
+            "enum": ["none", "status32", "tagged-result"]
+          },
+          "error_tags": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "threading": {
+            "enum": ["caller-thread", "serialized-worker"]
+          },
+          "may_block": {
+            "type": "boolean"
+          },
+          "max_input_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 67108864
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 67108864
+          }
+        }
+      }
+    },
+    "process": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "max_stdin_bytes", "max_stdout_bytes", "max_stderr_bytes", "timeout_ms"],
+      "properties": {
+        "protocol": {
+          "enum": ["length-prefixed-json-v1", "json-lines-v1", "bytes-v1"]
+        },
+        "max_stdin_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1073741824
+        },
+        "max_stdout_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1073741824
+        },
+        "max_stderr_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "bridge": {
+            "const": "c-abi"
+          }
+        },
+        "required": ["bridge"]
+      },
+      "then": {
+        "required": ["bridge_abi", "symbols"],
+        "not": {
+          "required": ["process"]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "bridge": {
+            "const": "process"
+          }
+        },
+        "required": ["bridge"]
+      },
+      "then": {
+        "required": ["process"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["bridge_abi"]
+            },
+            {
+              "required": ["symbols"]
+            }
+          ]
+        },
+        "properties": {
+          "effects": {
+            "contains": {
+              "const": "Process"
+            },
+            "minContains": 1
+          },
+          "permissions": {
+            "contains": {
+              "const": "process.exec"
+            },
+            "minContains": 1
+          }
+        }
+      }
+    }
+  ]
+}

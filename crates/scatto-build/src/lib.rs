@@ -1,5 +1,6 @@
 //! Project discovery, checking, native build orchestration and execution.
 
+mod adapter_manifest;
 mod agent_actions;
 mod documentation;
 mod error;
@@ -14,6 +15,15 @@ mod runtime;
 mod semantic;
 mod template;
 
+pub use adapter_manifest::{
+    MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, MAX_NATIVE_ADAPTER_DEPENDENCIES,
+    MAX_NATIVE_ADAPTER_IO_BYTES, MAX_NATIVE_ADAPTER_MANIFEST_BYTES,
+    MAX_NATIVE_ADAPTER_MANIFEST_SCHEMA, MAX_NATIVE_ADAPTER_PERMISSIONS, MAX_NATIVE_ADAPTER_SYMBOLS,
+    NativeAdapterBridge, NativeAdapterDependency, NativeAdapterManifest,
+    NativeAdapterManifestError, NativeAdapterManifestValidationError, NativeAdapterProcessSpec,
+    NativeAdapterProtocol, NativeAdapterSymbol, NativeAdapterTarget,
+    validate_native_adapter_manifest,
+};
 pub use agent_actions::{
     MAX_ACTION_ITEMS, PlannedTest, ProposedDiagnostic, ProposedEdit, ProposedFixReport,
     TestPlanReason, TestPlanReport, propose_fix, test_plan,

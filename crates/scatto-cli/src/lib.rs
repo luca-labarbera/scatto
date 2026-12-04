@@ -1,3 +1,4 @@
+mod adapter;
 mod audit;
 mod discovery;
 mod doc;
@@ -82,6 +83,10 @@ const ARG_MODULE: &str = "module";
 const ARG_CONVERTED: &str = "converted";
 const ARG_APPROVE_EXECUTION: &str = "approve-execution";
 const ARG_FIXTURES: &str = "fixtures";
+const ARG_MANIFEST: &str = "manifest";
+const ARG_PACKAGE_ROOT: &str = "package-root";
+const ARG_TARGET: &str = "target";
+const ARG_BRIDGE_ABI: &str = "bridge-abi";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -123,6 +128,8 @@ const COMMAND_REPORT: &str = "report";
 const COMMAND_CONVERT: &str = "convert";
 const COMMAND_VERIFY: &str = "verify";
 const COMMAND_CONTRACT: &str = "contract";
+const COMMAND_ADAPTER: &str = "adapter";
+const COMMAND_VALIDATE: &str = "validate";
 const ARG_OLD_CONTRACT: &str = "old-contract";
 const ARG_NEW_CONTRACT: &str = "new-contract";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
@@ -563,6 +570,39 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new(COMMAND_ADAPTER)
+                .about("Validate a pinned native adapter manifest and artifact offline")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    Command::new(COMMAND_VALIDATE)
+                        .about("Check manifest shape, target, bridge ABI, path and SHA-256")
+                        .arg(
+                            Arg::new(ARG_MANIFEST)
+                                .required(true)
+                                .value_name("MANIFEST"),
+                        )
+                        .arg(
+                            Arg::new(ARG_PACKAGE_ROOT)
+                                .long(ARG_PACKAGE_ROOT)
+                                .required(true)
+                                .value_name("DIR"),
+                        )
+                        .arg(
+                            Arg::new(ARG_TARGET)
+                                .long(ARG_TARGET)
+                                .required(true)
+                                .value_name("TRIPLE"),
+                        )
+                        .arg(
+                            Arg::new(ARG_BRIDGE_ABI)
+                                .long(ARG_BRIDGE_ABI)
+                                .value_parser(clap::value_parser!(u32))
+                                .value_name("VERSION"),
+                        ),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_AUDIT)
                 .about("Audit local locks, package hashes, cache integrity and permission roots")
                 .arg(
@@ -986,6 +1026,22 @@ where
         Some((COMMAND_IMPACT, matches)) => run_impact(matches, stdout, stderr),
         Some((COMMAND_MCP, _)) => run_mcp(stderr),
         Some((COMMAND_CONTRACT, matches)) => run_contract(matches, stdout, stderr),
+        Some((COMMAND_ADAPTER, matches)) => match matches.subcommand() {
+            Some((COMMAND_VALIDATE, matches)) => adapter::validate(
+                matches.get_one::<String>(ARG_MANIFEST).map(String::as_str),
+                matches
+                    .get_one::<String>(ARG_PACKAGE_ROOT)
+                    .map(String::as_str),
+                matches.get_one::<String>(ARG_TARGET).map(String::as_str),
+                matches.get_one::<u32>(ARG_BRIDGE_ABI).copied(),
+                stdout,
+                stderr,
+            ),
+            _ => {
+                command().write_help(stderr)?;
+                Ok(EXIT_USAGE)
+            }
+        },
         Some((COMMAND_FIX, matches)) => run_fix(matches, stdout, stderr),
         Some((COMMAND_TEST_PLAN, matches)) => run_test_plan(matches, stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),

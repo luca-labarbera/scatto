@@ -66,6 +66,10 @@ jobs:
         run: python3 scripts/check_markdown_links.py
       - name: Test release asset staging
         run: python3 scripts/test_prepare_release_assets.py
+      - name: Test user installer
+        run: |
+          sh -n scripts/install.sh
+          python3 scripts/test_install.py
       - name: Build test network adapter
         run: cargo build -p scatto-net-adapter --features test-support --locked
       - name: Build HTTP server adapter

@@ -6482,3 +6482,28 @@ exit 0.
 ./scripts/cargo build --locked --offline --release -p scatto-net-adapter --features test-support
 exit 0.
 ```
+## X3.9 native adapter manifest v1 — IN PROGRESS
+
+ADR 0134 records the owner-directed two-mode integration model: reviewed
+versioned C-ABI packages for in-process libraries, and bounded framed-process
+packages for external tools or runtimes. D172 records that direction. Tickets
+X3.9–X3.23 now separate manifest validation, package linking, bind tooling,
+process adapters, standard library gaps, the curated native catalog and the
+Datastampa agency-bot port.
+
+The v1 JSON Schema is
+`schemas/extensions/native-adapter-manifest.schema.json`. The offline
+`scatto-build` validator rejects unknown fields, invalid target/bridge fields,
+bad versions/digests, unsafe artifact paths, symlink components, oversized
+files and SHA-256 mismatches. It checks declared symbols, ownership/error and
+threading metadata, process limits, effects and permission syntax; process
+artifacts must be executable. `scatto adapter validate MANIFEST
+--package-root DIR --target TRIPLE [--bridge-abi VERSION]` exposes this check
+without linking, loading or launching the artifact.
+
+Remaining gates: schema/validator conformance fixtures; ABI-specific archive
+architecture and exported-symbol probes; dependency resolution; integration
+with the release packager and project linker; and macOS arm64/Linux x86_64
+package smokes. X3.9 remains open. `cargo check --locked --offline -p
+scatto-cli --test cli` passes. The focused CLI validation test passes 1/1;
+archive architecture/ABI probes and broader manifest conformance remain open.
