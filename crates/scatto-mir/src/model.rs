@@ -187,6 +187,47 @@ pub enum NumericOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonBuildOperation {
+    Null,
+    Bool,
+    Int,
+    Float,
+    String,
+    Array,
+    Object,
+    ArrayAppend,
+    ObjectSet,
+}
+
+impl JsonBuildOperation {
+    pub const fn as_u32(self) -> u32 {
+        match self {
+            Self::Null => scatto_abi::json::JSON_BUILD_NULL,
+            Self::Bool => scatto_abi::json::JSON_BUILD_BOOL,
+            Self::Int => scatto_abi::json::JSON_BUILD_INT,
+            Self::Float => scatto_abi::json::JSON_BUILD_FLOAT,
+            Self::String => scatto_abi::json::JSON_BUILD_STRING,
+            Self::Array => scatto_abi::json::JSON_BUILD_ARRAY,
+            Self::Object => scatto_abi::json::JSON_BUILD_OBJECT,
+            Self::ArrayAppend => scatto_abi::json::JSON_BUILD_ARRAY_APPEND,
+            Self::ObjectSet => scatto_abi::json::JSON_BUILD_OBJECT_SET,
+        }
+    }
+
+    pub const fn argument_types(self) -> &'static [Type] {
+        match self {
+            Self::Null | Self::Array | Self::Object => &[],
+            Self::Bool => &[Type::Bool],
+            Self::Int => &[Type::Int],
+            Self::Float => &[Type::Float],
+            Self::String => &[Type::String],
+            Self::ArrayAppend => &[Type::JsonValue, Type::JsonValue],
+            Self::ObjectSet => &[Type::JsonValue, Type::String, Type::JsonValue],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskCombinator {
     Join2,
     TryJoin2,
@@ -706,6 +747,11 @@ pub enum Inst {
     JsonIsNull {
         result: ValueId,
         value: ValueId,
+    },
+    JsonBuild {
+        result: ValueId,
+        operation: JsonBuildOperation,
+        arguments: Vec<ValueId>,
     },
     TomlParse {
         result: ValueId,

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
-    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, ValueId, lower,
-    lower_owned, verify,
+    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, JsonBuildOperation, Local,
+    LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode,
+    ValueId, lower, lower_owned, verify,
 };
 use scatto_types::check;
 
@@ -398,6 +398,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TimeUnixMs { result }
                 | Inst::RandomSecureBytes { result, .. }
                 | Inst::JsonParse { result, .. }
+                | Inst::JsonBuild { result, .. }
                 | Inst::JsonStringify { result, .. }
                 | Inst::JsonField { result, .. }
                 | Inst::JsonHasField { result, .. }
@@ -1530,6 +1531,71 @@ fn verifier_rejects_wrong_json_operand_types() {
         );
         assert!(verify(&program).unwrap_err().to_string().contains(message));
     }
+}
+
+#[test]
+fn verifier_checks_json_build_shape_and_result_type() {
+    let valid = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::JsonBuild {
+            result: ValueId::new(0),
+            operation: JsonBuildOperation::Null,
+            arguments: Vec::new(),
+        }],
+        Terminator::Return(None),
+    );
+    verify(&valid).expect("zero-argument constructor has a verified JSON result");
+
+    let wrong_arity = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::JsonBuild {
+            result: ValueId::new(0),
+            operation: JsonBuildOperation::Null,
+            arguments: vec![ValueId::new(99)],
+        }],
+        Terminator::Return(None),
+    );
+    let arity_error = verify(&wrong_arity).unwrap_err().to_string();
+    assert!(
+        arity_error.contains("expects 0 argument(s), found 1"),
+        "{arity_error}"
+    );
+
+    let wrong_type = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            },
+            Inst::JsonBuild {
+                result: ValueId::new(1),
+                operation: JsonBuildOperation::Bool,
+                arguments: vec![ValueId::new(0)],
+            },
+        ],
+        Terminator::Return(None),
+    );
+    let type_error = verify(&wrong_type).unwrap_err().to_string();
+    assert!(
+        type_error.contains("argument must be Bool, found I64"),
+        "{type_error}"
+    );
 }
 
 #[test]

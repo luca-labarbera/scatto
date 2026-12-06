@@ -1051,6 +1051,15 @@ pub enum BuiltinFunction {
     JsonAsBool,
     JsonAsFloat,
     JsonIsNull,
+    JsonNull,
+    JsonBoolValue,
+    JsonIntValue,
+    JsonFloatValue,
+    JsonStringValue,
+    JsonArray,
+    JsonObject,
+    JsonArrayAppend,
+    JsonObjectSet,
     TomlParse,
     TomlGetString,
     TomlGetInt,
@@ -1222,6 +1231,15 @@ impl BuiltinFunction {
         Self::JsonAsBool,
         Self::JsonAsFloat,
         Self::JsonIsNull,
+        Self::JsonNull,
+        Self::JsonBoolValue,
+        Self::JsonIntValue,
+        Self::JsonFloatValue,
+        Self::JsonStringValue,
+        Self::JsonArray,
+        Self::JsonObject,
+        Self::JsonArrayAppend,
+        Self::JsonObjectSet,
         Self::TomlParse,
         Self::TomlGetString,
         Self::TomlGetInt,
@@ -1389,6 +1407,15 @@ impl BuiltinFunction {
             Self::JsonAsBool => "as_bool",
             Self::JsonAsFloat => "as_float",
             Self::JsonIsNull => "is_null",
+            Self::JsonNull => "null_value",
+            Self::JsonBoolValue => "bool_value",
+            Self::JsonIntValue => "int_value",
+            Self::JsonFloatValue => "float_value",
+            Self::JsonStringValue => "string_value",
+            Self::JsonArray => "array",
+            Self::JsonObject => "object",
+            Self::JsonArrayAppend => "array_append",
+            Self::JsonObjectSet => "object_set",
             Self::TomlParse => "parse",
             Self::TomlGetString => "get_string",
             Self::TomlGetInt => "get_int",
@@ -1549,8 +1576,19 @@ impl BuiltinFunction {
             | Self::JsonObjectKeys
             | Self::JsonArrayGet
             | Self::JsonAsString
-            | Self::JsonAsInt => BuiltinModule::StdJson,
-            Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
+            | Self::JsonAsInt
+            | Self::JsonAsBool
+            | Self::JsonAsFloat
+            | Self::JsonIsNull
+            | Self::JsonNull
+            | Self::JsonBoolValue
+            | Self::JsonIntValue
+            | Self::JsonFloatValue
+            | Self::JsonStringValue
+            | Self::JsonArray
+            | Self::JsonObject
+            | Self::JsonArrayAppend
+            | Self::JsonObjectSet => BuiltinModule::StdJson,
             Self::TomlParse
             | Self::TomlGetString
             | Self::TomlGetInt
@@ -1723,6 +1761,13 @@ impl BuiltinFunction {
             Self::TimeSleep => &[Type::Int],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse => &[Type::String],
+            Self::JsonNull | Self::JsonArray | Self::JsonObject => &[],
+            Self::JsonBoolValue => &[Type::Bool],
+            Self::JsonIntValue => &[Type::Int],
+            Self::JsonFloatValue => &[Type::Float],
+            Self::JsonStringValue => &[Type::String],
+            Self::JsonArrayAppend => &[Type::JsonValue, Type::JsonValue],
+            Self::JsonObjectSet => &[Type::JsonValue, Type::String, Type::JsonValue],
             Self::TomlParse => &[Type::String],
             Self::TomlGetString | Self::TomlGetInt | Self::TomlGetBool => {
                 &[Type::TomlDocument, Type::String]
@@ -1904,6 +1949,15 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
+            Self::JsonNull
+            | Self::JsonBoolValue
+            | Self::JsonIntValue
+            | Self::JsonFloatValue
+            | Self::JsonStringValue
+            | Self::JsonArray
+            | Self::JsonObject
+            | Self::JsonArrayAppend
+            | Self::JsonObjectSet => Type::JsonValueResult,
             Self::TomlParse => Type::TomlDocumentResult,
             Self::TomlGetString => Type::TomlStringResult,
             Self::TomlGetInt => Type::TomlIntResult,
@@ -2104,6 +2158,15 @@ impl BuiltinFunction {
             | Self::JsonAsBool
             | Self::JsonAsFloat
             | Self::JsonIsNull
+            | Self::JsonNull
+            | Self::JsonBoolValue
+            | Self::JsonIntValue
+            | Self::JsonFloatValue
+            | Self::JsonStringValue
+            | Self::JsonArray
+            | Self::JsonObject
+            | Self::JsonArrayAppend
+            | Self::JsonObjectSet
             | Self::TomlParse
             | Self::TomlGetString
             | Self::TomlGetInt
@@ -2301,6 +2364,15 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "as_bool") => Some(Self::JsonAsBool),
             (BuiltinModule::StdJson, "as_float") => Some(Self::JsonAsFloat),
             (BuiltinModule::StdJson, "is_null") => Some(Self::JsonIsNull),
+            (BuiltinModule::StdJson, "null_value") => Some(Self::JsonNull),
+            (BuiltinModule::StdJson, "bool_value") => Some(Self::JsonBoolValue),
+            (BuiltinModule::StdJson, "int_value") => Some(Self::JsonIntValue),
+            (BuiltinModule::StdJson, "float_value") => Some(Self::JsonFloatValue),
+            (BuiltinModule::StdJson, "string_value") => Some(Self::JsonStringValue),
+            (BuiltinModule::StdJson, "array") => Some(Self::JsonArray),
+            (BuiltinModule::StdJson, "object") => Some(Self::JsonObject),
+            (BuiltinModule::StdJson, "array_append") => Some(Self::JsonArrayAppend),
+            (BuiltinModule::StdJson, "object_set") => Some(Self::JsonObjectSet),
             (BuiltinModule::StdToml, "parse") => Some(Self::TomlParse),
             (BuiltinModule::StdToml, "get_string") => Some(Self::TomlGetString),
             (BuiltinModule::StdToml, "get_int") => Some(Self::TomlGetInt),

@@ -2503,6 +2503,46 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonBuild {
+            result,
+            operation,
+            arguments,
+        } => {
+            let expected = operation.argument_types();
+            if arguments.len() != expected.len() {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!(
+                        "json build operation {operation:?} expects {} argument(s), found {}",
+                        expected.len(),
+                        arguments.len()
+                    ),
+                ));
+            }
+            for (argument, expected) in arguments.iter().zip(expected) {
+                let actual = value_type(function, block, *argument, values)?;
+                if actual != *expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        format!(
+                            "json build operation {operation:?} argument must be {}, found {}",
+                            program.types.name(*expected),
+                            program.types.name(actual)
+                        ),
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::JsonValueResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TomlParse { result, input } => {
             if value_type(function, block, *input, values)? != Type::String {
                 return Err(function_error(

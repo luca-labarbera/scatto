@@ -1,0 +1,107 @@
+import std.io
+import std.json as json
+
+fn main() -> Unit effects [Console] {
+    let _result = match exercise() {
+        Ok(_) => (),
+        Err(JsonError.WrongType(path)) => io.print(path),
+        Err(_) => io.print("unexpected-json-error"),
+    }
+}
+
+fn exercise() -> Result < Unit, JsonError > effects [Console] {
+    let null_value = json.null_value()?
+    let bool_value = json.bool_value(true)?
+    let int_value = json.int_value(-42)?
+    let float_value = json.float_value(1.25)?
+    let string_value = json.string_value("quote \" and slash \\ café 🧪")?
+    let empty_array = json.array()?
+    let empty_object = json.object()?
+    let nested_object = json.object_set(empty_object, "nested", string_value)?
+
+    let items0 = json.array_append(empty_array, nested_object)?
+    let items1 = json.array_append(items0, null_value)?
+    let items2 = json.array_append(items1, bool_value)?
+    let items3 = json.array_append(items2, int_value)?
+    let items4 = json.array_append(items3, float_value)?
+    let items = json.array_append(items4, string_value)?
+
+    let base0 = json.object()?
+    let base1 = json.object_set(base0, "items", items)?
+    let base2 = json.object_set(base1, "slash/key", json.int_value(-7)?)?
+    let base3 = json.object_set(base2, "label", string_value)?
+    let base4 = json.object_set(base3, "enabled", bool_value)?
+    let base5 = json.object_set(base4, "fraction", float_value)?
+    let base6 = json.object_set(base5, "nothing", null_value)?
+    let base7 = json.object_set(base6, "empty-array", empty_array)?
+    let base8 = json.object_set(base7, "empty-object", empty_object)?
+    let base9 = json.object_set(base8, "quote\"\\key", bool_value)?
+    let base = json.object_set(base9, "café", int_value)?
+
+    let items_view = json.field(base, "items")?
+    let first_item = json.array_get(items_view, 0)?
+    let appended_items = json.array_append(items_view, nested_object)?
+    let changed_items = json.object_set(base, "items", appended_items)?
+    let final_value = json.object_set(changed_items, "slash/key", int_value)?
+
+    let final_json = json.stringify(final_value)?
+    let base_json = json.stringify(base)?
+    let view_json = json.stringify(items_view)?
+    let first_json = json.stringify(first_item)?
+    let appended_json = json.stringify(appended_items)?
+    io.print(final_json)
+    io.print(base_json)
+    io.print(view_json)
+    io.print(first_json)
+    io.print(appended_json)
+    io.print(json.stringify(empty_array)?)
+    io.print(json.stringify(empty_object)?)
+
+    let final_int_value = json.field(final_value, "slash/key")?
+    io.print_int(json.as_int(final_int_value)?)
+    let final_float_value = json.field(final_value, "fraction")?
+    let final_float = json.as_float(final_float_value)?
+    if final_float == 1.25 {
+        io.print("float-ok")
+    } else {
+        io.print("float-bad")
+    }
+    let final_bool_value = json.field(final_value, "enabled")?
+    if json.as_bool(final_bool_value)? {
+        io.print("bool-ok")
+    } else {
+        io.print("bool-bad")
+    }
+    let final_null_value = json.field(final_value, "nothing")?
+    if json.is_null(final_null_value) {
+        io.print("null-ok")
+    } else {
+        io.print("null-bad")
+    }
+    let final_string_value = json.field(final_value, "label")?
+    io.print(json.as_string(final_string_value)?)
+    io.print_int(json.object_len(final_value)?)
+
+    let wrong_array = match json.array_append(first_item, int_value) {
+        Ok(_) => "wrong-type-missed",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong-error",
+    }
+    let appended_first_item = json.array_get(appended_items, 0)?
+    let rebased_wrong_array = match json.array_append(appended_first_item, int_value) {
+        Ok(_) => "wrong-type-missed",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong-error",
+    }
+    let slash_value = json.field(final_value, "slash/key")?
+    let wrong_object = match json.object_set(slash_value, "child", bool_value) {
+        Ok(_) => "wrong-type-missed",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong-error",
+    }
+    io.print(wrong_array)
+    io.print(rebased_wrong_array)
+    io.print(wrong_object)
+    io.print("json-builder-ok")
+    return Ok(())
+}

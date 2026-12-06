@@ -747,6 +747,7 @@ fn infer_value_types(
             Inst::TomlGetInt { .. } => Some(Type::TomlIntResult),
             Inst::TomlGetBool { .. } => Some(Type::TomlBoolResult),
             Inst::TomlApplySchema { .. } => Some(Type::TomlSchemaResult),
+            Inst::JsonBuild { .. } => Some(Type::JsonValueResult),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -861,6 +862,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::JsonBuild { result, .. }
         | Inst::TomlParse { result, .. }
         | Inst::TomlGetString { result, .. }
         | Inst::TomlGetInt { result, .. }
@@ -1018,6 +1020,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::EnvGet { name, .. } => vec![*name],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::JsonBuild { arguments, .. } => arguments.clone(),
         Inst::TomlParse { input, .. } => vec![*input],
         Inst::TomlGetString { document, path, .. }
         | Inst::TomlGetInt { document, path, .. }
@@ -1346,6 +1349,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         | Inst::JsonAsBool { value, .. }
         | Inst::JsonAsFloat { value, .. }
         | Inst::JsonIsNull { value, .. } => apply(value),
+        Inst::JsonBuild { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::TestAssertEqInt {
             expected, actual, ..
         } => {

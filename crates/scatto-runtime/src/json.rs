@@ -12,6 +12,8 @@ use crate::{
     validate_text_object,
 };
 
+mod build;
+
 const JSON_MAX_DEPTH: usize = 128;
 const JSON_MAX_NODES: usize = 1_000_000;
 const JSON_INITIAL_NODE_CAPACITY_MAX: usize = 4_096;
@@ -963,6 +965,35 @@ unsafe fn read_value(pointer: *const u8) -> (JsonDocument, u32) {
     let document = JsonDocument::open(document);
     document.node(index);
     (document, index)
+}
+
+/// Constructs a typed JSON value or a modified immutable JSON value.
+///
+/// # Safety
+///
+/// The pointer arguments must match `operation`: managed strings for string
+/// operands and live 16-byte JSON `Value` slots for value operands. `output`
+/// must point to 24 writable bytes for `Result<Value, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_build(
+    operation: u32,
+    first: u64,
+    second: u64,
+    third: u64,
+    output: *mut u8,
+) {
+    if output.is_null() {
+        runtime_failure("scatto runtime: null JSON result storage\n");
+    }
+    // SAFETY: this ABI boundary receives compiler-generated calls whose pointer
+    // operands are kept rooted and live for the duration of the call.
+    match unsafe { build::construct(operation, first, second, third) } {
+        Ok(document) => match document.finish() {
+            Ok(document) => write_json_value_result(output, document, 0),
+            Err(failure) => write_error_result(output, failure),
+        },
+        Err(failure) => write_error_result(output, failure),
+    }
 }
 
 /// Parses one bounded JSON document into managed `Value`.

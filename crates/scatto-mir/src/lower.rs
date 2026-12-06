@@ -13,8 +13,8 @@ use scatto_types::{
 
 use crate::model::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, HttpBodyMode, HttpServerValueOp,
-    Inst, Local, LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator,
-    TrapCode, UnaryOp, ValueId,
+    Inst, JsonBuildOperation, Local, LocalId, LocalKind, NumericOp, Program, Signature,
+    TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1972,6 +1972,42 @@ impl<'a> FunctionLowerer<'a> {
                         })
                     }
                     CallTarget::Builtin(
+                        function @ (BuiltinFunction::JsonNull
+                        | BuiltinFunction::JsonBoolValue
+                        | BuiltinFunction::JsonIntValue
+                        | BuiltinFunction::JsonFloatValue
+                        | BuiltinFunction::JsonStringValue
+                        | BuiltinFunction::JsonArray
+                        | BuiltinFunction::JsonObject
+                        | BuiltinFunction::JsonArrayAppend
+                        | BuiltinFunction::JsonObjectSet),
+                    ) => {
+                        let operation = match function {
+                            BuiltinFunction::JsonNull => JsonBuildOperation::Null,
+                            BuiltinFunction::JsonBoolValue => JsonBuildOperation::Bool,
+                            BuiltinFunction::JsonIntValue => JsonBuildOperation::Int,
+                            BuiltinFunction::JsonFloatValue => JsonBuildOperation::Float,
+                            BuiltinFunction::JsonStringValue => JsonBuildOperation::String,
+                            BuiltinFunction::JsonArray => JsonBuildOperation::Array,
+                            BuiltinFunction::JsonObject => JsonBuildOperation::Object,
+                            BuiltinFunction::JsonArrayAppend => JsonBuildOperation::ArrayAppend,
+                            BuiltinFunction::JsonObjectSet => JsonBuildOperation::ObjectSet,
+                            _ => unreachable!("JSON build builtin match is exhaustive"),
+                        };
+                        if values.len() != operation.argument_types().len() {
+                            return Err(self.invalid(
+                                "json constructor argument count differs from its checked signature",
+                                Some(expression.span.clone()),
+                            ));
+                        }
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonBuild {
+                            result,
+                            operation,
+                            arguments: values,
+                        })
+                    }
+                    CallTarget::Builtin(
                         function @ (BuiltinFunction::NumericCheckedAdd
                         | BuiltinFunction::NumericCheckedSub
                         | BuiltinFunction::NumericCheckedMul
@@ -3445,6 +3481,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonAsBool { result, .. }
             | Inst::JsonAsFloat { result, .. }
             | Inst::JsonIsNull { result, .. }
+            | Inst::JsonBuild { result, .. }
             | Inst::TomlParse { result, .. }
             | Inst::TomlGetString { result, .. }
             | Inst::TomlGetInt { result, .. }

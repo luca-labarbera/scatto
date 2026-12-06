@@ -13,7 +13,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.env`, `std.process` | M3/4 | approved env/process, explicit args, no shell default |
 | `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
 | `std.time.sleep` | X3.18 | cancellable monotonic sleep in async functions via `await`, with Clock and Task effects |
-| `std.json` | M3 | bounded parser/encoder over opaque `Value`, path-aware `JsonError`, typed access to parsed object fields and arrays; construction and typed codecs deferred |
+| `std.json` | M3 | bounded parser, encoder and typed construction over opaque `Value`, path-aware `JsonError`, typed access to object fields and arrays; generic codecs deferred |
 | `std.toml` | X3.17 | bounded parser, typed String/Int/Bool lookup, and scalar schema validation with explicit defaults |
 | `std.log` | M3 | structured logs, redact secrets, Console effect |
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |
@@ -289,9 +289,8 @@ the boundary with HTTP and HTML charset discovery.
 
 ADR 0028 resolves G024 provisionally for this slice by implementing the more
 concrete five-function signature set. `Value` is a fixed built-in managed type
-and is opaque at the source boundary: source programs cannot construct it,
-inspect its variants or access its fields directly. The runtime stores one
-immutable flat document with tagged Null, Bool, Number, String, Array and
+and is opaque at the source boundary. Programs use library functions to create
+and inspect values. The runtime stores one immutable flat document with tagged Null, Bool, Number, String, Array and
 Object nodes. `JsonNumber` is internal and the original valid JSON number
 token is preserved; parsing never narrows through floating point.
 
@@ -326,9 +325,14 @@ D180/ADR 0142 adds `std.json.object_keys(Value) -> Result<Array<String>, JsonErr
 It copies decoded keys in document order, returns an empty array for an empty
 object and reports `WrongType` at the selected path for non-objects.
 
-Typed codec descriptors, source-level `Value` construction, object iteration
-and generic `json.decode<T>` remain deferred. They require a separate
-owner-approved contract and must not be inferred from this dynamic slice. No
+D202/ADR 0166 adds typed scalar, empty-array and empty-object constructors,
+plus immutable `array_append` and `object_set`. Both return a fresh bounded
+`Value`. Key replacement uses the exact decoded name and preserves its slot.
+The [library signatures](17-library-api.md) include all nine operations.
+
+Typed codec descriptors and generic `json.decode<T>` remain deferred. Object
+keys can be iterated with `object_keys` and looked up with `field`. A dedicated
+entry iterator remains outside this API. No
 `Any`, raw native-memory exposure or logging of the complete input document is
 introduced.
 

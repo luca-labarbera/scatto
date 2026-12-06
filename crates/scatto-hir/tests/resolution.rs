@@ -3,9 +3,9 @@ use std::sync::Arc;
 use scatto_diagnostics::DiagnosticCode;
 use scatto_effects::Effect;
 use scatto_hir::{
-    Analysis, AnalysisOptions, BuiltinFunction, CallTarget, ElseBranch, HirExpr, HirExprKind,
-    HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, ParsedModuleSource, Type,
-    TypeDeclKind, ValueRef, analyze, analyze_parsed, analyze_with_options,
+    Analysis, AnalysisOptions, BuiltinFunction, BuiltinModule, CallTarget, ElseBranch, HirExpr,
+    HirExprKind, HirFunction, HirModule, HirStmt, LocalKind, ModuleSource, ParsedModuleSource,
+    Type, TypeDeclKind, ValueRef, analyze, analyze_parsed, analyze_with_options,
 };
 use scatto_syntax::{ParseSnapshot, parse};
 
@@ -693,13 +693,12 @@ fn main() -> Result<Bytes, RandomError> effects [Random] {
 fn std_json_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
         "src/main.sctt",
-        "\
-import std.json
+        r#"import std.json
 
 fn main() -> Result<Value, JsonError> {
-    return json.parse(\"null\")
+    return json.parse("null")
 }
-",
+"#,
     )]);
 
     assert!(
@@ -733,6 +732,78 @@ fn main() -> Result<Value, JsonError> {
         BuiltinFunction::JsonAsInt.return_type(),
         Type::IntJsonResult
     );
+}
+
+#[test]
+fn std_json_constructors_resolve_to_pure_json_value_results() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        r#"import std.json
+
+fn construct(value: Value, key: String) -> Unit {
+    let _null = json.null_value()
+    let _bool = json.bool_value(true)
+    let _int = json.int_value(7)
+    let _float = json.float_value(1.5)
+    let _string = json.string_value("value")
+    let _array = json.array()
+    let _object = json.object()
+    let _appended = json.array_append(value, value)
+    let _updated = json.object_set(value, key, value)
+}
+"#,
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let construct = function(&analysis, "src/main.sctt", "construct");
+    assert_eq!(
+        calls(construct),
+        [
+            CallTarget::Builtin(BuiltinFunction::JsonNull),
+            CallTarget::Builtin(BuiltinFunction::JsonBoolValue),
+            CallTarget::Builtin(BuiltinFunction::JsonIntValue),
+            CallTarget::Builtin(BuiltinFunction::JsonFloatValue),
+            CallTarget::Builtin(BuiltinFunction::JsonStringValue),
+            CallTarget::Builtin(BuiltinFunction::JsonArray),
+            CallTarget::Builtin(BuiltinFunction::JsonObject),
+            CallTarget::Builtin(BuiltinFunction::JsonArrayAppend),
+            CallTarget::Builtin(BuiltinFunction::JsonObjectSet),
+        ]
+    );
+
+    let signatures = [
+        (BuiltinFunction::JsonNull, &[][..]),
+        (BuiltinFunction::JsonBoolValue, &[Type::Bool][..]),
+        (BuiltinFunction::JsonIntValue, &[Type::Int][..]),
+        (BuiltinFunction::JsonFloatValue, &[Type::Float][..]),
+        (BuiltinFunction::JsonStringValue, &[Type::String][..]),
+        (BuiltinFunction::JsonArray, &[][..]),
+        (BuiltinFunction::JsonObject, &[][..]),
+        (
+            BuiltinFunction::JsonArrayAppend,
+            &[Type::JsonValue, Type::JsonValue][..],
+        ),
+        (
+            BuiltinFunction::JsonObjectSet,
+            &[Type::JsonValue, Type::String, Type::JsonValue][..],
+        ),
+    ];
+    for (builtin, parameters) in signatures {
+        assert!(BuiltinFunction::ALL.contains(&builtin));
+        assert_eq!(
+            BuiltinFunction::from_member(BuiltinModule::StdJson, builtin.name()),
+            Some(builtin)
+        );
+        assert_eq!(builtin.module(), BuiltinModule::StdJson);
+        assert_eq!(builtin.parameter_types(), parameters);
+        assert_eq!(builtin.return_type(), Type::JsonValueResult);
+        assert!(builtin.parameter_modes().is_empty());
+        assert!(builtin.effects().is_empty());
+    }
 }
 
 #[test]

@@ -1063,3 +1063,21 @@ The runtime reads the captured status from a live generation-checked buffered
 and leaves the response available for its body accessor or explicit close. An
 invalid or stale handle fails closed at the runtime boundary. The optional
 network adapter ABI is unchanged.
+
+
+## Typed JSON construction (ABI 0.50.0, D202)
+
+```text
+scatto_rt_json_build(operation: u32, first: u64, second: u64,
+                     third: u64, output: *mut u8)
+```
+
+The operation tags are in `scatto_abi::json`. The output is the existing
+24-byte `Result<Value, JsonError>` slot. Empty constructors use zero argument
+words. Scalar operations use the first word for Bool (`0` or `1`), signed
+Int bits, binary64 Float bits or a rooted String pointer. Append takes two
+rooted 16-byte `Value` aggregate addresses. Set takes the target aggregate
+address, a rooted managed key String pointer and the replacement aggregate
+address. Unused words are zero. Successful results own a fresh flat document
+and use the existing `Value` root layout. The input values remain rooted
+until the call returns.

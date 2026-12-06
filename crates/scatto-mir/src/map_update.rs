@@ -341,6 +341,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::JsonBuild { result, .. }
         | Inst::TomlParse { result, .. }
         | Inst::TomlGetString { result, .. }
         | Inst::TomlGetInt { result, .. }
@@ -492,6 +493,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::PathJoin { base, child, .. } => vec![*base, *child],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::JsonBuild { arguments, .. } => arguments.clone(),
         Inst::TomlParse { input, .. } => vec![*input],
         Inst::TomlGetString { document, path, .. }
         | Inst::TomlGetInt { document, path, .. }

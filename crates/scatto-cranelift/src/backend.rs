@@ -307,6 +307,7 @@ struct RuntimeIds {
     json_as_bool: FuncId,
     json_as_float: FuncId,
     json_is_null: FuncId,
+    json_build: FuncId,
     toml_parse: FuncId,
     toml_get: FuncId,
     toml_apply_schema: FuncId,
@@ -420,6 +421,7 @@ struct RuntimeRefs {
     json_as_bool: FuncRef,
     json_as_float: FuncRef,
     json_is_null: FuncRef,
+    json_build: FuncRef,
     toml_parse: FuncRef,
     toml_get: FuncRef,
     toml_apply_schema: FuncRef,
@@ -857,6 +859,7 @@ fn define_async_poll(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -2112,6 +2115,7 @@ fn instruction_result_type(
         Inst::JsonParse { result, .. }
         | Inst::JsonField { result, .. }
         | Inst::JsonArrayGet { result, .. } => (*result, Type::JsonValueResult),
+        Inst::JsonBuild { result, .. } => (*result, Type::JsonValueResult),
         Inst::JsonHasField { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
             (*result, Type::StringJsonResult)
@@ -2968,6 +2972,7 @@ fn define_mir_function(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -5527,6 +5532,78 @@ impl FunctionEmitter<'_, '_> {
                 self.builder
                     .ins()
                     .call(self.runtime_refs.json_parse, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::JsonValueResult,
+                )
+            }
+            Inst::JsonBuild {
+                result,
+                operation,
+                arguments,
+            } => {
+                let expected = operation.argument_types();
+                if arguments.len() != expected.len() {
+                    return Err(CodegenError::Internal(format!(
+                        "json build operation {operation:?} expects {} verified argument(s), found {}",
+                        expected.len(),
+                        arguments.len()
+                    )));
+                }
+                if expected.len() > 3 {
+                    return Err(CodegenError::Internal(
+                        "json build operation exceeds the runtime ABI argument capacity".to_owned(),
+                    ));
+                }
+
+                // The runtime ABI has three argument words followed by the
+                // aggregate result pointer. Zero unused words to keep every
+                // operation on the same fixed signature.
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let mut words = [zero; 3];
+                for (index, (argument, expected_type)) in
+                    arguments.iter().zip(expected.iter()).enumerate()
+                {
+                    let actual_type = self.value_type(*argument)?;
+                    if actual_type != *expected_type {
+                        return Err(CodegenError::Internal(format!(
+                            "json build operation {operation:?} argument type changed after MIR verification: expected {expected_type:?}, found {actual_type:?}"
+                        )));
+                    }
+                    words[index] = if *expected_type == Type::JsonValue {
+                        self.aggregate_address(*argument)?
+                    } else {
+                        let scalar = self.scalar(*argument)?;
+                        let scalar_type =
+                            machine_type(self.program, *expected_type).ok_or_else(|| {
+                                CodegenError::Internal(
+                                    "json build scalar argument has no machine type".to_owned(),
+                                )
+                            })?;
+                        if scalar_type == types::F64 {
+                            self.builder
+                                .ins()
+                                .bitcast(types::I64, MemFlagsData::new(), scalar)
+                        } else if scalar_type == types::I64 {
+                            scalar
+                        } else {
+                            self.builder.ins().uextend(types::I64, scalar)
+                        }
+                    };
+                }
+
+                let operation = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(operation.as_u32()));
+                let slot = self.text_result_slot(Type::JsonValueResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder.ins().call(
+                    self.runtime_refs.json_build,
+                    &[operation, words[0], words[1], words[2], output],
+                );
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(
                     *result,
@@ -8516,6 +8593,13 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64],
             Some(types::I8),
+        )?,
+        json_build: import(
+            module,
+            scatto_abi::RUNTIME_JSON_BUILD_SYMBOL,
+            call_conv,
+            &[types::I32, types::I64, types::I64, types::I64, types::I64],
+            None,
         )?,
         toml_parse: import(
             module,

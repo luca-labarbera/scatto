@@ -58,7 +58,7 @@ mod tests {
         let info = VersionInfo::current();
 
         assert_eq!(info.compiler, "0.2.0");
-        assert_eq!(info.abi, "0.49.0");
+        assert_eq!(info.abi, "0.50.0");
         assert_eq!(info.std, "0.2.0");
         assert_eq!(info.schema, 1);
         assert_eq!(info.edition, "2026");

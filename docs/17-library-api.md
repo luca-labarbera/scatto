@@ -130,6 +130,15 @@ std.time.unix_ms() -> Int effects [Clock]
 await std.time.sleep(delay_ms: Int) -> Result<Unit, TaskError> effects [Clock, Task]
 std.random.secure_bytes(n: Int) -> Result<Bytes, RandomError> effects [Random]
 std.json.parse(input: String) -> Result<Value, JsonError>
+std.json.null_value() -> Result<Value, JsonError>
+std.json.bool_value(value: Bool) -> Result<Value, JsonError>
+std.json.int_value(value: Int) -> Result<Value, JsonError>
+std.json.float_value(value: Float) -> Result<Value, JsonError>
+std.json.string_value(value: String) -> Result<Value, JsonError>
+std.json.array() -> Result<Value, JsonError>
+std.json.object() -> Result<Value, JsonError>
+std.json.array_append(array: Value, value: Value) -> Result<Value, JsonError>
+std.json.object_set(object: Value, key: String, value: Value) -> Result<Value, JsonError>
 std.json.stringify(value: Value) -> Result<String, JsonError>
 std.json.field(value: Value, name: String) -> Result<Value, JsonError>
 std.json.has_field(value: Value, name: String) -> Result<Bool, JsonError>
@@ -172,8 +181,7 @@ ReadFile affine; read_chunk borrows, close_read consumes. EOF empty Bytes, error
 The original `std.json` surface is implemented under provisional ADR 0028;
 D173/D175 add array access and strict scalar decoders, and D178 adds object
 membership. `Value` is a built-in managed type but is opaque at the source
-boundary:
-there are no constructors, direct variants or field operations. The runtime
+boundary. Construct and inspect it through `std.json` functions. The runtime
 stores one immutable flat document. `JsonError` carries an RFC 6901 path and
 has the closed variants `Syntax`, `MissingField`, `WrongType`, `Range`, `Limit`
 and `DuplicateKey`. `parse` accepts one complete UTF-8 value and rejects
@@ -199,6 +207,14 @@ path-aware `WrongType`/`Range` errors; the underlying document still preserves
 the original number token. `is_null` is a pure predicate. Runtime ABI 0.36.0
 adds three native entries. The signatures are implemented under the approved
 contracts.
+
+D202/ADR 0166 adds pure scalar and empty-container builders plus immutable
+append and set. A set compares exact decoded key bytes, retains the position
+of a replaced member and appends a new member last. The result is a fresh
+bounded document rooted at the selected container. Existing inputs and
+subviews remain usable. Wrong-target errors report the original target path.
+`float_value` returns `Range` for non-finite values. Oversized results return
+`Limit`. The ABI change adds one base-runtime entry.
 
 `RandomError` is closed: `Limit` rejects a negative or over-64-MiB length before
 allocation, while `Unavailable` reports a complete source failure. The
