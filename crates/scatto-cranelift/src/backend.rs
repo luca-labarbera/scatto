@@ -341,6 +341,7 @@ struct RuntimeIds {
     http_stream_header_values: FuncId,
     http_stream_close: FuncId,
     http_response_header_values: FuncId,
+    http_response_status: FuncId,
     http_get_task: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
@@ -455,6 +456,7 @@ struct RuntimeRefs {
     http_stream_header_values: FuncRef,
     http_stream_close: FuncRef,
     http_response_header_values: FuncRef,
+    http_response_status: FuncRef,
     http_get_task: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
@@ -907,6 +909,8 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_stream_close, builder.func),
             http_response_header_values: module
                 .declare_func_in_func(runtime_ids.http_response_header_values, builder.func),
+            http_response_status: module
+                .declare_func_in_func(runtime_ids.http_response_status, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -2205,6 +2209,7 @@ fn instruction_result_type(
             (*result, ty)
         }
         Inst::HttpStreamStatus { result, .. } => (*result, Type::Int),
+        Inst::HttpResponseStatus { result, .. } => (*result, Type::Int),
         Inst::HttpStreamHeaderValues { result, .. } => (*result, Type::StringArray),
         Inst::HttpStreamClose { result, .. } => (*result, Type::Unit),
         Inst::HttpSessionClose { result, .. } => (*result, Type::Unit),
@@ -3032,6 +3037,8 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_stream_close, builder.func),
             http_response_header_values: module
                 .declare_func_in_func(runtime_ids.http_response_header_values, builder.func),
+            http_response_status: module
+                .declare_func_in_func(runtime_ids.http_response_status, builder.func),
             http_get_task: module.declare_func_in_func(runtime_ids.http_get_task, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -4393,6 +4400,15 @@ impl FunctionEmitter<'_, '_> {
                 );
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::StringArray)
+            }
+            Inst::HttpResponseStatus { result, response } => {
+                let response = self.scalar(*response)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.http_response_status, &[response]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::Int)
             }
             Inst::HttpStreamStatus { result, stream } => {
                 let stream = self.scalar(*stream)?;
@@ -8740,6 +8756,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        http_response_status: import(
+            module,
+            scatto_abi::RUNTIME_HTTP_RESPONSE_STATUS_SYMBOL,
+            call_conv,
+            &[types::I64],
             Some(types::I64),
         )?,
         http_get_task: import(

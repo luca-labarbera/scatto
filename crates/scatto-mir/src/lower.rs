@@ -2214,6 +2214,19 @@ impl<'a> FunctionLowerer<'a> {
                             name: *name,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::HttpResponseStatus) => {
+                        let [response] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "http.response_status requires one response",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpResponseStatus {
+                            result,
+                            response: *response,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::HttpSessionCreate) => {
                         let [options] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3346,6 +3359,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpClose { result, .. }
             | Inst::SqliteCall { result, .. }
             | Inst::HttpResponseHeaderValues { result, .. }
+            | Inst::HttpResponseStatus { result, .. }
             | Inst::HttpSessionCreate { result, .. }
             | Inst::HttpSessionGet { result, .. }
             | Inst::HttpSessionStream { result, .. }

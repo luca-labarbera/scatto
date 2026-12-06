@@ -1111,6 +1111,7 @@ pub enum BuiltinFunction {
     HttpBodyBytes,
     HttpBodyText,
     HttpClose,
+    HttpResponseStatus,
     HttpResponseHeaderValues,
     HttpSessionCreate,
     HttpSessionGet,
@@ -1269,6 +1270,7 @@ impl BuiltinFunction {
         Self::HttpBodyBytes,
         Self::HttpBodyText,
         Self::HttpClose,
+        Self::HttpResponseStatus,
         Self::HttpResponseHeaderValues,
         Self::HttpSessionCreate,
         Self::HttpSessionGet,
@@ -1421,6 +1423,7 @@ impl BuiltinFunction {
             Self::HttpBodyBytes => "body_bytes",
             Self::HttpBodyText => "body_text",
             Self::HttpClose => "close",
+            Self::HttpResponseStatus => "response_status",
             Self::HttpResponseHeaderValues => "response_header_values",
             Self::HttpSessionCreate => "session",
             Self::HttpSessionGet => "session_get",
@@ -1566,6 +1569,7 @@ impl BuiltinFunction {
             | Self::HttpBodyBytes
             | Self::HttpBodyText
             | Self::HttpClose
+            | Self::HttpResponseStatus
             | Self::HttpResponseHeaderValues
             | Self::HttpSessionCreate
             | Self::HttpSessionGet
@@ -1739,6 +1743,7 @@ impl BuiltinFunction {
             Self::HttpWithRedirectOrigin => &[Type::SessionOptions, Type::String],
             Self::HttpBodyBytes | Self::HttpBodyText => &[Type::Response, Type::Int],
             Self::HttpClose => &[Type::Response],
+            Self::HttpResponseStatus => &[Type::Response],
             Self::HttpResponseHeaderValues => &[Type::Response, Type::String],
             Self::HttpSessionCreate => &[Type::SessionOptions],
             Self::HttpSessionGet => &[Type::HttpSession, Type::String, Type::RequestOptions],
@@ -1882,6 +1887,7 @@ impl BuiltinFunction {
             | Self::TestAssertEqInt
             | Self::TestAssertBool => Type::Unit,
             Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
+            Self::HttpResponseStatus => Type::Int,
             Self::HttpResponseHeaderValues => Type::StringArray,
             Self::HttpSessionCreate => Type::HttpSessionResult,
             Self::HttpSessionGet | Self::HttpSessionStream | Self::HttpStreamNext => Type::Error,
@@ -1985,6 +1991,7 @@ impl BuiltinFunction {
             | Self::HttpWithHeader
             | Self::HttpSessionOptions
             | Self::HttpWithRedirectOrigin
+            | Self::HttpResponseStatus
             | Self::HttpResponseHeaderValues
             | Self::HttpStreamStatus
             | Self::HttpStreamHeaderValues
@@ -2118,6 +2125,7 @@ impl BuiltinFunction {
                 ParameterMode::Value,
             ],
             Self::HttpSessionClose => &[ParameterMode::Consume],
+            Self::HttpResponseStatus => &[ParameterMode::Borrow],
             Self::HttpResponseHeaderValues => &[ParameterMode::Borrow, ParameterMode::Value],
             Self::HttpStreamNext => &[ParameterMode::Borrow, ParameterMode::Value],
             Self::HttpStreamStatus => &[ParameterMode::Borrow],
@@ -2239,6 +2247,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdHttp, "body_bytes") => Some(Self::HttpBodyBytes),
             (BuiltinModule::StdHttp, "body_text") => Some(Self::HttpBodyText),
             (BuiltinModule::StdHttp, "close") => Some(Self::HttpClose),
+            (BuiltinModule::StdHttp, "response_status") => Some(Self::HttpResponseStatus),
             (BuiltinModule::StdHttp, "session") => Some(Self::HttpSessionCreate),
             (BuiltinModule::StdHttp, "session_get") => Some(Self::HttpSessionGet),
             (BuiltinModule::StdHttp, "session_stream") => Some(Self::HttpSessionStream),

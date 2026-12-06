@@ -1032,3 +1032,15 @@ u32 at byte 0. Success stores the document pointer at byte 8. Error stores
 its u32 tag at byte 8 and an i64 Syntax offset or managed String path at
 byte 16 where applicable. The result descriptor traces only the document
 for success or the path for an error that carries one.
+
+## Buffered HTTP response status (ABI 0.48.0, D196)
+
+```text
+scatto_rt_http_response_status(response: i64) -> i64
+```
+
+The runtime reads the captured status from a live generation-checked buffered
+`Response`. The accessor borrows the handle, performs no managed allocation
+and leaves the response available for its body accessor or explicit close. An
+invalid or stale handle fails closed at the runtime boundary. The optional
+network adapter ABI is unchanged.

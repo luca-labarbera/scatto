@@ -193,6 +193,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D193 | IMPLEMENTED | ADR 0155 adds pure `std.toml.apply_schema(TomlDocument, String) -> Result<TomlDocument, TomlSchemaError>`. Scalar rules declare exact paths, types, required values and explicit defaults. Unknown keys are rejected by default. Successful application returns an independent snapshot. Runtime ABI 0.47.0 adds one entry. |
 | D194 | IMPLEMENTED | ADR 0156 scans whole words for bounded variable repetitions of ASCII word-character classes between ordinary word boundaries on ASCII input. The original managed operands, UTF-8 validation, output, match-count and search limits continue to apply. |
 | D195 | IMPLEMENTED | ADR 0157 extends bounded ASCII whole-word substitutions to UTF-8 subjects by checking each Unicode endpoint with the regex engine’s word-character table. Managed operands and all replacement limits remain in force under runtime ABI 0.47.0. |
+| D196 | IMPLEMENTED | ADR 0158 adds bounded HTTPS GET retry with timer backoff, `Retry-After` and caller-owned per-host pacing in `scatto_crawler`. Runtime ABI 0.48.0 adds the pure borrowing `std.http.response_status` accessor. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

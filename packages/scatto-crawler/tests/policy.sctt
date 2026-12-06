@@ -1,0 +1,226 @@
+import lib as crawler
+import std.text
+import std.test as test
+
+fn retry_delay_equals(
+    policy: crawler.RetryPolicy,
+    failed_attempt: Int,
+    expected: Int,
+) -> Unit {
+    let _ = match crawler.retry_delay(policy, failed_attempt) {
+        Ok(actual) => test.assert_eq_int(expected, actual),
+        Err(_) => test.assert_bool(false),
+    }
+}
+
+fn retry_is_invalid(policy: crawler.RetryPolicy, failed_attempt: Int) -> Bool {
+    return match crawler.retry_delay(policy, failed_attempt) {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn rate_wait_equals(
+    state: crawler.RateState,
+    host: String,
+    now_ms: Int,
+    interval_ms: Int,
+    expected: Int,
+) -> Unit {
+    let _ = match crawler.rate_wait(state, host, now_ms, interval_ms) {
+        Ok(actual) => test.assert_eq_int(expected, actual),
+        Err(_) => test.assert_bool(false),
+    }
+}
+
+fn rate_wait_is_invalid(
+    state: crawler.RateState,
+    host: String,
+    now_ms: Int,
+    interval_ms: Int,
+) -> Bool {
+    return match crawler.rate_wait(state, host, now_ms, interval_ms) {
+        Ok(_) => false,
+        Err(crawler.RateError.Invalid) => true,
+        Err(_) => false,
+    }
+}
+
+fn rate_record_or_old(state: crawler.RateState, host: String, started_ms: Int) -> crawler.RateState {
+    return match crawler.rate_record(state, host, started_ms) {
+        Ok(updated) => updated,
+        Err(_) => state,
+    }
+}
+
+fn rate_record_is_invalid(state: crawler.RateState, host: String, started_ms: Int) -> Bool {
+    return match crawler.rate_record(state, host, started_ms) {
+        Ok(_) => false,
+        Err(crawler.RateError.Invalid) => true,
+        Err(_) => false,
+    }
+}
+
+fn rate_record_is_limited(state: crawler.RateState, host: String, started_ms: Int) -> Bool {
+    return match crawler.rate_record(state, host, started_ms) {
+        Ok(_) => false,
+        Err(crawler.RateError.Limit) => true,
+        Err(_) => false,
+    }
+}
+
+fn host_key_or_empty(url: String) -> String {
+    return match crawler.host_key(url) {
+        Ok(host) => host,
+        Err(_) => "",
+    }
+}
+
+fn host_key_rejects(url: String) -> Bool {
+    return match crawler.host_key(url) {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn test_retry_defaults_and_bounded_exponential_delays() -> Unit {
+    let defaults = crawler.retry_defaults()
+    test.assert_eq_int(3, defaults.max_attempts)
+    test.assert_eq_int(100, defaults.initial_delay_ms)
+    test.assert_eq_int(2000, defaults.max_delay_ms)
+    test.assert_eq_int(25, defaults.jitter_ms)
+    test.assert_eq_int(0, defaults.seed)
+
+    let policy = crawler.RetryPolicy {
+        max_attempts: 4,
+        initial_delay_ms: 10,
+        max_delay_ms: 25,
+        jitter_ms: 0,
+        seed: 17,
+    }
+    retry_delay_equals(policy, 1, 10)
+    retry_delay_equals(policy, 2, 20)
+    retry_delay_equals(policy, 3, 25)
+    test.assert_bool(retry_is_invalid(policy, 0))
+    test.assert_bool(retry_is_invalid(policy, 4))
+}
+
+fn test_retry_jitter_is_deterministic_for_signed_minimum_seed() -> Unit {
+    let minimum_seed = -9223372036854775807 - 1
+    let policy = crawler.RetryPolicy {
+        max_attempts: 6,
+        initial_delay_ms: 100,
+        max_delay_ms: 1000,
+        jitter_ms: 25,
+        seed: minimum_seed,
+    }
+    let first = match crawler.retry_delay(policy, 1) {
+        Ok(delay) => delay,
+        Err(_) => -1,
+    }
+    let repeated = match crawler.retry_delay(policy, 1) {
+        Ok(delay) => delay,
+        Err(_) => -1,
+    }
+    test.assert_bool(first >= 100 && first <= 125)
+    test.assert_eq_int(first, repeated)
+}
+
+fn test_retry_rejects_out_of_contract_policy_values() -> Unit {
+    test.assert_bool(retry_is_invalid(crawler.RetryPolicy {
+                max_attempts: 7,
+                initial_delay_ms: 1,
+                max_delay_ms: 10,
+                jitter_ms: 0,
+                seed: 0,
+            }, 1))
+    test.assert_bool(retry_is_invalid(crawler.RetryPolicy {
+                max_attempts: 2,
+                initial_delay_ms: 60001,
+                max_delay_ms: 60000,
+                jitter_ms: 0,
+                seed: 0,
+            }, 1))
+    test.assert_bool(retry_is_invalid(crawler.RetryPolicy {
+                max_attempts: 2,
+                initial_delay_ms: 11,
+                max_delay_ms: 10,
+                jitter_ms: 0,
+                seed: 0,
+            }, 1))
+    test.assert_bool(retry_is_invalid(crawler.RetryPolicy {
+                max_attempts: 2,
+                initial_delay_ms: 1,
+                max_delay_ms: 10,
+                jitter_ms: -1,
+                seed: 0,
+            }, 1))
+}
+
+fn test_rate_limit_tracks_each_host_and_latest_start() -> Unit {
+    let empty = crawler.rate_empty()
+    let first = rate_record_or_old(empty, "example.com", 1000)
+    rate_wait_equals(first, "example.com", 1050, 100, 50)
+    rate_wait_equals(first, "other.example", 1050, 100, 0)
+
+    let updated = rate_record_or_old(first, "example.com", 1100)
+    rate_wait_equals(first, "example.com", 1050, 100, 50)
+    rate_wait_equals(updated, "example.com", 1150, 100, 50)
+    test.assert_bool(rate_wait_is_invalid(updated, "example.com", 1099, 100))
+    test.assert_bool(rate_record_is_invalid(updated, "example.com", 1050))
+    rate_wait_equals(updated, "example.com", 1150, 100, 50)
+}
+
+fn test_rate_limit_rejects_invalid_clock_and_interval_values() -> Unit {
+    let empty = crawler.rate_empty()
+    test.assert_bool(rate_wait_is_invalid(empty, "", 0, 10))
+    test.assert_bool(rate_wait_is_invalid(empty, "example.com", -1, 10))
+    test.assert_bool(rate_wait_is_invalid(empty, "example.com", 0, 60001))
+    test.assert_bool(rate_record_is_invalid(empty, "example.com", -1))
+}
+
+fn test_rate_limit_caps_distinct_hosts_without_evicting() -> Unit {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz"
+    let mut state = crawler.rate_empty()
+    let mut width = 1
+    while width <= 8 {
+        let mut start = 0
+        while start < 16 {
+            let key = text.slice_bytes(alphabet, start, start + width)
+            state = match key {
+                Ok(host) => rate_record_or_old(state, host, 1000),
+                Err(_) => state,
+            }
+            start = start + 1
+        }
+        width = width + 1
+    }
+
+    rate_wait_equals(state, "pqrstuvw", 1001, 100, 99)
+    test.assert_bool(rate_record_is_limited(state, "overflow.example", 1001))
+    let updated = rate_record_or_old(state, "a", 1001)
+    rate_wait_equals(updated, "a", 1002, 100, 99)
+}
+
+fn test_host_key_ignores_path_query_and_port() -> Unit {
+    let first = host_key_or_empty("https://example.com:8443/a/b?q=1")
+    let second = host_key_or_empty("https://example.com/other?next=%2Fpath")
+    test.assert_bool(first == "example.com")
+    test.assert_bool(first == second)
+}
+
+fn test_host_key_accepts_canonical_ipv4() -> Unit {
+    test.assert_bool(host_key_or_empty("https://192.0.2.1:443/path") == "192.0.2.1")
+}
+
+fn test_host_key_rejects_unsafe_or_noncanonical_authorities() -> Unit {
+    test.assert_bool(host_key_rejects("https://EXAMPLE.com/path"))
+    test.assert_bool(host_key_rejects("https://user@example.com/path"))
+    test.assert_bool(host_key_rejects("https://example.com./path"))
+    test.assert_bool(host_key_rejects("https://192.168.01.1/path"))
+    test.assert_bool(host_key_rejects("https://example.com:0/path"))
+    test.assert_bool(host_key_rejects("https://example.com:65536/path"))
+    test.assert_bool(host_key_rejects("https://example.com\\evil.test/path"))
+    test.assert_bool(host_key_rejects("https://?example.com/path"))
+    test.assert_bool(host_key_rejects("https:///example.com/path"))
+}

@@ -279,6 +279,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpClose { result, .. }
         | Inst::SqliteCall { result, .. }
         | Inst::HttpResponseHeaderValues { result, .. }
+        | Inst::HttpResponseStatus { result, .. }
         | Inst::HttpSessionCreate { result, .. }
         | Inst::HttpSessionGet { result, .. }
         | Inst::HttpSessionStream { result, .. }
@@ -413,6 +414,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
         Inst::HttpResponseHeaderValues { response, name, .. } => vec![*response, *name],
+        Inst::HttpResponseStatus { response, .. } => vec![*response],
         Inst::HttpSessionCreate { options, .. } => vec![*options],
         Inst::HttpSessionGet {
             session,

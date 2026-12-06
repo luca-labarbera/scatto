@@ -1,0 +1,597 @@
+import std.array
+import std.http
+import std.map
+import std.regex
+import std.text
+import std.time
+
+pub struct RetryPolicy {
+    pub max_attempts: Int,
+    pub initial_delay_ms: Int,
+    pub max_delay_ms: Int,
+    pub jitter_ms: Int,
+    pub seed: Int,
+}
+
+pub enum RetryPolicyError {
+    Invalid,
+}
+
+enum RetryAfter {
+    Absent,
+    Wait(Int),
+    Defer,
+}
+
+pub fn retry_defaults() -> RetryPolicy {
+    return RetryPolicy {
+        max_attempts: 3,
+        initial_delay_ms: 100,
+        max_delay_ms: 2000,
+        jitter_ms: 25,
+        seed: 0,
+    }
+}
+
+fn valid_retry(policy: RetryPolicy) -> Bool {
+    return (policy.max_attempts >= 1
+        && policy.max_attempts <= 6
+        && policy.initial_delay_ms >= 0
+        && policy.initial_delay_ms <= 60000
+        && policy.max_delay_ms >= 0
+        && policy.max_delay_ms <= 60000
+        && policy.initial_delay_ms <= policy.max_delay_ms
+        && policy.jitter_ms >= 0
+        && policy.jitter_ms <= policy.max_delay_ms)
+}
+
+pub fn retry_delay(policy: RetryPolicy, failed_attempt: Int) -> Result < Int, RetryPolicyError > {
+    if !valid_retry(policy) {
+        return Err(RetryPolicyError.Invalid)
+    }
+    if failed_attempt < 1 || failed_attempt >= policy.max_attempts {
+        return Err(RetryPolicyError.Invalid)
+    }
+
+    let mut base_delay = policy.initial_delay_ms
+    let mut step = 1
+    while step < failed_attempt && base_delay < policy.max_delay_ms {
+        let doubled = base_delay * 2
+        base_delay = min_delay(doubled, policy.max_delay_ms)
+        step = step + 1
+    }
+
+    let available_jitter = min_delay(policy.jitter_ms, policy.max_delay_ms - base_delay)
+    let mut seed = policy.seed % 2147483647
+    if seed < 0 {
+        seed = seed + 2147483647
+    }
+    // Mix the signed seed and attempt with bounded Int arithmetic. The same seed
+    // is reproducible and different callers can supply different seeds.
+    let mixed = (seed * 48271 + failed_attempt * 104729) % 2147483647
+    let jitter = ((mixed * 48271) % 2147483647) % (available_jitter + 1)
+    return Ok(base_delay + jitter)
+}
+
+fn min_delay(first_ms: Int, second_ms: Int) -> Int {
+    if first_ms < second_ms {
+        return first_ms
+    }
+    return second_ms
+}
+
+fn is_retryable_status(status: Int) -> Bool {
+    return (status == 408
+        || status == 429
+        || status == 500
+        || status == 502
+        || status == 503
+        || status == 504)
+}
+
+fn is_retryable_transport(error: HttpError) -> Bool {
+    return match error {
+        HttpError.Timeout => true,
+        HttpError.Connect => true,
+        _ => false,
+    }
+}
+
+fn decimal_digit(character: String) -> Int {
+    if character == "0" {
+        return 0
+    }
+    if character == "1" {
+        return 1
+    }
+    if character == "2" {
+        return 2
+    }
+    if character == "3" {
+        return 3
+    }
+    if character == "4" {
+        return 4
+    }
+    if character == "5" {
+        return 5
+    }
+    if character == "6" {
+        return 6
+    }
+    if character == "7" {
+        return 7
+    }
+    if character == "8" {
+        return 8
+    }
+    if character == "9" {
+        return 9
+    }
+    return -1
+}
+
+fn retry_after_value(value: String, max_delay_ms: Int) -> RetryAfter {
+    if max_delay_ms < 0 || max_delay_ms > 60000 {
+        return RetryAfter.Defer
+    }
+    let length = text.char_count(value)
+    if length < 1 || length > 6 {
+        return RetryAfter.Defer
+    }
+
+    let mut seconds = 0
+    let mut index = 0
+    while index < length {
+        let digit_text = text.slice_bytes(value, index, index + 1)
+        let digit = match digit_text {
+            Ok(character) => decimal_digit(character),
+            Err(_) => -1,
+        }
+        if digit < 0 {
+            return RetryAfter.Defer
+        }
+        seconds = seconds * 10 + digit
+        index = index + 1
+    }
+
+    let delay_ms = seconds * 1000
+    if delay_ms > max_delay_ms {
+        return RetryAfter.Defer
+    }
+    return RetryAfter.Wait(delay_ms)
+}
+
+fn retry_after(headers: Array < String >, max_delay_ms: Int) -> RetryAfter {
+    let header_count = array.len(headers)
+    if header_count == 0 {
+        return RetryAfter.Absent
+    }
+    if header_count != 1 {
+        return RetryAfter.Defer
+    }
+
+    let header_result = array.get(headers, 0)
+    return match header_result {
+        Some(value) => retry_after_value(value, max_delay_ms),
+        None => RetryAfter.Defer,
+    }
+}
+
+pub enum HostError {
+    InvalidUrl,
+}
+
+fn regex_matches(pattern: String, value: String) -> Result < Bool, RegexError > {
+    let compiled = regex.compile(pattern)?
+    return regex.is_match(compiled, value)
+}
+
+fn host_key_matches(pattern: String, value: String) -> Bool {
+    return match regex_matches(pattern, value) {
+        Ok(matches) => matches,
+        Err(_) => false,
+    }
+}
+
+fn host_prefix(url: String) -> Result < Option < String >, RegexError > {
+    let prefix = regex.compile("\\Ahttps://[a-z0-9.-]+")?
+    return regex.find(prefix, url)
+}
+
+pub fn host_key(url: String) -> Result < String, HostError > {
+    // Check the scalar count first. ASCII validation below gives accepted URLs the same byte bound.
+    if text.char_count(url) > 8192 {
+        return Err(HostError.InvalidUrl)
+    }
+
+    let url_pattern = "\\Ahttps://[a-z0-9.-]+(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?]([A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?\\z"
+    if !host_key_matches(url_pattern, url) {
+        return Err(HostError.InvalidUrl)
+    }
+
+    return match host_prefix(url) {
+        Ok(Some(prefix)) => host_key_from_prefix(prefix),
+        _ => Err(HostError.InvalidUrl),
+    }
+}
+
+fn host_key_from_prefix(prefix: String) -> Result < String, HostError > {
+    let host_result = text.slice_bytes(prefix, 8, text.char_count(prefix))
+    return match host_result {
+        Ok(host) => validate_host_key(host),
+        Err(_) => Err(HostError.InvalidUrl),
+    }
+}
+
+fn validate_host_key(host: String) -> Result < String, HostError > {
+    if text.char_count(host) > 253 {
+        return Err(HostError.InvalidUrl)
+    }
+
+    let dns_pattern = "\\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z]([a-z0-9-]{0,61}[a-z0-9])?\\z"
+    let ipv4_pattern = "\\A(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\z"
+    if !host_key_matches(dns_pattern, host) && !host_key_matches(ipv4_pattern, host) {
+        return Err(HostError.InvalidUrl)
+    }
+
+    return Ok(host)
+}
+
+pub struct RateState {
+    hosts: Map < String, Int >,
+}
+
+pub enum RateError {
+    Invalid,
+    Limit,
+}
+
+pub fn rate_empty() -> RateState {
+    return RateState {hosts: map.empty < String, Int > ()}
+}
+
+pub fn rate_wait(
+    state: RateState,
+    host: String,
+    now_ms: Int,
+    interval_ms: Int,
+) -> Result < Int, RateError > {
+    if host == "" || text.char_count(host) > 253 {
+        return Err(RateError.Invalid)
+    }
+    if now_ms < 0 {
+        return Err(RateError.Invalid)
+    }
+    if interval_ms < 0 || interval_ms > 60000 {
+        return Err(RateError.Invalid)
+    }
+
+    return match map.get(state.hosts, host) {
+        Some(last_started_ms) => rate_wait_after(last_started_ms, now_ms, interval_ms),
+        None => rate_wait_for_new_host(state),
+    }
+}
+
+pub fn rate_record(
+    state: RateState,
+    host: String,
+    started_ms: Int,
+) -> Result < RateState, RateError > {
+    if host == "" || text.char_count(host) > 253 {
+        return Err(RateError.Invalid)
+    }
+    if started_ms < 0 {
+        return Err(RateError.Invalid)
+    }
+
+    let last = map.get(state.hosts, host)
+    let backwards = match last {
+        Some(previous) => started_ms < previous,
+        None => false,
+    }
+    if backwards {
+        return Err(RateError.Invalid)
+    }
+    let new_host = match last {
+        Some(_) => false,
+        None => true,
+    }
+    if new_host && map.len(state.hosts) >= 128 {
+        return Err(RateError.Limit)
+    }
+    return Ok(RateState {hosts: map.insert(state.hosts, host, started_ms)})
+}
+
+fn rate_wait_after(last_started_ms: Int, now_ms: Int, interval_ms: Int) -> Result < Int, RateError > {
+    if now_ms < last_started_ms {
+        return Err(RateError.Invalid)
+    }
+
+    let elapsed_ms = now_ms - last_started_ms
+    if elapsed_ms >= interval_ms {
+        return Ok(0)
+    }
+    return Ok(interval_ms - elapsed_ms)
+}
+
+fn rate_wait_for_new_host(state: RateState) -> Result < Int, RateError > {
+    if map.len(state.hosts) >= 128 {
+        return Err(RateError.Limit)
+    }
+    return Ok(0)
+}
+
+pub struct FetchOptions {
+    pub retry: RetryPolicy,
+    pub min_interval_ms: Int,
+    pub timeout_ms: Int,
+    pub max_body_bytes: Int,
+}
+
+pub enum FetchError {
+    InvalidOptions,
+    InvalidUrl,
+    Rate(RateError),
+    Transport(HttpError),
+    Sleep(TaskError),
+    Status(Int),
+    Deferred(Int),
+}
+
+pub struct FetchReply {
+    pub status: Int,
+    pub body: Bytes,
+}
+
+pub struct FetchReport {
+    pub state: RateState,
+    pub attempts: Int,
+    pub result: Result < FetchReply, FetchError >,
+}
+
+enum FetchAttemptOutcome {
+    Reply(FetchReply),
+    Transport(HttpError),
+    Status(Int, Array < String >),
+}
+
+pub fn fetch_defaults() -> FetchOptions {
+    return FetchOptions {
+        retry: retry_defaults(),
+        min_interval_ms: 250,
+        timeout_ms: 10000,
+        max_body_bytes: 1048576,
+    }
+}
+
+fn fetch_attempt_result(outcome: FetchAttemptOutcome) -> Result < FetchReply, FetchError > {
+    return match outcome {
+        FetchAttemptOutcome.Reply(reply) => Ok(reply),
+        FetchAttemptOutcome.Transport(error) => Err(FetchError.Transport(error)),
+        FetchAttemptOutcome.Status(status, _) => Err(FetchError.Status(status)),
+    }
+}
+
+fn fetch_retry_delay_ms(
+    policy: RetryPolicy,
+    failed_attempt: Int,
+) -> Result < Int, FetchError > {
+    return match retry_delay(policy, failed_attempt) {
+        Ok(delay_ms) => Ok(delay_ms),
+        Err(_) => Err(FetchError.InvalidOptions),
+    }
+}
+
+fn max_delay(first_ms: Int, second_ms: Int) -> Int {
+    if first_ms > second_ms {
+        return first_ms
+    }
+    return second_ms
+}
+
+fn fetch_status_retry_delay(
+    status: Int,
+    headers: Array < String >,
+    policy: RetryPolicy,
+    failed_attempt: Int,
+) -> Result < Option < Int >, FetchError > {
+    if !is_retryable_status(status) || failed_attempt >= policy.max_attempts {
+        return Ok(None)
+    }
+
+    let local_delay_ms = fetch_retry_delay_ms(policy, failed_attempt)?
+    let server_delay = retry_after(headers, policy.max_delay_ms)
+    return match server_delay {
+        RetryAfter.Absent => Ok(Some(local_delay_ms)),
+        RetryAfter.Wait(server_delay_ms) => Ok(Some(max_delay(local_delay_ms, server_delay_ms))),
+        RetryAfter.Defer => Err(FetchError.Deferred(status)),
+    }
+}
+
+fn fetch_transport_retry_delay(
+    error: HttpError,
+    policy: RetryPolicy,
+    failed_attempt: Int,
+) -> Result < Option < Int >, FetchError > {
+    if !is_retryable_transport(error) || failed_attempt >= policy.max_attempts {
+        return Ok(None)
+    }
+
+    let delay_ms = fetch_retry_delay_ms(policy, failed_attempt)?
+    return Ok(Some(delay_ms))
+}
+
+fn fetch_retry_delay(
+    outcome: FetchAttemptOutcome,
+    policy: RetryPolicy,
+    failed_attempt: Int,
+) -> Result < Option < Int >, FetchError > {
+    return match outcome {
+        FetchAttemptOutcome.Reply(_) => Ok(None),
+        FetchAttemptOutcome.Transport(error) => fetch_transport_retry_delay(
+            error,
+            policy,
+            failed_attempt
+        ),
+        FetchAttemptOutcome.Status(status, headers) => fetch_status_retry_delay(
+            status,
+            headers,
+            policy,
+            failed_attempt
+        ),
+    }
+}
+
+async fn fetch_once_result(
+    url: String,
+    timeout_ms: Int,
+    max_body_bytes: Int,
+) -> Result < FetchAttemptOutcome, HttpError > effects [Network, Task] {
+    let response_result = await http.get(
+        url,
+        http.options(timeout_ms, 0, max_body_bytes)
+    )
+    let response = response_result?
+    let status = http.response_status(response)
+    if status >= 200 && status <= 299 {
+        let body_result = await http.body_bytes(response, max_body_bytes)
+        let body = body_result?
+        return Ok(FetchAttemptOutcome.Reply(FetchReply {
+                    status: status,
+                    body: body,
+                }))
+    }
+
+    let retry_after_values = http.response_header_values(response, "Retry-After")
+    http.close(response)
+    return Ok(FetchAttemptOutcome.Status(status, retry_after_values))
+}
+
+struct FetchStep {
+    report: FetchReport,
+    next_delay_ms: Option < Int >,
+}
+
+fn rate_result < T > (result: Result < T, RateError >) -> Result < T, FetchError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(FetchError.Rate(error)),
+    }
+}
+
+fn sleep_result(result: Result < Unit, TaskError >) -> Result < Unit, FetchError > {
+    return match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(FetchError.Sleep(error)),
+    }
+}
+
+struct PacedAttempt {
+    state: RateState,
+    outcome: FetchAttemptOutcome,
+}
+
+async fn paced_attempt(
+    state: RateState,
+    host: String,
+    url: String,
+    options: FetchOptions,
+    backoff_ms: Int,
+) -> Result < PacedAttempt, FetchError > effects [Clock, Network, Task] {
+    let rate_delay_ms = rate_result(rate_wait(state, host, time.monotonic_ms(), options.min_interval_ms))?
+    let delay_ms = max_delay(rate_delay_ms, backoff_ms)
+    if delay_ms > 0 {
+        let paused = await time.sleep(delay_ms)
+        let _ = sleep_result(paused)?
+    }
+
+    let updated = rate_result(rate_record(state, host, time.monotonic_ms()))?
+    let request = fetch_once_result(url, options.timeout_ms, options.max_body_bytes)
+    let result = await request
+    let outcome = match result {
+        Ok(value) => value,
+        Err(error) => FetchAttemptOutcome.Transport(error),
+    }
+    return Ok(PacedAttempt {state: updated, outcome: outcome})
+}
+
+fn fetch_step(
+    state: RateState,
+    attempts: Int,
+    result: Result < FetchReply, FetchError >,
+    next_delay_ms: Option < Int >,
+) -> FetchStep {
+    return FetchStep {
+        report: FetchReport {state: state, attempts: attempts, result: result},
+        next_delay_ms: next_delay_ms,
+    }
+}
+
+fn apply_retry_policy(attempt: PacedAttempt, policy: RetryPolicy, count: Int) -> FetchStep {
+    let outcome = attempt.outcome
+    return match fetch_retry_delay(outcome, policy, count) {
+        Ok(delay) => fetch_step(attempt.state, count, fetch_attempt_result(outcome), delay),
+        Err(error) => fetch_step(attempt.state, count, Err(error), None),
+    }
+}
+
+fn attempt_outcome(
+    result: Result < PacedAttempt, FetchError >,
+    previous_state: RateState,
+    previous_count: Int,
+    policy: RetryPolicy,
+) -> FetchStep {
+    return match result {
+        Ok(attempt) => apply_retry_policy(attempt, policy, previous_count + 1),
+        Err(error) => fetch_step(previous_state, previous_count, Err(error), None),
+    }
+}
+
+fn retry_delay_or_done(delay: Option < Int >) -> Int {
+    return match delay {
+        Some(value) => value,
+        None => -1,
+    }
+}
+
+async fn fetch_for_host(
+    state: RateState,
+    host: String,
+    url: String,
+    options: FetchOptions,
+) -> FetchReport effects [Clock, Network, Task] {
+    let first = paced_attempt(state, host, url, options, 0)
+    let first_result = await first
+    let mut step = attempt_outcome(first_result, state, 0, options.retry)
+    let mut delay_ms = retry_delay_or_done(step.next_delay_ms)
+    while delay_ms >= 0 {
+        let last = step.report
+        let next = paced_attempt(last.state, host, url, options, delay_ms)
+        let result = await next
+        step = attempt_outcome(result, last.state, last.attempts, options.retry)
+        delay_ms = retry_delay_or_done(step.next_delay_ms)
+    }
+    return step.report
+}
+
+/// Pass the returned state to the next sequential call, including after an error.
+pub async fn fetch(
+    state: RateState,
+    url: String,
+    options: FetchOptions,
+) -> FetchReport effects [Clock, Network, Task] {
+    if (!valid_retry(options.retry)
+        || options.min_interval_ms < 0
+        || options.min_interval_ms > 60000
+        || options.timeout_ms < 1
+        || options.timeout_ms > 60000
+        || options.max_body_bytes < 1
+        || options.max_body_bytes > 8388608) {
+        return FetchReport {state: state, attempts: 0, result: Err(FetchError.InvalidOptions)}
+    }
+    return match host_key(url) {
+        Ok(host) => await fetch_for_host(state, host, url, options),
+        Err(_) => FetchReport {state: state, attempts: 0, result: Err(FetchError.InvalidUrl)},
+    }
+}

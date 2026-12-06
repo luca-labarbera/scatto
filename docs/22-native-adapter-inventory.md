@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.47.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.48.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -92,6 +92,7 @@ options setter that the API contract does not define.
 | `scatto_rt_http_session` | H | A | create/read | Network | M4.3c ABI 0.28.0: validates options, calls adapter open, and registers the close callback with the owning task for exactly-once cleanup |
 | `scatto_rt_http_session_get_task` | T/H | A | create/read | Network, Task | M4.3c: creates a lazy GET bound to one generation-checked session handle |
 | `scatto_rt_http_session_close` | H | O | release | Network | M4.3c: closes the matching adapter client, pool and opt-in cookie jar exactly once |
+| `scatto_rt_http_response_status` | H | A | read | pure | ABI 0.48.0: reads the status of a live generation-checked buffered response without consuming it |
 | `scatto_rt_http_response_header_values` | H | A | create/read | pure | M4.3c: bounded, rooted `Array<String>` snapshot preserving repeated response header values |
 | `scatto_rt_http_session_stream_task` | T/H | A | create/read | Network, Task | M4.3c ABI 0.29.0: opens a task-owned bounded response stream; cap overflow is a lazy `HttpError.Protocol` result; adapter retains at most one idle drained stream client per live session |
 | `scatto_rt_http_stream_next_task` | T/H | A | read/create | Network, Task | M4.3c ABI 0.29.0: admits one bounded pull and copies each chunk into a rooted managed `Bytes` result |

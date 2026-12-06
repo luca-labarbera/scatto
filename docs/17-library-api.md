@@ -214,10 +214,16 @@ std.http.defaults() -> RequestOptions
 std.http.options(timeout_ms: Int, max_redirects: Int, max_body_bytes: Int) -> RequestOptions effects []
 std.http.header(name: String, value: String) -> Header effects []
 std.http.with_header(options: RequestOptions, header: Header) -> RequestOptions effects []
+std.http.response_status(response: Response) -> Int effects []
 std.http.body_bytes(response: Response, max_bytes: Int) -> Task<Result<Bytes, HttpError>> effects [Network, Task]
 std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, HttpError>> effects [Network, Task]
 std.http.close(response: Response) -> Unit effects [Network]
 ```
+
+`response_status` (D196/ADR 0158) borrows the buffered `Response` and returns
+its captured HTTP status. The caller still consumes the response with a body
+accessor or `close`. The [crawler package](../packages/scatto-crawler/README.md)
+uses the status and response headers for bounded GET retries.
 
 M4.3c contract (ADR 0090/D126, ADR 0102/D140 and ADR 0103/D141; session
 lifecycle, task-owned sessions, repeated response headers and bounded pull

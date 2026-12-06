@@ -2418,6 +2418,27 @@ pub extern "C" fn scatto_rt_http_close(response: i64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+/// Returns the status of an open HTTP response without consuming its handle.
+pub extern "C" fn scatto_rt_http_response_status(response: i64) -> i64 {
+    crate::worker::claim_managed_thread();
+    let Some((index, generation)) = handle_parts(response) else {
+        crate::runtime_failure("scatto runtime: invalid HTTP response handle\n");
+    };
+    let status = {
+        let state = http_state();
+        state
+            .responses
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|record| record.generation == generation)
+            .map(|record| record.status)
+    };
+    status
+        .map(i64::from)
+        .unwrap_or_else(|| crate::runtime_failure("scatto runtime: stale HTTP response handle\n"))
+}
+
+#[unsafe(no_mangle)]
 /// Stores one adapter completion and wakes the owning task.
 ///
 /// `error` is `HTTP_COMPLETION_OK` for a successful response or one of the
@@ -2827,6 +2848,53 @@ mod tests {
             unsafe { ptr::read_unaligned(result.as_ptr().add(1) as *const u32) },
             abi::HTTP_ERROR_BODY_LIMIT
         );
+    }
+
+    #[test]
+    fn response_status_reads_without_consuming_the_response() {
+        let _guard = test_lock();
+        let response =
+            allocate_response(418, Vec::new(), b"hello".to_vec()).expect("response handle");
+        assert_eq!(scatto_rt_http_response_status(response), 418);
+
+        let task = scatto_rt_http_body_task(response, 5, abi::HTTP_BODY_MODE_BYTES, 0);
+        assert_ne!(
+            task, 0,
+            "status inspection must leave body access available"
+        );
+        let mut result = [0u64; 2];
+        // SAFETY: `result` has the ABI result size and is writable for the
+        // duration of the synchronous await call.
+        assert_eq!(
+            unsafe {
+                scatto_rt_task_await(task, result.as_mut_ptr().cast(), 0, abi::HTTP_RESULT_SIZE)
+            },
+            TASK_STATUS_READY
+        );
+        // SAFETY: `result` is a live local buffer initialized by the completed
+        // await call; the tag is stored in its first four bytes.
+        assert_eq!(
+            unsafe { ptr::read_unaligned(result.as_ptr() as *const u32) },
+            abi::HTTP_RESULT_OK
+        );
+        // SAFETY: `result` is a live local buffer initialized by the completed
+        // await call; the payload word is stored in its second slot.
+        let bytes = unsafe { ptr::read_unaligned(result.as_ptr().add(1) as *const usize) };
+        assert_eq!(crate::object_bytes(bytes), b"hello");
+        assert_eq!(
+            scatto_rt_http_close(response),
+            1,
+            "body consumption should remain the operation that consumes the handle"
+        );
+
+        let close_only = allocate_response(204, Vec::new(), Vec::new()).expect("response handle");
+        assert_eq!(scatto_rt_http_response_status(close_only), 204);
+        assert_eq!(
+            scatto_rt_http_close(close_only),
+            0,
+            "status inspection must leave an explicit close available"
+        );
+        assert_eq!(scatto_rt_http_close(close_only), 1);
     }
 
     fn session_result(result: &mut [u64; 2]) -> (u32, u64) {
