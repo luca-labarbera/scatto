@@ -1,5 +1,49 @@
 # Implementation status
 
+## Shared public suffix list (D200 / ADR 0162)
+
+`d4170ee` keeps one immutable copy of the vendored suffix list. The session
+cookie store stages a copy of the active cookies and publishes the update
+after its count and size checks. The upstream scope comparison covers
+ICANN and private suffixes, wildcards, exceptions, exact host-only scoping,
+and mismatched domains. HTTP ABI and snapshot format are unchanged.
+
+A separate macOS `vmmap -summary` profile saw live allocations fall from
+29,112 to 16,069 in Scatto, and allocated bytes from 6,093 to 4,054 KiB.
+The isolated pinned `publicsuffix` clone added 13,095 allocations and
+about 2 MiB of live memory. Dropping a copy left its pages resident in that
+probe. The after profile also recorded nonresident allocator pages.
+
+On 2026-12-06, the same Release Datastampa readers ran for 240 seconds on a
+Mac M4 Pro with macOS 27.3. They read one listing and one article detail every
+15 seconds. There were 240 RSS samples and 16 successful, matching article
+pairs per run. Between the `a59df8a` and `d4170ee` runs, median Scatto RSS
+fell from 28.30 to 16.12 MiB. Its lifetime peak fell from 28.61 to 22.14 MiB.
+The unchanged Rust binary measured 17.88 and 17.08 MiB median RSS.
+Raw samples, binary hashes and profiling output are in the SSD benchmark
+directory `benchmark-rss-20261206`, with full runs `20261206-180019` and
+`20261206-181617`.
+
+Mac arm64 tests passed 1,368 checks with 45 ignored and no failures,
+including all 19 native client tests. The transport and adapter tests passed
+68/68 on the Mac and on local Linux x86_64 emulation in OrbStack.
+The workspace used Rust 1.97.1 and the Mac SSD target. The workspace run
+used the test-support network archive and debug server archive.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-net -p scatto-net-adapter \
+  --features scatto-net-adapter/test-support --all-targets
+SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a" \
+  SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --workspace --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Workspace Clippy, formatting and Markdown checks passed.
+
 ## M4.3d application HTTP client (D199 / ADR 0161)
 
 `std.http` now sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS through
