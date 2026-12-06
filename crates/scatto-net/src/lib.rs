@@ -46,6 +46,7 @@ pub const MAX_RESPONSE_HEADER_NAME_BYTES: usize = 128;
 pub const MAX_RESPONSE_HEADER_VALUE_BYTES: usize = 4 * 1024;
 pub const MAX_RESPONSE_HEADER_TOTAL_BYTES: usize = 16 * 1024;
 pub const MAX_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
+const TRANSPORT_OUTPUT_BUFFER_BYTES: usize = 16 * 1024;
 const COOKIE_SNAPSHOT_V1: &[u8] = b"SCATTO-HTTP-COOKIES-1\n";
 
 #[cfg(test)]
@@ -461,7 +462,12 @@ impl Client {
     fn from_config(trust: Trust, config: &ClientConfig) -> Result<Self, PoolOptionsError> {
         config.pool.validate()?;
         let pool = &config.pool;
+        // ureq keeps an output buffer at both the TCP and TLS layers. It
+        // writes the prelude one line at a time, so 16 KiB accommodates the
+        // bounded request line and every admitted header, including Cookie.
+        // Keep its input buffer size for response framing.
         let builder = Agent::config_builder()
+            .output_buffer_size(TRANSPORT_OUTPUT_BUFFER_BYTES)
             .max_idle_connections(pool.max_idle_connections)
             .max_idle_connections_per_host(pool.max_idle_connections_per_host)
             .max_idle_age(Duration::from_millis(pool.max_idle_age_ms));
