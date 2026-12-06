@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::ptr;
 use std::rc::{Rc, Weak};
 
-use regex_automata::{Input, MatchKind, meta};
+use regex_automata::{Anchored, Input, MatchKind, meta, util::prefilter::Prefilter};
 use regex_syntax::ParserBuilder;
 
 use crate::{
@@ -20,6 +20,8 @@ const MAX_NESTING: u32 = 64;
 const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_SEARCH_WORK: usize = 128 * 1_024 * 1_024;
 const MAX_REPLACEMENTS: usize = 16_384;
+// One literal scan, one anchored attempt and one possible fallback per search.
+const PREFIX_SEARCH_PASSES: usize = 3;
 const MIN_NEGATIVE_CACHE_INPUT: usize = 512;
 const MAX_NEGATIVE_CACHE_INPUT: usize = 16 * 1_024;
 const _: () = assert!(
@@ -48,6 +50,7 @@ struct CompiledRegex {
     regex: meta::Regex,
     minimum_match_len: Option<NonZeroUsize>,
     fixed_match_len: Option<NonZeroUsize>,
+    replacement_prefix: Option<Prefilter>,
 }
 
 thread_local! {
@@ -160,11 +163,17 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
                     classify_build_error(&error.to_string())
                 }
             })?;
+        let replacement_prefix = if minimum_match_len.is_some() && fixed_match_len.is_none() {
+            Prefilter::from_hir_prefix(MatchKind::LeftmostFirst, &hir).filter(Prefilter::is_fast)
+        } else {
+            None
+        };
         let compiled = Rc::new(CompiledRegex {
             pattern: pattern.to_owned(),
             regex,
             minimum_match_len,
             fixed_match_len,
+            replacement_prefix,
         });
         cache.push_front(Rc::clone(&compiled));
         if cache.len() > MAX_CACHE_ENTRIES {
@@ -306,28 +315,29 @@ fn bounded_find<'h>(
     Ok(found)
 }
 
-fn replacement_fits_limits(
+fn replacement_work_bound(
     input_len: usize,
     replacement_len: usize,
     min_match: NonZeroUsize,
-) -> bool {
+) -> Option<usize> {
     let min_match = min_match.get();
     let max_matches = input_len / min_match;
     if max_matches > MAX_REPLACEMENTS {
-        return false;
+        return None;
     }
     // Search work includes the final attempt. Each search can be charged at
     // most the original input length.
-    let work_fits = (max_matches + 1)
-        .checked_mul(input_len)
-        .is_some_and(|work| work <= MAX_SEARCH_WORK);
+    let work = (max_matches + 1).checked_mul(input_len)?;
+    if work > MAX_SEARCH_WORK {
+        return None;
+    }
     // Only growth contributes to the bound. The output grows monotonically
     // as pieces are appended, so this also bounds each intermediate length.
     let output_fits = max_matches
         .checked_mul(replacement_len.saturating_sub(min_match))
         .and_then(|growth| input_len.checked_add(growth))
         .is_some_and(|len| len <= MAX_TEXT_BYTES);
-    work_fits && output_fits
+    output_fits.then_some(work)
 }
 
 fn replace_with_spans(
@@ -364,6 +374,40 @@ fn fixed_match_spans<'r, 'h>(
     })
 }
 
+fn prefixed_match_spans<'r, 'h>(
+    regex: &'r meta::Regex,
+    prefix: &'r Prefilter,
+    input: &'h str,
+) -> Option<impl Iterator<Item = (usize, usize)> + use<'r, 'h>> {
+    // Use the ordinary engine for the first search. In particular, a miss
+    // must not pay for both an anchored attempt and an unanchored search.
+    let first = regex.find(input)?;
+    let mut search = Input::new(input).range(first.end()..);
+    let rest = std::iter::from_fn(move || {
+        // The extracted prefixes cover every possible start. Confirm only the
+        // first candidate, with the original haystack and leftmost priority.
+        let start = prefix.find(input.as_bytes(), search.get_span())?.start;
+        search.set_start(start);
+        search.set_anchored(Anchored::Yes);
+        let end = regex.search_half(&search);
+        search.set_anchored(Anchored::No);
+        let found = if let Some(end) = end {
+            (start, end.offset())
+        } else {
+            // Exactly one anchored attempt per match. Earlier offsets cannot
+            // match, and the anchored attempt ruled out this one. Advance one
+            // byte to retain overlapping candidates; the matcher still uses
+            // the full UTF-8 haystack's boundaries.
+            search.set_start(start + 1);
+            let found = regex.search(&search)?;
+            (found.start(), found.end())
+        };
+        search.set_start(found.1);
+        Some(found)
+    });
+    Some(std::iter::once((first.start(), first.end())).chain(rest))
+}
+
 fn bounded_replace_all(
     regex: &Rc<CompiledRegex>,
     input: &str,
@@ -372,9 +416,9 @@ fn bounded_replace_all(
     if input.len() > MAX_TEXT_BYTES || replacement.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
-    if regex
+    if let Some(work) = regex
         .minimum_match_len
-        .is_some_and(|len| replacement_fits_limits(input.len(), replacement.len(), len))
+        .and_then(|len| replacement_work_bound(input.len(), replacement.len(), len))
     {
         let output = if let Some(width) = regex.fixed_match_len {
             replace_with_spans(
@@ -382,6 +426,15 @@ fn bounded_replace_all(
                 replacement,
                 fixed_match_spans(&regex.regex, input, width),
             )
+        } else if let Some(prefix) = regex
+            .replacement_prefix
+            .as_ref()
+            .filter(|_| work <= MAX_SEARCH_WORK / PREFIX_SEARCH_PASSES)
+        {
+            // Charge an upper bound for the prefix scan, anchored attempt
+            // and unanchored fallback on every search, including the last.
+            prefixed_match_spans(&regex.regex, prefix, input)
+                .and_then(|spans| replace_with_spans(input, replacement, spans))
         } else {
             replace_with_spans(
                 input,
@@ -620,7 +673,7 @@ mod tests {
         ] {
             let regex = compile(pattern.as_bytes()).unwrap();
             let min_match = regex.minimum_match_len.unwrap();
-            assert!(replacement_fits_limits(input.len(), 2, min_match));
+            assert!(replacement_work_bound(input.len(), 2, min_match).is_some());
             assert_eq!(
                 bounded_replace_all(&regex, input, "$1").unwrap().as_deref(),
                 Some(expected)
@@ -664,6 +717,67 @@ mod tests {
                 .is_none()
         );
         assert!(compile(b"a*").unwrap().fixed_match_len.is_none());
+    }
+
+    #[test]
+    fn prefix_search_preserves_spans_and_surrounding_context() {
+        for (pattern, input) in [
+            (r"id=[a-f]{2,4}", "id=zz id=abcd,id=ab id=z"),
+            (r"\bid=[a-f]+?", "xid=ab id=ab id=fff id=z"),
+            (r"(?m)^ab+", "zab\nabb\nab\nabbb"),
+            (r"aaaa[bc]+", "aaaab aaaaabc aaaaabbb aaaa"),
+            (r"(?:prefix[0-9]+|prefix[0-9]+x)", "prefix12x prefix9"),
+            (r"é[βδ]+", "éδ éz éδβxéβ"),
+            (r"id=[a-f]+", "no prefixes"),
+        ] {
+            let reference = regex::Regex::new(pattern).unwrap();
+            let compiled = compile(pattern.as_bytes()).unwrap();
+            let prefix = compiled.replacement_prefix.as_ref().unwrap();
+            let expected: Vec<_> = reference
+                .find_iter(input)
+                .map(|found| (found.start(), found.end()))
+                .collect();
+            assert_eq!(
+                prefixed_match_spans(&compiled.regex, prefix, input)
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>(),
+                expected,
+                "{pattern:?} on {input:?}"
+            );
+            assert_eq!(
+                bounded_replace_all(&compiled, input, "é$1")
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or(input),
+                reference.replace_all(input, regex::NoExpand("é$1"))
+            );
+        }
+        assert!(compile(b"[0-9]+").unwrap().replacement_prefix.is_none());
+        assert!(compile(b"(?:abc)?").unwrap().replacement_prefix.is_none());
+    }
+
+    #[test]
+    fn prefix_replacement_preserves_work_and_output_limits() {
+        let regex = compile(b"key=[a-z]+").unwrap();
+        assert!(regex.replacement_prefix.is_some());
+        let large = "key=a ".repeat(MAX_TEXT_BYTES / 6);
+        assert_eq!(
+            bounded_replace_all(&regex, &large, "_"),
+            Err(RegexError::WorkLimit)
+        );
+        let replacement = "x".repeat(MAX_TEXT_BYTES);
+        assert_eq!(
+            bounded_replace_all(&regex, "key=a!", &replacement),
+            Err(RegexError::OutputLimit)
+        );
+        assert_eq!(
+            bounded_replace_all(&regex, "key=a", &replacement)
+                .unwrap()
+                .unwrap()
+                .len(),
+            MAX_TEXT_BYTES
+        );
     }
 
     #[test]

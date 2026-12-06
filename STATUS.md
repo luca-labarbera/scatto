@@ -62,6 +62,18 @@ The totals were 5 native CLI tests, 11 checker tests and 13 runtime tests.
 The native timer fixture covers timer expiry and cancellation under GC stress.
 No hosted CI or release workflow was started.
 
+## Variable-width regex substitution (D192 / ADR 0154)
+
+When a variable-width regex has a proven literal prefix, the runtime can
+confirm later matches in a forward anchored search. The substitution
+passes the existing limits and a conservative work bound for prefix
+scans, confirmation attempts and fallback. Two Release comparisons on
+macOS measured 184 to 124 ms and 183 to 124 ms
+per 24,000 iterations for variable-width ID redaction. The macOS runtime
+suite and native CLI fixture with GC stress passed. The 17 focused regex
+tests also passed on local emulated Linux x86_64. Formatting and runtime
+Clippy with `-D warnings` passed. See the [benchmark record](benches/regex/README.md).
+
 ## Fixed-width regex substitution (D189 / ADR 0151)
 
 When the regex has a proven positive byte width and the replacement fits

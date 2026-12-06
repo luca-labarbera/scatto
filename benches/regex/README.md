@@ -214,3 +214,45 @@ include both runtime hashes, input hashes and verified scores.
 A nine-sample confirmation with Scatto 0.2.0 compared the updated runtime
 with `fd76b39`. Redaction took 125 ms after and 183 ms before, with Rust
 at 166.6 ms and Python at 319.0 ms. Both Scatto builds took 18 ms on misses.
+
+## Variable-width substitutions on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Scatto 0.2.0 with runtime ABI 0.46.0,
+Rust 1.97.1 and Python 3.14.7. The Release comparison used one Scatto
+compiler and runtime archives built before and after the change, with
+`65f4eec` as the baseline. Each series rotated 15 samples per
+workload, with 24,000 iterations per sample. The redaction pattern was
+`session=[0-9a-f]{11,13}` with ID widths of 11, 12 and 13 bytes. Every
+sample matched the expected output and score.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Variable-width IDs, first series | 184 | 124 | 167.5 | 326.3 |
+| Variable-width IDs, second series | 183 | 124 | 166.5 | 324.2 |
+| Same logs, no match | 18 | 18 | 21.0 | 171.7 |
+
+Median loop times are in milliseconds. The full loop measures match,
+first-match extraction, replacement and character count. Additional
+runs used nine rotated samples with the same compiler, build profile
+and archive pair.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Variable-width replacement and output count | 173 | 115 | 164.5 | 317.5 |
+| Variable-width redaction, one near miss in four records | 166 | 136 | 140.4 | 280.0 |
+| Variable-width regex without a literal prefix | 357 | 353 | 337.1 | 1706.8 |
+| Alternating near misses, two substitutions | 52 | 52 | 92.0 | 266.7 |
+| Original fixed-width redaction | 125 | 126 | 165.6 | 319.1 |
+
+The alternating near-miss subjects differ at the end so Scatto must search
+both. The no-literal-prefix case uses `\b[0-9a-f]{11,13}\b`. The extra
+fixtures use the same timed loop, except for the rows that time replacement
+alone. The original fixed-width runner and fixture are unchanged.
+
+macOS `sample` collected three seconds at one-millisecond intervals from
+each build with the same variable-width fixture and the loop extended to
+1,200,000 iterations. Reverse DFA search accounted for 437
+of 2,473 main-thread leaf samples before and
+8 of 2,428 after.
+[Raw measurements](../raw/regex-variable-prefix-ab-2026-12-06.json) include
+both runtime hashes, input hashes, scores and profile counts.
