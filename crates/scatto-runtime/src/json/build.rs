@@ -387,13 +387,13 @@ pub(super) unsafe fn construct(
             if document.node(index).tag != JSON_NODE_ARRAY {
                 return Err(wrong_type(document, index));
             }
-            return Builder::new().clone_root(
+            Builder::new().clone_root(
                 source,
                 Some(RootEdit::ArrayAppend(View {
                     document: value_document,
                     index: value_index,
                 })),
-            );
+            )
         }
         abi::JSON_BUILD_OBJECT_SET => {
             // SAFETY: the ABI requires the first and third operands to point
@@ -412,7 +412,7 @@ pub(super) unsafe fn construct(
             if document.node(index).tag != JSON_NODE_OBJECT {
                 return Err(wrong_type(document, index));
             }
-            return Builder::new().clone_root(
+            Builder::new().clone_root(
                 View { document, index },
                 Some(RootEdit::ObjectSet {
                     key,
@@ -421,7 +421,7 @@ pub(super) unsafe fn construct(
                         index: value_index,
                     },
                 }),
-            );
+            )
         }
         _ => runtime_failure("scatto runtime: unknown JSON builder operation\n"),
     }
