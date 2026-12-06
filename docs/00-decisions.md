@@ -200,6 +200,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D200 | IMPLEMENTED | ADR 0164 shares one immutable public suffix list across cookie stores. Response updates stage only active cookies and commit within the existing limits. Suffix scoping and snapshot validation use the same vendored rules. The HTTP API and ABI are unchanged. |
 | D201 | IMPLEMENTED | ADR 0165 packs the vendored HTTP cookie suffix rules at build time and uses a read-only lookup at runtime. Exact, wildcard, exception, private and IDNA rules retain parity with the pinned list. Cookie scoping, snapshot validation and the HTTP API are unchanged. |
 | D202 | IMPLEMENTED | ADR 0166 measures the bounded HTML snapshot and writes it directly to the final managed allocation using the existing format. HTML limits, inert parsing, validation and GC ownership are unchanged. |
+| D203 | IMPLEMENTED | ADR 0167 sizes both HTTPS write buffers at 16 KiB while preserving the bounded request and response contracts, TLS verification and pool policy. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

@@ -1,5 +1,49 @@
 # Implementation status
 
+## HTTPS write buffers (D203 / ADR 0167)
+
+`6c3db38` reduces the ureq TCP and Rustls write buffers from 128 KiB to
+16 KiB each. The read buffers, request and response limits, TLS
+verification, cookie scope, redirects and pool policy are unchanged.
+
+A separate live diagnostic run found 1,152–2,000 KiB more resident
+malloc pages in Scatto than in Rust across four snapshots. A second
+probe reported 714–796 KiB of Scatto managed
+allocations from login through four polls and no GC cycles. A local
+TLS regression test checks an 8 KiB URL, 8 KiB combined Cookie value,
+4 KiB custom header value and a 1 MiB request body.
+
+The simultaneous Datastampa benchmark at 19:34 on 2026-12-06 ran both
+Scatto Release builds and the same Rust reference for 240 seconds on
+the Mac M4 Pro. All 16 polls returned the same article ID and HTML
+length across all three clients. There were 240 common RSS samples.
+
+| Metric | Scatto before | Scatto after | Rust |
+|---|---:|---:|---:|
+| Median RSS | 19.16 MiB | 18.27 MiB | 17.98 MiB |
+| Lifetime peak RSS | 19.44 MiB | 18.53 MiB | 18.78 MiB |
+
+The write-buffer change lowered median RSS by 912 KiB and peak RSS by
+928 KiB. RSS was lower in all 240 paired samples. The raw profiles and
+measurements are in the SSD benchmark `benchmark-rss-20261206`,
+directories `diagnosi-picco-runtime` and `results/20261206-193440`.
+
+The HTTP client and adapter tests passed. The workspace run reported
+1,405 passes, 45 ignored tests and six failures in test setup. Two
+CLI tests passed when launched from the canonical absolute target
+path. Four native HTTP server tests passed with the server adapter
+archive supplied explicitly. The native HTTP client and crawler
+tests also passed with their adapter archive paths supplied.
+Clippy with warnings denied, formatting and Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-net -p scatto-net-adapter --features scatto-net-adapter/test-support
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast --features scatto-net-adapter/test-support
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## Direct managed HTML snapshots (D202 / ADR 0166)
 
 `c4dbfb7` measures the bounded HTML snapshot and writes it into one managed
