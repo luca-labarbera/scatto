@@ -1,5 +1,24 @@
 # Implementation status
 
+## X3.15 bounded HTML parser and selector core (D182 / ADR 0144)
+
+`scatto-html` owns an inert HTML document, repairs malformed markup using
+html5ever and extracts text and attributes through a documented CSS subset.
+The selector engine returns matches in document order without combinator
+backtracking. The synthetic agency listing exercises omitted end tags, entity
+decoding, table repair, scripts and templates. Other regressions cover
+selector byte offsets, child and descendant semantics and the input, DOM,
+selector, match and text limits.
+
+Local verification on macOS arm64 with Rust 1.97.1 and the SSD target
+`/Volumes/SSD/Codex/scatto/target-d174-map-remove`:
+
+- Parser and selector core `dc077a3`: `./scripts/cargo test --locked --offline -p scatto-html` passed all four regressions. Offline workspace tests (`--all-targets`) passed with the local HTTP server archive supplied via `SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. Workspace Clippy with `-D warnings`, formatter and Markdown link checks passed.
+- Integrated tree `e3eb002` (includes attribute-name normalization): the same HTML suite passed all four regressions. `./scripts/cargo clippy --locked --offline -p scatto-html --all-targets -- -D warnings`, formatter and Markdown link checks passed on that tree.
+
+The managed `std.html` runtime boundary, a native `.sctt` fixture and a saved
+real agency page remain open. Linux was not verified for this slice.
+
 ## X3.14 bounded charset decoding (D181 / ADR 0143)
 
 `std.text.decode(Bytes, String)` decodes UTF-8, Windows-1252 and UTF-16 to a
