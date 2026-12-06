@@ -1,5 +1,77 @@
 # Implementation status
 
+## X3.13 typed JSON encoding (D206 / ADR 0170)
+
+`494676f` implements pure `std.json.encode<T>(T) -> Result<String, JsonError>`
+under runtime ABI 0.52.0. It accepts explicit or inferred concrete types and
+shares the `decode<T>` type checker and compiler-generated graph. It produces
+compact UTF-8 with declaration-order record fields, insertion-order Map keys,
+canonical tagged sums and exact finite numbers. Unsupported types are rejected
+at check time. Runtime errors carry RFC 6901 wire paths. The encoder projects
+the bounds of the parsed document and the decoded managed allocations before
+returning the String.
+
+The native `.sctt` fixture checks exact output and values after decode in
+Debug and Release under GC stress. It includes a generic record and enum,
+a generic wrapper, an async suspension between encoding and decoding, numeric
+boundaries and signed zero, Unicode and control bytes, Base64, empty layouts,
+and path-aware errors. Runtime tests cover the output, document and decoded
+allocation budgets and diagnostic path boundaries. Codegen also fixes the
+native stack address used when spilling Bool and other narrow scalar inputs.
+An additional GC-stress probe encodes and decodes directly inside the
+resumable poll body across `await` on both targets. A macOS probe assembles
+and runs the two published API examples and prints `Ada`.
+
+Both targets use Rust 1.97.1 and SSD-backed source, Cargo cache and target
+output. macOS arm64 uses `scripts/cargo`. Linux uses a Git archive of
+`494676f` in the local OrbStack image `scatto/m43c-linux:rust-1.97.1` with
+`--platform linux/amd64 --network none`. Linux x86_64 is emulated on the Mac.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo test --locked --offline -p scatto-cli --test json_encode --test json_decode
+./scripts/cargo test --locked --offline -p scatto-runtime --lib json
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+macOS workspace tests passed 1,444 with 45 ignored. Workspace Clippy, Rust
+and Scatto fixture formatting, Markdown links and all four release asset
+staging tests passed. The focused runtime run passed 24 JSON tests and
+ignored one manual benchmark.
+
+On Linux the same first-party adapters are selected with the SSD-backed
+archive paths, including a network adapter rebuilt with `test-support` for
+conformance. `CARGO_TARGET_TMPDIR=/out/target/tmp` supplies writable test
+scratch on the read-only source snapshot.
+
+```sh
+cargo test --locked --offline -p scatto-cli --test json_encode --test json_decode --test json_builder --test json_has_field --test json_object_len
+cargo test --locked --offline -p scatto-types --test json_encode --test json_decode
+cargo test --locked --offline -p scatto-hir --test resolution json_
+cargo test --locked --offline -p scatto-mir --test mir json_
+cargo test --locked --offline -p scatto-db --lib hover_shows_the_generic_json_codec_signatures
+cargo test --locked --offline -p scatto-runtime --lib json
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-abi
+cargo clippy --locked --offline -p scatto-cli -p scatto-types -p scatto-mir -p scatto-runtime -p scatto-cranelift --all-targets -- -D warnings
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo test --locked --offline -p scatto-conformance --all-targets --no-fail-fast
+```
+
+The Linux focused suite passed 70 tests and ignored one manual benchmark.
+Clippy passed on the affected crates. Conformance passed 58 tests and ignored
+one manual benchmark. The CLI encode and decode fixtures both passed their
+Debug and Release GC-stress runs.
+
+The [API guide](docs/17-library-api.md#typed-json-encoding) and
+[ADR 0170](adr/0170-json-typed-encoding.md) describe the wire format. The
+HTTP application request-building fixture and ServiceContract profile remain
+separate work. No hosted CI or release workflow was started.
+
 ## HTTPS write buffers (D205 / ADR 0169)
 
 `6c3db38` reduces the ureq TCP and Rustls write buffers from 128 KiB to
@@ -147,10 +219,11 @@ python3 scripts/check_markdown_links.py
 python3 scripts/test_prepare_release_assets.py
 ```
 
-Generic encoding, the ServiceContract wire profile and the application
-request-building fixture remain separate work. See the [API guide](docs/17-library-api.md#typed-json-decoding)
-and [ADR 0167](adr/0167-json-typed-decoding.md). No hosted CI or release workflow
-was started.
+D206/ADR 0170 covers generic encoding. The ServiceContract wire profile and
+the HTTP application request-building fixture remain separate work. See the
+[API guide](docs/17-library-api.md#typed-json-decoding) and
+[ADR 0167](adr/0167-json-typed-decoding.md). No hosted CI or release workflow
+was started for this slice.
 
 ## X3.13 typed JSON value construction (D202 / ADR 0166)
 
