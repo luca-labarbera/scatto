@@ -1,12 +1,14 @@
-use std::cell::RefCell;
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::ptr;
 use std::rc::{Rc, Weak};
 
-use regex::{Regex, RegexBuilder};
+use regex::{NoExpand, Regex, RegexBuilder};
 
 use crate::{
-    OBJECT_KIND_STRING, alloc_text, checked_utf8, managed_text_bytes, object_views,
+    OBJECT_KIND_STRING, alloc_string, alloc_text, checked_utf8, managed_text_bytes, object_views,
     runtime_failure, text_bytes_from_view,
 };
 
@@ -40,8 +42,30 @@ enum RegexError {
     WorkLimit = 5,
 }
 
+#[derive(Debug)]
+struct CompiledRegex {
+    regex: Regex,
+    minimum_match_len: OnceCell<Option<NonZeroUsize>>,
+}
+
+impl CompiledRegex {
+    fn minimum_nonempty_match_len(&self) -> Option<NonZeroUsize> {
+        *self.minimum_match_len.get_or_init(|| {
+            // Same string syntax and nesting limit as the RegexBuilder.
+            regex_syntax::ParserBuilder::new()
+                .utf8(true)
+                .nest_limit(MAX_NESTING)
+                .build()
+                .parse(self.regex.as_str())
+                .ok()
+                .and_then(|hir| hir.properties().minimum_len())
+                .and_then(NonZeroUsize::new)
+        })
+    }
+}
+
 thread_local! {
-    static REGEX_CACHE: RefCell<VecDeque<(String, Rc<Regex>)>> = const { RefCell::new(VecDeque::new()) };
+    static REGEX_CACHE: RefCell<VecDeque<(String, Rc<CompiledRegex>)>> = const { RefCell::new(VecDeque::new()) };
     static NEGATIVE_CACHE: RefCell<NegativeCache> = const {
         RefCell::new(NegativeCache { pending: None, entry: None })
     };
@@ -57,7 +81,7 @@ struct NegativeCache {
 /// One confirmed no-match result per worker. The address narrows the lookup
 /// and hits still require exact validated bytes for both operands.
 struct NegativeCacheEntry {
-    regex: Weak<Regex>,
+    regex: Weak<CompiledRegex>,
     input_address: usize,
     input_snapshot: Box<[u8]>,
 }
@@ -74,7 +98,8 @@ fn cached_no_match(pattern: &[u8], input: &[u8]) -> bool {
                 && entry.regex.upgrade().is_some_and(|regex| {
                     // Both operands were validated before the stored search.
                     // Exact equality proves UTF-8 and a miss for this pair.
-                    regex.as_str().as_bytes() == pattern && entry.input_snapshot.as_ref() == input
+                    regex.regex.as_str().as_bytes() == pattern
+                        && entry.input_snapshot.as_ref() == input
                 })
         });
         if hit {
@@ -84,7 +109,7 @@ fn cached_no_match(pattern: &[u8], input: &[u8]) -> bool {
     })
 }
 
-fn remember_no_match(regex: &Rc<Regex>, input: &str) {
+fn remember_no_match(regex: &Rc<CompiledRegex>, input: &str) {
     if !(MIN_NEGATIVE_CACHE_INPUT..=MAX_NEGATIVE_CACHE_INPUT).contains(&input.len()) {
         return;
     }
@@ -105,7 +130,7 @@ fn remember_no_match(regex: &Rc<Regex>, input: &str) {
     });
 }
 
-fn compile(pattern: &[u8]) -> Result<Rc<Regex>, RegexError> {
+fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
     REGEX_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(index) = cache.iter().position(|(key, _)| key.as_bytes() == pattern) {
@@ -137,7 +162,10 @@ fn compile(pattern: &[u8]) -> Result<Rc<Regex>, RegexError> {
             regex::Error::Syntax(_) => RegexError::InvalidPattern,
             _ => RegexError::InvalidPattern,
         })?;
-        let compiled = Rc::new(compiled);
+        let compiled = Rc::new(CompiledRegex {
+            regex: compiled,
+            minimum_match_len: OnceCell::new(),
+        });
         cache.push_front((pattern.to_owned(), Rc::clone(&compiled)));
         if cache.len() > MAX_CACHE_ENTRIES {
             cache.pop_back();
@@ -239,46 +267,89 @@ fn find_matches(
     }
 }
 
-fn bounded_is_match(regex: &Rc<Regex>, input: &str) -> Result<bool, RegexError> {
+fn bounded_is_match(regex: &Rc<CompiledRegex>, input: &str) -> Result<bool, RegexError> {
     if input.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
     if input.len() > MAX_SEARCH_WORK {
         return Err(RegexError::WorkLimit);
     }
-    let matched = regex.is_match(input);
+    let matched = regex.regex.is_match(input);
     if !matched {
         remember_no_match(regex, input);
     }
     Ok(matched)
 }
 
-fn bounded_find(regex: &Rc<Regex>, input: &str) -> Result<Option<(usize, usize)>, RegexError> {
+fn bounded_find(
+    regex: &Rc<CompiledRegex>,
+    input: &str,
+) -> Result<Option<(usize, usize)>, RegexError> {
     if input.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
     if input.len() > MAX_SEARCH_WORK {
         return Err(RegexError::WorkLimit);
     }
-    let found = regex.find(input).map(|found| (found.start(), found.end()));
+    let found = regex
+        .regex
+        .find(input)
+        .map(|found| (found.start(), found.end()));
     if found.is_none() {
         remember_no_match(regex, input);
     }
     Ok(found)
 }
 
+fn replacement_fits_limits(
+    input_len: usize,
+    replacement_len: usize,
+    min_match: NonZeroUsize,
+) -> bool {
+    let min_match = min_match.get();
+    let max_matches = input_len / min_match;
+    if max_matches > MAX_REPLACEMENTS {
+        return false;
+    }
+    // Search work includes the final attempt. Each search can be charged at
+    // most the original input length.
+    let work_fits = (max_matches + 1)
+        .checked_mul(input_len)
+        .is_some_and(|work| work <= MAX_SEARCH_WORK);
+    // Only growth contributes to the bound. The output grows monotonically
+    // as pieces are appended, so this also bounds each intermediate length.
+    let output_fits = max_matches
+        .checked_mul(replacement_len.saturating_sub(min_match))
+        .and_then(|growth| input_len.checked_add(growth))
+        .is_some_and(|len| len <= MAX_TEXT_BYTES);
+    work_fits && output_fits
+}
+
 fn bounded_replace_all(
-    regex: &Rc<Regex>,
+    regex: &Rc<CompiledRegex>,
     input: &str,
     replacement: &str,
 ) -> Result<Option<String>, RegexError> {
     if input.len() > MAX_TEXT_BYTES || replacement.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
+    if regex
+        .minimum_nonempty_match_len()
+        .is_some_and(|len| replacement_fits_limits(input.len(), replacement.len(), len))
+    {
+        return match regex.regex.replace_all(input, NoExpand(replacement)) {
+            Cow::Borrowed(_) => {
+                remember_no_match(regex, input);
+                Ok(None)
+            }
+            Cow::Owned(output) => Ok(Some(output)),
+        };
+    }
+
     let mut output = None::<String>;
     let mut copied_until = 0usize;
     let mut output_limit = false;
-    find_matches(regex, input, |start, end| {
+    find_matches(&regex.regex, input, |start, end| {
         let output =
             output.get_or_insert_with(|| String::with_capacity(input.len().min(MAX_TEXT_BYTES)));
         let Some(next_len) = output
@@ -450,7 +521,7 @@ pub unsafe extern "C" fn scatto_rt_regex_replace_all(
     };
     let result = replaced.map(|value| {
         value
-            .map(|value| alloc_text(OBJECT_KIND_STRING, value.as_bytes()))
+            .map(|value| alloc_string(&value))
             .unwrap_or(input as usize)
     });
     // SAFETY: the ABI guarantees the output layout and there is no intervening
@@ -464,25 +535,55 @@ mod tests {
 
     #[test]
     fn compile_cache_is_bounded_and_reuses_entries() {
-        assert!(compile(b"a+").unwrap().is_match("aaa"));
+        assert!(compile(b"a+").unwrap().regex.is_match("aaa"));
         for index in 0..MAX_CACHE_ENTRIES + 2 {
             compile(format!("x{index}").as_bytes()).unwrap();
         }
         REGEX_CACHE.with(|cache| assert_eq!(cache.borrow().len(), MAX_CACHE_ENTRIES));
-        assert!(compile(b"a+").unwrap().is_match("aaaa"));
+        assert!(compile(b"a+").unwrap().regex.is_match("aaaa"));
     }
 
     #[test]
     fn empty_and_unicode_replacements_match_standard_iterator() {
         for (pattern, input) in [("", "éx"), ("a|(?:)", "a"), ("é", "héé")] {
             let regex = compile(pattern.as_bytes()).unwrap();
-            let expected = regex.replace_all(input, "_").into_owned();
+            let expected = regex.regex.replace_all(input, "_").into_owned();
             assert_eq!(
                 bounded_replace_all(&regex, input, "_").unwrap(),
                 Some(expected),
                 "{pattern:?} on {input:?}"
             );
         }
+    }
+
+    #[test]
+    fn proven_limits_preserve_literal_replacements() {
+        for (pattern, input, expected) in [
+            ("(?m)^([0-9]+)", "42\n0\né\n", "$1\n$1\né\n"),
+            ("(?i)ê|ab", "ab–Êê–ab", "$1–$1$1–$1"),
+            (r"\bfoo\b", "foo xfoo foo", "$1 xfoo $1"),
+        ] {
+            let regex = compile(pattern.as_bytes()).unwrap();
+            let min_match = regex.minimum_nonempty_match_len().unwrap();
+            assert!(replacement_fits_limits(input.len(), 2, min_match));
+            assert_eq!(
+                bounded_replace_all(&regex, input, "$1").unwrap().as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn replacement_charges_the_terminal_search_even_after_the_last_match() {
+        let regex = compile(b"a").unwrap();
+        let input = "a".repeat(128) + &"b".repeat(MAX_TEXT_BYTES - 128);
+        assert!(regex.minimum_nonempty_match_len().is_some());
+        // The 128 successful searches fit. Charging one more attempt for
+        // the trailing text exceeds the budget even though there is no match.
+        assert_eq!(
+            bounded_replace_all(&regex, &input, "_"),
+            Err(RegexError::WorkLimit)
+        );
     }
 
     #[test]
@@ -498,6 +599,18 @@ mod tests {
             Err(RegexError::InputLimit)
         );
         assert_eq!(bounded_replace_all(&regex, "b", "x").unwrap(), None);
+        assert_eq!(
+            bounded_replace_all(&regex, "ab", &"x".repeat(MAX_TEXT_BYTES)),
+            Err(RegexError::OutputLimit)
+        );
+        // A pessimistic bound can exceed a limit even if the actual output fits.
+        assert_eq!(
+            bounded_replace_all(&regex, "ba", &"x".repeat(MAX_TEXT_BYTES - 1))
+                .unwrap()
+                .unwrap()
+                .len(),
+            MAX_TEXT_BYTES
+        );
     }
 
     #[test]
@@ -601,7 +714,10 @@ mod tests {
     #[test]
     fn negative_cache_does_not_retain_the_compiled_regex() {
         NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
-        let regex = Rc::new(Regex::new("absent").unwrap());
+        let regex = Rc::new(CompiledRegex {
+            regex: Regex::new("absent").unwrap(),
+            minimum_match_len: OnceCell::new(),
+        });
         let weak = Rc::downgrade(&regex);
         let input = "x".repeat(MIN_NEGATIVE_CACHE_INPUT);
         assert!(!bounded_is_match(&regex, &input).unwrap());

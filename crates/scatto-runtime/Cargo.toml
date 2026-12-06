@@ -15,6 +15,7 @@ scatto-abi.workspace = true
 scatto-html = { path = "../scatto-html" }
 simdutf8 = "=0.1.5"
 regex = "=1.13.2"
+regex-syntax = "=0.8.12"
 
 [dev-dependencies]
 libc.workspace = true

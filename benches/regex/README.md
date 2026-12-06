@@ -140,3 +140,32 @@ and `--out` flags for the alternating cases. Add `--near-miss` for the
 literal-prefix case.
 [Raw comparison and profiles](../raw/regex-confirmed-miss-ab-2026-12-06.json)
 include both campaigns, the separate Scatto A/B samples and runtime hashes.
+
+## Bounded literal substitutions on 2026-12-06
+
+Two macOS Release campaigns on Apple M4 Pro each ran 15 rotated samples per
+workload, with 24,000 iterations in each sample. Both Scatto binaries used the
+same compiler, with the baseline runtime built at `2ee8e84`. The table gives
+median loop times in milliseconds.
+
+| Workload and campaign | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Redact 128 session IDs, first | 191 | 183 | 166.7 | 319.4 |
+| Redact 128 session IDs, repeat | 189 | 182 | 165.2 | 314.9 |
+| No match, first | 18 | 18 | 21.2 | 173.4 |
+| No match, repeat | 18 | 18 | 21.0 | 171.9 |
+
+Every sample matched the expected output and score. The redaction loop
+includes match, first-match extraction, replacement and character count.
+Scatto reduced its median by 3.7–4.2% and ran about 10% longer than Rust.
+To reproduce, use the main command with `--samples 15` and
+`--baseline-runtime` pointing to the Release archive built at `2ee8e84`.
+[Raw measurements](../raw/regex-replacement-ab-2026-12-06.json) include both
+campaigns, input and runtime hashes, and the profile summary.
+
+The macOS sampling runs used the same redaction fixture, with the loop
+extended to 960,000 iterations. Each capture sampled for three seconds at
+one-millisecond intervals. The baseline had 262 `Regex::find_at` leaf samples
+out of 2,563 main-thread samples. The updated capture had fewer than five
+out of 2,013. The engine's forward and reverse searches still accounted for
+roughly 45% of samples in both captures.

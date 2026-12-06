@@ -2512,14 +2512,23 @@ fn alloc_raw(descriptor: usize, payload_size: usize) -> usize {
 }
 
 fn alloc_text(kind: u16, bytes: &[u8]) -> usize {
-    let descriptor = match kind {
-        OBJECT_KIND_STRING => &STRING_DESCRIPTOR,
-        OBJECT_KIND_BYTES => &BYTES_DESCRIPTOR,
+    match kind {
+        OBJECT_KIND_STRING => {
+            let text = str::from_utf8(bytes).unwrap_or_else(|_| {
+                runtime_failure("scatto runtime: String source is not valid UTF-8\n")
+            });
+            alloc_string(text)
+        }
+        OBJECT_KIND_BYTES => alloc_text_payload(&BYTES_DESCRIPTOR, bytes),
         _ => runtime_failure("scatto runtime: invalid text kind\n"),
-    };
-    if kind == OBJECT_KIND_STRING && str::from_utf8(bytes).is_err() {
-        runtime_failure("scatto runtime: String source is not valid UTF-8\n");
     }
+}
+
+fn alloc_string(text: &str) -> usize {
+    alloc_text_payload(&STRING_DESCRIPTOR, text.as_bytes())
+}
+
+fn alloc_text_payload(descriptor: &ObjectDescriptor, bytes: &[u8]) -> usize {
     let payload_size = std::mem::size_of::<usize>()
         .checked_add(bytes.len())
         .unwrap_or_else(|| runtime_failure("scatto runtime: text size overflow\n"));

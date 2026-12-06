@@ -185,6 +185,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D185 | IMPLEMENTED | ADR 0147 uses checked SIMD UTF-8 validation for regex haystacks and replacement text. Exact equality to a validated owned cache key proves a pattern hit. Character counting validates ASCII and counts it in one pass, and validates non-ASCII once. The existing managed-object checks, regex limits, API and ABI stay in force. |
 | D186 | IMPLEMENTED | ADR 0148 gives character counting a bounded AArch64 NEON ASCII check and resolves rooted regex operands under one heap lock. It preserves per-operand object checks, full UTF-8 validation, regex limits, API and ABI. |
 | D187 | IMPLEMENTED | ADR 0149 reuses one confirmed regex miss per worker when the current pattern and subject match validated sources byte for byte. Operands still receive their managed-object checks, and replacement validation and regex limits remain in force. Runtime ABI 0.44.0 is unchanged. |
+| D188 | IMPLEMENTED | ADR 0150 delegates literal regex substitution to the engine when a static match-length bound proves the existing search, replacement count and output limits. Other cases use the original checked loop. Managed operand checks, UTF-8 guarantees and runtime ABI 0.44.0 remain in force. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

@@ -1,5 +1,15 @@
 # Implementation status
 
+## Bounded regex replacement (D188 / ADR 0150)
+
+Literal substitutions use the engine's iterator when the pattern and input
+sizes prove that all runtime limits fit. The checked loop handles the other
+cases. In two macOS Release comparisons, the redaction median went from
+191 to 183 ms and from 189 to 182 ms per 24,000 iterations. The 14 focused
+runtime tests pass on macOS arm64 and local emulated Linux x86_64. The
+macOS native CLI fixture passes with GC stress enabled, as does runtime
+Clippy with `-D warnings`. See the [benchmark record](benches/regex/README.md) for profiling and raw results.
+
 ## Regex reuse of confirmed misses (D187 / ADR 0149)
 
 The runtime can reuse one confirmed miss for an exactly matched pattern and
