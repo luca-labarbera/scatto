@@ -14,7 +14,9 @@ use ureq::{Agent, http};
 use url::Url;
 
 mod cookie_scope;
-use cookie_scope::{ScopedCookieStore, public_suffix_list};
+mod suffix_table;
+use cookie_scope::ScopedCookieStore;
+use suffix_table::domain_is_public_suffix;
 
 pub use scatto_abi::HttpMethod;
 
@@ -1040,7 +1042,7 @@ fn decode_cookie_snapshot(bytes: &[u8]) -> Result<ScopedCookieStore, HttpError> 
         let domain = cookie.domain.as_cow().ok_or(HttpError::Protocol)?;
         if domain.len() > MAX_ORIGIN_BYTES
             || (matches!(cookie.domain, CookieDomain::Suffix(_))
-                && cookie.domain.is_public_suffix(public_suffix_list()))
+                && domain_is_public_suffix(&cookie.domain))
             || !cookie.path.starts_with('/')
             || cookie.path.len() > MAX_URL_BYTES
             || cookie.path.bytes().any(|byte| byte.is_ascii_control())

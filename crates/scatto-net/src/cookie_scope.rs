@@ -1,17 +1,9 @@
 use std::ops::Deref;
-use std::sync::OnceLock;
 
 use cookie_store::{Cookie, CookieDomain, CookieError, CookieStore, StoreAction};
-use publicsuffix::List;
 use url::Url;
 
-pub(super) fn public_suffix_list() -> &'static List {
-    static LIST: OnceLock<List> = OnceLock::new();
-    LIST.get_or_init(|| {
-        List::from_bytes(include_bytes!("../data/public_suffix_list.dat"))
-            .expect("vendored public suffix list must parse")
-    })
-}
+use crate::suffix_table::domain_is_public_suffix;
 
 /// Cookie storage with a shared immutable suffix list. Read-only access to
 /// the underlying store keeps every insertion on the checked path.
@@ -38,7 +30,7 @@ impl ScopedCookieStore {
     ) -> Result<StoreAction, CookieError> {
         // Mirror cookie_store's public-suffix step with a borrowed list.
         // A public suffix may only set a host-only cookie for itself.
-        if cookie.domain.is_public_suffix(public_suffix_list()) {
+        if domain_is_public_suffix(&cookie.domain) {
             if !cookie.domain.host_is_identical(url) {
                 return Err(CookieError::PublicSuffix);
             }

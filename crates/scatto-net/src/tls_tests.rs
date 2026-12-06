@@ -10,11 +10,12 @@ use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use url::Url;
 
+use crate::suffix_table::public_suffix_list;
 use crate::{
     Client, ClientConfig, CookieJar, HttpError, HttpMethod, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS,
     MAX_REDIRECTS, MAX_SESSION_COOKIES, Origin, PoolOptions, RedirectPolicy, Request,
     RequestOptions, ScopedCookieStore, body_text, cookie_header_for_request, lock_cookie_jar,
-    public_suffix_list, store_cookie_values,
+    store_cookie_values,
 };
 
 /// One self-signed certificate shared by every test server in a run.

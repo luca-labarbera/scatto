@@ -2370,6 +2370,7 @@ name = "scatto-net"
 version = "0.2.0"
 dependencies = [
  "cookie_store",
+ "idna",
  "libc",
  "publicsuffix",
  "rcgen",
