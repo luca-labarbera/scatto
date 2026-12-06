@@ -1,5 +1,16 @@
 # Implementation status
 
+## Regex reuse of confirmed misses (D187 / ADR 0149)
+
+The runtime can reuse one confirmed miss for an exactly matched pattern and
+subject. On the repeated no-match workload, two macOS Release campaigns
+measured 28 and 31 ms in Scatto versus 32.7 and 32.2 ms in Rust. On distinct
+alternating subjects, Scatto stayed at 20 ms. Twelve focused runtime tests,
+the native CLI fixture under GC stress and runtime Clippy with
+`-D warnings` pass on macOS arm64. The twelve runtime tests also pass on
+local emulated Linux x86_64. See the
+[benchmark record](benches/regex/README.md) for reproduction and raw results.
+
 ## Regex operand lookups and ASCII counting (D186 / ADR 0148)
 
 The runtime checks ASCII in vector blocks on AArch64 with NEON and checks

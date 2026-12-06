@@ -1,0 +1,48 @@
+import std.fs
+import std.io
+import std.regex
+import std.text
+import std.time
+
+fn read_input(path: String) -> String effects [FileRead] {
+    return match fs.read(path, 1048576) {
+        Ok(bytes) => match text.decode(bytes, "utf-8") {
+            Ok(source) => source,
+            Err(_) => "",
+        },
+        Err(_) => "",
+    }
+}
+
+fn benchmark(left: String, right: String) -> Result<Unit, RegexError> effects [Console, Clock] {
+    let pattern = regex.compile("session=[0-9a-f]{12}")?
+    let mut score = 0
+    let mut round = 0
+    let start = time.monotonic_ms()
+    while round < 24000 {
+        if regex.is_match(pattern, left)? {
+            score = score + 1
+        }
+        if regex.is_match(pattern, right)? {
+            score = score + 1
+        }
+        round = round + 1
+    }
+    let elapsed = time.monotonic_ms() - start
+    io.print_int(score)
+    io.print_int(elapsed)
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, FileRead, Clock] {
+    let left = read_input("./data/left.txt")
+    let right = read_input("./data/right.txt")
+    if left == "" || right == "" || left == right {
+        io.print("input-error")
+        return
+    }
+    let _ = match benchmark(left, right) {
+        Ok(_) => (),
+        Err(_) => io.print("regex-error"),
+    }
+}

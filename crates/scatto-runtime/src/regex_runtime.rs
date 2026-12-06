@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ptr;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use regex::{Regex, RegexBuilder};
 
@@ -18,6 +18,11 @@ const MAX_NESTING: u32 = 64;
 const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_SEARCH_WORK: usize = 128 * 1_024 * 1_024;
 const MAX_REPLACEMENTS: usize = 16_384;
+const MIN_NEGATIVE_CACHE_INPUT: usize = 512;
+const MAX_NEGATIVE_CACHE_INPUT: usize = 16 * 1_024;
+const _: () = assert!(
+    MAX_NEGATIVE_CACHE_INPUT <= MAX_TEXT_BYTES && MAX_NEGATIVE_CACHE_INPUT <= MAX_SEARCH_WORK
+);
 
 const RESULT_OK: u32 = 1;
 const RESULT_ERR: u32 = 0;
@@ -37,6 +42,67 @@ enum RegexError {
 
 thread_local! {
     static REGEX_CACHE: RefCell<VecDeque<(String, Rc<Regex>)>> = const { RefCell::new(VecDeque::new()) };
+    static NEGATIVE_CACHE: RefCell<NegativeCache> = const {
+        RefCell::new(NegativeCache { pending: None, entry: None })
+    };
+}
+
+/// A pending admission needs no allocations or extra references on a miss.
+#[derive(Default)]
+struct NegativeCache {
+    pending: Option<(usize, usize)>,
+    entry: Option<NegativeCacheEntry>,
+}
+
+/// One confirmed no-match result per worker. The address narrows the lookup
+/// and hits still require exact validated bytes for both operands.
+struct NegativeCacheEntry {
+    regex: Weak<Regex>,
+    input_address: usize,
+    input_snapshot: Box<[u8]>,
+}
+
+fn cached_no_match(pattern: &[u8], input: &[u8]) -> bool {
+    if !(MIN_NEGATIVE_CACHE_INPUT..=MAX_NEGATIVE_CACHE_INPUT).contains(&input.len()) {
+        return false;
+    }
+    let address = input.as_ptr() as usize;
+    NEGATIVE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let hit = cache.entry.as_ref().is_some_and(|entry| {
+            entry.input_address == address
+                && entry.regex.upgrade().is_some_and(|regex| {
+                    // Both operands were validated before the stored search.
+                    // Exact equality proves UTF-8 and a miss for this pair.
+                    regex.as_str().as_bytes() == pattern && entry.input_snapshot.as_ref() == input
+                })
+        });
+        if hit {
+            cache.pending = None;
+        }
+        hit
+    })
+}
+
+fn remember_no_match(regex: &Rc<Regex>, input: &str) {
+    if !(MIN_NEGATIVE_CACHE_INPUT..=MAX_NEGATIVE_CACHE_INPUT).contains(&input.len()) {
+        return;
+    }
+    let address = input.as_bytes().as_ptr() as usize;
+    NEGATIVE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let hint = (Rc::as_ptr(regex) as usize, address);
+        // The addresses are admission hints only. Even after address reuse,
+        // the entry below records a fresh, completed miss of the current input.
+        if cache.pending.replace(hint) == Some(hint) {
+            cache.entry = Some(NegativeCacheEntry {
+                regex: Rc::downgrade(regex),
+                input_address: address,
+                input_snapshot: input.as_bytes().into(),
+            });
+            cache.pending = None;
+        }
+    });
 }
 
 fn compile(pattern: &[u8]) -> Result<Rc<Regex>, RegexError> {
@@ -173,28 +239,36 @@ fn find_matches(
     }
 }
 
-fn bounded_is_match(regex: &Regex, input: &str) -> Result<bool, RegexError> {
+fn bounded_is_match(regex: &Rc<Regex>, input: &str) -> Result<bool, RegexError> {
     if input.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
     if input.len() > MAX_SEARCH_WORK {
         return Err(RegexError::WorkLimit);
     }
-    Ok(regex.is_match(input))
+    let matched = regex.is_match(input);
+    if !matched {
+        remember_no_match(regex, input);
+    }
+    Ok(matched)
 }
 
-fn bounded_find(regex: &Regex, input: &str) -> Result<Option<(usize, usize)>, RegexError> {
+fn bounded_find(regex: &Rc<Regex>, input: &str) -> Result<Option<(usize, usize)>, RegexError> {
     if input.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
     if input.len() > MAX_SEARCH_WORK {
         return Err(RegexError::WorkLimit);
     }
-    Ok(regex.find(input).map(|found| (found.start(), found.end())))
+    let found = regex.find(input).map(|found| (found.start(), found.end()));
+    if found.is_none() {
+        remember_no_match(regex, input);
+    }
+    Ok(found)
 }
 
 fn bounded_replace_all(
-    regex: &Regex,
+    regex: &Rc<Regex>,
     input: &str,
     replacement: &str,
 ) -> Result<Option<String>, RegexError> {
@@ -227,6 +301,7 @@ fn bounded_replace_all(
         return Err(RegexError::OutputLimit);
     }
     let Some(mut output) = output else {
+        remember_no_match(regex, input);
         return Ok(None);
     };
     // Distinguish an output cap from normal completion at the last match.
@@ -271,8 +346,12 @@ pub unsafe extern "C" fn scatto_rt_regex_is_match(
 ) {
     // SAFETY: both immutable operands are rooted by the caller.
     let [pattern_bytes, input_bytes] = unsafe { managed_regex_operands([pattern, input]) };
-    let input_text = checked_utf8(input_bytes);
-    let result = compile(pattern_bytes).and_then(|regex| bounded_is_match(&regex, input_text));
+    let result = if cached_no_match(pattern_bytes, input_bytes) {
+        Ok(false)
+    } else {
+        let input_text = checked_utf8(input_bytes);
+        compile(pattern_bytes).and_then(|regex| bounded_is_match(&regex, input_text))
+    };
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
     }
@@ -308,8 +387,12 @@ pub unsafe extern "C" fn scatto_rt_regex_find(
     // SAFETY: both operands, including the source of the matched substring,
     // remain rooted across the result allocation.
     let [pattern_bytes, input_bytes] = unsafe { managed_regex_operands([pattern, input]) };
-    let input_text = checked_utf8(input_bytes);
-    let result = compile(pattern_bytes).and_then(|regex| bounded_find(&regex, input_text));
+    let result = if cached_no_match(pattern_bytes, input_bytes) {
+        Ok(None)
+    } else {
+        let input_text = checked_utf8(input_bytes);
+        compile(pattern_bytes).and_then(|regex| bounded_find(&regex, input_text))
+    };
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
     }
@@ -320,8 +403,8 @@ pub unsafe extern "C" fn scatto_rt_regex_find(
         Ok(found) => {
             unsafe { ptr::write_unaligned(output.cast::<u32>(), RESULT_OK) };
             if let Some((start, end)) = found {
-                let matched = &input_text[start..end];
-                let string = alloc_text(OBJECT_KIND_STRING, matched.as_bytes());
+                let matched = &input_bytes[start..end];
+                let string = alloc_text(OBJECT_KIND_STRING, matched);
                 unsafe {
                     ptr::write_unaligned(output.add(8).cast::<u32>(), OPTION_SOME);
                     ptr::write_unaligned(output.add(16).cast::<usize>(), string);
@@ -352,15 +435,24 @@ pub unsafe extern "C" fn scatto_rt_regex_replace_all(
     // SAFETY: these immutable operands remain rooted for the call.
     let [pattern_bytes, input_bytes, replacement_bytes] =
         unsafe { managed_regex_operands([pattern, input, replacement]) };
-    let input_text = checked_utf8(input_bytes);
-    let replacement_text = checked_utf8(replacement_bytes);
-    let result = compile(pattern_bytes)
-        .and_then(|regex| bounded_replace_all(&regex, input_text, replacement_text))
-        .map(|value| {
-            value
-                .map(|value| alloc_text(OBJECT_KIND_STRING, value.as_bytes()))
-                .unwrap_or(input as usize)
-        });
+    let replaced = if cached_no_match(pattern_bytes, input_bytes) {
+        let replacement_text = checked_utf8(replacement_bytes);
+        if replacement_text.len() > MAX_TEXT_BYTES {
+            Err(RegexError::InputLimit)
+        } else {
+            Ok(None)
+        }
+    } else {
+        let input_text = checked_utf8(input_bytes);
+        let replacement_text = checked_utf8(replacement_bytes);
+        compile(pattern_bytes)
+            .and_then(|regex| bounded_replace_all(&regex, input_text, replacement_text))
+    };
+    let result = replaced.map(|value| {
+        value
+            .map(|value| alloc_text(OBJECT_KIND_STRING, value.as_bytes()))
+            .unwrap_or(input as usize)
+    });
     // SAFETY: the ABI guarantees the output layout and there is no intervening
     // allocation between creating the String and publishing its pointer.
     unsafe { write_pointer_result(output, result) };
@@ -438,5 +530,85 @@ mod tests {
             bounded_replace_all(&regex, &input, "x").unwrap_err(),
             RegexError::WorkLimit
         );
+    }
+
+    #[test]
+    fn negative_cache_requires_exact_input_and_regex_identity() {
+        NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
+        let regex = compile(b"TARGET").unwrap();
+        let mut input = "x".repeat(MIN_NEGATIVE_CACHE_INPUT);
+
+        assert!(!bounded_is_match(&regex, &input).unwrap());
+        // A second confirmed miss admits an owned snapshot. Cache hits are
+        // shared across the three operations because they prove the same fact.
+        assert_eq!(bounded_find(&regex, &input).unwrap(), None);
+        assert!(cached_no_match(b"TARGET", input.as_bytes()));
+        assert!(!cached_no_match(b"x+", input.as_bytes()));
+        assert_eq!(bounded_replace_all(&regex, &input, "z").unwrap(), None);
+
+        // Preserve the allocation address but change the bytes in place. The
+        // address is only a hint, so exact equality must invalidate the hit.
+        input.replace_range(0..6, "TARGET");
+        assert!(!cached_no_match(b"TARGET", input.as_bytes()));
+        assert!(bounded_is_match(&regex, &input).unwrap());
+
+        // Even identical input bytes cannot reuse a result from another Regex.
+        let other_regex = compile(b"x+").unwrap();
+        assert!(bounded_is_match(&other_regex, &input).unwrap());
+    }
+
+    #[test]
+    fn negative_cache_obeys_input_bounds_before_lookup() {
+        NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
+        let regex = compile(b"absent").unwrap();
+        let input = "x".repeat(MIN_NEGATIVE_CACHE_INPUT);
+        assert!(!bounded_is_match(&regex, &input).unwrap());
+        assert!(!bounded_is_match(&regex, &input).unwrap());
+
+        let oversized = "x".repeat(MAX_TEXT_BYTES + 1);
+        assert_eq!(
+            bounded_is_match(&regex, &oversized),
+            Err(RegexError::InputLimit)
+        );
+    }
+
+    #[test]
+    fn negative_cache_hit_still_checks_the_replacement_limit() {
+        let _guard = crate::tests::test_lock();
+        crate::scatto_rt_gc_stress(0);
+        crate::scatto_rt_gc_collect();
+        NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
+        let pattern = alloc_text(OBJECT_KIND_STRING, b"absent") as *const u8;
+        let input = alloc_text(OBJECT_KIND_STRING, &[b'x'; MIN_NEGATIVE_CACHE_INPUT]) as *const u8;
+        let replacement =
+            alloc_text(OBJECT_KIND_STRING, &vec![b'x'; MAX_TEXT_BYTES + 1]) as *const u8;
+        let mut predicate = [0u32; 2];
+        let mut output = [0u64; 2];
+        // SAFETY: the freshly allocated operands are live, and the result
+        // slots have the documented sizes. A miss and size error allocate
+        // no managed output.
+        unsafe {
+            for _ in 0..2 {
+                scatto_rt_regex_is_match(pattern, input, predicate.as_mut_ptr().cast());
+                assert_eq!(predicate, [RESULT_OK, 0]);
+            }
+            assert!(cached_no_match(b"absent", managed_regex_bytes(input)));
+            scatto_rt_regex_replace_all(pattern, input, replacement, output.as_mut_ptr().cast());
+        }
+        assert_eq!(output, [RESULT_ERR as u64, RegexError::InputLimit as u64]);
+    }
+
+    #[test]
+    fn negative_cache_does_not_retain_the_compiled_regex() {
+        NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
+        let regex = Rc::new(Regex::new("absent").unwrap());
+        let weak = Rc::downgrade(&regex);
+        let input = "x".repeat(MIN_NEGATIVE_CACHE_INPUT);
+        assert!(!bounded_is_match(&regex, &input).unwrap());
+        assert!(!bounded_is_match(&regex, &input).unwrap());
+        assert!(cached_no_match(b"absent", input.as_bytes()));
+        drop(regex);
+        assert!(weak.upgrade().is_none());
+        assert!(!cached_no_match(b"absent", input.as_bytes()));
     }
 }

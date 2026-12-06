@@ -6303,12 +6303,22 @@ mod tests {
     #[ignore = "spawned by the regex UTF-8 regression"]
     fn regex_invalid_haystack_child() {
         let _guard = test_lock();
-        let pattern = managed_string(b"a+");
-        let input = managed_string(&[b'a'; 128]);
+        let pattern = managed_string(b"absent");
+        let input = managed_string("λ".repeat(256).as_bytes());
+        let mut predicate = [0u32; 2];
         let mut output = [0u64; 3];
-        // SAFETY: offset 96 is inside the input's byte range. The deliberate
-        // mutation simulates an invalid String arriving through raw FFI.
+        // SAFETY: both result slots have their documented ABI sizes. The
+        // operands stay live through the searches and offset 96 is readable
+        // within the input. The mutation simulates invalid raw FFI data.
         unsafe {
+            for _ in 0..2 {
+                regex_runtime::scatto_rt_regex_is_match(
+                    pattern,
+                    input,
+                    predicate.as_mut_ptr().cast(),
+                );
+                assert_eq!(predicate, [1, 0]);
+            }
             input.cast_mut().add(size_of::<usize>() + 96).write(0xff);
             regex_runtime::scatto_rt_regex_find(pattern, input, output.as_mut_ptr().cast());
         }

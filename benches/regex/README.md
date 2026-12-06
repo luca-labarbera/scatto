@@ -106,3 +106,37 @@ one-millisecond intervals from each build:
 
 Literal search accounts for the largest share of the remaining samples.
 The counts are samples, while the paired loop timings above measure elapsed time.
+
+## Repeated misses on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Rust 1.97.1 and Python 3.14.7.
+Two campaigns used 15 rotated samples each, with 24,000 iterations per
+sample and `f3be1d3` as the Scatto baseline. Background CPU load varied
+between campaigns. The table gives median loop milliseconds.
+
+| Workload and campaign | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Repeated miss, first | 39 | 28 | 32.7 | 267.4 |
+| Repeated miss, repeat | 41 | 31 | 32.2 | 265.0 |
+| Redaction, first | 302 | 293 | 254.5 | 508.2 |
+| Redaction, repeat | 417 | 420 | 365.3 | 688.1 |
+
+Outputs matched across the three languages in every sample. These campaigns
+show a reproducible gain on the repeated miss and overlapping redaction
+samples. Additional Scatto A/B tests use alternating distinct 8 KiB+
+subjects that differ at the end. Median time stayed at 20 ms per 48,000
+searches. When each record contains the literal prefix followed by an
+invalid hex digit, the corresponding medians were 158 and 160 ms.
+
+The no-match profile at 4,800,000 iterations had 1,272 literal-search
+leaf samples out of 2,470 in the baseline. Byte comparison took 1,550
+leaf samples out of 2,501 in the candidate. A fast case now proves the
+miss using exact bytes from a previously validated subject.
+
+Use the main command above with `--baseline-runtime` set to the Release
+runtime built at `f3be1d3`. Use `python3 benches/regex/alternating.py`
+with the same `--scatto`, `--runtime`, `--baseline-runtime`, `--scratch`
+and `--out` flags for the alternating cases. Add `--near-miss` for the
+literal-prefix case.
+[Raw comparison and profiles](../raw/regex-confirmed-miss-ab-2026-12-06.json)
+include both campaigns, the separate Scatto A/B samples and runtime hashes.
