@@ -143,6 +143,10 @@ fn html_node(payload: usize) -> (usize, u32) {
     if header.kind != OBJECT_KIND_HTML_NODE {
         runtime_failure("scatto runtime: expected an HTML node handle\n");
     }
+    let descriptor = validate_object_descriptor(header.descriptor);
+    if !is_html_node_descriptor(descriptor) {
+        runtime_failure("scatto runtime: HTML node descriptor mismatch\n");
+    }
     let payload_size = object_payload_size(payload);
     if payload_size != HTML_NODE_SIZE {
         runtime_failure("scatto runtime: invalid HTML node handle size\n");
@@ -302,6 +306,10 @@ static HTML_NODE_DESCRIPTOR: ObjectDescriptor = ObjectDescriptor {
     reserved: 0,
 };
 
+pub(crate) fn is_html_node_descriptor(descriptor: &ObjectDescriptor) -> bool {
+    std::ptr::eq(descriptor, &HTML_NODE_DESCRIPTOR)
+}
+
 #[unsafe(no_mangle)]
 /// Extracts and allocates an element's descendant text.
 ///
@@ -362,6 +370,14 @@ pub unsafe extern "C" fn scatto_rt_html_attribute(
 mod tests {
     use super::*;
 
+    fn run_fatal_child(test: &str) -> std::process::Output {
+        let executable = std::env::current_exe().expect("test executable path");
+        std::process::Command::new(executable)
+            .args(["--exact", test, "--ignored", "--nocapture"])
+            .output()
+            .expect("fatal child process")
+    }
+
     #[test]
     fn html_kind_tags_are_stable() {
         assert_eq!(OBJECT_KIND_HTML_DOCUMENT, 6);
@@ -370,5 +386,46 @@ mod tests {
             error_parts(HtmlError::InvalidSelector { offset: 5 }),
             (4, Some(5))
         );
+    }
+
+    #[test]
+    fn html_node_rejects_same_kind_descriptor_with_different_identity() {
+        let output = run_fatal_child(
+            "html::tests::html_node_same_kind_descriptor_with_different_identity_child",
+        );
+        assert_eq!(output.status.code(), Some(crate::RUNTIME_FAILURE_EXIT_CODE));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("scatto runtime: HTML node descriptor mismatch")
+        );
+    }
+
+    #[test]
+    #[ignore = "spawned by the HTML node descriptor identity regression test"]
+    fn html_node_same_kind_descriptor_with_different_identity_child() {
+        let _guard = crate::tests::test_lock();
+        crate::scatto_rt_gc_stress(0);
+        let descriptor = ObjectDescriptor {
+            magic: OBJECT_DESCRIPTOR_MAGIC,
+            version: OBJECT_DESCRIPTOR_VERSION,
+            kind: OBJECT_KIND_HTML_NODE,
+            align: 8,
+            payload_align: 8,
+            root_blob: 0,
+            root_offset: 0,
+            reserved: 0,
+        };
+        let payload = alloc_raw(
+            &descriptor as *const ObjectDescriptor as usize,
+            HTML_NODE_SIZE,
+        );
+        // SAFETY: `payload` is the writable 16-byte allocation just created
+        // with an eight-byte aligned descriptor; these three fields fit it.
+        unsafe {
+            ptr::write_unaligned(payload as *mut usize, 0);
+            ptr::write_unaligned((payload + 8) as *mut u32, 0);
+            ptr::write_unaligned((payload + 12) as *mut u32, 0);
+        }
+        let _ = html_node(payload);
     }
 }

@@ -1898,6 +1898,9 @@ fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist:
         OBJECT_KIND_MAP => scan_map_object(payload, payload_size, descriptor, objects, worklist),
         OBJECT_KIND_JSON | OBJECT_KIND_HTML_DOCUMENT | OBJECT_KIND_TOML => {}
         OBJECT_KIND_HTML_NODE => {
+            if !html::is_html_node_descriptor(descriptor) {
+                runtime_failure("scatto runtime: HTML node descriptor mismatch\n");
+            }
             if payload_size != html::HTML_NODE_SIZE {
                 runtime_failure("scatto runtime: invalid HTML node handle size\n");
             }
