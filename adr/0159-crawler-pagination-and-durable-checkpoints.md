@@ -26,7 +26,9 @@ field. `null` completes the job. A string is a canonical, absolute HTTPS URL
 with the starting host and effective port. An omitted port is equivalent to
 `:443`. Existing GET redirects remain disabled. A missing or wrongly typed
 `next`, invalid JSON, a cross-origin URL or a repeated page link leaves the
-last committed checkpoint unchanged.
+last committed checkpoint unchanged. Within an origin, loop detection compares
+request targets, treating an omitted path as `/` and comparing the remaining
+path and query bytes exactly.
 
 Defaults allow 16 pages per invocation and 100 total pages per job. The
 configurable bounds are `1 <= pages_per_run <= max_pages <= 256` and

@@ -281,27 +281,58 @@ fn default_crawl_port(port: String) -> String {
     return port
 }
 
-fn crawl_origin_host(url: String, host: String, pattern: RegexPattern) -> Option < CrawlOrigin > {
-    let found = regex.find(pattern, url)
-    return match found {
+fn crawl_authority(url: String) -> Result < Option < String >, RegexError > {
+    let pattern = regex.compile("\\Ahttps://[a-z0-9.-]+(:[0-9]+)?")?
+    return regex.find(pattern, url)
+}
+
+fn crawl_origin_host(url: String, host: String) -> Option < CrawlOrigin > {
+    return match crawl_authority(url) {
         Ok(Some(authority)) => crawl_origin_from_authority(host, authority),
         _ => None,
     }
 }
 
 fn crawl_origin(url: String) -> Option < CrawlOrigin > {
-    let pattern_result = regex.compile("\\Ahttps://[a-z0-9.-]+(:[0-9]+)?")
-    let host_result = crawler.host_key(url)
-    return match host_result {
-        Ok(host) => crawl_origin_with_pattern(url, host, pattern_result),
+    return match crawler.host_key(url) {
+        Ok(host) => crawl_origin_host(url, host),
         Err(_) => None,
     }
 }
 
-fn crawl_origin_with_pattern(url: String, host: String, pattern: Result < RegexPattern, RegexError >) -> Option < CrawlOrigin > {
-    return match pattern {
-        Ok(compiled) => crawl_origin_host(url, host, compiled),
-        Err(_) => None,
+// A job is scoped to one origin. Keep path/query bytes exact, with the
+// effective HTTP root shared by an empty path and a single slash.
+fn crawl_target_slice(url: String, start: Int, end: Int) -> Result < String, CrawlError > {
+    return match text.slice_bytes(url, start, end) {
+        Ok(target) => Ok(target),
+        Err(_) => Err(CrawlError.InvalidPage),
+    }
+}
+
+fn crawl_target_after_authority(url: String, authority: String) -> Result < String, CrawlError > {
+    let start = text.char_count(authority)
+    let end = text.char_count(url)
+    if start == end {
+        return Ok("")
+    }
+    let first = crawl_target_slice(url, start, start + 1)?
+    if first == "/" {
+        return crawl_target_slice(url, start + 1, end)
+    }
+    return crawl_target_slice(url, start, end)
+}
+
+fn crawl_target(url: String) -> Result < String, CrawlError > {
+    return match crawl_authority(url) {
+        Ok(Some(authority)) => crawl_target_after_authority(url, authority),
+        _ => Err(CrawlError.InvalidPage),
+    }
+}
+
+fn crawl_target_option(result: Result < String, CrawlError >) -> Result < Option < String >, CrawlError > {
+    return match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => Err(error),
     }
 }
 
@@ -558,7 +589,7 @@ fn init_checkpoint_connection(connection: Connection, job: String, start_url: St
     let empty: Array < SqlValue > = array.empty()
     let checkpoint_schema = "CREATE TABLE IF NOT EXISTS scatto_crawl_checkpoints_v1 (job TEXT PRIMARY KEY NOT NULL CHECK(length(job) BETWEEN 1 AND 128), pages INTEGER NOT NULL CHECK(pages BETWEEN 0 AND 256), start_url TEXT NOT NULL CHECK(length(start_url) BETWEEN 1 AND 8192), next_url TEXT CHECK(next_url IS NULL OR length(next_url) BETWEEN 1 AND 8192))"
     let _checkpoint_created = crawl_storage_int(sqlite.execute(database, checkpoint_schema, empty))?
-    let page_schema = "CREATE TABLE IF NOT EXISTS scatto_crawl_pages_v1 (job TEXT NOT NULL CHECK(length(job) BETWEEN 1 AND 128), page_index INTEGER NOT NULL CHECK(page_index BETWEEN 0 AND 255), url TEXT NOT NULL CHECK(length(url) BETWEEN 1 AND 8192), body BLOB NOT NULL CHECK(typeof(body) = 'blob' AND length(body) <= 1048576), next_url TEXT CHECK(next_url IS NULL OR length(next_url) BETWEEN 1 AND 8192), PRIMARY KEY(job, page_index), UNIQUE(job, url))"
+    let page_schema = "CREATE TABLE IF NOT EXISTS scatto_crawl_pages_v1 (job TEXT NOT NULL CHECK(length(job) BETWEEN 1 AND 128), page_index INTEGER NOT NULL CHECK(page_index BETWEEN 0 AND 255), url TEXT NOT NULL CHECK(length(url) BETWEEN 1 AND 8192), body BLOB NOT NULL CHECK(typeof(body) = 'blob' AND length(body) <= 1048576), next_url TEXT CHECK(next_url IS NULL OR length(next_url) BETWEEN 1 AND 8192), request_target TEXT NOT NULL CHECK(length(request_target) <= 8192), PRIMARY KEY(job, page_index), UNIQUE(job, request_target))"
     let _page_created = crawl_storage_int(sqlite.execute(database, page_schema, empty))?
 
     let insert_base = array.push(empty, sql.text_value(job))
@@ -723,7 +754,22 @@ fn finish_checkpoint_transaction(transaction: Transaction, result: Result < Craw
     }
 }
 
-fn advance_checkpoint_connection(connection: Connection, job: String, expected: CrawlCheckpoint, url: String, body: Bytes, next_url: Option < String >) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+struct CheckpointPage {
+    url: String,
+    body: Bytes,
+    next: Option < String >,
+    target: String,
+    next_target: Option < String >,
+}
+
+fn checkpoint_text(value: Option < String >) -> SqlValue {
+    return match value {
+        Some(text) => sql.text_value(text),
+        None => sql.null_value(),
+    }
+}
+
+fn advance_checkpoint_connection(connection: Connection, job: String, expected: CrawlCheckpoint, page: CheckpointPage) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
     using database = connection
     let transaction_result = sqlite.begin(database)
     let mapped_transaction: Result < Transaction, CrawlError > = match transaction_result {
@@ -733,16 +779,16 @@ fn advance_checkpoint_connection(connection: Connection, job: String, expected: 
     let transaction = mapped_transaction?
 
     let new_pages = expected.pages + 1
-    let next_value = match next_url {
-        Some(value) => sql.text_value(value),
-        None => sql.null_value(),
-    }
+    let next_value = checkpoint_text(page.next)
+    let current_target_value = sql.text_value(page.target)
     let update_base = array.push(array.empty < SqlValue > (), sql.int_value(new_pages))
     let update_with_next = array.push(update_base, next_value)
     let update_with_job = array.push(update_with_next, sql.text_value(job))
     let update_with_pages = array.push(update_with_job, sql.int_value(expected.pages))
-    let update_args = array.push(update_with_pages, sql.text_value(url))
-    let update_sql = "UPDATE scatto_crawl_checkpoints_v1 SET pages = ?1, next_url = ?2 WHERE job = ?3 AND pages = ?4 AND next_url = ?5 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND url = ?5) AND (?2 IS NULL OR (?2 IS NOT ?5 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND url = ?2)))"
+    let update_with_url = array.push(update_with_pages, sql.text_value(page.url))
+    let update_with_target = array.push(update_with_url, current_target_value)
+    let update_args = array.push(update_with_target, checkpoint_text(page.next_target))
+    let update_sql = "UPDATE scatto_crawl_checkpoints_v1 SET pages = ?1, next_url = ?2 WHERE job = ?3 AND pages = ?4 AND next_url = ?5 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND request_target = ?6) AND (?7 IS NULL OR (?7 IS NOT ?6 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND request_target = ?7)))"
     let update_attempt = checkpoint_count_attempt(crawl_storage_int(sqlite.execute(database, update_sql, update_args)))
     if update_attempt.count < 0 {
         let error = match update_attempt.error {
@@ -765,14 +811,15 @@ fn advance_checkpoint_connection(connection: Connection, job: String, expected: 
     }
     let page_base = array.push(array.empty < SqlValue > (), sql.text_value(job))
     let page_with_index = array.push(page_base, sql.int_value(expected.pages))
-    let page_with_url = array.push(page_with_index, sql.text_value(url))
-    let page_with_body = array.push(page_with_url, sql.blob_value(body))
-    let page_args = array.push(page_with_body, next_value)
-    let insert_sql = "INSERT INTO scatto_crawl_pages_v1(job, page_index, url, body, next_url) VALUES (?1, ?2, ?3, ?4, ?5)"
+    let page_with_url = array.push(page_with_index, sql.text_value(page.url))
+    let page_with_body = array.push(page_with_url, sql.blob_value(page.body))
+    let page_with_next = array.push(page_with_body, next_value)
+    let page_args = array.push(page_with_next, current_target_value)
+    let insert_sql = "INSERT INTO scatto_crawl_pages_v1(job, page_index, url, body, next_url, request_target) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
     let insert_result = crawl_storage_int(sqlite.execute(database, insert_sql, page_args))
     let outcome: Result < CrawlCheckpoint, CrawlError > = match insert_result {
         Err(error) => Err(error),
-        Ok(inserted) => checkpoint_after_insert(inserted, new_pages, next_url),
+        Ok(inserted) => checkpoint_after_insert(inserted, new_pages, page.next),
     }
     return finish_checkpoint_transaction(transaction, outcome)
 }
@@ -797,16 +844,22 @@ fn advance_checkpoint(path: String, job: String, expected: CrawlCheckpoint, url:
     if !expected_current_matches {
         return Err(CrawlError.InvalidCheckpoint)
     }
-    let next_is_empty = match next_url {
-        Some(next) => next == "",
-        None => false,
+    let current_target = crawl_target(url)?
+    let next_result: Result < Option < String >, CrawlError > = match next_url {
+        Some(next) => crawl_target_option(crawl_target(next)),
+        None => Ok(None),
     }
-    if next_is_empty {
-        return Err(CrawlError.InvalidPage)
+    let successor_target = next_result?
+    let page = CheckpointPage {
+        url: url,
+        body: body,
+        next: next_url,
+        target: current_target,
+        next_target: successor_target,
     }
     let connection_result = sqlite.open_readwrite(path)
     return match connection_result {
-        Ok(connection) => advance_checkpoint_connection(connection, job, expected, url, body, next_url),
+        Ok(connection) => advance_checkpoint_connection(connection, job, expected, page),
         Err(error) => Err(CrawlError.Storage(error)),
     }
 }

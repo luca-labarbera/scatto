@@ -1108,3 +1108,51 @@ fn durable_pagination_rejects_cross_origin_next_without_fetching_it() {
     assert_eq!(foreign.unused_replies(), 0);
     fs::remove_dir_all(directory).expect("remove crawler test directory");
 }
+
+#[test]
+fn durable_pagination_rejects_an_equivalent_request_target() {
+    let Some(adapters) = database_adapters_or_skip() else {
+        return;
+    };
+    let directory = test_directory("durable-target-alias");
+    let pki = TlsPki::create(&directory);
+    let server = ScriptedTlsServer::start(Arc::clone(&pki.server_config), Vec::new());
+    let start_url = server.url("");
+    let next = server.url("/");
+    let body = serde_json::json!({"next": next});
+    server
+        .replies
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push_back(scripted_json_reply(200, &body));
+
+    let executable = compile_database_program(
+        &crawler_source(),
+        &crawler_store_source(),
+        &durable_pagination_main(&start_url, "target-alias", 4, 4),
+        &directory,
+        &adapters,
+        CodegenProfile::Debug,
+        "target-alias",
+    );
+    let expected = [
+        "result",
+        "page-loop",
+        "report-checkpoint",
+        "0",
+        &start_url,
+        "stored-checkpoint",
+        "0",
+        &start_url,
+        "page-zero",
+        "no-page",
+        "page-one",
+        "no-page",
+    ];
+    assert_process_output(
+        &run_database_program(&executable, &directory, &pki.ca_path),
+        &expected,
+    );
+    assert_eq!(request_paths(&server), ["GET / HTTP/1.1"]);
+    fs::remove_dir_all(directory).expect("remove crawler test directory");
+}

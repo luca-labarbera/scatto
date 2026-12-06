@@ -49,9 +49,10 @@ connection. Choose permitted destinations in the caller.
   reads a saved body and its URL and successor. Page indices start at zero.
   An absent database, job or page returns `None`.
 - Repeated links and a change of origin fail before a page and its cursor
-  commit. Start URL identity and repeated links are checked against the exact
-  canonical URL spelling. The origin comparison treats explicit `:443` and
-  the implied default port as equivalent.
+  commit. A job's start URL is matched by its exact spelling. Within the
+  job's origin, repeated links compare their request targets. An omitted
+  path and `/` share one target, explicit `:443` and the implied HTTPS port
+  share one origin, and remaining path/query bytes are compared exactly.
 - Keep threading the returned rate state during a process. It is in-memory.
   Two processes can fetch the same page. One wins the checkpoint update and
   the other receives a conflict or a SQLite error, then can read the current
