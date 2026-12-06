@@ -80,63 +80,27 @@ The exact boundary is changing as milestones land. Check [implementation status]
 
 ## Performance snapshots
 
-### HTML extraction and regex
+Results on macOS ARM64; timings are medians, with a separate workload per row.
 
-On 2026-12-06, a macOS ARM64 benchmark parsed a saved 669,775-byte HTML page,
-selected eight links and extracted their text. The median parse, select and
-extract time per page was **5.85 ms for Scatto, 5.59 ms for Rust and 62.01 ms
-for Python**, over nine samples of 20 iterations. This capture used a Scatto
-0.1.0 development build with runtime ABI 0.44.0. Scatto and Rust share the
-same HTML parser and snapshot API; Python uses Beautiful Soup with a different
-parser. See the [benchmark details and raw samples](benches/html-extract/README.md).
+| Benchmark | Scatto | Rust | Go | Python |
+|---|---:|---:|---:|---:|
+| [HTML parse + extract](benches/html-extract/README.md), per page | 5.85 ms | 5.59 ms | — | 62.01 ms |
+| [Regex redaction](benches/regex/README.md#variable-width-substitutions-on-2026-12-06), 24,000 iterations | 124 ms | 166.5–167.5 ms | — | 324.2–326.3 ms |
+| Build disk space, HTTP + JSON + SQLite | 112.3 MiB | 1,180.8 MiB | — | — |
+| [HTTP crawl + SQLite](benches/crawl-sqlite/README.md), 128 pages, close | 98.6 ms | 132.8 ms | 122.0 ms | 210.4 ms |
+| [HTTP crawl + SQLite](benches/crawl-sqlite/README.md), 128 pages, keep-alive | 117.9 ms | 125.2 ms | 101.1 ms | 200.5 ms |
+| [HTTP crawl + SQLite](benches/crawl-sqlite/README.md), 1,000 pages, close | 1,286 ms | 1,200 ms | 960 ms | — |
+| [W0 small scalar](benches/raw/m3.5-full-baseline.md), cold build | 56.231 ms | 75.253 ms | 97.706 ms | — |
+| [W0 small scalar](benches/raw/m3.5-full-baseline.md), run | 7.666 ms | 7.638 ms | 7.689 ms | — |
 
-A separate regex benchmark on the same platform measured redaction of variable-
-width session IDs. Across two series of 15 samples, the median for 24,000
-iterations was **124 ms for Scatto, 166.5–167.5 ms for Rust and 324.2–326.3 ms
-for Python**. This capture used a Scatto 0.2.0 development runtime with ABI
-0.46.0. Scatto and Rust share the regex engine, while Python uses its own.
-This is a specific workload, not a general language-speed ranking. See the
-[benchmark details and raw samples](benches/regex/README.md#variable-width-substitutions-on-2026-12-06).
+HTML/regex: development builds; Scatto and Rust share engines, Python differs.
+HTML: 9 samples; regex: two series of 15. See linked reports for details.
 
-### Build disk space
+Disk: toolchains, dependencies, caches and debug/release builds included; SDK
+and linker excluded. One HTTPS request, 128 identical rows; shared HTTP transport.
 
-An HTTPS, JSON and SQLite import of 128 records used **112.3 MiB with Scatto
-0.2.0 versus 1,180.8 MiB with Rust 1.97.1** on macOS ARM64. This includes each
-toolchain, dependencies, caches, project files and both debug and release
-builds, measured from empty project caches. Scatto's toolchain included its
-precompiled HTTP and SQLite adapters; the Rust program used the same `scatto-net`
-HTTP transport and bundled SQLite. The programs made one HTTPS request and
-produced identical database rows. SDK and linker files already present on the
-system were excluded from both totals. This is one comparison, not a disk-space
-guarantee for every project.
-
-### HTTP crawl and SQLite
-
-An end-to-end benchmark was captured on 2026-12-03 on macOS ARM64.
-It crawls the same 128-page local HTTPS fixture and SQLite database with exact
-output checks, batch-16 inserts, 18 combined samples from two source-identical
-captures, and four implementations. Results vary with host load; the close
-profile has especially wide tails, so these medians are workload evidence, not
-a general speed claim.
-
-| Profile | Scatto | Rust | Go | Python | TCP connections |
-|---|---:|---:|---:|---:|---:|
-| Close | 98.6 ms | 132.8 ms | 122.0 ms | 210.4 ms | 128 |
-| Keep-alive | 117.9 ms | 125.2 ms | 101.1 ms | 200.5 ms | 1 |
-
-P95 is wide in the close run (Scatto 906.4 ms; Python 3,061.5 ms). At 1,000
-pages, combined N=6 close captures put Scatto at 1,286 ms versus Rust at
-1,200 ms and Go at 960 ms. The 10,000-page results have only two samples and
-remain exploratory. The benchmark report explains the workload, insert-phase
-measurements and limitations; the [close raw capture](benches/raw/crawl-sqlite-2026-12-03-batch16-matrix-195420-scale-128-close.json)
-and [keep-alive raw capture](benches/raw/crawl-sqlite-2026-12-03-batch16-matrix-195420-scale-128-keep-alive.json)
-are available for inspection.
-
-A separate small scalar W0 snapshot from commit `e399b55` measured a 56.231 ms
-median cold Scatto build and a 7.666 ms median run, versus 75.253/7.638 ms for
-Rust and 97.706/7.689 ms for Go. That older workload is not directly comparable
-to the crawler. See the [W0 raw report](benches/raw/m3.5-full-baseline.md) and
-[benchmark guide](benches/README.md).
+Crawl: 18 samples for 128 pages, six for 1,000. Close-profile P95 is noisy
+(906.4 ms Scatto; 3,061.5 ms Python). Results are workload-specific.
 
 ## Learn the language
 
