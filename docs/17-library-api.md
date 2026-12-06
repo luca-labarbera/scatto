@@ -439,7 +439,7 @@ verified source example; runtime and adapter ABI remain unchanged.
 | sqlite | See the implemented source slice and D162 prepared-statement API above; D163 adds transactions and D165 defines cached schema reprepare; declarative schema binding and migrations remain staged | Connection, Statement and Transaction affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
 | config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
 | cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |
-| regex | compile(String) -> Result<Pattern, RegexError>; is_match(Pattern, String) -> Bool | finite bounded regex engine, invalid syntax typed error |
+| regex | `compile(String) -> Result<RegexPattern, RegexError>`, `is_match(RegexPattern, String) -> Result<Bool, RegexError>`, `find(RegexPattern, String) -> Result<Option<String>, RegexError>`, `replace_all(RegexPattern, String, String) -> Result<String, RegexError>` | Pure bounded regex operations under ADR 0146. Replacement text is literal. |
 | data | parse_csv(Bytes, CsvOptions) -> Result<Array<Row>, CsvError> | explicit delimiter/encoding/headers/limits; streaming later |
 | validate | validate_port(Int) -> Result<Port, RefinementError> | delegates to same refinement constructor, no duplicate incompatible type |
 | ai | provider client with typed completion, validated structured output | Network + Task, explicit model/key source, timeout, budget, cancellation, provider error and invalid JSON distinguished |

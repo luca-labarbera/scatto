@@ -1,0 +1,8 @@
+[package]
+name = "regex_bench"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+
+[permissions]
+filesystem_read = ["./data"]

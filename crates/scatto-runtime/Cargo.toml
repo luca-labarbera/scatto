@@ -13,6 +13,7 @@ crate-type = ["rlib", "staticlib"]
 getrandom.workspace = true
 scatto-abi.workspace = true
 scatto-html = { path = "../scatto-html" }
+regex = "=1.13.2"
 
 [dev-dependencies]
 libc.workspace = true

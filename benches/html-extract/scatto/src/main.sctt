@@ -1,0 +1,55 @@
+import std.array
+import std.fs
+import std.html
+import std.io
+import std.text
+import std.time
+
+fn extract(source: String) -> Result<Array<String>, HtmlError> {
+    let document = html.parse(source)?
+    let nodes = html.select(document, "article.is-latest-news h3 a[href]")?
+    let mut output: Array<String> = array.empty()
+    for node in nodes {
+        let href = match html.attribute(node, "href") {
+            Some(path) => path,
+            None => "missing-href",
+        }
+        output = array.push(output, href)
+        output = array.push(output, html.text(node)?)
+    }
+    return Ok(output)
+}
+
+fn benchmark(source: String) -> Result<Unit, HtmlError> effects [Console, Clock] {
+    let mut output: Array<String> = array.empty()
+    let mut round = 0
+    let start = time.monotonic_ms()
+    while round < 20 {
+        output = extract(source)?
+        round = round + 1
+    }
+    let elapsed = time.monotonic_ms() - start
+    io.print_int(array.len(output) / 2)
+    for value in output {
+        io.print(value)
+    }
+    io.print_int(elapsed)
+    return Ok(())
+}
+
+fn report(source: String) -> Unit effects [Console, Clock] {
+    let _ = match benchmark(source) {
+        Ok(_) => (),
+        Err(_) => io.print("html-error"),
+    }
+}
+
+fn main() -> Unit effects [Console, FileRead, Clock] {
+    let _ = match fs.read("./data/page.html", 1048576) {
+        Ok(bytes) => match text.decode(bytes, "utf-8") {
+            Ok(source) => report(source),
+            Err(_) => io.print("decode-error"),
+        },
+        Err(_) => io.print("read-error"),
+    }
+}

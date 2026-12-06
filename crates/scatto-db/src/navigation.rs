@@ -659,6 +659,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
                 format!("```scatto\nHtmlError.{variant:?}\n```")
             }
         }
+        Constructor::RegexError(variant) => {
+            format!("```scatto\nRegexError.{variant:?}\n```")
+        }
         Constructor::HttpError(variant) => {
             format!("```scatto\nHttpError.{}\n```", variant.name())
         }

@@ -1,0 +1,9 @@
+[package]
+name = "html-extract-bench"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+scatto-html = { path = "../../../crates/scatto-html" }

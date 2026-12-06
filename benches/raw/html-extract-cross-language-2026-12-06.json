@@ -1,0 +1,171 @@
+{
+  "schema": 1,
+  "benchmark": "scatto-html-extract-cross-language-v1",
+  "measured_utc": "2026-12-06T13:09:17.585772+00:00",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "processor": "arm",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14) (Homebrew)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: aarch64-apple-darwin\nrelease: 1.97.1\nLLVM version: 22.1.8",
+  "cargo": "cargo 1.97.1 (c980f4866 2026-06-30) (Homebrew)",
+  "scatto_version": {
+    "abi": "0.44.0",
+    "compiler": "0.1.0",
+    "edition": "2026",
+    "schema": 1,
+    "std": "0.1.0",
+    "target": "aarch64-apple-darwin"
+  },
+  "python": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 21.0.0 (clang-2100.1.1.101)]",
+  "beautifulsoup4": "4.14.2",
+  "python_parser": "html.parser (Python standard library)",
+  "scatto_cli": "/Volumes/SSD/Codex/scatto/x3-16-regex/target/release/scatto",
+  "runtime_archive": "/Volumes/SSD/Codex/scatto/x3-16-regex/target/release/libscatto_runtime.a",
+  "rust_baseline": "/Volumes/SSD/Codex/scatto/x3-16-regex/benches/html-extract/.build/rust-target/release/html-extract-bench",
+  "input": {
+    "name": "politica.html",
+    "bytes": 669775,
+    "sha256": "536da1faecb9e8d675aa4ab0eecb42cdbd274238fdb8924cb7a27e9c76f6b863"
+  },
+  "selector": "article.is-latest-news h3 a[href]",
+  "matches": 8,
+  "verified_output_sha256": "d03c5ff408c43ad69ce54db5a85a41051e9d1357a5b2656c57a97318130bf134",
+  "workload": "UTF-8 file read/decode, HTML parse, CSS select in document order, href and text extraction; no network",
+  "rounds_per_process": 20,
+  "warmups": 2,
+  "results": {
+    "Scatto": [
+      {
+        "loop_ms": 106.0,
+        "process_ms": 110.6368
+      },
+      {
+        "loop_ms": 119.0,
+        "process_ms": 123.7169
+      },
+      {
+        "loop_ms": 110.0,
+        "process_ms": 114.7472
+      },
+      {
+        "loop_ms": 125.0,
+        "process_ms": 129.7766
+      },
+      {
+        "loop_ms": 114.0,
+        "process_ms": 118.5861
+      },
+      {
+        "loop_ms": 118.0,
+        "process_ms": 123.036
+      },
+      {
+        "loop_ms": 117.0,
+        "process_ms": 121.7868
+      },
+      {
+        "loop_ms": 115.0,
+        "process_ms": 119.5948
+      },
+      {
+        "loop_ms": 127.0,
+        "process_ms": 132.0817
+      }
+    ],
+    "Rust": [
+      {
+        "loop_ms": 106.830166,
+        "process_ms": 110.934
+      },
+      {
+        "loop_ms": 108.075958,
+        "process_ms": 112.2007
+      },
+      {
+        "loop_ms": 107.114208,
+        "process_ms": 111.04
+      },
+      {
+        "loop_ms": 111.872333,
+        "process_ms": 116.4619
+      },
+      {
+        "loop_ms": 115.637667,
+        "process_ms": 120.2199
+      },
+      {
+        "loop_ms": 116.832791,
+        "process_ms": 121.3746
+      },
+      {
+        "loop_ms": 113.19075,
+        "process_ms": 117.2378
+      },
+      {
+        "loop_ms": 111.342833,
+        "process_ms": 115.649
+      },
+      {
+        "loop_ms": 115.902375,
+        "process_ms": 120.0138
+      }
+    ],
+    "Python": [
+      {
+        "loop_ms": 1207.723542,
+        "process_ms": 1321.6677
+      },
+      {
+        "loop_ms": 1211.880125,
+        "process_ms": 1322.8752
+      },
+      {
+        "loop_ms": 1183.020416,
+        "process_ms": 1299.9026
+      },
+      {
+        "loop_ms": 1240.208916,
+        "process_ms": 1355.845
+      },
+      {
+        "loop_ms": 1283.963834,
+        "process_ms": 1408.5874
+      },
+      {
+        "loop_ms": 1251.565334,
+        "process_ms": 1374.7729
+      },
+      {
+        "loop_ms": 1214.600375,
+        "process_ms": 1332.5525
+      },
+      {
+        "loop_ms": 1253.783208,
+        "process_ms": 1373.1925
+      },
+      {
+        "loop_ms": 1256.134417,
+        "process_ms": 1375.5969
+      }
+    ]
+  },
+  "limitations": [
+    "Scatto std.html and Rust baseline share scatto-html's snapshot parser and selector implementation; this compares binding/runtime overhead, not independent parser libraries.",
+    "Python uses Beautiful Soup 4 with html.parser; parser implementation differs.",
+    "loop_ms is measured inside each program around 20 parses/selects/extractions; process_ms also includes fresh-process startup, file read/decode and output capture.",
+    "One captured ANSA page; page markup and matched articles can change in a future capture."
+  ],
+  "medians": {
+    "Scatto": {
+      "loop_ms_per_parse": 5.85,
+      "process_ms_per_parse": 6.0893
+    },
+    "Rust": {
+      "loop_ms_per_parse": 5.5936,
+      "process_ms_per_parse": 5.8231
+    },
+    "Python": {
+      "loop_ms_per_parse": 62.0104,
+      "process_ms_per_parse": 67.7922
+    }
+  }
+}

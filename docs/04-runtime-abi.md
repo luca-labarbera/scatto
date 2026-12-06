@@ -994,3 +994,13 @@ An `Err` stores the HtmlError tag at offset 8 and the byte offset at 16 for
 `InvalidSelector` (tag 4). Attribute Option storage is 16 bytes with the
 `Some` String pointer at offset 8. The runtime keeps the result array rooted
 while materializing nodes, and the collector traces each node's document.
+
+## Bounded regular expressions (ABI 0.44.0, D184)
+
+`scatto_rt_regex_compile`, `scatto_rt_regex_is_match`, `scatto_rt_regex_find`
+and `scatto_rt_regex_replace_all` take managed String or RegexPattern
+operands followed by a writable Result slot. The pattern uses the managed
+String layout and carries no native engine pointer. Slot sizes are 16, 8,
+24 and 16 bytes respectively. The 8-byte Boolean result has payload offset
+4; the other payloads start at 8. The Find success payload is
+`Option<String>` with its String pointer at outer slot offset 16.

@@ -935,7 +935,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.43.0");
+    assert_eq!(object["abi"], "0.44.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -3122,6 +3122,22 @@ fn native_whole_file_reads_are_bounded_and_enforce_manifest_roots() {
 }
 
 #[test]
+fn regex_builtins_execute_natively_under_gc_stress() {
+    let project = TempProject::new("regex-native");
+    project.source(include_str!("fixtures/regex/src/main.sctt"));
+    let run = project.command_with_env(&["run"], &[("SCATTO_GC_STRESS", "1")]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "match\nrè42\nno match\n$1/$1\n\n-a-é-\ninvalid pattern\nregex-ok\n"
+    );
+}
+
+#[test]
 fn html_nodes_retain_their_document_during_native_gc_stress() {
     let project = TempProject::new("html-native");
     project.source(include_str!("fixtures/html/src/main.sctt"));
@@ -3472,7 +3488,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.43.0");
+    assert_eq!(report["compiler"]["abi"], "0.44.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

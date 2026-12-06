@@ -211,6 +211,7 @@ pub enum Constructor {
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
     HtmlError(HtmlErrorVariant),
+    RegexError(RegexErrorVariant),
     HttpError(HttpErrorVariant),
     PathError(PathErrorVariant),
     TaskError(TaskErrorVariant),
@@ -494,6 +495,50 @@ pub enum JsonErrorVariant {
     Range,
     Limit,
     DuplicateKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RegexErrorVariant {
+    InvalidPattern,
+    PatternLimit,
+    ComplexityLimit,
+    InputLimit,
+    OutputLimit,
+    WorkLimit,
+}
+
+impl RegexErrorVariant {
+    pub const ALL: [Self; 6] = [
+        Self::InvalidPattern,
+        Self::PatternLimit,
+        Self::ComplexityLimit,
+        Self::InputLimit,
+        Self::OutputLimit,
+        Self::WorkLimit,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InvalidPattern => 0,
+            Self::PatternLimit => 1,
+            Self::ComplexityLimit => 2,
+            Self::InputLimit => 3,
+            Self::OutputLimit => 4,
+            Self::WorkLimit => 5,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InvalidPattern" => Some(Self::InvalidPattern),
+            "PatternLimit" => Some(Self::PatternLimit),
+            "ComplexityLimit" => Some(Self::ComplexityLimit),
+            "InputLimit" => Some(Self::InputLimit),
+            "OutputLimit" => Some(Self::OutputLimit),
+            "WorkLimit" => Some(Self::WorkLimit),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -824,6 +869,7 @@ pub enum BuiltinModule {
     StdRandom,
     StdJson,
     StdHtml,
+    StdRegex,
     StdTask,
     StdTest,
     StdHttp,
@@ -847,6 +893,7 @@ impl BuiltinModule {
             Self::StdRandom => "std.random",
             Self::StdJson => "std.json",
             Self::StdHtml => "std.html",
+            Self::StdRegex => "std.regex",
             Self::StdTask => "std.task",
             Self::StdTest => "std.test",
             Self::StdHttp => "std.http",
@@ -870,6 +917,7 @@ impl BuiltinModule {
             "std.random" => Some(Self::StdRandom),
             "std.json" => Some(Self::StdJson),
             "std.html" => Some(Self::StdHtml),
+            "std.regex" => Some(Self::StdRegex),
             "std.task" => Some(Self::StdTask),
             "std.test" => Some(Self::StdTest),
             "std.http" => Some(Self::StdHttp),
@@ -916,6 +964,10 @@ pub enum BuiltinFunction {
     HtmlSelect,
     HtmlText,
     HtmlAttribute,
+    RegexCompile,
+    RegexIsMatch,
+    RegexFind,
+    RegexReplaceAll,
     TextCharCount,
     TextFromUtf8,
     TextDecode,
@@ -1064,6 +1116,10 @@ impl BuiltinFunction {
         Self::HtmlSelect,
         Self::HtmlText,
         Self::HtmlAttribute,
+        Self::RegexCompile,
+        Self::RegexIsMatch,
+        Self::RegexFind,
+        Self::RegexReplaceAll,
         Self::TextCharCount,
         Self::TextFromUtf8,
         Self::TextDecode,
@@ -1208,6 +1264,10 @@ impl BuiltinFunction {
             Self::HtmlSelect => "select",
             Self::HtmlText => "text",
             Self::HtmlAttribute => "attribute",
+            Self::RegexCompile => "compile",
+            Self::RegexIsMatch => "is_match",
+            Self::RegexFind => "find",
+            Self::RegexReplaceAll => "replace_all",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextDecode => "decode",
@@ -1346,6 +1406,9 @@ impl BuiltinFunction {
             Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
             Self::HtmlParse | Self::HtmlSelect | Self::HtmlText | Self::HtmlAttribute => {
                 BuiltinModule::StdHtml
+            }
+            Self::RegexCompile | Self::RegexIsMatch | Self::RegexFind | Self::RegexReplaceAll => {
+                BuiltinModule::StdRegex
             }
             Self::TextCharCount
             | Self::TextFromUtf8
@@ -1498,6 +1561,9 @@ impl BuiltinFunction {
             Self::HtmlSelect => &[Type::HtmlDocument, Type::String],
             Self::HtmlText => &[Type::HtmlNode],
             Self::HtmlAttribute => &[Type::HtmlNode, Type::String],
+            Self::RegexCompile => &[Type::String],
+            Self::RegexIsMatch | Self::RegexFind => &[Type::RegexPattern, Type::String],
+            Self::RegexReplaceAll => &[Type::RegexPattern, Type::String, Type::String],
             Self::JsonStringify
             | Self::JsonAsString
             | Self::JsonAsInt
@@ -1644,6 +1710,10 @@ impl BuiltinFunction {
             Self::HtmlSelect => Type::HtmlNodeArrayResult,
             Self::HtmlText => Type::HtmlStringResult,
             Self::HtmlAttribute => Type::OptionString,
+            Self::RegexCompile => Type::RegexPatternResult,
+            Self::RegexIsMatch => Type::RegexBoolResult,
+            Self::RegexFind => Type::RegexFindResult,
+            Self::RegexReplaceAll => Type::RegexStringResult,
             Self::JsonHasField => Type::BoolJsonResult,
             Self::JsonObjectKeys => Type::StringArrayJsonResult,
             Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
@@ -1813,7 +1883,11 @@ impl BuiltinFunction {
             | Self::HtmlParse
             | Self::HtmlSelect
             | Self::HtmlText
-            | Self::HtmlAttribute => &[],
+            | Self::HtmlAttribute
+            | Self::RegexCompile
+            | Self::RegexIsMatch
+            | Self::RegexFind
+            | Self::RegexReplaceAll => &[],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -1976,6 +2050,10 @@ impl BuiltinFunction {
             (BuiltinModule::StdHtml, "select") => Some(Self::HtmlSelect),
             (BuiltinModule::StdHtml, "text") => Some(Self::HtmlText),
             (BuiltinModule::StdHtml, "attribute") => Some(Self::HtmlAttribute),
+            (BuiltinModule::StdRegex, "compile") => Some(Self::RegexCompile),
+            (BuiltinModule::StdRegex, "is_match") => Some(Self::RegexIsMatch),
+            (BuiltinModule::StdRegex, "find") => Some(Self::RegexFind),
+            (BuiltinModule::StdRegex, "replace_all") => Some(Self::RegexReplaceAll),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "decode") => Some(Self::TextDecode),

@@ -25,8 +25,8 @@ future gates unless STATUS.md records implementation evidence.
 | X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
 | X3.13 — complete practical JSON API | M5.3, M6.4 | IN PROGRESS | X3.13a/ADR 0135 adds bounded array length/index access; X3.13b/ADR 0137 adds strict Bool/Float decoding and an `is_null` predicate. Follow-ups still needed: JSON scalar/container constructors and append/set, typed record decoding and request-building fixtures for OpenRouter. Preserve duplicate-key, path, depth, node and byte limits; errors remain typed. |
 | X3.14 — text decoding and charset support | X3.9, M3.5 | PLANNED | Decode UTF-8, Windows-1252 and agreed common web encodings from bounded bytes, honoring BOM and declared charset with explicit unknown/invalid errors. No silent lossy conversion. |
-| X3.15 — HTML parser and selectors | X3.9, X3.14 | IMPLEMENTED | ADR 0144/D182 provides bounded HTML5 recovery and CSS selection. ADR 0145/D183 exposes the managed `std.html` API. A native Scatto fixture covers ownership under GC stress, and the saved ANSA Politics page agrees with an independent reference. The deployed toolchain Linux gate is tracked separately. |
-| X3.16 — bounded regular expressions | X3.9, M3.5 | PLANNED | Provide safe match/find/replace operations with pattern, input and output limits, typed compile errors and a linear-time engine or an equally explicit execution bound. No catastrophic backtracking. |
+| X3.15 — HTML parser and selectors | X3.9, X3.14 | IMPLEMENTED | ADR 0144/D182 provides bounded HTML5 recovery and CSS selection. ADR 0145/D183 exposes the managed `std.html` API. The native fixture and saved ANSA page pass on macOS arm64 and on local emulated Linux x86_64. |
+| X3.16 — bounded regular expressions | X3.9, M3.5 | IMPLEMENTED | ADR 0146/D184 provides `std.regex.compile/is_match/find/replace_all`, typed errors, bounded pattern/input/output and a separate replacement search budget. |
 | X3.17 — typed TOML configuration | M6.1 | PLANNED | Parse bounded TOML and expose path-aware typed extraction, defaults and unknown-field policy. Config parsing does not read the environment or secrets implicitly. |
 | X3.18 — cancellable task timers | M4.2 | PLANNED | Add awaitable sleep/delay using monotonic deadlines, cancellation and Clock permission; no busy-wait and no claim of multiple managed workers. |
 | X3.19 — crawler resilience package | X3.12, X3.13, X3.15, X3.18 | PLANNED | Reusable bounded pagination, per-host rate limits, retry/backoff with jitter, idempotency rules, checkpointing and structured error classes. No blind retry of non-idempotent operations. |
@@ -47,6 +47,23 @@ future gates unless STATUS.md records implementation evidence.
 - `./scripts/cargo test --locked --offline -p scatto-html --test extraction` passed all five cases, including the managed snapshot's selector, attribute and text behavior.
 - `./scripts/cargo test --locked --offline -p scatto-cli --test cli html_nodes_retain_their_document_during_native_gc_stress -- --exact` passed. The native fixture checks document lifetime across scope exit and an await, malformed markup, the selector error byte offset and empty versus absent attributes.
 - The [HTML example](../../examples/extensions/html-extract/README.md) read the [ANSA Politics index](https://www.ansa.it/sito/notizie/politica/politica.shtml) captured on 2026-12-06. The HTTP response was UTF-8 HTML (669,775 bytes, SHA-256 `536da1faecb9e8d675aa4ab0eecb42cdbd274238fdb8924cb7a27e9c76f6b863`). Debug and optimized binaries under the tested policy matched all eight title and relative URL pairs from Beautiful Soup with Python's `html.parser`, in order, normalizing title whitespace for the comparison. The optimized binary also ran with `SCATTO_GC_STRESS=1`.
+
+### X3.15 verification on Linux x86_64
+
+The clean `230a17f` source ran in a local OrbStack `linux/amd64` container
+on Mac arm64 (emulated x86_64), with `rust:1.97.1-bookworm` and
+`x86_64-unknown-linux-gnu`. Source, Cargo cache and build outputs lived on
+the Mac SSD.
+
+- `cargo test --locked -p scatto-html --test extraction` passed 5/5.
+- `cargo test --locked -p scatto-cli --test cli html_nodes_retain_their_document_during_native_gc_stress -- --exact` passed 1/1.
+- `scatto build --release --locked --offline` produced an x86_64 ELF for the example. With `SCATTO_GC_STRESS=1` and the input directory granted, its output matched all eight title and URL pairs from the same saved ANSA page and reference.
+
+### X3.16 verification and comparisons
+
+- The six `scatto-runtime` regex tests cover the bounded cache, UTF-8 and empty matches, literal replacement, pattern and output caps and excessive search work.
+- `./scripts/cargo test --locked --offline -p scatto-cli --test cli regex_builtins_execute_natively_under_gc_stress -- --exact` passed on macOS arm64.
+- The [HTML comparison](../../benches/html-extract/README.md) and [regex comparison](../../benches/regex/README.md) verify equivalent outputs across Scatto, Rust and Python and retain raw samples.
 
 ## Sequencing
 

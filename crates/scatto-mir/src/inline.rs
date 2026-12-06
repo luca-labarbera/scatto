@@ -730,6 +730,10 @@ fn infer_value_types(
             }
             Inst::HttpStreamClose { .. } | Inst::HttpSessionClose { .. } => Some(Type::Unit),
             Inst::SqliteCall { result_type, .. } => Some(*result_type),
+            Inst::RegexCompile { .. } => Some(Type::RegexPatternResult),
+            Inst::RegexIsMatch { .. } => Some(Type::RegexBoolResult),
+            Inst::RegexFind { .. } => Some(Type::RegexFindResult),
+            Inst::RegexReplaceAll { .. } => Some(Type::RegexStringResult),
             Inst::HtmlParse { .. } => Some(Type::HtmlDocumentResult),
             Inst::HtmlSelect { .. } => Some(Type::HtmlNodeArrayResult),
             Inst::HtmlText { .. } => Some(Type::HtmlStringResult),
@@ -846,6 +850,10 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::RegexCompile { result, .. }
+        | Inst::RegexIsMatch { result, .. }
+        | Inst::RegexFind { result, .. }
+        | Inst::RegexReplaceAll { result, .. }
         | Inst::HtmlParse { result, .. }
         | Inst::HtmlSelect { result, .. }
         | Inst::HtmlText { result, .. }
@@ -990,6 +998,15 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::EnvGet { name, .. } => vec![*name],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::RegexCompile { source, .. } => vec![*source],
+        Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
+        Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],
+        Inst::RegexReplaceAll {
+            pattern,
+            input,
+            replacement,
+            ..
+        } => vec![*pattern, *input, *replacement],
         Inst::HtmlParse { input, .. } => vec![*input],
         Inst::HtmlSelect {
             document, selector, ..
@@ -1235,6 +1252,27 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         Inst::EnvGet { name, .. } => apply(name),
         Inst::RandomSecureBytes { length, .. } => apply(length),
         Inst::JsonParse { input, .. } => apply(input),
+        Inst::RegexCompile { source, .. } => {
+            apply(source);
+        }
+        Inst::RegexIsMatch { pattern, input, .. } => {
+            apply(pattern);
+            apply(input);
+        }
+        Inst::RegexFind { pattern, input, .. } => {
+            apply(pattern);
+            apply(input);
+        }
+        Inst::RegexReplaceAll {
+            pattern,
+            input,
+            replacement,
+            ..
+        } => {
+            apply(pattern);
+            apply(input);
+            apply(replacement);
+        }
         Inst::HtmlParse { input, .. } => apply(input),
         Inst::HtmlSelect {
             document, selector, ..

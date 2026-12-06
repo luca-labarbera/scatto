@@ -1,0 +1,47 @@
+import std.fs
+import std.io
+import std.regex
+import std.text
+import std.time
+
+fn benchmark(input: String) -> Result<Unit, RegexError> effects [Console, Clock] {
+    let pattern = regex.compile("session=[0-9a-f]{12}")?
+    let preview = regex.replace_all(pattern, input, "session=[redacted]")?
+    io.print(preview)
+    let mut score = 0
+    let mut round = 0
+    let start = time.monotonic_ms()
+    while round < 24000 {
+        if regex.is_match(pattern, input)? {
+            score = score + 1
+        }
+        let first = match regex.find(pattern, input)? {
+            Some(found) => text.char_count(found),
+            None => 0,
+        }
+        let redacted = regex.replace_all(pattern, input, "session=[redacted]")?
+        score = score + first + text.char_count(redacted)
+        round = round + 1
+    }
+    let elapsed = time.monotonic_ms() - start
+    io.print_int(score)
+    io.print_int(elapsed)
+    return Ok(())
+}
+
+fn report(text: String) -> Unit effects [Console, Clock] {
+    let _ = match benchmark(text) {
+        Ok(_) => (),
+        Err(_) => io.print("regex-error"),
+    }
+}
+
+fn main() -> Unit effects [Console, FileRead, Clock] {
+    let _ = match fs.read("./data/input.txt", 1048576) {
+        Ok(bytes) => match text.decode(bytes, "utf-8") {
+            Ok(source) => report(source),
+            Err(_) => io.print("decode-error"),
+        },
+        Err(_) => io.print("read-error"),
+    }
+}

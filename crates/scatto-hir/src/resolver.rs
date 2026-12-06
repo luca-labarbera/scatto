@@ -13,9 +13,9 @@ use crate::{
     ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit,
     HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HtmlErrorVariant, HttpErrorVariant,
     IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
-    NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, ServerActionVariant,
-    ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
-    ValueRef, Visibility,
+    NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, RegexErrorVariant,
+    ServerActionVariant, ServerErrorVariant, ServerMethodVariant, TaskErrorVariant,
+    TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -951,6 +951,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = HtmlErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::HtmlError(variant));
+            }
+            if first == "RegexError"
+                && let Some(variant) = RegexErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::RegexError(variant));
             }
             if first == "HttpError"
                 && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)

@@ -1,5 +1,13 @@
 # Implementation status
 
+## X3.16 bounded `std.regex` (D184 / ADR 0146)
+
+ABI 0.44.0 exposes compile, match, find and literal replacement with typed
+limits and a per-worker compiled pattern cache. The runtime limit tests
+and native CLI fixture under GC stress pass on macOS arm64. See the
+[native ecosystem plan](docs/implementation/09-native-ecosystem-ticket-plan.md#x316-verification-and-comparisons)
+and [benchmark record](benches/regex/README.md) for reproduction.
+
 ## X3.15 managed `std.html` (D183 / ADR 0145)
 
 The compiler and runtime expose `parse`, `select`, `text` and `attribute`
@@ -11,7 +19,8 @@ The saved ANSA Politics index yielded eight title and URL pairs in document
 order. Debug and optimized Scatto programs agreed with an independent HTML
 parser. For the input digest, exact test commands and a replay example, see
 the [X3.15 verification record](docs/implementation/09-native-ecosystem-ticket-plan.md#x315-verification-on-macos-arm64).
-Linux runtime and release verification remain open.
+On 2026-12-06 the two targeted extraction suites and the optimized ANSA
+example also passed on local emulated Linux x86_64 with GC stress.
 
 ## X3.15 bounded HTML parser and selector core (D182 / ADR 0144)
 

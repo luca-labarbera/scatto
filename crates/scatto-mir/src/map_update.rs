@@ -340,6 +340,10 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::RegexCompile { result, .. }
+        | Inst::RegexIsMatch { result, .. }
+        | Inst::RegexFind { result, .. }
+        | Inst::RegexReplaceAll { result, .. }
         | Inst::HtmlParse { result, .. }
         | Inst::HtmlSelect { result, .. }
         | Inst::HtmlText { result, .. }
@@ -478,6 +482,15 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::PathJoin { base, child, .. } => vec![*base, *child],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::RegexCompile { source, .. } => vec![*source],
+        Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
+        Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],
+        Inst::RegexReplaceAll {
+            pattern,
+            input,
+            replacement,
+            ..
+        } => vec![*pattern, *input, *replacement],
         Inst::HtmlParse { input, .. } => vec![*input],
         Inst::HtmlSelect {
             document, selector, ..

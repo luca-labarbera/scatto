@@ -2503,6 +2503,99 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::RegexCompile { result, source } => {
+            for (argument, expected) in [(*source, Type::String)] {
+                if value_type(function, block, argument, values)? != expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "invalid operand type for regex_compile",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RegexPatternResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::RegexIsMatch {
+            result,
+            pattern,
+            input,
+        } => {
+            for (argument, expected) in [(*pattern, Type::RegexPattern), (*input, Type::String)] {
+                if value_type(function, block, argument, values)? != expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "invalid operand type for regex_is_match",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RegexBoolResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::RegexFind {
+            result,
+            pattern,
+            input,
+        } => {
+            for (argument, expected) in [(*pattern, Type::RegexPattern), (*input, Type::String)] {
+                if value_type(function, block, argument, values)? != expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "invalid operand type for regex_find",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RegexFindResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::RegexReplaceAll {
+            result,
+            pattern,
+            input,
+            replacement,
+        } => {
+            for (argument, expected) in [
+                (*pattern, Type::RegexPattern),
+                (*input, Type::String),
+                (*replacement, Type::String),
+            ] {
+                if value_type(function, block, argument, values)? != expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "invalid operand type for regex_replace_all",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::RegexStringResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::HtmlParse { result, input } => {
             if value_type(function, block, *input, values)? != Type::String {
                 return Err(function_error(
@@ -3290,6 +3383,14 @@ fn aggregate_field_types(
                 "JsonError construction requires tag 0..=5",
             )),
         },
+        TypeKind::RegexError => match variant {
+            Some(0..=5) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "RegexError construction requires tag 0..=5",
+            )),
+        },
         TypeKind::HtmlError => match variant {
             Some(4) => Ok(vec![Type::Int]),
             Some(0..=3 | 5..=7) => Ok(Vec::new()),
@@ -3495,6 +3596,14 @@ fn tag_payload_types(
                 format!("JsonError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::RegexError => match tag {
+            0..=5 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("RegexError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::HtmlError => match tag {
             4 => Ok(vec![Type::Int]),
             0..=3 | 5..=7 => Ok(Vec::new()),
@@ -3657,10 +3766,12 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::RandomError
         | TypeKind::JsonError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
         TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue

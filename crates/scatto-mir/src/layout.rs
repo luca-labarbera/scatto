@@ -158,6 +158,12 @@ impl Layouts {
             Type::StringTextResult,
             Type::CharsetError,
             Type::StringCharsetResult,
+            Type::RegexPattern,
+            Type::RegexError,
+            Type::RegexPatternResult,
+            Type::RegexBoolResult,
+            Type::RegexFindResult,
+            Type::RegexStringResult,
             Type::IndexError,
             Type::ServerOptions,
             Type::ServerRoute,
@@ -349,6 +355,7 @@ impl Layouts {
             TypeKind::EnvError => Some(vec![Vec::new(); 1]),
             TypeKind::RandomError => Some(vec![Vec::new(); 2]),
             TypeKind::JsonError => Some(vec![vec![Type::String]; 6]),
+            TypeKind::RegexError => Some(vec![Vec::new(); 6]),
             TypeKind::HtmlError => Some(vec![
                 Vec::new(),
                 Vec::new(),
@@ -447,6 +454,7 @@ impl Layouts {
             TypeKind::String
             | TypeKind::Bytes
             | TypeKind::HtmlDocument
+            | TypeKind::RegexPattern
             | TypeKind::HtmlNode
             | TypeKind::Array(_)
             | TypeKind::Map(_, _) => Layout::new(8, 8),
@@ -459,6 +467,7 @@ impl Layouts {
             TypeKind::EnvError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::RandomError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::JsonError => tagged_layout(Layout::new(8, 8))?,
+            TypeKind::RegexError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::HtmlError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::PathError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TaskError => tagged_layout(Layout::new(0, 1))?,

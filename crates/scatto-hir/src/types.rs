@@ -128,6 +128,12 @@ impl Type {
     pub const HtmlDocumentResult: Self = Self(114);
     pub const HtmlNodeArrayResult: Self = Self(115);
     pub const HtmlStringResult: Self = Self(116);
+    pub const RegexPattern: Self = Self(117);
+    pub const RegexError: Self = Self(118);
+    pub const RegexPatternResult: Self = Self(119);
+    pub const RegexBoolResult: Self = Self(120);
+    pub const RegexFindResult: Self = Self(121);
+    pub const RegexStringResult: Self = Self(122);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -240,6 +246,8 @@ pub enum TypeKind {
     HtmlDocument,
     HtmlNode,
     HtmlError,
+    RegexPattern,
+    RegexError,
     PathError,
     TaskError,
     Opaque(OpaqueKind),
@@ -692,6 +700,24 @@ impl Default for TypeTable {
                 Type::HtmlStringResult,
                 TypeKind::Result(Type::String, Type::HtmlError),
             ),
+            (Type::RegexPattern, TypeKind::RegexPattern),
+            (Type::RegexError, TypeKind::RegexError),
+            (
+                Type::RegexPatternResult,
+                TypeKind::Result(Type::RegexPattern, Type::RegexError),
+            ),
+            (
+                Type::RegexBoolResult,
+                TypeKind::Result(Type::Bool, Type::RegexError),
+            ),
+            (
+                Type::RegexFindResult,
+                TypeKind::Result(Type::OptionString, Type::RegexError),
+            ),
+            (
+                Type::RegexStringResult,
+                TypeKind::Result(Type::String, Type::RegexError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -785,6 +811,8 @@ impl TypeTable {
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
+            | TypeKind::RegexPattern
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -869,6 +897,8 @@ impl TypeTable {
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
+            | TypeKind::RegexPattern
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -933,6 +963,8 @@ impl TypeTable {
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
+            | TypeKind::RegexPattern
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1001,6 +1033,8 @@ impl TypeTable {
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
+            | TypeKind::RegexPattern
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1078,6 +1112,8 @@ impl TypeTable {
             TypeKind::HtmlDocument => "HtmlDocument".to_owned(),
             TypeKind::HtmlNode => "HtmlNode".to_owned(),
             TypeKind::HtmlError => "HtmlError".to_owned(),
+            TypeKind::RegexPattern => "RegexPattern".to_owned(),
+            TypeKind::RegexError => "RegexError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),

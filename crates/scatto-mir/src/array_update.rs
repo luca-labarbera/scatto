@@ -289,6 +289,7 @@ fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> b
             | TypeKind::Bytes
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
+            | TypeKind::RegexPattern
             | TypeKind::TextError
             | TypeKind::CharsetError
             | TypeKind::IndexError
@@ -298,6 +299,7 @@ fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> b
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::HtmlError
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_) => true,

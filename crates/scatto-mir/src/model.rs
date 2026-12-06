@@ -703,6 +703,26 @@ pub enum Inst {
         result: ValueId,
         value: ValueId,
     },
+    RegexCompile {
+        result: ValueId,
+        source: ValueId,
+    },
+    RegexIsMatch {
+        result: ValueId,
+        pattern: ValueId,
+        input: ValueId,
+    },
+    RegexFind {
+        result: ValueId,
+        pattern: ValueId,
+        input: ValueId,
+    },
+    RegexReplaceAll {
+        result: ValueId,
+        pattern: ValueId,
+        input: ValueId,
+        replacement: ValueId,
+    },
     HtmlParse {
         result: ValueId,
         input: ValueId,

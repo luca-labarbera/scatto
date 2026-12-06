@@ -307,6 +307,10 @@ struct RuntimeIds {
     json_as_bool: FuncId,
     json_as_float: FuncId,
     json_is_null: FuncId,
+    regex_compile: FuncId,
+    regex_is_match: FuncId,
+    regex_find: FuncId,
+    regex_replace_all: FuncId,
     html_parse: FuncId,
     html_select: FuncId,
     html_text: FuncId,
@@ -413,6 +417,10 @@ struct RuntimeRefs {
     json_as_bool: FuncRef,
     json_as_float: FuncRef,
     json_is_null: FuncRef,
+    regex_compile: FuncRef,
+    regex_is_match: FuncRef,
+    regex_find: FuncRef,
+    regex_replace_all: FuncRef,
     html_parse: FuncRef,
     html_select: FuncRef,
     html_text: FuncRef,
@@ -843,6 +851,11 @@ fn define_async_poll(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
+            regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
+            regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
+            regex_replace_all: module
+                .declare_func_in_func(runtime_ids.regex_replace_all, builder.func),
             html_parse: module.declare_func_in_func(runtime_ids.html_parse, builder.func),
             html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
             html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
@@ -1371,6 +1384,7 @@ fn collect_container_types(
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
@@ -1380,6 +1394,7 @@ fn collect_container_types(
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
@@ -2092,6 +2107,10 @@ fn instruction_result_type(
         Inst::JsonAsBool { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonAsFloat { result, .. } => (*result, Type::FloatJsonResult),
         Inst::JsonIsNull { result, .. } => (*result, Type::Bool),
+        Inst::RegexCompile { result, .. } => (*result, Type::RegexPatternResult),
+        Inst::RegexIsMatch { result, .. } => (*result, Type::RegexBoolResult),
+        Inst::RegexFind { result, .. } => (*result, Type::RegexFindResult),
+        Inst::RegexReplaceAll { result, .. } => (*result, Type::RegexStringResult),
         Inst::HtmlParse { result, .. } => (*result, Type::HtmlDocumentResult),
         Inst::HtmlSelect { result, .. } => (*result, Type::HtmlNodeArrayResult),
         Inst::HtmlText { result, .. } => (*result, Type::HtmlStringResult),
@@ -2200,6 +2219,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
@@ -2256,6 +2276,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2305,6 +2326,7 @@ fn root_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Opaque(
@@ -2414,6 +2436,7 @@ fn root_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::PathError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::TaskError
         | TypeKind::Opaque(
             OpaqueKind::HttpError
@@ -2516,6 +2539,7 @@ fn layout_descriptor_node(
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Opaque(
@@ -2629,6 +2653,7 @@ fn layout_descriptor_node(
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
@@ -2915,6 +2940,11 @@ fn define_mir_function(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
+            regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
+            regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
+            regex_replace_all: module
+                .declare_func_in_func(runtime_ids.regex_replace_all, builder.func),
             html_parse: module.declare_func_in_func(runtime_ids.html_parse, builder.func),
             html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
             html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
@@ -5605,6 +5635,43 @@ impl FunctionEmitter<'_, '_> {
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Bool)
             }
+            Inst::RegexCompile { result, source } => self.emit_regex_result(
+                *result,
+                Type::RegexPatternResult,
+                self.runtime_refs.regex_compile,
+                &[*source],
+            ),
+            Inst::RegexIsMatch {
+                result,
+                pattern,
+                input,
+            } => self.emit_regex_result(
+                *result,
+                Type::RegexBoolResult,
+                self.runtime_refs.regex_is_match,
+                &[*pattern, *input],
+            ),
+            Inst::RegexFind {
+                result,
+                pattern,
+                input,
+            } => self.emit_regex_result(
+                *result,
+                Type::RegexFindResult,
+                self.runtime_refs.regex_find,
+                &[*pattern, *input],
+            ),
+            Inst::RegexReplaceAll {
+                result,
+                pattern,
+                input,
+                replacement,
+            } => self.emit_regex_result(
+                *result,
+                Type::RegexStringResult,
+                self.runtime_refs.regex_replace_all,
+                &[*pattern, *input, *replacement],
+            ),
             Inst::HtmlParse { result, input } => {
                 let input = self.scalar(*input)?;
                 let slot = self.text_result_slot(Type::HtmlDocumentResult)?;
@@ -7575,6 +7642,26 @@ impl FunctionEmitter<'_, '_> {
         })
     }
 
+    fn emit_regex_result(
+        &mut self,
+        result: ValueId,
+        ty: Type,
+        function: FuncRef,
+        operands: &[ValueId],
+    ) -> Result<(), CodegenError> {
+        let slot = self.text_result_slot(ty)?;
+        let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+        let mut arguments = [output; 4];
+        for (index, operand) in operands.iter().enumerate() {
+            arguments[index] = self.scalar(*operand)?;
+        }
+        self.builder
+            .ins()
+            .call(function, &arguments[..=operands.len()]);
+        let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+        self.define(result, MachineValue::Aggregate(value), ty)
+    }
+
     fn text_result_slot(&mut self, ty: Type) -> Result<StackSlot, CodegenError> {
         let layout = self.layouts.layout(ty).ok_or_else(|| {
             CodegenError::Internal("text result type has no native layout".to_owned())
@@ -8258,6 +8345,34 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I8),
         )?,
+        regex_compile: import(
+            module,
+            scatto_abi::RUNTIME_REGEX_COMPILE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        regex_is_match: import(
+            module,
+            scatto_abi::RUNTIME_REGEX_IS_MATCH_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        regex_find: import(
+            module,
+            scatto_abi::RUNTIME_REGEX_FIND_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        regex_replace_all: import(
+            module,
+            scatto_abi::RUNTIME_REGEX_REPLACE_ALL_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            None,
+        )?,
         html_parse: import(
             module,
             scatto_abi::RUNTIME_HTML_PARSE_SYMBOL,
@@ -8717,6 +8832,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
+        | TypeKind::RegexPattern
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Task(_)
@@ -8735,6 +8851,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Nominal { .. } => None,
@@ -8758,6 +8875,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::HtmlError
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
         _ => false,

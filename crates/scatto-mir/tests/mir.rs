@@ -237,6 +237,10 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TextDecode { result, .. }
                 | Inst::TextToUtf8 { result, .. }
                 | Inst::TextSlice { result, .. }
+                | Inst::RegexCompile { result, .. }
+                | Inst::RegexIsMatch { result, .. }
+                | Inst::RegexFind { result, .. }
+                | Inst::RegexReplaceAll { result, .. }
                 | Inst::HtmlParse { result, .. }
                 | Inst::HtmlSelect { result, .. }
                 | Inst::HtmlText { result, .. }

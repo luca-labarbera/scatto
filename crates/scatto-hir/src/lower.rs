@@ -852,6 +852,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "HtmlDocument"
             | "HtmlNode"
             | "HtmlError"
+            | "RegexPattern"
+            | "RegexError"
             | "PathError"
             | "TaskError"
             | "Task"
@@ -1482,6 +1484,8 @@ fn builtin_type(name: &str) -> Option<Type> {
         "HtmlDocument" => Some(Type::HtmlDocument),
         "HtmlNode" => Some(Type::HtmlNode),
         "HtmlError" => Some(Type::HtmlError),
+        "RegexPattern" => Some(Type::RegexPattern),
+        "RegexError" => Some(Type::RegexError),
         "PathError" => Some(Type::PathError),
         "TaskError" => Some(Type::TaskError),
         "RequestOptions" => Some(Type::RequestOptions),

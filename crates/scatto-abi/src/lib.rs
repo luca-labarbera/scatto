@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.43.0";
+pub const ABI_VERSION: &str = "0.44.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -132,6 +132,10 @@ pub const RUNTIME_JSON_AS_INT_SYMBOL: &str = "scatto_rt_json_as_int";
 pub const RUNTIME_HTML_PARSE_SYMBOL: &str = "scatto_rt_html_parse";
 pub const RUNTIME_HTML_SELECT_SYMBOL: &str = "scatto_rt_html_select";
 pub const RUNTIME_HTML_TEXT_SYMBOL: &str = "scatto_rt_html_text";
+pub const RUNTIME_REGEX_COMPILE_SYMBOL: &str = "scatto_rt_regex_compile";
+pub const RUNTIME_REGEX_IS_MATCH_SYMBOL: &str = "scatto_rt_regex_is_match";
+pub const RUNTIME_REGEX_FIND_SYMBOL: &str = "scatto_rt_regex_find";
+pub const RUNTIME_REGEX_REPLACE_ALL_SYMBOL: &str = "scatto_rt_regex_replace_all";
 pub const RUNTIME_HTML_ATTRIBUTE_SYMBOL: &str = "scatto_rt_html_attribute";
 pub const RUNTIME_TIME_MONOTONIC_MS_SYMBOL: &str = "scatto_rt_time_monotonic_ms";
 pub const RUNTIME_TIME_UNIX_MS_SYMBOL: &str = "scatto_rt_time_unix_ms";
@@ -342,7 +346,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.43.0`.
+/// Complete native runtime entry-point inventory for ABI `0.44.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -406,6 +410,10 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTML_PARSE_SYMBOL,
     RUNTIME_HTML_SELECT_SYMBOL,
     RUNTIME_HTML_TEXT_SYMBOL,
+    RUNTIME_REGEX_COMPILE_SYMBOL,
+    RUNTIME_REGEX_IS_MATCH_SYMBOL,
+    RUNTIME_REGEX_FIND_SYMBOL,
+    RUNTIME_REGEX_REPLACE_ALL_SYMBOL,
     RUNTIME_JSON_ARRAY_GET_SYMBOL,
     RUNTIME_JSON_ARRAY_LEN_SYMBOL,
     RUNTIME_JSON_OBJECT_LEN_SYMBOL,
@@ -620,6 +628,10 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTML_PARSE_SYMBOL,
     RUNTIME_HTML_SELECT_SYMBOL,
     RUNTIME_HTML_TEXT_SYMBOL,
+    RUNTIME_REGEX_COMPILE_SYMBOL,
+    RUNTIME_REGEX_IS_MATCH_SYMBOL,
+    RUNTIME_REGEX_FIND_SYMBOL,
+    RUNTIME_REGEX_REPLACE_ALL_SYMBOL,
     RUNTIME_HTML_ATTRIBUTE_SYMBOL,
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
     RUNTIME_TIME_UNIX_MS_SYMBOL,

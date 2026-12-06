@@ -1590,6 +1590,62 @@ impl<'a> FunctionLowerer<'a> {
                             input: *input,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::RegexCompile) => {
+                        let [source] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "invalid checked argument count for regex_compile",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::RegexCompile {
+                            result,
+                            source: *source,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::RegexIsMatch) => {
+                        let [pattern, input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "invalid checked argument count for regex_is_match",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::RegexIsMatch {
+                            result,
+                            pattern: *pattern,
+                            input: *input,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::RegexFind) => {
+                        let [pattern, input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "invalid checked argument count for regex_find",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::RegexFind {
+                            result,
+                            pattern: *pattern,
+                            input: *input,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::RegexReplaceAll) => {
+                        let [pattern, input, replacement] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "invalid checked argument count for regex_replace_all",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::RegexReplaceAll {
+                            result,
+                            pattern: *pattern,
+                            input: *input,
+                            replacement: *replacement,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::HtmlParse) => {
                         let [input] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2871,6 +2927,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=5 => Ok(vec![Type::String]),
                 _ => Err(self.invalid("invalid JsonError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::RegexError => match tag {
+                0..=5 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid RegexError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::HtmlError => match tag {
                 4 => Ok(vec![Type::Int]),
                 0..=3 | 5..=7 => Ok(Vec::new()),
@@ -3226,6 +3286,10 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonAsBool { result, .. }
             | Inst::JsonAsFloat { result, .. }
             | Inst::JsonIsNull { result, .. }
+            | Inst::RegexCompile { result, .. }
+            | Inst::RegexIsMatch { result, .. }
+            | Inst::RegexFind { result, .. }
+            | Inst::RegexReplaceAll { result, .. }
             | Inst::HtmlParse { result, .. }
             | Inst::HtmlSelect { result, .. }
             | Inst::HtmlText { result, .. }
@@ -3352,6 +3416,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
+        Constructor::RegexError(variant) => variant.index(),
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
         Constructor::DbError(variant) => variant.index(),

@@ -503,6 +503,8 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
         | TypeKind::HtmlError
+        | TypeKind::RegexPattern
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(_)
@@ -637,6 +639,8 @@ impl CallInference {
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
+            | TypeKind::RegexPattern
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -681,6 +685,8 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
         | TypeKind::HtmlError
+        | TypeKind::RegexPattern
+        | TypeKind::RegexError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(_)
@@ -2792,6 +2798,33 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(Type::HtmlError))
             }
+            Constructor::RegexError(_) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "RegexError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let argument_types = self.check_arguments(arguments, None, reachable);
+                if !argument_types.is_empty() {
+                    self.constructor_arity(0, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::RegexError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, argument_types, Ty::Known(Type::RegexError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -4255,6 +4288,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::RegexError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::RegexError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -4384,6 +4425,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::JsonValue
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
+            | TypeKind::RegexPattern
             | TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
@@ -4593,6 +4635,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         },
                     )
                 }),
+                rest,
+                budget,
+            ),
+            TypeKind::RegexError => self.constructor_rows_exhaustive(
+                rows,
+                &scatto_hir::RegexErrorVariant::ALL
+                    .map(|variant| (Constructor::RegexError(variant), Vec::new())),
                 rest,
                 budget,
             ),
@@ -6204,6 +6253,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::RandomError
             | TypeKind::JsonError
             | TypeKind::HtmlError
+            | TypeKind::RegexError
             | TypeKind::PathError
             | TypeKind::TaskError => true,
             TypeKind::Tuple(elements) => elements
@@ -6220,6 +6270,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::JsonValue
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
+            | TypeKind::RegexPattern
             | TypeKind::Task(_)
             | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => false,

@@ -27,6 +27,7 @@ mod charset;
 mod json;
 mod path;
 pub mod reactor;
+mod regex_runtime;
 mod sqlite;
 mod sqlite_value;
 

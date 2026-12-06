@@ -1,0 +1,36 @@
+import std.io
+import std.regex
+
+fn exercise() -> Result<Unit, RegexError> effects [Console] {
+    let word = regex.compile("rè[0-9]+")?
+    if regex.is_match(word, "before rè42 after")? {
+        io.print("match")
+    }
+    let _ = match regex.find(word, "rè42 rè7")? {
+        Some(value) => io.print(value),
+        None => io.print("unexpected missing match"),
+    }
+    let _ = match regex.find(word, "no match")? {
+        Some(_) => io.print("unexpected match"),
+        None => io.print("no match"),
+    }
+    io.print(regex.replace_all(word, "rè42/rè7", "$1")?)
+    let empty = regex.compile("")?
+    let _ = match regex.find(empty, "é")? {
+        Some(value) => io.print(value),
+        None => io.print("unexpected missing empty match"),
+    }
+    io.print(regex.replace_all(empty, "aé", "-")?)
+    let _ = match regex.compile("(?=x)") {
+        Err(RegexError.InvalidPattern) => io.print("invalid pattern"),
+        _ => io.print("unexpected compile outcome"),
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let _ = match exercise() {
+        Ok(_) => io.print("regex-ok"),
+        Err(_) => io.print("regex-error"),
+    }
+}

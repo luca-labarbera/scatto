@@ -344,6 +344,15 @@ empty string, or `None` if it is absent. Nodes keep their document alive.
 Parsing and selection are pure, and keep the input, DOM and output limits
 specified in ADR 0144 and ADR 0145.
 
+## Regular expressions
+
+`std.regex.compile` accepts a UTF-8 pattern and returns a reusable
+`RegexPattern`. `is_match` tests for any match, `find` returns the first
+match as `Option<String>`, and `replace_all` replaces non-overlapping
+matches with a literal String. The pure operations report `RegexError`
+for invalid syntax or when a limit is exceeded. A first match of length zero
+is present and distinct from a missing match. See ADR 0146 for limits.
+
 ## Networking design
 
 Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.
