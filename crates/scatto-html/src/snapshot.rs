@@ -23,200 +23,223 @@ const NO_PARENT: u32 = u32::MAX;
 /// Maximum encoded DOM size accepted by the runtime boundary.
 pub const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Default)]
-struct NodeRecord {
-    kind: u8,
-    flags: u8,
-    parent: u32,
-    end: u32,
-    name: (u32, u32),
-    text: (u32, u32),
-    attr_start: u32,
-    attr_count: u32,
-}
-
-#[derive(Default)]
-struct AttrRecord {
-    name: (u32, u32),
-    value: (u32, u32),
-}
-
 /// Parses HTML5 once and serializes its useful DOM into one bounded flat blob.
 pub fn parse(source: &str) -> Result<Vec<u8>, HtmlError> {
-    let html = parse::parse(source)?;
-    encode(&html)
+    let snapshot = prepare(source)?;
+    let mut bytes = vec![0; snapshot.encoded_len()];
+    snapshot.write(&mut bytes);
+    Ok(bytes)
 }
 
-fn encode(html: &Html) -> Result<Vec<u8>, HtmlError> {
-    let mut nodes = Vec::<NodeRecord>::new();
-    let mut attrs = Vec::<AttrRecord>::new();
-    let mut strings = Vec::<u8>::new();
-    let mut stack = Vec::<u32>::new();
-    let mut inert_depth = 0usize;
+/// Owns the bounded HTML tree and the exact size of its encoded layout.
+pub struct Prepared {
+    html: Html,
+    nodes: usize,
+    attrs: usize,
+    attr_offset: usize,
+    string_offset: usize,
+    size: usize,
+}
 
-    for edge in html.tree.root().traverse() {
-        match edge {
+/// Parses once and measures the encoding before allocating the final snapshot.
+pub fn prepare(source: &str) -> Result<Prepared, HtmlError> {
+    let html = parse::parse(source)?;
+    let mut nodes = 0usize;
+    let mut attrs = 0usize;
+    let mut strings = 0usize;
+    for edge in snapshot_edges(&html) {
+        let Edge::Open(node) = edge else {
+            continue;
+        };
+        nodes += 1;
+        match node.value() {
+            Node::Element(element) => {
+                strings = add_size(strings, element.name.local.len())?;
+                for (name, value) in &element.attrs {
+                    if name.ns == ns!() {
+                        attrs = add_size(attrs, 1)?;
+                        strings = add_size(strings, name.local.len())?;
+                        strings = add_size(strings, value.len())?;
+                    }
+                }
+            }
+            Node::Text(text) => strings = add_size(strings, text.len())?,
+            _ => {}
+        }
+    }
+
+    let attr_offset = nodes
+        .checked_mul(NODE_SIZE)
+        .and_then(|bytes| HEADER_SIZE.checked_add(bytes))
+        .ok_or(HtmlError::SnapshotLimit)?;
+    let string_offset = attrs
+        .checked_mul(ATTR_SIZE)
+        .and_then(|bytes| attr_offset.checked_add(bytes))
+        .ok_or(HtmlError::SnapshotLimit)?;
+    let size = add_size(string_offset, strings)?;
+    if nodes == 0 || size > MAX_SNAPSHOT_BYTES {
+        return Err(HtmlError::SnapshotLimit);
+    }
+    Ok(Prepared {
+        html,
+        nodes,
+        attrs,
+        attr_offset,
+        string_offset,
+        size,
+    })
+}
+
+impl Prepared {
+    pub fn encoded_len(&self) -> usize {
+        self.size
+    }
+
+    /// Writes the established snapshot format directly to an exact-size slice.
+    /// The caller can keep the result in managed storage without a second copy.
+    pub fn write(&self, bytes: &mut [u8]) {
+        assert_eq!(
+            bytes.len(),
+            self.size,
+            "incorrect HTML snapshot buffer size"
+        );
+        bytes[..8].copy_from_slice(MAGIC);
+        for (index, value) in [
+            self.nodes,
+            self.attrs,
+            HEADER_SIZE,
+            self.attr_offset,
+            self.string_offset,
+            self.size,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            write_u32(bytes, 8 + index * 4, value);
+        }
+
+        // The parser bounds DOM depth, including template contents. The longest
+        // visible path fits in the fixed stack even if every node is an element.
+        let mut parents = [0usize; parse::MAX_DEPTH + 1];
+        let mut depth = 0usize;
+        let mut index = 0usize;
+        let mut attr_index = 0usize;
+        let mut strings = self.string_offset;
+        for edge in snapshot_edges(&self.html) {
+            match edge {
+                Edge::Open(node) => {
+                    let record = HEADER_SIZE + index * NODE_SIZE;
+                    let parent = if depth == 0 {
+                        NO_PARENT as usize
+                    } else {
+                        parents[depth - 1]
+                    };
+                    // Each record is initialized even when the caller supplied
+                    // a previously used buffer.
+                    bytes[record..record + NODE_SIZE].fill(0);
+                    write_u32(bytes, record + 4, parent);
+                    write_u32(bytes, record + 8, index + 1);
+                    match node.value() {
+                        Node::Document => bytes[record] = KIND_DOCUMENT,
+                        Node::Element(element) => {
+                            bytes[record] = KIND_ELEMENT;
+                            bytes[record + 1] = if element.name.ns == ns!(html) {
+                                FLAG_HTML
+                            } else {
+                                0
+                            };
+                            self.write_string(
+                                bytes,
+                                &mut strings,
+                                record + 12,
+                                element.name.local.as_ref(),
+                            );
+                            let start = attr_index;
+                            for (name, value) in &element.attrs {
+                                if name.ns != ns!() {
+                                    continue;
+                                }
+                                let attr = self.attr_offset + attr_index * ATTR_SIZE;
+                                self.write_string(bytes, &mut strings, attr, name.local.as_ref());
+                                self.write_string(bytes, &mut strings, attr + 8, value.as_ref());
+                                attr_index += 1;
+                            }
+                            write_u32(bytes, record + 28, start);
+                            write_u32(bytes, record + 32, attr_index - start);
+                        }
+                        Node::Text(text) => {
+                            bytes[record] = KIND_TEXT;
+                            self.write_string(bytes, &mut strings, record + 20, text);
+                        }
+                        _ => unreachable!("snapshot edge excludes this node kind"),
+                    }
+                    if matches!(node.value(), Node::Document | Node::Element(_)) {
+                        parents[depth] = index;
+                        depth += 1;
+                    }
+                    index += 1;
+                }
+                Edge::Close(node) => {
+                    if matches!(node.value(), Node::Document | Node::Element(_)) {
+                        depth -= 1;
+                        write_u32(bytes, HEADER_SIZE + parents[depth] * NODE_SIZE + 8, index);
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(
+            (index, attr_index, strings, depth),
+            (self.nodes, self.attrs, self.size, 0)
+        );
+    }
+
+    fn write_string(&self, bytes: &mut [u8], next: &mut usize, offset: usize, text: &str) {
+        let end = *next + text.len();
+        write_u32(bytes, offset, *next - self.string_offset);
+        write_u32(bytes, offset + 4, text.len());
+        bytes[*next..end].copy_from_slice(text.as_bytes());
+        *next = end;
+    }
+}
+
+fn snapshot_edges(html: &Html) -> impl Iterator<Item = Edge<'_, Node>> {
+    let mut inert_depth = 0usize;
+    html.tree.root().traverse().filter(move |edge| {
+        let node = match *edge {
             Edge::Open(node) => {
                 if matches!(node.value(), Node::Fragment) {
                     inert_depth += 1;
-                    continue;
+                    return false;
                 }
-                if inert_depth != 0 {
-                    continue;
-                }
-
-                let mut record = NodeRecord {
-                    parent: stack.last().copied().unwrap_or(NO_PARENT),
-                    ..NodeRecord::default()
-                };
-                match node.value() {
-                    Node::Document => record.kind = KIND_DOCUMENT,
-                    Node::Element(element) => {
-                        record.kind = KIND_ELEMENT;
-                        if element.name.ns == ns!(html) {
-                            record.flags |= FLAG_HTML;
-                        }
-                        record.name = put_string(&mut strings, element.name.local.as_ref())?;
-                        record.attr_start =
-                            u32::try_from(attrs.len()).map_err(|_| HtmlError::SnapshotLimit)?;
-                        for (name, value) in &element.attrs {
-                            if name.ns != ns!() {
-                                continue;
-                            }
-                            let attr_name = put_string(&mut strings, name.local.as_ref())?;
-                            let attr_value = put_string(&mut strings, value.as_ref())?;
-                            attrs.push(AttrRecord {
-                                name: attr_name,
-                                value: attr_value,
-                            });
-                            check_size(nodes.len() + 1, attrs.len(), strings.len())?;
-                        }
-                        record.attr_count = u32::try_from(attrs.len())
-                            .map_err(|_| HtmlError::SnapshotLimit)?
-                            - record.attr_start;
-                    }
-                    Node::Text(text) => {
-                        record.kind = KIND_TEXT;
-                        record.text = put_string(&mut strings, text)?;
-                    }
-                    _ => continue,
-                }
-
-                let index = u32::try_from(nodes.len()).map_err(|_| HtmlError::SnapshotLimit)?;
-                record.end = index.checked_add(1).ok_or(HtmlError::SnapshotLimit)?;
-                nodes.push(record);
-                if matches!(node.value(), Node::Document | Node::Element(_)) {
-                    stack.push(index);
-                }
-                check_size(nodes.len(), attrs.len(), strings.len())?;
+                node
             }
             Edge::Close(node) => {
                 if matches!(node.value(), Node::Fragment) {
                     inert_depth -= 1;
-                    continue;
+                    return false;
                 }
-                if inert_depth != 0 {
-                    continue;
-                }
-                if matches!(node.value(), Node::Document | Node::Element(_))
-                    && let Some(index) = stack.pop()
-                {
-                    nodes[index as usize].end =
-                        u32::try_from(nodes.len()).map_err(|_| HtmlError::SnapshotLimit)?;
-                }
+                node
             }
-        }
-    }
-
-    if !stack.is_empty() || nodes.is_empty() {
-        return Err(HtmlError::SnapshotLimit);
-    }
-    let node_offset = HEADER_SIZE;
-    let attr_offset = node_offset
-        .checked_add(
-            nodes
-                .len()
-                .checked_mul(NODE_SIZE)
-                .ok_or(HtmlError::SnapshotLimit)?,
-        )
-        .ok_or(HtmlError::SnapshotLimit)?;
-    let string_offset = attr_offset
-        .checked_add(
-            attrs
-                .len()
-                .checked_mul(ATTR_SIZE)
-                .ok_or(HtmlError::SnapshotLimit)?,
-        )
-        .ok_or(HtmlError::SnapshotLimit)?;
-    let total = string_offset
-        .checked_add(strings.len())
-        .ok_or(HtmlError::SnapshotLimit)?;
-    if total > MAX_SNAPSHOT_BYTES || total > u32::MAX as usize {
-        return Err(HtmlError::SnapshotLimit);
-    }
-
-    let mut output = Vec::with_capacity(total);
-    output.extend_from_slice(MAGIC);
-    put_u32(&mut output, nodes.len())?;
-    put_u32(&mut output, attrs.len())?;
-    put_u32(&mut output, node_offset)?;
-    put_u32(&mut output, attr_offset)?;
-    put_u32(&mut output, string_offset)?;
-    put_u32(&mut output, total)?;
-    for node in &nodes {
-        output.push(node.kind);
-        output.push(node.flags);
-        output.extend_from_slice(&[0, 0]);
-        put_u32(&mut output, node.parent as usize)?;
-        put_u32(&mut output, node.end as usize)?;
-        put_u32(&mut output, node.name.0 as usize)?;
-        put_u32(&mut output, node.name.1 as usize)?;
-        put_u32(&mut output, node.text.0 as usize)?;
-        put_u32(&mut output, node.text.1 as usize)?;
-        put_u32(&mut output, node.attr_start as usize)?;
-        put_u32(&mut output, node.attr_count as usize)?;
-    }
-    for attr in &attrs {
-        put_u32(&mut output, attr.name.0 as usize)?;
-        put_u32(&mut output, attr.name.1 as usize)?;
-        put_u32(&mut output, attr.value.0 as usize)?;
-        put_u32(&mut output, attr.value.1 as usize)?;
-    }
-    output.extend_from_slice(&strings);
-    debug_assert_eq!(output.len(), total);
-    Ok(output)
+        };
+        inert_depth == 0
+            && matches!(
+                node.value(),
+                Node::Document | Node::Element(_) | Node::Text(_)
+            )
+    })
 }
 
-fn check_size(nodes: usize, attrs: usize, strings: usize) -> Result<(), HtmlError> {
-    let size = HEADER_SIZE
-        .checked_add(
-            nodes
-                .checked_mul(NODE_SIZE)
-                .ok_or(HtmlError::SnapshotLimit)?,
-        )
-        .and_then(|size| size.checked_add(attrs.checked_mul(ATTR_SIZE)?))
-        .and_then(|size| size.checked_add(strings))
-        .ok_or(HtmlError::SnapshotLimit)?;
-    if size > MAX_SNAPSHOT_BYTES {
-        return Err(HtmlError::SnapshotLimit);
-    }
-    Ok(())
+fn add_size(a: usize, b: usize) -> Result<usize, HtmlError> {
+    a.checked_add(b)
+        .filter(|&value| value <= MAX_SNAPSHOT_BYTES)
+        .ok_or(HtmlError::SnapshotLimit)
 }
 
-fn put_string(strings: &mut Vec<u8>, value: &str) -> Result<(u32, u32), HtmlError> {
-    let offset = u32::try_from(strings.len()).map_err(|_| HtmlError::SnapshotLimit)?;
-    let length = u32::try_from(value.len()).map_err(|_| HtmlError::SnapshotLimit)?;
-    strings
-        .try_reserve(value.len())
-        .map_err(|_| HtmlError::SnapshotLimit)?;
-    strings.extend_from_slice(value.as_bytes());
-    Ok((offset, length))
-}
-
-fn put_u32(output: &mut Vec<u8>, value: usize) -> Result<(), HtmlError> {
-    let value = u32::try_from(value).map_err(|_| HtmlError::SnapshotLimit)?;
-    output.extend_from_slice(&value.to_le_bytes());
-    Ok(())
+fn write_u32(bytes: &mut [u8], offset: usize, value: usize) {
+    // All values are bounded by the validated snapshot size, except the
+    // reserved u32::MAX parent sentinel.
+    let encoded = u32::try_from(value).expect("bounded HTML snapshot field");
+    bytes[offset..offset + 4].copy_from_slice(&encoded.to_le_bytes());
 }
 
 /// Borrowed view over a snapshot whose header geometry is valid.

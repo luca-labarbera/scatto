@@ -175,19 +175,15 @@ pub unsafe extern "C" fn scatto_rt_html_parse(input: *const u8, output: *mut u8)
     let input = validate_text_object(input as usize, OBJECT_KIND_STRING);
     let source = str::from_utf8(input)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: corrupted HTML input String\n"));
-    let bytes = match snapshot::parse(source) {
-        Ok(bytes) => bytes,
+    let prepared = match snapshot::prepare(source) {
+        Ok(prepared) => prepared,
         Err(error) => {
             write_html_result(output, None, Some(error));
             return;
         }
     };
-    if bytes.len() > snapshot::MAX_SNAPSHOT_BYTES {
-        write_html_result(output, None, Some(HtmlError::SnapshotLimit));
-        return;
-    }
     let payload_size = HTML_DOCUMENT_LENGTH_SIZE
-        .checked_add(bytes.len())
+        .checked_add(prepared.encoded_len())
         .unwrap_or_else(|| runtime_failure("scatto runtime: HTML document size overflow\n"));
     if payload_size > GC_MAX_ALLOCATION {
         write_html_result(output, None, Some(HtmlError::SnapshotLimit));
@@ -197,16 +193,18 @@ pub unsafe extern "C" fn scatto_rt_html_parse(input: *const u8, output: *mut u8)
         &HTML_DOCUMENT_DESCRIPTOR as *const ObjectDescriptor as usize,
         payload_size,
     );
-    // SAFETY: `alloc_raw` allocated the exact checked payload size above.
+    // SAFETY: the freshly allocated payload has room for the length prefix
+    // and exactly prepared.encoded_len() bytes. Initialize the bytes before forming
+    // the mutable slice. The serializer makes no managed allocations or
+    // safepoint calls, and the handle is published only after initialization.
     unsafe {
-        ptr::write_unaligned(document as *mut usize, bytes.len());
-        if !bytes.is_empty() {
-            ptr::copy_nonoverlapping(
-                bytes.as_ptr(),
-                (document + HTML_DOCUMENT_LENGTH_SIZE) as *mut u8,
-                bytes.len(),
-            );
-        }
+        ptr::write_unaligned(document as *mut usize, prepared.encoded_len());
+        let target = (document + HTML_DOCUMENT_LENGTH_SIZE) as *mut u8;
+        ptr::write_bytes(target, 0, prepared.encoded_len());
+        prepared.write(std::slice::from_raw_parts_mut(
+            target,
+            prepared.encoded_len(),
+        ));
     }
     write_html_result(output, Some(document), None);
 }

@@ -10,7 +10,7 @@ use crate::HtmlError;
 
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_NODES: usize = 16_384;
-const MAX_DEPTH: usize = 128;
+pub(crate) const MAX_DEPTH: usize = 128;
 
 pub(crate) fn parse(source: &str) -> Result<Html, HtmlError> {
     if source.len() > MAX_INPUT_BYTES {

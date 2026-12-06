@@ -201,6 +201,8 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D201 | IMPLEMENTED | ADR 0165 packs the vendored HTTP cookie suffix rules at build time and uses a read-only lookup at runtime. Exact, wildcard, exception, private and IDNA rules retain parity with the pinned list. Cookie scoping, snapshot validation and the HTTP API are unchanged. |
 | D202 | IMPLEMENTED | ADR 0166 adds typed JSON scalar and empty-container constructors plus immutable `array_append` and `object_set` under the existing document bounds. Runtime ABI 0.50.0 adds one entry. |
 | D203 | IMPLEMENTED | [ADR 0167](../adr/0167-json-typed-decoding.md) adds pure `std.json.decode<T>(String) -> Result<T, JsonError>` for supported finite concrete types using compiler-generated native descriptors. Runtime ABI 0.51.0 adds one entry. |
+| D204 | IMPLEMENTED | ADR 0168 measures the bounded HTML snapshot and writes it directly to the final managed allocation using the existing format. HTML limits, inert parsing, validation and GC ownership are unchanged. |
+| D205 | IMPLEMENTED | ADR 0169 sizes both HTTPS write buffers at 16 KiB while preserving the bounded request and response contracts, TLS verification and pool policy. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

@@ -1,5 +1,90 @@
 # Implementation status
 
+## HTTPS write buffers (D205 / ADR 0169)
+
+`6c3db38` reduces the ureq TCP and Rustls write buffers from 128 KiB to
+16 KiB each. The read buffers, request and response limits, TLS
+verification, cookie scope, redirects and pool policy are unchanged.
+
+A separate live diagnostic run found 1,152–2,000 KiB more resident
+malloc pages in Scatto than in Rust across four snapshots. A second
+probe reported 714–796 KiB of Scatto managed
+allocations from login through four polls and no GC cycles. A local
+TLS regression test checks an 8 KiB URL, 8 KiB combined Cookie value,
+4 KiB custom header value and a 1 MiB request body.
+
+The simultaneous Datastampa benchmark at 19:34 on 2026-12-06 ran both
+Scatto Release builds and the same Rust reference for 240 seconds on
+the Mac M4 Pro. All 16 polls returned the same article ID and HTML
+length across all three clients. There were 240 common RSS samples.
+
+| Metric | Scatto before | Scatto after | Rust |
+|---|---:|---:|---:|
+| Median RSS | 19.16 MiB | 18.27 MiB | 17.98 MiB |
+| Lifetime peak RSS | 19.44 MiB | 18.53 MiB | 18.78 MiB |
+
+The write-buffer change lowered median RSS by 912 KiB and peak RSS by
+928 KiB. RSS was lower in all 240 paired samples. The raw profiles and
+measurements are in the SSD benchmark `benchmark-rss-20261206`,
+directories `diagnosi-picco-runtime` and `results/20261206-193440`.
+
+The HTTP client and adapter tests passed. The workspace run reported
+1,405 passes, 45 ignored tests and six failures in test setup. Two
+CLI tests passed when launched from the canonical absolute target
+path. Four native HTTP server tests passed with the server adapter
+archive supplied explicitly. The native HTTP client and crawler
+tests also passed with their adapter archive paths supplied.
+Clippy with warnings denied, formatting and Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-net -p scatto-net-adapter --features scatto-net-adapter/test-support
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast --features scatto-net-adapter/test-support
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+## Direct managed HTML snapshots (D204 / ADR 0168)
+
+`c4dbfb7` measures the bounded HTML snapshot and writes it into one managed
+allocation. It removes the temporary record and string buffers and the
+copy from a completed native snapshot. The HTML5 parser, SHTML001 format,
+limits, validation and runtime ABI remain unchanged. Four fixtures
+produced identical bytes with the original and new encoders.
+
+On the synthetic 109,270-byte page, peak live allocation fell from
+1,598,419 to 1,254,323 bytes. In the diagnostic live login the same
+155,984-character agency page raised RSS by 624 KiB during decode-to-parse,
+versus 1,136 KiB before. Feeding input in chunks did not improve the
+isolated allocation peak and is outside this change.
+
+The Release benchmark on Mac M4 Pro used the same Scatto source and Rust
+binary, a 240-second window and a 15-second cadence. All 16 paired polls in
+each run matched. Scatto's lifetime peak was 19.27 before and 19.50 MiB
+after. Median RSS was 19.05 and 19.30 MiB. Rust's peak was 17.84 and
+18.39 MiB and its median was 17.81 and 18.16 MiB. The paired peak gap
+narrowed from 1.42 to 1.11 MiB and the median gap from 1.23 to 1.14 MiB.
+The isolated comparison demonstrates lower temporary parser allocation.
+Raw RSS, timings and profiles are in the SSD benchmark
+`benchmark-rss-20261206`, runs `20261206-183855` and `20261206-190516`.
+
+The HTML tests and native HTML GC stress case passed on macOS arm64 and
+locally emulated Linux x86_64.
+
+The macOS workspace passed 1,385 tests, with 45 ignored and no failures.
+Workspace Clippy passed with warnings denied. The seven HTML tests and
+native GC stress case passed in the Linux x86_64 profile. Formatting and
+repository Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-html --all-targets
+./scripts/cargo test --locked --offline -p scatto-cli --test cli html_nodes_retain_their_document_during_native_gc_stress -- --exact
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## X3.13 typed JSON decoding (D203 / ADR 0167)
 
 `e8054f5` implements pure `std.json.decode<T>(String) -> Result<T, JsonError>`

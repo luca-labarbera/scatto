@@ -121,3 +121,29 @@ fn snapshot_round_trips_dom_values_and_rejects_bad_handles_or_blobs() {
     assert_eq!(view.text(article), Err(HtmlError::InvalidNode));
     assert_eq!(view.select("article"), Err(HtmlError::InvalidNode));
 }
+
+#[test]
+fn direct_snapshot_encoding_matches_the_previous_format() {
+    let markup = "<!doctype html><p id=''>Uno &amp; <strong>due<em> tre</strong> quattro<template><a hidden>inert</a></template><svg><use xlink:href='#x'/></svg>";
+    let snapshot = scatto_html::snapshot::prepare(markup).unwrap();
+    let mut buffer = vec![0xa5; snapshot.encoded_len()];
+    snapshot.write(&mut buffer);
+    // Recorded from the original SHTML001 encoder on this repaired DOM.
+    let checksum = buffer.iter().fold(0xcbf29ce484222325u64, |state, byte| {
+        (state ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(checksum, 0x63969000870620d1);
+}
+
+#[test]
+fn measures_snapshot_limit_before_allocating_the_output() {
+    // The source fits 1 MiB and the DOM fits its node limit. Fixed-width
+    // attribute records take this document over the encoded size limit.
+    let item = "<p a b c d e f g h i j k l m n o p q r s t u v w x y z>";
+    let source = item.repeat(9_000);
+    assert!(Document::parse(&source).is_ok());
+    assert_eq!(
+        scatto_html::snapshot::prepare(&source).err(),
+        Some(HtmlError::SnapshotLimit)
+    );
+}

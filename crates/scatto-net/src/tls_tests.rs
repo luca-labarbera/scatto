@@ -345,7 +345,9 @@ fn read_request_head(
             tls.read_exact(&mut request.body[received..])?;
             return Ok(HeadRead::Request(request));
         }
-        if buffer.len() > 17 * 1024 {
+        let max_head =
+            scatto_abi::HTTP_MAX_URL_BYTES + scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES + 1024;
+        if buffer.len() > max_head {
             return Ok(HeadRead::Closed);
         }
         match tls.read(&mut chunk) {
@@ -1618,6 +1620,59 @@ fn application_methods_send_the_intended_bytes() {
             assert_eq!(request.header("Content-Length"), Some("0"));
         }
     }
+}
+
+#[test]
+fn transport_output_buffer_preserves_large_requests() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"ok")]);
+    let origin = server.origin();
+    let url = format!(
+        "{}/{}",
+        origin,
+        "p".repeat(scatto_abi::HTTP_MAX_URL_BYTES - origin.len() - 1)
+    );
+    let body: Vec<_> = (0..scatto_abi::HTTP_MAX_UPLOAD_BYTES)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let header_limit = scatto_abi::HTTP_MAX_HEADER_VALUE_BYTES;
+    let first_cookie = format!("a={}", "x".repeat(header_limit - 2));
+    let second_cookie = format!("b={}", "y".repeat(header_limit - 4));
+    let large_header = "z".repeat(header_limit);
+    let response = server
+        .client()
+        .request(
+            Request {
+                method: HttpMethod::Post,
+                url: &url,
+                body: &body,
+            },
+            RequestOptions {
+                headers: vec![
+                    ("Cookie".to_owned(), first_cookie.clone()),
+                    ("Cookie".to_owned(), second_cookie.clone()),
+                    ("X-Large".to_owned(), large_header.clone()),
+                ],
+                ..options()
+            },
+            false,
+            &|| true,
+        )
+        .unwrap();
+    assert_eq!(response.body, b"ok");
+    let captured = server.captured();
+    let request = &captured[0];
+    let cookies = format!("{first_cookie}; {second_cookie}");
+    assert_eq!(
+        cookies.len(),
+        scatto_abi::HTTP_MAX_SESSION_COOKIE_HEADER_BYTES
+    );
+    assert_eq!(
+        request.request_line,
+        format!("POST {} HTTP/1.1", &url[origin.len()..])
+    );
+    assert_eq!(request.header("Cookie"), Some(cookies.as_str()));
+    assert_eq!(request.header("X-Large"), Some(large_header.as_str()));
+    assert_eq!(request.body, body);
 }
 
 #[test]
