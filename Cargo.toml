@@ -13,6 +13,7 @@ members = [
     "crates/scatto-effects",
     "crates/scatto-fmt",
     "crates/scatto-hir",
+    "crates/scatto-html",
     "crates/scatto-http-server",
     "crates/scatto-http-server-adapter",
     "crates/scatto-interface",

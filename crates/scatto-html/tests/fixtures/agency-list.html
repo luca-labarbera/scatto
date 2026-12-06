@@ -1,0 +1,16 @@
+<!doctype html>
+<title>Agency list fixture</title>
+<main id="agencies">
+  <article class="story breaking" data-agency="ANSA">
+    <h2>Politica &amp; istituzioni</h2>
+    <a HREF="/article?id=1&amp;edition=rome">Prima <strong>notizia</strong></a>
+    <ul><li>Roma<li>Milano</ul>
+  </article>
+  <article class="story" data-agency="AGI">
+    <a href="/article?id=2">Seconda &egrave; notizia</a>
+  </article>
+  <template><article class="story"><a href="/hidden">Inert</a></article></template>
+  <script>const text = "<article><a href='/script'>false match</a></article>";</script>
+  <noscript><p class="fallback">JavaScript disabilitato</p></noscript>
+  <table><tr><td class="brief">Breve
+</main>
