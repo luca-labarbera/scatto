@@ -267,6 +267,34 @@ exit 0.
 The implementation is integrated on `main` as `cc5c110`. Linux hardware and
 hosted CI were not run; no release or CI workflow was started.
 
+## JSON object key snapshots (D180 / ADR 0142)
+
+Commit `a7be7bc` adds `std.json.object_keys(Value) -> Result<Array<String>,
+JsonError>` in runtime ABI `0.41.0`. It copies decoded keys in document order.
+The native fixture verifies the snapshot after the source goes out of scope,
+including empty objects, an empty key, escaped and Unicode names, and a
+non-object error at `/a~1b`. JSON construction and direct object iteration
+remain open under X3.13.
+
+Verification on macOS arm64 with Rust 1.97.1 and the SSD target:
+
+```sh
+export CARGO_TARGET_DIR=/Volumes/SSD/Codex/scatto/target-d178-json-has-field
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/test_prepare_release_assets.py
+python3 scripts/check_markdown_links.py
+git diff --check
+```
+
+All commands passed. The workspace run includes the CLI GC stress case, both
+diagnostic span regressions, MIR lowering and the 107-symbol ABI/P7 inventory
+checks. The release asset script passed 3 tests and the Markdown checker
+checked 272 files. Linux verification remains open for this slice.
+
 ## BE-03 Array iteration and emptiness
 
 Status: implemented and locally verified as the first owner-authorized
