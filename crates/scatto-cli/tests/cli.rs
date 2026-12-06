@@ -3133,7 +3133,7 @@ fn regex_builtins_execute_natively_under_gc_stress() {
     );
     assert_eq!(
         String::from_utf8(run.stdout).unwrap(),
-        "match\nrè42\nno match\n$1/$1\n\n-a-é-\ninvalid pattern\nregex-ok\n"
+        "match\nrè42\nno match\n$1/$1\nx$1$1y\n\n-a-é-\ninvalid pattern\nregex-ok\n"
     );
 }
 

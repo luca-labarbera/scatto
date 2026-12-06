@@ -1,5 +1,16 @@
 # Implementation status
 
+## Fixed-width regex substitution (D189 / ADR 0151)
+
+When the regex has a proven positive byte width and the replacement fits
+all limits, the runtime computes each match start from its end. On macOS
+Release the redaction median went from 182–183 ms to 125 ms per 24,000
+iterations, versus 165–166 ms for Rust. The 15 focused runtime tests pass
+on macOS arm64 and local emulated Linux x86_64. The macOS native CLI fixture
+passes with GC stress enabled, as does runtime Clippy with `-D warnings`.
+See the [benchmark record](benches/regex/README.md) for phase comparisons
+and raw data.
+
 ## Bounded regex replacement (D188 / ADR 0150)
 
 Literal substitutions use the engine's iterator when the pattern and input

@@ -169,3 +169,48 @@ one-millisecond intervals. The baseline had 262 `Regex::find_at` leaf samples
 out of 2,563 main-thread samples. The updated capture had fewer than five
 out of 2,013. The engine's forward and reverse searches still accounted for
 roughly 45% of samples in both captures.
+
+## Fixed-width substitutions on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Rust 1.97.1 and Python 3.14.7. Two
+Release campaigns compared `2de3e8d` with the updated runtime using the same
+Scatto compiler, 15 rotated samples per workload and the original fixtures.
+Times are median loop milliseconds per 24,000 iterations.
+
+| Workload and campaign | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Redact 128 session IDs, first | 182 | 125 | 165.4 | 320.4 |
+| Redact 128 session IDs, repeat | 183 | 125 | 166.2 | 324.1 |
+| No match, first | 18 | 18 | 21.1 | 173.1 |
+| No match, repeat | 18 | 18 | 21.1 | 173.3 |
+
+Every sample matched the expected output and score. Use `--samples 15`
+and `--baseline-runtime` with the Release archive built at `2de3e8d` to
+repeat the main comparison.
+
+Separate diagnostic runs used nine rotated samples. The first retains
+replacement and the output character count inside the timed loop. The
+second retains `is_match`, `find` and the count of the first match. Both
+keep the same preview and adapt the score to the timed operations. The
+third restores the full loop and uses `[0-9a-f]{11,13}` with ID length
+rotating among 11, 12 and 13 digits.
+
+| Redaction diagnostic | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Replacement and output count | 173 | 115 | 162.6 | 312.4 |
+| Search and first-match count | 9 | 8 | 1.6 | 9.1 |
+| Variable-width IDs, full loop | 185 | 183 | 166.6 | 327.5 |
+
+The variable-width Scatto ranges overlap. The search-only row includes
+Scatto's first-match String allocation while Rust counts a borrowed slice.
+The baseline spent 451 of 2,452 main-thread leaf samples in the hybrid
+engine's reverse search. The revised runtime had fewer than five reverse
+samples out of 2,410, and the Rust reference had 524 out of 2,478. Each
+capture ran for three seconds at one-millisecond intervals on the same
+fixture, with the loop extended to 1,200,000 iterations separately from the
+timed campaigns. [Raw timings and profile counts](../raw/regex-fixed-width-ab-2026-12-06.json)
+include both runtime hashes, input hashes and verified scores.
+
+A nine-sample confirmation with Scatto 0.2.0 compared the updated runtime
+with `fd76b39`. Redaction took 125 ms after and 183 ms before, with Rust
+at 166.6 ms and Python at 319.0 ms. Both Scatto builds took 18 ms on misses.

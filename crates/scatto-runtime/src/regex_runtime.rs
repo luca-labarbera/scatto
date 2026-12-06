@@ -1,14 +1,14 @@
-use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::ptr;
 use std::rc::{Rc, Weak};
 
-use regex::{NoExpand, Regex, RegexBuilder};
+use regex_automata::{Input, MatchKind, meta};
+use regex_syntax::ParserBuilder;
 
 use crate::{
-    OBJECT_KIND_STRING, alloc_string, alloc_text, checked_utf8, managed_text_bytes, object_views,
+    OBJECT_KIND_STRING, alloc_string, checked_utf8, managed_text_bytes, object_views,
     runtime_failure, text_bytes_from_view,
 };
 
@@ -44,28 +44,14 @@ enum RegexError {
 
 #[derive(Debug)]
 struct CompiledRegex {
-    regex: Regex,
-    minimum_match_len: OnceCell<Option<NonZeroUsize>>,
-}
-
-impl CompiledRegex {
-    fn minimum_nonempty_match_len(&self) -> Option<NonZeroUsize> {
-        *self.minimum_match_len.get_or_init(|| {
-            // Same string syntax and nesting limit as the RegexBuilder.
-            regex_syntax::ParserBuilder::new()
-                .utf8(true)
-                .nest_limit(MAX_NESTING)
-                .build()
-                .parse(self.regex.as_str())
-                .ok()
-                .and_then(|hir| hir.properties().minimum_len())
-                .and_then(NonZeroUsize::new)
-        })
-    }
+    pattern: String,
+    regex: meta::Regex,
+    minimum_match_len: Option<NonZeroUsize>,
+    fixed_match_len: Option<NonZeroUsize>,
 }
 
 thread_local! {
-    static REGEX_CACHE: RefCell<VecDeque<(String, Rc<CompiledRegex>)>> = const { RefCell::new(VecDeque::new()) };
+    static REGEX_CACHE: RefCell<VecDeque<Rc<CompiledRegex>>> = const { RefCell::new(VecDeque::new()) };
     static NEGATIVE_CACHE: RefCell<NegativeCache> = const {
         RefCell::new(NegativeCache { pending: None, entry: None })
     };
@@ -98,8 +84,7 @@ fn cached_no_match(pattern: &[u8], input: &[u8]) -> bool {
                 && entry.regex.upgrade().is_some_and(|regex| {
                     // Both operands were validated before the stored search.
                     // Exact equality proves UTF-8 and a miss for this pair.
-                    regex.regex.as_str().as_bytes() == pattern
-                        && entry.input_snapshot.as_ref() == input
+                    regex.pattern.as_bytes() == pattern && entry.input_snapshot.as_ref() == input
                 })
         });
         if hit {
@@ -133,9 +118,12 @@ fn remember_no_match(regex: &Rc<CompiledRegex>, input: &str) {
 fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
     REGEX_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(index) = cache.iter().position(|(key, _)| key.as_bytes() == pattern) {
+        if let Some(index) = cache
+            .iter()
+            .position(|entry| entry.pattern.as_bytes() == pattern)
+        {
             let entry = cache.remove(index).expect("located regex cache entry");
-            let compiled = Rc::clone(&entry.1);
+            let compiled = Rc::clone(&entry);
             cache.push_front(entry);
             return Ok(compiled);
         }
@@ -146,32 +134,52 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
         if pattern.len() > MAX_PATTERN_BYTES {
             return Err(RegexError::PatternLimit);
         }
-        let mut builder = RegexBuilder::new(pattern);
-        builder
-            .size_limit(MAX_COMPILED_BYTES)
-            .dfa_size_limit(MAX_DFA_BYTES)
-            .nest_limit(MAX_NESTING);
-        let compiled = builder.build().map_err(|error| match error {
-            regex::Error::CompiledTooBig(_) => RegexError::ComplexityLimit,
-            regex::Error::Syntax(message)
-                if message.contains("nest limit")
-                    || message.contains("maximum number of nested") =>
-            {
-                RegexError::ComplexityLimit
-            }
-            regex::Error::Syntax(_) => RegexError::InvalidPattern,
-            _ => RegexError::InvalidPattern,
-        })?;
+        // Match the string RegexBuilder's syntax, search and size settings.
+        let hir = ParserBuilder::new()
+            .utf8(true)
+            .nest_limit(MAX_NESTING)
+            .build()
+            .parse(pattern)
+            .map_err(|error| classify_build_error(&error.to_string()))?;
+        let minimum_match_len = hir.properties().minimum_len().and_then(NonZeroUsize::new);
+        let fixed_match_len =
+            minimum_match_len.filter(|len| Some(len.get()) == hir.properties().maximum_len());
+        let regex = meta::Regex::builder()
+            .configure(
+                meta::Config::new()
+                    .match_kind(MatchKind::LeftmostFirst)
+                    .utf8_empty(true)
+                    .nfa_size_limit(Some(MAX_COMPILED_BYTES))
+                    .hybrid_cache_capacity(MAX_DFA_BYTES),
+            )
+            .build_from_hir(&hir)
+            .map_err(|error| {
+                if error.size_limit().is_some() {
+                    RegexError::ComplexityLimit
+                } else {
+                    classify_build_error(&error.to_string())
+                }
+            })?;
         let compiled = Rc::new(CompiledRegex {
-            regex: compiled,
-            minimum_match_len: OnceCell::new(),
+            pattern: pattern.to_owned(),
+            regex,
+            minimum_match_len,
+            fixed_match_len,
         });
-        cache.push_front((pattern.to_owned(), Rc::clone(&compiled)));
+        cache.push_front(Rc::clone(&compiled));
         if cache.len() > MAX_CACHE_ENTRIES {
             cache.pop_back();
         }
         Ok(compiled)
     })
+}
+
+fn classify_build_error(message: &str) -> RegexError {
+    if message.contains("nest limit") || message.contains("maximum number of nested") {
+        RegexError::ComplexityLimit
+    } else {
+        RegexError::InvalidPattern
+    }
 }
 
 unsafe fn managed_regex_bytes<'a>(value: *const u8) -> &'a [u8] {
@@ -218,7 +226,7 @@ unsafe fn write_pointer_result(output: *mut u8, result: Result<usize, RegexError
 }
 
 fn find_matches(
-    regex: &Regex,
+    regex: &meta::Regex,
     input: &str,
     mut visit: impl FnMut(usize, usize) -> bool,
 ) -> Result<(), RegexError> {
@@ -233,11 +241,11 @@ fn find_matches(
         if work > MAX_SEARCH_WORK {
             return Err(RegexError::WorkLimit);
         }
-        let Some(found) = regex.find_at(input, start) else {
+        let Some(found) = regex.search(&Input::new(input).range(start..)) else {
             return Ok(());
         };
 
-        if found.is_empty() && last_match_end == Some(found.end()) {
+        if found.start() == found.end() && last_match_end == Some(found.end()) {
             if found.start() == input.len() {
                 return Ok(());
             }
@@ -281,20 +289,17 @@ fn bounded_is_match(regex: &Rc<CompiledRegex>, input: &str) -> Result<bool, Rege
     Ok(matched)
 }
 
-fn bounded_find(
+fn bounded_find<'h>(
     regex: &Rc<CompiledRegex>,
-    input: &str,
-) -> Result<Option<(usize, usize)>, RegexError> {
+    input: &'h str,
+) -> Result<Option<&'h str>, RegexError> {
     if input.len() > MAX_TEXT_BYTES {
         return Err(RegexError::InputLimit);
     }
     if input.len() > MAX_SEARCH_WORK {
         return Err(RegexError::WorkLimit);
     }
-    let found = regex
-        .regex
-        .find(input)
-        .map(|found| (found.start(), found.end()));
+    let found = regex.regex.find(input).map(|found| &input[found.range()]);
     if found.is_none() {
         remember_no_match(regex, input);
     }
@@ -325,6 +330,40 @@ fn replacement_fits_limits(
     work_fits && output_fits
 }
 
+fn replace_with_spans(
+    input: &str,
+    replacement: &str,
+    mut matches: impl Iterator<Item = (usize, usize)>,
+) -> Option<String> {
+    let (start, end) = matches.next()?;
+    let mut output = String::with_capacity(input.len());
+    output.push_str(&input[..start]);
+    output.push_str(replacement);
+    let mut copied_until = end;
+    for (start, end) in matches {
+        output.push_str(&input[copied_until..start]);
+        output.push_str(replacement);
+        copied_until = end;
+    }
+    output.push_str(&input[copied_until..]);
+    Some(output)
+}
+
+fn fixed_match_spans<'r, 'h>(
+    regex: &'r meta::Regex,
+    input: &'h str,
+    width: NonZeroUsize,
+) -> impl Iterator<Item = (usize, usize)> + use<'r, 'h> {
+    let mut search = Input::new(input);
+    std::iter::from_fn(move || {
+        // Keep the full haystack for anchors and word boundaries. Never
+        // request an early match: the end must be the leftmost-first end.
+        let end = regex.search_half(&search)?.offset();
+        search.set_start(end);
+        Some((end - width.get(), end))
+    })
+}
+
 fn bounded_replace_all(
     regex: &Rc<CompiledRegex>,
     input: &str,
@@ -334,16 +373,29 @@ fn bounded_replace_all(
         return Err(RegexError::InputLimit);
     }
     if regex
-        .minimum_nonempty_match_len()
+        .minimum_match_len
         .is_some_and(|len| replacement_fits_limits(input.len(), replacement.len(), len))
     {
-        return match regex.regex.replace_all(input, NoExpand(replacement)) {
-            Cow::Borrowed(_) => {
-                remember_no_match(regex, input);
-                Ok(None)
-            }
-            Cow::Owned(output) => Ok(Some(output)),
+        let output = if let Some(width) = regex.fixed_match_len {
+            replace_with_spans(
+                input,
+                replacement,
+                fixed_match_spans(&regex.regex, input, width),
+            )
+        } else {
+            replace_with_spans(
+                input,
+                replacement,
+                regex
+                    .regex
+                    .find_iter(input)
+                    .map(|found| (found.start(), found.end())),
+            )
         };
+        if output.is_none() {
+            remember_no_match(regex, input);
+        }
+        return Ok(output);
     }
 
     let mut output = None::<String>;
@@ -473,9 +525,8 @@ pub unsafe extern "C" fn scatto_rt_regex_find(
     match result {
         Ok(found) => {
             unsafe { ptr::write_unaligned(output.cast::<u32>(), RESULT_OK) };
-            if let Some((start, end)) = found {
-                let matched = &input_bytes[start..end];
-                let string = alloc_text(OBJECT_KIND_STRING, matched);
+            if let Some(matched) = found {
+                let string = alloc_string(matched);
                 unsafe {
                     ptr::write_unaligned(output.add(8).cast::<u32>(), OPTION_SOME);
                     ptr::write_unaligned(output.add(16).cast::<usize>(), string);
@@ -532,6 +583,7 @@ pub unsafe extern "C" fn scatto_rt_regex_replace_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alloc_text;
 
     #[test]
     fn compile_cache_is_bounded_and_reuses_entries() {
@@ -547,7 +599,10 @@ mod tests {
     fn empty_and_unicode_replacements_match_standard_iterator() {
         for (pattern, input) in [("", "éx"), ("a|(?:)", "a"), ("é", "héé")] {
             let regex = compile(pattern.as_bytes()).unwrap();
-            let expected = regex.regex.replace_all(input, "_").into_owned();
+            let expected = regex::Regex::new(pattern)
+                .unwrap()
+                .replace_all(input, "_")
+                .into_owned();
             assert_eq!(
                 bounded_replace_all(&regex, input, "_").unwrap(),
                 Some(expected),
@@ -564,7 +619,7 @@ mod tests {
             (r"\bfoo\b", "foo xfoo foo", "$1 xfoo $1"),
         ] {
             let regex = compile(pattern.as_bytes()).unwrap();
-            let min_match = regex.minimum_nonempty_match_len().unwrap();
+            let min_match = regex.minimum_match_len.unwrap();
             assert!(replacement_fits_limits(input.len(), 2, min_match));
             assert_eq!(
                 bounded_replace_all(&regex, input, "$1").unwrap().as_deref(),
@@ -574,10 +629,48 @@ mod tests {
     }
 
     #[test]
+    fn fixed_width_search_preserves_spans_and_surrounding_context() {
+        for (pattern, input) in [
+            (r"(?:abc|bcd|[0-9]{3})", "abcd012ébcd"),
+            (r"(?m)^ab$", "ab\nzab\nab\n"),
+            (r"\b[éê]{2}\b", "éê caféê êté êé"),
+            (r"[a-z]{3}\B", "abcdabc"),
+            (r"[a-z]{3}", "a"),
+        ] {
+            let reference = regex::Regex::new(pattern).unwrap();
+            let compiled = compile(pattern.as_bytes()).unwrap();
+            let width = compiled.fixed_match_len.unwrap();
+            let expected: Vec<_> = reference
+                .find_iter(input)
+                .map(|found| (found.start(), found.end()))
+                .collect();
+            assert_eq!(
+                fixed_match_spans(&compiled.regex, input, width).collect::<Vec<_>>(),
+                expected,
+                "{pattern:?} on {input:?}"
+            );
+            assert_eq!(
+                bounded_replace_all(&compiled, input, "Ё$1")
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or(input),
+                reference.replace_all(input, regex::NoExpand("Ё$1"))
+            );
+        }
+        assert!(
+            compile(r"é|x".as_bytes())
+                .unwrap()
+                .fixed_match_len
+                .is_none()
+        );
+        assert!(compile(b"a*").unwrap().fixed_match_len.is_none());
+    }
+
+    #[test]
     fn replacement_charges_the_terminal_search_even_after_the_last_match() {
         let regex = compile(b"a").unwrap();
         let input = "a".repeat(128) + &"b".repeat(MAX_TEXT_BYTES - 128);
-        assert!(regex.minimum_nonempty_match_len().is_some());
+        assert!(regex.minimum_match_len.is_some());
         // The 128 successful searches fit. Charging one more attempt for
         // the trailing text exceeds the budget even though there is no match.
         assert_eq!(
@@ -714,10 +807,8 @@ mod tests {
     #[test]
     fn negative_cache_does_not_retain_the_compiled_regex() {
         NEGATIVE_CACHE.with(|cache| *cache.borrow_mut() = NegativeCache::default());
-        let regex = Rc::new(CompiledRegex {
-            regex: Regex::new("absent").unwrap(),
-            minimum_match_len: OnceCell::new(),
-        });
+        let regex = compile(b"absent").unwrap();
+        REGEX_CACHE.with(|cache| cache.borrow_mut().clear());
         let weak = Rc::downgrade(&regex);
         let input = "x".repeat(MIN_NEGATIVE_CACHE_INPUT);
         assert!(!bounded_is_match(&regex, &input).unwrap());

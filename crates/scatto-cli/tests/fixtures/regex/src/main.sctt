@@ -15,6 +15,8 @@ fn exercise() -> Result<Unit, RegexError> effects [Console] {
         None => io.print("no match"),
     }
     io.print(regex.replace_all(word, "rè42/rè7", "$1")?)
+    let fixed = regex.compile("[éê]{2}")?
+    io.print(regex.replace_all(fixed, "xéêêéy", "$1")?)
     let empty = regex.compile("")?
     let _ = match regex.find(empty, "é")? {
         Some(value) => io.print(value),
